@@ -891,6 +891,45 @@ async fn deployment_evidence_belongs_to_the_merge_and_selected_environment() {
 }
 
 #[tokio::test]
+async fn actor_attributed_status_requires_the_actions_check_for_this_deployment() {
+    for (id, conclusion, expected) in [
+        (88, "success", "succeeded"),
+        (89, "success", "unknown"),
+        (88, "failure", "unknown"),
+    ] {
+        let f = Fixture::new(move |path, _| match path {
+            p if p.starts_with("GET /repos/test/demo/deployments?") => ok(json!([{
+                "id":88,"sha":MERGED,"environment":"Test East","creator":{"login":"owner"},
+                "performed_via_github_app":{"slug":"github-actions"}
+            }])),
+            "GET /repos/test/demo/deployments/88/statuses?per_page=1" => ok(json!([{
+                "state":"success","environment":"Test East","creator":{"login":"owner"},
+                "performed_via_github_app":null,"log_url":"https://github.com/test/demo/actions/runs/42/job/123"
+            }])),
+            "GET /repos/test/demo/check-runs/123" => ok(json!({
+                "id":123,"app":{"slug":"github-actions"},"head_sha":MERGED,
+                "deployment":{"id":id,"environment":"Test East"},
+                "status":"completed","conclusion":conclusion,
+                "details_url":"https://github.com/test/demo/actions/runs/42/job/123"
+            })),
+            "GET /repos/test/demo/actions/runs/42" => actions_run(MERGED),
+            _ => panic!("{path}"),
+        }).await;
+        f.start(vec![deployment(1)]).await;
+        let run = f.done().await;
+        let out = &run["steps"][0]["attempts"][0]["outputs"];
+        assert_eq!(out["status"], expected, "{out}");
+        assert_eq!(out["deploymentId"], 88);
+        if expected == "succeeded" {
+            assert_eq!(out["url"], "https://github.com/test/demo/actions/runs/42");
+        } else {
+            assert_eq!(out["timedOut"], true);
+            assert_eq!(run["status"], "failed");
+        }
+    }
+}
+
+#[tokio::test]
 async fn deployment_failure_unknown_and_timeout_never_complete_delivery() {
     for (state, expected) in [
         ("failure", "failed"),

@@ -41,10 +41,7 @@ impl Github {
             out["status"] = json!("pending");
             return Ok(out);
         }
-        if latest["environment"] != environment
-            || (latest["creator"]["login"] != "github-actions[bot]"
-                && latest["performed_via_github_app"]["slug"] != "github-actions")
-        {
+        if latest["environment"] != environment {
             return Ok(out);
         }
         let prefix = format!("https://github.com/{repo}/actions/runs/");
@@ -55,6 +52,38 @@ impl Github {
         else {
             return Ok(out);
         };
+        // For push deployments GitHub can attribute the status to the actor
+        // and the deployment to Actions. A pasted log link is insufficient.
+        if latest["creator"]["login"] != "github-actions[bot]"
+            && latest["performed_via_github_app"]["slug"] != "github-actions"
+        {
+            if !latest["performed_via_github_app"].is_null()
+                || deployment["performed_via_github_app"]["slug"] != "github-actions"
+                || !latest["creator"]["login"].is_string()
+                || latest["creator"]["login"] != deployment["creator"]["login"]
+            {
+                return Ok(out);
+            }
+            let Some(check_id) = latest["log_url"]
+                .as_str()
+                .and_then(|url| url.strip_prefix(&format!("{prefix}{run_id}/job/")))
+                .and_then(|job| job.parse::<u64>().ok())
+            else {
+                return Ok(out);
+            };
+            let check = self.get(&format!("/check-runs/{check_id}"))?;
+            if check["id"] != check_id
+                || check["app"]["slug"] != "github-actions"
+                || check["head_sha"] != sha
+                || check["details_url"] != latest["log_url"]
+                || check["deployment"]["id"] != id
+                || check["deployment"]["environment"] != environment
+                || (latest["state"] == "success"
+                    && (check["status"] != "completed" || check["conclusion"] != "success"))
+            {
+                return Ok(out);
+            }
+        }
         let run = self.get(&format!("/actions/runs/{run_id}"))?;
         if run["id"] != run_id || run["repository"]["full_name"] != *repo || run["head_sha"] != sha
         {
