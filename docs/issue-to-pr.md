@@ -36,7 +36,7 @@ The GitHub suite runs the example against a local HTTP simulator and a temporary
              test "$(cat "$RUNNER_TEMP/release")" = "$GITHUB_SHA"
    ```
 
-3. Create an issue with a small reproducible failure, acceptance criteria and an offline regression test. Use [Host access](github.md#host-access) for this checkout only. Include Deployments and Actions read access, Maintainer permission and the scoped write permissions. Check [provider readiness](agents.md) and available models. Keep automatic Triggers disabled.
+3. Create an issue with a small reproducible failure, acceptance criteria and an offline regression test. Use [Host access](github.md#host-access) for this checkout only. Grant read access to Deployments, Actions and Checks so the service can verify the deployment and its linked job. Include Maintainer permission and the scoped write permissions. Check [provider readiness](agents.md) and available models. Keep automatic Triggers disabled.
 4. Copy these files together into the Project's `.agent-graph/workflows` directory. Replace `EXAMPLE-REVIEWER` with the collaborator's login. Each GitHub operation checks the requested repository against the registered Project grant. Keep commands and environment under operator control.
 
    | File | Editable behavior |
