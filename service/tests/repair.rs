@@ -119,7 +119,11 @@ impl Fixture {
                 assert_eq!(reviewers[0]["provider"], "codex");
                 assert_eq!(reviewers[1]["provider"], "claude");
                 for row in reviewers.as_array_mut().unwrap() {
-                    row["provider"] = json!("scripted");
+                    row["provider"] = if row["provider"] == "claude" {
+                        json!("scripted-claude")
+                    } else {
+                        json!("scripted")
+                    };
                     row["model"] = json!("fixture");
                     row["effort"] = json!("high");
                 }
@@ -225,7 +229,7 @@ async fn duplicate_exports_require_a_passing_rebuild_and_two_new_approvals() {
         last(step(second, "test"))["outputs"]["stdout"],
         "PASS  tests/export.test.ts:42\nExpected jobs.length to be 1\nReceived 1\n"
     );
-    f.reply(&both, 1, "approve").await;
+    f.reply(&both, 1, "approve repair").await;
     f.until(|run| round(&passes(run)[1])["reviewers"][1]["report"]["verdict"] == "approve")
         .await;
     f.reply(&both, 0, "requestChanges").await;
@@ -259,6 +263,7 @@ async fn duplicate_exports_require_a_passing_rebuild_and_two_new_approvals() {
         );
     }
     for pass in [second, third] {
+        assert_eq!(round(pass)["reviewers"][1]["provider"], "scripted-claude");
         assert_eq!(last(step(pass, "test"))["outputs"]["exitCode"], 0);
         for row in round(pass)["reviewers"].as_array().unwrap() {
             assert!(row["report"].is_null());
@@ -271,7 +276,7 @@ async fn duplicate_exports_require_a_passing_rebuild_and_two_new_approvals() {
         .await;
     assert!(last(step(&one, "deliver")).is_null());
     assert!(!workspace.join("delivered").exists());
-    f.reply(&fresh, 1, "approve").await;
+    f.reply(&fresh, 1, "approve repair").await;
     let done = f.until(|run| run["status"] == "succeeded").await;
     assert_eq!(done["outputs"]["reviewedHead"], head);
     assert_eq!(
@@ -313,7 +318,7 @@ async fn duplicate_exports_require_a_passing_rebuild_and_two_new_approvals() {
 async fn invalid_report_survives_restart_as_pending_then_exits_on_the_last_pass() {
     let mut f = Fixture::start(2, "./export-test", "pause").await;
     let both = f.both(2).await;
-    f.reply(&both, 1, "approve").await;
+    f.reply(&both, 1, "approve repair").await;
     f.reply(&both, 0, "malformed").await;
     let pending = f
         .until(|r| step(&passes(r)[1], "review")["iterations"][0]["retryAt"] == 2000)

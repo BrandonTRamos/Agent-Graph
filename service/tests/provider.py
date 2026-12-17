@@ -78,7 +78,7 @@ for line in sys.stdin:
         elif prompt.startswith("Review assignment\n"):
             assignment=json.loads(prompt.splitlines()[1])
             assert len(assignment["prior"])=={"independent":0,"critic":1,"adjudicator":2}[assignment["role"]]
-            if assignment["reviewer"] in ("isolation","concurrency"):
+            if assignment["reviewer"] == "isolation":
                 action={"action":"workspace_shell","text":
                         'test "$(git rev-parse HEAD)" = '+assignment["head"]+
                         ' && grep atomic_exchange export.h && ! (echo forbidden > export.h)'}

@@ -906,8 +906,10 @@ async fn only_an_explicit_continuation_uses_the_same_step_in_the_previous_iterat
     implement["next"] = json!([{"to":"independent"}]);
     let independent = agent("independent", "fresh");
     let source = json!({"file":"body.workflow.json","project":f.repo.path()});
+    let dispatch = json!({"id":"dispatch","result":{},"outputs":{"type":"object","properties":{}},
+        "next":[{"to":"independent","when":{"ref":"loop.index","equals":3}},{"to":"implement"}]});
     let body = json!({"name":"Repair","version":1,"inputs":{"type":"object","properties":{}},
-        "steps":[implement,independent],"outputs":independent["outputs"],"result":{"answer":"{{ steps.implement.outputs.answer }}"}});
+        "steps":[dispatch,implement,independent],"outputs":independent["outputs"],"result":{"answer":"{{ steps.independent.outputs.answer }}"}});
     let save = request(
         &f.state,
         json!({"op":"saveWorkflow","source":source,"definition":body}),
@@ -920,13 +922,16 @@ async fn only_an_explicit_continuation_uses_the_same_step_in_the_previous_iterat
     )
     .await;
     f.run(json!([{"id":"repair","subworkflow":{"scope":"project","file":"body.workflow.json","inputs":{}},
-        "loop":{"until":{"ref":"loop.index","equals":2}},"outputs":body["outputs"]}])).await;
+        "loop":{"until":{"ref":"loop.index","equals":4}},"outputs":body["outputs"]}])).await;
     let run = f.done().await;
     assert_eq!(run["status"], "succeeded", "{run}");
     let passes = &run["steps"][0]["iterations"];
     let id = |i: usize, s: usize| &passes[i]["steps"][s]["attempts"][0]["session"]["id"];
-    assert!(id(0, 0).is_string());
-    assert_eq!(id(0, 0), id(1, 0));
-    assert_ne!(id(0, 1), id(1, 1));
-    assert_ne!(id(0, 0), id(1, 1));
+    assert!(id(0, 1).is_string());
+    assert_eq!(id(0, 1), id(1, 1));
+    assert_ne!(id(0, 2), id(1, 2));
+    assert_ne!(id(0, 1), id(1, 2));
+    assert!(id(2, 1).is_null());
+    assert!(id(3, 1).is_string());
+    assert_ne!(id(3, 1), id(1, 1));
 }

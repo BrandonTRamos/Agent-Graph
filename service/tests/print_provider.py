@@ -71,10 +71,26 @@ else:
         if prompt.startswith("Review assignment\n"):
             assignment = json.loads(prompt.splitlines()[1])
             assert cli == "claude" and "--resume" not in args
-            assert assignment["reviewer"] == "two" and assignment["area"] == "Concurrency"
+            assert assignment["area"] == "Concurrency"
             assert assignment["prior"] == [] and assignment["role"] == "independent"
-            assert "+key without user" in prompt and "uncommitted" not in prompt
+            if assignment["reviewer"] == "concurrency":
+                assert "atomic_exchange" in prompt
+            else:
+                assert assignment["reviewer"] == "two"
+                assert "+key without user" in prompt and "uncommitted" not in prompt
             action = dict(action="question", text="Verdict?")
+        elif prompt == "approve repair":
+            assert "--resume" in args
+            action = dict(action="workspace_shell", text=(
+                'grep -q atomic_exchange export.h && ! (echo forbidden > export.h) && '
+                'echo repaired && git rev-list --max-parents=0 HEAD && git rev-parse HEAD'))
+        elif prompt.startswith("Workspace tool result") and "repaired" in prompt:
+            result = json.loads(prompt.split(": ", 1)[1])
+            assert result["exitCode"] == 0
+            _, base, head = result["stdout"].splitlines()
+            report = dict(reviewer="concurrency", base=base, head=head, verdict="approve",
+                          findings=[], rationale="Atomic insertion prevents duplicate jobs")
+            action = dict(action="finish", text=json.dumps(report))
         elif prompt == "approve concurrency":
             assert "--resume" in args
             action = dict(action="workspace_shell", text='! (echo forbidden > export) && echo pinned && git rev-parse HEAD^ HEAD')

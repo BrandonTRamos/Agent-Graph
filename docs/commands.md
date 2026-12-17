@@ -10,6 +10,8 @@ Each Attempt shows live standard output and standard error in **Activity**, the 
 
 See [Recover a Run](recovery.md) for failure categories, retry schedules and repair routes.
 
+To pass a string reference as data, enable **Resolve string references in AG_ variables** on a Read-only or Developer Step. For example, set `"resolveEnvironment": true` and `"environment": {"AG_HEAD": "{{ steps.implement.outputs.head }}"}` inside `command`. Each mapped value must be a complete string reference. The service validates availability, resolves it once and records the result in the Attempt’s resources. Arguments remain literal. Quote variables in shell scripts. The [repair example](reviews.md#repair-until-approved) deliberately runs the supplied build and test strings as shell programs, so only map trusted command inputs there.
+
 ## Example Step
 
 This example requires a committed `src/test.c` with a C entry point. The generated binary remains in the private Workspace.
