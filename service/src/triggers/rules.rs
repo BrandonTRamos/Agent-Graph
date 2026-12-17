@@ -6,7 +6,7 @@ use workflow::{Reference, revision};
 pub(super) fn validate(def: &Value) -> Result<()> {
     let mut ids = std::collections::HashSet::new();
     for rule in def["triggers"].as_array().into_iter().flatten() {
-        crate::execution::public_data(rule)?;
+        crate::execution::reject_credentials(rule)?;
         let id = rule["id"].as_str().unwrap();
         ensure!(ids.insert(id), "Duplicate Trigger {id}");
         if rule["kind"] == "schedule" {
@@ -72,7 +72,7 @@ pub(crate) fn map(rule: &Value, event: &Value) -> Result<Option<Value>> {
                 .context("Missing event field")?;
         }
     }
-    crate::execution::public_data(&inputs)?;
+    crate::execution::reject_credentials(&inputs)?;
     Ok(Some(inputs))
 }
 

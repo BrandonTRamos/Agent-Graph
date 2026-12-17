@@ -92,3 +92,27 @@ A machine capable of running **Workflows** independently. A device used only to 
 
 **Coordinator**:
 The **Host** responsible for tracking one **Run** and deciding which **Steps** execute next. It can execute **Steps** itself or assign them to other **Hosts**.
+
+**Wait sample**:
+A built-in two-Step demonstration exposed as `start` or `startProject`. It waits, then reports completion. The wire format keeps its duration in `seconds`. It requires no saved file or import and grants no Workflow authority.
+
+**Wait Step**:
+A **Step** that waits for a duration before returning data.
+
+**Data Step**:
+A **Step** that returns a typed result from literals and references.
+
+**Parallel Step**:
+A **Step** that schedules **Parallel Branches** and joins their results.
+
+**Loop Step**:
+A calling **Step** that repeats its **Subworkflow** according to a **Loop**.
+
+**Deployment Step**:
+A **Step** that uses an approved deployment broker or verifies a deployment.
+
+**TypeScript Step**:
+A **Step** that runs a frozen TypeScript module with typed inputs.
+
+**Review Step**:
+A **Step** that evaluates a pinned candidate with independent reviewers.

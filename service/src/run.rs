@@ -1,7 +1,7 @@
 mod agent;
 mod calls;
-mod command;
 mod deployment;
+mod dispatch;
 pub(crate) mod external;
 mod graph;
 mod intervention;
@@ -67,6 +67,10 @@ struct Step {
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Attempt {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    diff: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    artifacts: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     session: Option<Value>,
     number: usize,
@@ -95,7 +99,41 @@ struct Attempt {
     deployment: Option<deployment::Deployment>,
 }
 
+impl Step {
+    fn new(id: &str, host: &str) -> Self {
+        Self {
+            id: id.into(),
+            host: host.into(),
+            attempts: vec![],
+            iterations: vec![],
+            limit: None,
+            parallel: None,
+        }
+    }
+}
 impl Attempt {
+    fn new(number: usize, at: i64) -> Self {
+        Self {
+            number,
+            started_at: at,
+            due_at: at,
+            status: Status::Running,
+            finished_at: None,
+            session: None,
+            outputs: None,
+            output: None,
+            intervention: None,
+            prompt: None,
+            profile: None,
+            resources: None,
+            error: None,
+            recovery: None,
+            external: None,
+            deployment: None,
+            diff: None,
+            artifacts: None,
+        }
+    }
     fn effective_outputs(&self) -> Option<&Value> {
         self.outputs.as_ref().map(|v| {
             self.intervention
@@ -180,44 +218,19 @@ impl Run {
             authorization: None,
             steps: vec![
                 Step {
-                    iterations: vec![],
-                    limit: None,
-                    parallel: None,
-                    id: "wait".into(),
-                    host: host.clone(),
                     attempts: vec![Attempt {
-                        number: 1,
-                        started_at: at,
                         due_at: at + i64::from(seconds) * 1000,
-                        status: Status::Running,
-                        finished_at: None,
-                        output: None,
-                        outputs: None,
-                        intervention: None,
-                        session: None,
-                        error: None,
-                        prompt: None,
-                        profile: None,
-                        recovery: None,
-                        external: None,
-                        resources: None,
-                        deployment: None,
+                        ..Attempt::new(1, at)
                     }],
+                    ..Step::new("wait", &host)
                 },
-                Step {
-                    iterations: vec![],
-                    limit: None,
-                    parallel: None,
-                    id: "report".into(),
-                    host,
-                    attempts: vec![],
-                },
+                Step::new("report", &host),
             ],
         }
     }
 
     pub fn due(&self) -> Option<i64> {
-        if !matches!(self.status, Status::Running | Status::Paused) || self.command_pending() {
+        if !matches!(self.status, Status::Running | Status::Paused) || self.work_pending() {
             return None;
         }
         if self.status == Status::Paused && self.waiting_for_retry() {
@@ -276,7 +289,7 @@ impl Run {
             active = &child.steps[child.current];
         }
         if self.status != Status::Running
-            || self.command_pending()
+            || self.work_pending()
             || (active.parallel.is_none() && self.due().is_some())
         {
             return;
@@ -291,22 +304,10 @@ impl Run {
         self.status = Status::Succeeded;
         self.finished_at = Some(at);
         self.steps[1].attempts.push(Attempt {
-            number: 1,
-            started_at: at,
-            due_at: at,
             finished_at: Some(at),
             status: Status::Succeeded,
             output: Some("Wait complete".into()),
-            outputs: None,
-            intervention: None,
-            session: None,
-            error: None,
-            prompt: None,
-            profile: None,
-            recovery: None,
-            external: None,
-            resources: None,
-            deployment: None,
+            ..Attempt::new(1, at)
         });
         events.push(
             json!({"kind":"succeeded","at":at,"runId":self.id,"stepId":"report","attempt":1}),
@@ -486,22 +487,8 @@ impl Run {
                 let attempts = &mut self.steps[self.current].attempts;
                 if self.snapshot.is_none() && attempts.last().unwrap().status == Status::Cancelled {
                     attempts.push(Attempt {
-                        number: attempts.len() + 1,
-                        started_at: at,
                         due_at: at + i64::from(self.seconds) * 1000,
-                        status: Status::Running,
-                        finished_at: None,
-                        output: None,
-                        outputs: None,
-                        intervention: None,
-                        session: None,
-                        error: None,
-                        prompt: None,
-                        profile: None,
-                        recovery: None,
-                        external: None,
-                        resources: None,
-                        deployment: None,
+                        ..Attempt::new(attempts.len() + 1, at)
                     });
                 }
                 "retried"

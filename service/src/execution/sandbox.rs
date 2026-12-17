@@ -182,7 +182,7 @@ pub(super) fn spawn_with_pack(
         cmd.arg("--chdir").arg(ws.path.join(cwd));
     } else {
         let developer = ExecutionProfile::from(profile) == ExecutionProfile::Developer;
-        let policy = super::resources(profile)?;
+        let policy = super::ensure_enforceable(profile)?;
         let writable = policy["workspace"] == "write";
         let selected: Vec<_> = policy["tools"]
             .as_array()
@@ -326,7 +326,11 @@ pub(super) fn spawn_with_pack(
     }
     let child = launch(cmd, fds)?;
     drop(mounts);
-    Ok(super::Guard(child, reaped, Some(info)))
+    Ok(super::Guard {
+        child,
+        reaped,
+        info: Some(info),
+    })
 }
 
 fn launch(mut cmd: Command, fds: Vec<i32>) -> Result<std::process::Child> {

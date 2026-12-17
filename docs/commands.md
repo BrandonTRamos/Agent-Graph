@@ -49,7 +49,7 @@ Restricted profiles use bubblewrap, private namespaces, no inherited environment
 | Profile | Access |
 | --- | --- |
 | Read-only | Read private files and Git history. Run shell commands, Git and basic analysis tools. Writes are confined to scratch space. |
-| Developer | Also write the private checkout and Git metadata, compile C with GCC 13, test and commit. No original checkout, remote or shared refs. |
+| Developer | Also write the private checkout and Git metadata, use Host-selected toolchains, test and commit. No original checkout, remote or shared refs. |
 | Custom | Choose read-only or writable Workspace access and one or more of `cat`, `ls`, `grep`, `sleep`, `wc`, `mkdir`, `cp` and `touch`. Select a listed executable directly. Child creation is denied. |
 | Maintainer and Deployment | Blocked before payload execution. Use [built-in GitHub Steps](github.md) for scoped repository access. For scoped deployments, use a [TypeScript Step](scripts.md#deploy-through-a-host-adapter). |
 | Full access | Can reach Host files, credentials and network outside Workflow controls. Requires a separate human decision even under Trusted. Applies to the Run unless remembered for the exact execution revision. |
@@ -67,3 +67,5 @@ The service entry point is `execution::run`. Pass a verified private Workspace, 
 ### Developer toolchains
 
 The service owner can set `AGENT_GRAPH_DEVELOPER_TOOLS=gcc,make,python3,sed,node` in the service environment. Omitting the variable selects installed GCC and make. An empty list keeps only the base utilities and Git. Unknown bundles and missing selected binaries block launch. Select only what the project needs. These are Host settings, never Workflow paths. GCC uses the distribution compiler major and matching x86-64 helpers. Python uses the distribution standard library. Node uses the installed private runtime. Dependencies must be available offline inside the Workspace. Scratch and caches are ephemeral. No host package cache, login or network is shared.
+
+Developer Command and Agent Attempts record a filtered Git diff summary against their starting commit and a porcelain status list including untracked and ignored artifacts. These are best-effort file summaries, without file contents. If inspection fails, the panel omits unavailable fields. They never authorize a merge or count as validation.

@@ -310,14 +310,7 @@ impl Batch {
                         .as_array()
                         .unwrap()
                         .iter()
-                        .map(|step| Step {
-                            id: step["id"].as_str().unwrap().into(),
-                            host: host.into(),
-                            attempts: vec![],
-                            iterations: vec![],
-                            limit: None,
-                            parallel: None,
-                        })
+                        .map(|step| Step::new(step["id"].as_str().unwrap(), host))
                         .collect(),
                 })
                 .collect(),
@@ -388,36 +381,19 @@ impl Branch {
     fn start(&mut self, def: &Value, context: &mut Value, at: i64) -> Result<i64> {
         let prompt = if let Some(text) = def["prompt"].as_str() {
             self.scope(context, self.steps[self.current].attempts.len() + 1);
-            Some(crate::workflow::interpolate(text, |key| {
-                let value = graph::resolve(context, key);
-                Ok(value
-                    .as_str()
-                    .map(String::from)
-                    .unwrap_or_else(|| value.to_string()))
-            })?)
+            Some(graph::render_prompt(text, context)?)
         } else {
             None
         };
         let attempts = &mut self.steps[self.current].attempts;
         attempts.push(Attempt {
-            number: attempts.len() + 1,
-            started_at: at,
             due_at: at + def["waitSeconds"].as_f64().unwrap_or_default() as i64 * 1000,
-            finished_at: None,
-            status: Status::Running,
-            output: None,
-            outputs: None,
-            intervention: None,
-            session: None,
-            error: None,
-            recovery: None,
-            external: None,
             prompt,
             profile: def.get("profile").cloned(),
             resources: def
                 .get("profile")
-                .and_then(|p| crate::execution::resources(p).ok()),
-            deployment: None,
+                .and_then(|p| crate::execution::ensure_enforceable(p).ok()),
+            ..Attempt::new(attempts.len() + 1, at)
         });
 
         self.status = State::Running;

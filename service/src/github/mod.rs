@@ -321,7 +321,7 @@ impl Github {
                 let reset_at = seconds("x-ratelimit-reset")
                     .into_iter()
                     .chain(seconds("retry-after").and_then(|ms| now.checked_add(ms)))
-                    .filter(|t| *t > now && *t <= 8_640_000_000_000_000)
+                    .filter(|t| crate::valid_reset(*t, now))
                     .max()
                     .unwrap_or(now + 60_000);
                 return Err(Failure::RateLimit { reset_at }.into());

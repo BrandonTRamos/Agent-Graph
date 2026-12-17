@@ -19,13 +19,13 @@ static CREDENTIAL: LazyLock<Regex> = LazyLock::new(|| {
 
 // Reject credential-bearing literals before validation errors, approval diffs,
 // immutable snapshots or file saves can reproduce them.
-pub(crate) fn public_data(value: &Value) -> Result<()> {
+pub(crate) fn reject_credentials(value: &Value) -> Result<()> {
     let safe = match value {
         Value::String(text) => !CREDENTIAL.is_match(text),
         Value::Object(map) => map
             .iter()
-            .all(|(k, v)| (!KEY.is_match(k) || !v.is_string()) && public_data(v).is_ok()),
-        Value::Array(items) => items.iter().all(|v| public_data(v).is_ok()),
+            .all(|(k, v)| (!KEY.is_match(k) || !v.is_string()) && reject_credentials(v).is_ok()),
+        Value::Array(items) => items.iter().all(|v| reject_credentials(v).is_ok()),
         _ => true,
     };
     ensure!(

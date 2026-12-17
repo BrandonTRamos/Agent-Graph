@@ -143,7 +143,7 @@ impl Service {
         {
             return self.launch(snapshot, actor, None, workspace);
         }
-        crate::execution::public_data(&snapshot.inputs)?;
+        crate::execution::reject_credentials(&snapshot.inputs)?;
         let id = {
             let mut store = self.store.lock().unwrap();
             let tx = store.0.transaction()?;

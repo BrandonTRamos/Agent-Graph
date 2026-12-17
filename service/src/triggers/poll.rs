@@ -44,7 +44,7 @@ impl Service {
                     [id],
                 )? == 1;
                 for event in events {
-                    let key = workflow::revision(event["id"].to_string().as_bytes());
+                    let key = crate::digest(event["id"].to_string().as_bytes());
                     if tx.execute(
                         "INSERT OR IGNORE INTO deliveries VALUES (?,?)",
                         params![id, key],

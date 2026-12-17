@@ -91,7 +91,7 @@ fn mapping(fields: &Availability, value: &Value, schema: &Value, label: &str) ->
             instance(target, item).with_context(|| format!("{label}.{name}"))?;
         }
     }
-    super::map_result(value, schema, label, &|text, target| {
+    super::resolve_references(value, schema, label, &|text, target| {
         fields.check(text, Some(target))?;
         Ok(Value::Null)
     })?;
@@ -115,10 +115,10 @@ pub fn graph(
     // as a command in its descendants. Reject credentials before saving either.
     if children
         .values()
-        .any(|child| child.has_command_where(|_| true))
+        .any(|child| child.has_executable_where(|_| true))
     {
-        crate::execution::public_data(definition)?;
-        crate::execution::public_data(&serde_json::json!(files))?;
+        crate::execution::reject_credentials(definition)?;
+        crate::execution::reject_credentials(&serde_json::json!(files))?;
     }
     record(&definition["inputs"]).context("inputs")?;
     let steps = definition["steps"].as_array().unwrap();
@@ -267,7 +267,7 @@ pub fn graph(
         if let Some(config) = step.get("parallel") {
             let writes = super::parallel::agents(step).any(|s| s["profile"] == "developer")
                 || super::parallel::calls(step).any(|(key, _)| {
-                    children[&key].has_command_where(|s| {
+                    children[&key].has_executable_where(|s| {
                         s["profile"] == "developer" || s["profile"]["workspace"] == "write"
                     })
                 });
@@ -332,7 +332,7 @@ pub fn graph(
                 }
             }
         }
-        super::map_result(
+        super::resolve_references(
             &step["result"],
             &step["outputs"],
             &format!("Step {id}.result"),
@@ -523,12 +523,12 @@ fn check_path<'a>(
                 &label,
             )?;
             ensure!(
-                !child.has_command_where(|s| s["profile"] == "fullAccess"),
+                !child.has_executable_where(|s| s["profile"] == "fullAccess"),
                 "Parallel calls require isolated profiles"
             );
         }
         record(&inner["outputs"]).context(label.clone())?;
-        super::map_result(
+        super::resolve_references(
             &inner["result"],
             &inner["outputs"],
             &label,

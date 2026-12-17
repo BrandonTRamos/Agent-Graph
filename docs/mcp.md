@@ -51,3 +51,5 @@ Use `providers` to discover available models, efforts, profiles and capabilities
 An Override may adjust a paused active data, Agent or Command Step only if the Step is unprotected and every reachable successor (including recovery paths) is unprotected data. Executable Attempts retain the original validated result. Adjustments affect downstream data only, cannot turn an execution failure into success, and suppress Workflow completion Triggers. Use session actions for live instructions.
 
 Observe also exposes `projects` (only the registered Project for this grant, empty for Global) and `inspectWorkspace` (only Runs in the granted import generation). Recovery and removal remain desktop-only.
+
+The adapter can be upgraded separately from the running service. It advertises Loop extension only after the service reports support, including during a staggered upgrade.

@@ -186,6 +186,17 @@ async fn developer_compiles_tests_and_commits_privately_with_no_network_or_deliv
     );
     assert_eq!(git(ws, &["log", "-1", "--format=%s"]), "tested");
     assert_eq!(git(ws, &["show", "HEAD:src/result"]), "passed");
+    let attempt = &run["steps"][0]["attempts"][0];
+    assert!(
+        attempt["diff"]
+            .as_str()
+            .is_some_and(|d| d.contains("src/result"))
+    );
+    assert!(
+        attempt["artifacts"]
+            .as_str()
+            .is_some_and(|s| s.contains("src/test"))
+    );
     assert!(!f.repo.path().join("src/result").exists());
     assert_eq!(git(f.repo.path(), &["log", "-1", "--format=%s"]), "probe");
     assert!(!f.repo.path().join("src/test").exists());

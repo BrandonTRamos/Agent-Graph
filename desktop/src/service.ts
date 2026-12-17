@@ -135,6 +135,7 @@ export interface TriggerActivity {
 }
 
 export interface Activity extends Visibility {
+  diff?:string; artifacts?:string;
   recovery?: Recovery;
   reviewerIndex?: number;
   request?: TriggerActivity;

@@ -27,11 +27,7 @@ impl Step {
             .enumerate()
             .map(|(i, run)| {
                 let mut row = json!({"index":i+1,"steps":{},"outputs":run.outputs});
-                for s in &run.steps {
-                    if let Some(outputs) = s.attempts.last().and_then(|a| a.outputs.as_ref()) {
-                        row["steps"][&s.id] = json!({"outputs":outputs});
-                    }
-                }
+                row["steps"] = run.step_outputs();
                 row
             })
             .collect();
@@ -155,7 +151,7 @@ impl Call<'_> {
                 if *self.status == Status::Paused {
                     return Ok(None);
                 }
-                let inputs = crate::workflow::map_result(
+                let inputs = crate::workflow::resolve_references(
                     &def["subworkflow"]["inputs"],
                     &snapshot.definition["inputs"],
                     "inputs",
@@ -194,13 +190,7 @@ impl Call<'_> {
             crate::workflow::instance(&def["outputs"], &outputs)?;
             view["steps"][&step.id] = json!({"outputs":outputs});
             let rule = &config["until"];
-            let actual = graph::lookup(&view, rule["ref"].as_str().unwrap());
-            let value = actual.or_else(|| rule.get("fallback"));
-            let done = if rule.get("exists").is_some() {
-                value.is_some()
-            } else {
-                value == rule.get("equals")
-            };
+            let (_, value, done) = graph::condition(&view, rule);
             let outcome = if done {
                 "exit"
             } else if index >= limit {

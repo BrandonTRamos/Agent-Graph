@@ -269,7 +269,7 @@ const CLAUDE_ARGS: &[&str] = &[
 ];
 fn valid_id(id: &str) -> bool {
     (1..=96).contains(&id.len())
-        && crate::execution::public_data(&json!(id)).is_ok()
+        && crate::execution::reject_credentials(&json!(id)).is_ok()
         && id
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || b".-_".contains(&b))
@@ -447,7 +447,7 @@ fn rate_limit(reset: &Value) -> anyhow::Error {
     let reset_at = reset
         .as_i64()
         .and_then(|s| s.checked_mul(1000))
-        .filter(|at| *at > now && *at <= 8_640_000_000_000_000)
+        .filter(|at| crate::valid_reset(*at, now))
         .unwrap_or_else(|| now.saturating_add(60_000));
     Failure::RateLimit { reset_at }.into()
 }

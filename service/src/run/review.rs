@@ -57,7 +57,7 @@ impl Service {
             matches!(current.status, Status::Running | Status::Paused),
             "Review cancelled"
         );
-        let mut event = run.command_event(kind, now());
+        let mut event = run.work_event(kind, now());
         let round = &mut current
             .active_attempt_mut()
             .context("Missing review")?

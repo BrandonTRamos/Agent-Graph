@@ -90,18 +90,7 @@ impl Github {
             let conclusion = check["conclusion"]
                 .as_str()
                 .or_else(|| check["state"].as_str());
-            if matches!(
-                conclusion,
-                Some(
-                    "FAILURE"
-                        | "ERROR"
-                        | "TIMED_OUT"
-                        | "CANCELLED"
-                        | "ACTION_REQUIRED"
-                        | "STALE"
-                        | "STARTUP_FAILURE"
-                )
-            ) {
+            if failing(conclusion) {
                 check["log"] = json!(
                     check["detailsUrl"]
                         .as_str()
@@ -164,10 +153,7 @@ fn decision(args: &Value, pr: &Value, checks: &[Value]) -> &'static str {
         match conclusion {
             Some("SUCCESS" | "NEUTRAL" | "SKIPPED")
                 if check["status"] == "COMPLETED" || check["state"] == "SUCCESS" => {}
-            Some(
-                "FAILURE" | "ERROR" | "TIMED_OUT" | "CANCELLED" | "ACTION_REQUIRED" | "STALE"
-                | "STARTUP_FAILURE",
-            ) => return "failed",
+            value if failing(value) => return "failed",
             _ => pending = true,
         }
     }
@@ -282,4 +268,19 @@ impl Github {
             delay = (delay * 2).min(30);
         }
     }
+}
+
+fn failing(value: Option<&str>) -> bool {
+    matches!(
+        value,
+        Some(
+            "FAILURE"
+                | "ERROR"
+                | "TIMED_OUT"
+                | "CANCELLED"
+                | "ACTION_REQUIRED"
+                | "STALE"
+                | "STARTUP_FAILURE"
+        )
+    )
 }

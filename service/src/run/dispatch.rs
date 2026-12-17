@@ -15,14 +15,14 @@ impl Run {
         let scope = json!([
             self.coordinator,
             self.started_at,
-            self.command_event("operation", 0)
+            self.work_event("operation", 0)
         ]);
-        crate::workflow::revision(scope.to_string().as_bytes())
+        crate::digest(scope.to_string().as_bytes())
     }
 
     // Only the root stores the frozen tree. Traverse it alongside the active
     // invocations so a command always uses its own definition and approval.
-    pub(super) fn pending_command(&self) -> Option<(&Run, &Value, &super::Snapshot)> {
+    pub(super) fn pending_work(&self) -> Option<(&Run, &Value, &super::Snapshot)> {
         let mut run = self;
         let mut snapshot = self.snapshot.as_ref()?;
         loop {
@@ -47,6 +47,13 @@ impl Run {
         }
     }
 
+    pub(super) fn current_attempt(&self) -> &super::Attempt {
+        self.steps[self.current]
+            .attempts
+            .last()
+            .expect("Dispatched Step has an Attempt")
+    }
+
     fn operation(&self) -> &External {
         // Commands persisted before recovery support did not record a kind.
         const LEGACY: External = External::new(Kind::Command);
@@ -60,7 +67,7 @@ impl Run {
     }
 
     fn recover_operation(&mut self) -> Value {
-        let mut event = self.command_event("operationRecovered", now());
+        let mut event = self.work_event("operationRecovered", now());
         event["key"] = json!(self.operation_key());
         let op = self
             .active_attempt_mut()
@@ -85,11 +92,11 @@ impl Run {
         event
     }
 
-    pub(crate) fn command_pending(&self) -> bool {
-        self.pending_command().is_some()
+    pub(crate) fn work_pending(&self) -> bool {
+        self.pending_work().is_some()
     }
 
-    pub(super) fn command_event(&self, kind: &str, at: i64) -> Value {
+    pub(super) fn work_event(&self, kind: &str, at: i64) -> Value {
         let mut event = self.event(kind, at);
         let mut step = &self.steps[self.current];
         let mut snapshot = self.snapshot.as_ref().unwrap();
@@ -115,14 +122,14 @@ impl Run {
 }
 
 impl Store {
-    pub(crate) fn has_command(&self, id: i64) -> Result<bool> {
+    pub(crate) fn has_work(&self, id: i64) -> Result<bool> {
         Ok(self.0.query_row(
             "SELECT EXISTS(SELECT 1 FROM commands WHERE id=?)",
             [id],
             |r| r.get(0),
         )?)
     }
-    pub fn recover_commands(&mut self) -> Result<()> {
+    pub fn recover_work(&mut self) -> Result<()> {
         let ids = self
             .0
             .prepare("SELECT id FROM commands WHERE claimed=1")?
@@ -131,9 +138,9 @@ impl Store {
         for id in ids {
             let mut run = self.load_run(id)?;
             if run
-                .pending_command()
+                .pending_work()
                 .is_some_and(|(_, def, _)| def.get("github").is_some())
-                || run.command_pending()
+                || run.work_pending()
                     && run
                         .active_attempt_mut()
                         .is_some_and(|a| a.deployment.is_some())
@@ -143,7 +150,7 @@ impl Store {
                     .execute("UPDATE commands SET claimed=0 WHERE id=?", [id])?;
                 continue;
             }
-            if let Some((invocation, _, _)) = run.pending_command()
+            if let Some((invocation, _, _)) = run.pending_work()
                 && !matches!(
                     invocation.operation().kind,
                     Kind::Command | Kind::LocalSession
@@ -157,26 +164,26 @@ impl Store {
                 continue;
             }
             if run
-                .pending_command()
+                .pending_work()
                 .is_some_and(|(_, s, _)| s.get("agent").is_some())
             {
                 let error = Err(Failure::Unsupported).context(
                     "Session interrupted. This Host cannot safely reattach the terminated provider session. Inspect the retained Workspace.",
                 );
-                self.finish_command(id, error)?;
+                self.finish_work(id, error)?;
             } else {
-                self.finish_command(id, Err(Failure::Interrupted.into()))?;
+                self.finish_work(id, Err(Failure::Interrupted.into()))?;
             }
         }
         Ok(())
     }
 
-    fn finish_command(&mut self, id: i64, result: Result<Completion>) -> Result<()> {
+    fn finish_work(&mut self, id: i64, result: Result<Completion>) -> Result<()> {
         let mut run = self.load_run(id)?;
         let tx = self.0.transaction()?;
         tx.execute("DELETE FROM commands WHERE id=?", [id])?;
         tx.execute("DELETE FROM session_input WHERE id=?", [id])?;
-        if let Some((invocation, step, _)) = run.pending_command() {
+        if let Some((invocation, step, _)) = run.pending_work() {
             if step.get("parallel").is_some() {
                 let mut events = Vec::new();
                 run.complete_batch(result.err(), &mut events)?;
@@ -196,7 +203,7 @@ impl Store {
             let agent = step.get("agent").is_some();
             let review = step.get("review").is_some();
             let at = now();
-            let mut event = run.command_event("commandFinished", at);
+            let mut event = run.work_event("commandFinished", at);
             let github = step.get("github").is_some();
             let script = step.get("typescript").is_some();
             if review {
@@ -337,7 +344,7 @@ impl Store {
 
 impl Service {
     // Only dispatch after the transaction recording the Attempt has committed.
-    pub fn dispatch_commands(self: &Arc<Self>) -> Result<()> {
+    pub fn dispatch_work(self: &Arc<Self>) -> Result<()> {
         let ids = {
             let store = self.store.lock().unwrap();
             // Leave capacity for control requests, especially cancellation.
@@ -358,12 +365,12 @@ impl Service {
                     .store
                     .lock()
                     .unwrap()
-                    .finish_command(id, result)
+                    .finish_work(id, result)
                     .is_err()
                 {
-                    eprintln!("Unable to record Command Step outcome. Check service storage.");
+                    eprintln!("Unable to record Step outcome. Check service storage.");
                 }
-                service.commands_finished.notify_all();
+                service.workers_finished.notify_all();
                 service.changes.send_replace(());
                 service.reschedule.notify_one();
             });
@@ -374,34 +381,94 @@ impl Service {
     fn execute(&self, id: i64) -> Result<Completion> {
         let mut run = self.store.lock().unwrap().load_run(id)?;
         run.workspace = self.dispatch_workspace(&run)?;
-        let (invocation, step, snapshot) = run.pending_command().context("Command unavailable")?;
+        let (_, step, _) = run.pending_work().context("Work unavailable")?;
+        let writer = step["profile"] == "developer"
+            && (step.get("agent").is_some() || step.get("command").is_some());
+        let before = run
+            .workspace
+            .as_ref()
+            .filter(|_| writer)
+            .and_then(|ws| execution::inspect_git(ws, &["rev-parse", "--verify", "HEAD"]).ok());
+        let result = self.execute_step(id, &run);
+        if let (Some(head), Some(ws)) = (before, &run.workspace) {
+            // Never copy file contents into history. Collect a bounded, filtered
+            // Git summary in the read-only sandbox, even on command failure.
+            let diff = execution::inspect_git(
+                ws,
+                &[
+                    "diff",
+                    "--no-ext-diff",
+                    "--no-textconv",
+                    "--stat",
+                    &head,
+                    "--",
+                ],
+            )
+            .ok();
+            let artifacts =
+                execution::inspect_git(ws, &["status", "--porcelain", "--ignored", "-uall"]).ok();
+            let mut store = self.store.lock().unwrap();
+            let mut latest = store.load_run(id)?;
+            if latest.work_pending() {
+                let mut event = latest.work_event("workspaceChanges", now());
+                event["diff"] = json!(diff);
+                event["artifacts"] = json!(artifacts);
+                event["head"] = json!(head);
+                let a = latest.active_attempt_mut().context("Missing Attempt")?;
+                a.diff = diff;
+                a.artifacts = artifacts;
+                let tx = store.0.transaction()?;
+                Store::save(&tx, &latest, vec![event])?;
+                tx.commit()?;
+            }
+        }
+        result
+    }
+
+    fn execute_step(&self, id: i64, run: &Run) -> Result<Completion> {
+        let (invocation, step, snapshot) = run.pending_work().context("Work unavailable")?;
+        let attempt = invocation.current_attempt();
+        let op = invocation.operation();
+        match op.action {
+            Action::Execute => anyhow::ensure!(
+                attempt.deployment.is_none(),
+                "Deployment already dispatched"
+            ),
+            Action::Verify if attempt.deployment.is_some() => {
+                let record = attempt.deployment.as_ref().context("Missing deployment")?;
+                let inputs = &attempt
+                    .resources
+                    .as_ref()
+                    .context("Missing deployment inputs")?["inputs"];
+                let target = step["typescript"]["target"]
+                    .as_str()
+                    .context("Missing deployment target")?;
+                return deployment::Broker::open(target, snapshot, step, inputs)?
+                    .send(record, false, self, id);
+            }
+            Action::Verify | Action::Reattach => {
+                return op
+                    .execute(run, attempt.prompt.as_deref())
+                    .map(Completion::Output);
+            }
+        }
         if let Some(config) = step.get("parallel") {
-            self.execute_batch(&run, invocation, config)?;
+            self.execute_batch(run, invocation, config)?;
             return Ok(Completion::Output(Value::Null));
         }
         if let Some(config) = step.get("typescript") {
-            let attempt = invocation.steps[invocation.current]
-                .attempts
-                .last()
-                .unwrap();
             let inputs = &attempt.resources.as_ref().unwrap()["inputs"];
             crate::workflow::instance(&config["inputSchema"], inputs)
                 .map_err(|_| anyhow::anyhow!("Invalid TypeScript inputs. Check input mappings."))?;
-            execution::public_data(inputs)?;
+            execution::reject_credentials(inputs)?;
             let broker = config["target"]
                 .as_str()
                 .map(|target| deployment::Broker::open(target, snapshot, step, inputs))
                 .transpose()?;
-            if let Some(record) = &attempt.deployment {
-                return broker
-                    .context("Deployment grant unavailable")?
-                    .send(record, false, self, id);
-            }
             let source = &snapshot.files[step["scriptFile"].as_str().unwrap()];
-            let result = execution::script(source, inputs, config, || {
-                self.check_command(id, None, &run)
-            })?;
-            execution::public_data(&result)?;
+            let result =
+                execution::script(source, inputs, config, || self.check_work(id, None, run))?;
+            execution::reject_credentials(&result)?;
             crate::workflow::instance(&step["outputs"], &result).map_err(|_| {
                 anyhow::anyhow!("Invalid TypeScript result. Check the output schema.")
             })?;
@@ -421,13 +488,9 @@ impl Service {
             && step.get("github").is_none()
             && step.get("agent").is_none()
         {
-            let attempt = invocation.steps[invocation.current]
-                .attempts
-                .last()
-                .unwrap();
             return invocation
                 .operation()
-                .execute(&run, attempt.prompt.as_deref())
+                .execute(run, attempt.prompt.as_deref())
                 .map(Completion::Output);
         }
         let ws = run
@@ -436,21 +499,17 @@ impl Service {
             .context("Register the repository and start a Project Workflow to execute this Step")?;
 
         if step.get("github").is_some() {
-            let attempt = invocation.steps[invocation.current]
-                .attempts
-                .last()
-                .unwrap();
             let args = attempt
                 .resources
                 .as_ref()
                 .context("Missing GitHub operation")?;
-            let mut event = run.command_event("github", 0);
+            let mut event = run.work_event("github", 0);
             // Attempts share a remote identity. Loop Iterations do not.
             event.as_object_mut().unwrap().remove("attempt");
             for call in event["callPath"].as_array_mut().into_iter().flatten() {
                 call.as_object_mut().unwrap().remove("attempt");
             }
-            let identity = crate::workflow::revision(&serde_json::to_vec(&(event, &ws.path))?);
+            let identity = crate::digest(&serde_json::to_vec(&(event, &ws.path))?);
             return crate::github::execute(
                 ws,
                 args,
@@ -459,26 +518,22 @@ impl Service {
                     service: self,
                     id,
                     identity,
-                    progress: run.command_event("githubProgress", 0),
+                    progress: run.work_event("githubProgress", 0),
                     started: attempt.started_at,
                 },
             )
             .map(Completion::Output);
         }
-        execution::resources(&step["profile"])?;
+        execution::ensure_enforceable(&step["profile"])?;
         ws.verify()?;
         if step.get("review").is_some() {
-            return self.review(&run, invocation, ws).map(Completion::Output);
+            return self.review(run, invocation, ws).map(Completion::Output);
         }
         if step.get("agent").is_some() {
-            return self.agent(&run, invocation, step).map(Completion::Output);
+            return self.agent(run, invocation, step).map(Completion::Output);
         }
         let mut command = step["command"].clone();
         if command["resolveEnvironment"] == true {
-            let attempt = invocation.steps[invocation.current]
-                .attempts
-                .last()
-                .unwrap();
             let env = &attempt
                 .resources
                 .as_ref()
@@ -490,7 +545,7 @@ impl Service {
                     .all(|(_, v)| v.is_string()),
                 "Missing string for Command environment"
             );
-            execution::public_data(env)?;
+            execution::reject_credentials(env)?;
             command["environment"] = env.clone();
         }
         execution::run(
@@ -498,17 +553,12 @@ impl Service {
             &step["profile"],
             &command,
             invocation.authorization.as_ref(),
-            |chunk| self.check_command(id, chunk, &run),
+            |chunk| self.check_work(id, chunk, run),
         )
         .map(Completion::Output)
     }
 
-    pub(super) fn check_command(
-        &self,
-        id: i64,
-        chunk: Option<(&str, &str)>,
-        run: &Run,
-    ) -> Result<()> {
+    pub(super) fn check_work(&self, id: i64, chunk: Option<(&str, &str)>, run: &Run) -> Result<()> {
         let store = self.store.lock().unwrap();
         let active: bool = store.0.query_row(
             "SELECT json_extract(state,'$.status') IN ('running','paused') FROM runs WHERE id=?",
@@ -517,7 +567,7 @@ impl Service {
         )?;
         anyhow::ensure!(active, "Command cancelled");
         if let Some((channel, data)) = chunk {
-            let mut event = run.command_event("commandOutput", now());
+            let mut event = run.work_event("commandOutput", now());
             event[channel] = json!(data);
             store
                 .0

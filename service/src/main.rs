@@ -52,7 +52,7 @@ struct Service {
     desktop: authority::Desktop,
     store: Mutex<Store>,
     reschedule: Notify,
-    commands_finished: std::sync::Condvar,
+    workers_finished: std::sync::Condvar,
     changes: watch::Sender<()>,
 }
 
@@ -60,7 +60,7 @@ impl Service {
     async fn schedule(self: &Arc<Self>) -> Result<()> {
         loop {
             let (due, changed) = self.store.lock().unwrap().tick()?;
-            self.dispatch_commands()?;
+            self.dispatch_work()?;
             if changed {
                 self.changes.send_replace(());
             }
@@ -84,7 +84,7 @@ async fn serve(stream: UnixStream, service: Arc<Service>) -> Result<()> {
                 .ok()
                 .and_then(|v| v.strip_prefix("Bearer "))
                 .unwrap_or_default();
-            workflow::revision(secret.as_bytes())
+            crate::digest(secret.as_bytes())
         });
         Ok(response)
     })
@@ -170,7 +170,7 @@ async fn main() -> Result<()> {
         fs::remove_file(&socket)?;
     }
     let mut store = Store::open(&dir.join("state.sqlite"))?;
-    store.recover_commands()?;
+    store.recover_work()?;
     store.tick()?;
     let service = Arc::new(Service {
         viewers: Default::default(),
@@ -179,7 +179,7 @@ async fn main() -> Result<()> {
         permissions: Default::default(),
         store: Mutex::new(store),
         reschedule: Notify::new(),
-        commands_finished: Default::default(),
+        workers_finished: Default::default(),
         changes: watch::channel(()).0,
     });
     tokio::spawn(service.clone().notifications());
@@ -208,4 +208,16 @@ async fn main() -> Result<()> {
             }
         }
     }
+}
+
+pub(crate) fn digest(data: &[u8]) -> String {
+    use sha2::{Digest, Sha256};
+    Sha256::digest(data)
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
+
+pub(crate) fn valid_reset(at: i64, now: i64) -> bool {
+    at > now && at <= 8_640_000_000_000_000
 }

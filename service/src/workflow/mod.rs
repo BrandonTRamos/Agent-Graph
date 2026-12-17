@@ -212,7 +212,7 @@ impl super::Service {
             if let Some(project) = project {
                 if choice.mode == agent_graph_api::WorkspaceMode::Current {
                     ensure!(
-                        !snapshot.has_command_where(|s| s["profile"] != "readOnly"),
+                        !snapshot.has_executable_where(|s| s["profile"] != "readOnly"),
                         "Current checkout is read-only. Select a private Workspace for writers."
                     );
                 }
@@ -273,7 +273,7 @@ fn validate(definition: &Value, file: &std::path::Path) -> Result<Files> {
             .any(|s| executable(s) || parallel::agents(s).next().is_some())
     });
     if commands {
-        crate::execution::public_data(definition)?;
+        crate::execution::reject_credentials(definition)?;
     }
     static VALIDATOR: LazyLock<jsonschema::Validator> =
         LazyLock::new(|| jsonschema::validator_for(&schema()).unwrap());
@@ -313,7 +313,7 @@ fn validate(definition: &Value, file: &std::path::Path) -> Result<Files> {
         }
     }
     if commands {
-        crate::execution::public_data(&json!(files))?;
+        crate::execution::reject_credentials(&json!(files))?;
     }
     Ok(files)
 }
@@ -354,13 +354,7 @@ fn path(source: &Source, create: bool) -> Result<PathBuf> {
     Ok(root)
 }
 
-pub(crate) fn revision(data: &[u8]) -> String {
-    use sha2::{Digest, Sha256};
-    Sha256::digest(data)
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect()
-}
+pub(crate) use crate::digest as revision;
 
 fn load(source: &Source) -> Result<Value> {
     let snapshot = read(source, &mut vec![])?;
@@ -464,7 +458,7 @@ pub struct Snapshot {
 }
 
 impl Snapshot {
-    pub(crate) fn has_command_where(&self, predicate: fn(&Value) -> bool) -> bool {
+    pub(crate) fn has_executable_where(&self, predicate: fn(&Value) -> bool) -> bool {
         self.definition["steps"]
             .as_array()
             .unwrap()
@@ -475,12 +469,12 @@ impl Snapshot {
             || self
                 .children
                 .values()
-                .any(|child| child.has_command_where(predicate))
+                .any(|child| child.has_executable_where(predicate))
     }
 
     pub fn validate_inputs(&self, inputs: &Value) -> Result<()> {
-        if self.has_command_where(|_| true) {
-            crate::execution::public_data(inputs)?;
+        if self.has_executable_where(|_| true) {
+            crate::execution::reject_credentials(inputs)?;
         }
         check::instance(&self.definition["inputs"], inputs).context("inputs")?;
         parallel::check_inputs(&self.definition, inputs)
@@ -554,7 +548,7 @@ pub fn interpolate(
 
 /// Validation and execution visit the same reference positions. Resolved values are
 /// data, so never expand references embedded in user-supplied strings a second time.
-pub fn map_result(
+pub fn resolve_references(
     value: &Value,
     schema: &Value,
     path: &str,
@@ -564,13 +558,15 @@ pub fn map_result(
         Value::Array(items) => items
             .iter()
             .enumerate()
-            .map(|(i, item)| map_result(item, &schema["items"], &format!("{path}[{i}]"), map))
+            .map(|(i, item)| {
+                resolve_references(item, &schema["items"], &format!("{path}[{i}]"), map)
+            })
             .collect::<Result<Vec<_>>>()
             .map(Value::Array),
         Value::Object(fields) => fields
             .iter()
             .map(|(name, item)| {
-                let val = map_result(
+                let val = resolve_references(
                     item,
                     &schema["properties"][name],
                     &format!("{path}.{name}"),

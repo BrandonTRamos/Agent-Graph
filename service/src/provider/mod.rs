@@ -198,9 +198,9 @@ pub fn execute(
         matches!(step["profile"].as_str(), Some("developer" | "readOnly")),
         "Unsupported Agent profile"
     );
-    crate::execution::public_data(&json!(prompt))?;
+    crate::execution::reject_credentials(&json!(prompt))?;
     let result = provider.run(host, step, prompt, resume)?;
-    crate::execution::public_data(&result)?;
+    crate::execution::reject_credentials(&result)?;
     crate::workflow::instance(&step["outputs"], &result).map_err(|_| {
         anyhow::Error::new(Failure::InvalidOutput)
             .context("Invalid agent result. Request a correction matching Step outputs.")

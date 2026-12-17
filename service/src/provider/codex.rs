@@ -99,7 +99,7 @@ impl Codex {
                                     .is_some_and(|used| used >= 100)
                             })
                             .filter_map(|window| window["resetsAt"].as_i64()?.checked_mul(1000))
-                            .filter(|at| *at > crate::now() && *at <= 8_640_000_000_000_000)
+                            .filter(|at| crate::valid_reset(*at, crate::now()))
                             .max();
                     }
                     Some("model/rerouted") => bail!("Model substitution refused"),

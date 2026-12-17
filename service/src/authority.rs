@@ -30,7 +30,7 @@ impl Desktop {
     }
 }
 
-use crate::{Operation, Service, Store, approval::Policy, workflow::revision};
+use crate::{Operation, Service, Store, approval::Policy, digest};
 use agent_graph_api::Level;
 use anyhow::{Context, Result, bail, ensure};
 use rusqlite::OptionalExtension;
@@ -118,11 +118,11 @@ impl Store {
                 use std::io::Read;
                 let mut bytes = [0u8; 32];
                 File::open("/dev/urandom")?.read_exact(&mut bytes)?;
-                let secret = revision(&bytes);
+                let secret = digest(&bytes);
                 let grant = json!({"label":label,"level":level,"author":author});
                 tx.execute(
                     "INSERT OR REPLACE INTO grants VALUES (?,?,?,?)",
-                    (key, label, revision(secret.as_bytes()), grant.to_string()),
+                    (key, label, digest(secret.as_bytes()), grant.to_string()),
                 )?;
                 token = Some(secret);
             }
@@ -270,16 +270,16 @@ impl Service {
                 let cancel = matches!(op, Operation::Cancel { .. });
                 if matches!(op, Operation::Retry { .. }) {
                     ensure!(
-                        !store.has_command(id)?,
-                        "Command still stopping. Wait for cancellation before retrying."
+                        !store.has_work(id)?,
+                        "Worker still stopping. Wait for cancellation before retrying."
                     );
                     store.check_retry_group(id)?;
                 }
                 let reply = store.intervene(id, op, &actor)?;
                 if cancel && reply.get("run").is_some() {
                     self.reschedule.notify_one();
-                    while store.has_command(id)? {
-                        store = self.commands_finished.wait(store).unwrap();
+                    while store.has_work(id)? {
+                        store = self.workers_finished.wait(store).unwrap();
                     }
                 }
                 Ok(reply)

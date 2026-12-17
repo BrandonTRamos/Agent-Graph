@@ -51,9 +51,9 @@ impl provider::Host for ToolContext<'_> {
         Ok(input)
     }
     fn event(&self, kind: &str, data: Value) -> Result<()> {
-        execution::public_data(&data)?;
+        execution::reject_credentials(&data)?;
         let mut store = self.service.store.lock().unwrap();
-        let mut event = self.run.command_event(kind, now());
+        let mut event = self.run.work_event(kind, now());
         event["data"] = data;
         if let Some(index) = self.reviewer {
             event["reviewerIndex"] = json!(index);
@@ -132,10 +132,7 @@ impl provider::Host for ToolContext<'_> {
 
 impl Service {
     pub(super) fn agent(&self, run: &Run, invocation: &Run, step: &Value) -> Result<Value> {
-        let attempt = invocation.steps[invocation.current]
-            .attempts
-            .last()
-            .unwrap();
+        let attempt = invocation.current_attempt();
         let attempts = &invocation.steps[invocation.current].attempts;
         let fresh = attempts
             .iter()
@@ -202,7 +199,7 @@ impl Store {
         let mut run = self.load_run(id)?;
         ensure!(
             matches!(run.status, super::Status::Running | super::Status::Paused)
-                && self.has_command(id)?,
+                && self.has_work(id)?,
             "No active Agent Session"
         );
         let attempt = run.active_attempt_mut().context("Missing active Attempt")?;
@@ -243,9 +240,9 @@ impl Store {
             ensure!(text.is_none(), "Unexpected text")
         }
         let input = json!({"turn":turn,"action":action,"text":text});
-        execution::public_data(&input)?;
+        execution::reject_credentials(&input)?;
         session["actions"] = json!([]);
-        let mut event = run.command_event("sessionAction", now());
+        let mut event = run.work_event("sessionAction", now());
         event["actor"] = json!(actor);
         if let Some(index) = reviewer {
             event["reviewerIndex"] = json!(index);

@@ -221,6 +221,7 @@ export function atEvent(source: Run, events: Activity[]): Run {
       }
       continue;
     }
+    if(e.kind==="workspaceChanges"){a.diff=e.diff;a.artifacts=e.artifacts;}
     const phase = integrationPhase.get(e.kind);
     if (phase) {
       const batch = (current.parallel ??= {

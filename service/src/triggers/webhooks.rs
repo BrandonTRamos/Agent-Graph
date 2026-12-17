@@ -119,7 +119,7 @@ async fn receive(service: Arc<Service>, routes: &[Route], req: Request<Incoming>
     if header("content-type").and_then(|v| v.split(';').next()) != Some("application/json") {
         return Code::UNSUPPORTED_MEDIA_TYPE;
     }
-    let key = workflow::revision(delivery.as_bytes());
+    let key = crate::digest(delivery.as_bytes());
     let Ok(body) = Limited::new(req.into_body(), 65536).collect().await else {
         return Code::PAYLOAD_TOO_LARGE;
     };

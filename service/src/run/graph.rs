@@ -12,7 +12,7 @@ impl Run {
         authorization: crate::approval::Authorization,
     ) -> (Self, Vec<Value>) {
         if let Some(ws) = &mut workspace {
-            ws.sandbox_git = snapshot.has_command_where(|step| step["profile"] != "readOnly");
+            ws.sandbox_git = snapshot.has_executable_where(|step| step["profile"] != "readOnly");
         }
         let mut run = Self::new_graph(id, host, at, snapshot, workspace, authorization);
         let mut events = vec![run.event("started", at)];
@@ -31,14 +31,7 @@ impl Run {
             .as_array()
             .unwrap()
             .iter()
-            .map(|def| Step {
-                id: def["id"].as_str().unwrap().to_owned(),
-                host: host.clone(),
-                attempts: vec![],
-                iterations: vec![],
-                limit: None,
-                parallel: None,
-            })
+            .map(|def| Step::new(def["id"].as_str().unwrap(), &host))
             .collect();
         Self {
             loop_pause: None,
@@ -77,11 +70,7 @@ impl Run {
         let snapshot = self.snapshot.as_ref().unwrap();
 
         let mut context = json!({"inputs":snapshot.inputs,"steps":{},"loop":iteration.unwrap_or_else(||json!({"index":1,"history":[]}))});
-        for step in &self.steps {
-            if let Some(outputs) = step.attempts.last().and_then(Attempt::effective_outputs) {
-                context["steps"][&step.id] = json!({"outputs":outputs});
-            }
-        }
+        context["steps"] = self.step_outputs();
         loop {
             let snapshot = self.snapshot.as_ref().unwrap();
             let def = &snapshot.definition["steps"][self.current];
@@ -95,7 +84,7 @@ impl Run {
                     return;
                 }
                 let script_inputs = def.get("typescript").map(|config| {
-                    crate::workflow::map_result(
+                    crate::workflow::resolve_references(
                         &config["inputs"],
                         &config["inputSchema"],
                         "inputs",
@@ -104,9 +93,12 @@ impl Run {
                     .expect("validated TypeScript references")
                 });
                 let github_inputs = def.get("github").map(|config| {
-                    crate::workflow::map_result(config, &Value::Null, "github", &|text, _| {
-                        Ok(resolve(&context, text))
-                    })
+                    crate::workflow::resolve_references(
+                        config,
+                        &Value::Null,
+                        "github",
+                        &|text, _| Ok(resolve(&context, text)),
+                    )
                     .expect("validated GitHub references")
                 });
                 let gate = def["typescript"]["target"]
@@ -133,16 +125,8 @@ impl Run {
                     return;
                 }
                 let due_at = at + def["waitSeconds"].as_f64().unwrap_or_default() as i64 * 1000;
-                let mut prompt = crate::workflow::prompt(def, &snapshot.files).map(|text| {
-                    crate::workflow::interpolate(text, |reference| {
-                        let value = resolve(&context, reference);
-                        Ok(value
-                            .as_str()
-                            .map(String::from)
-                            .unwrap_or_else(|| value.to_string()))
-                    })
-                    .expect("validated prompt")
-                });
+                let mut prompt = crate::workflow::prompt(def, &snapshot.files)
+                    .map(|text| render_prompt(text, &context).expect("validated prompt"));
                 if let Some(previous) = step.attempts.last()
                     && previous
                         .recovery
@@ -156,21 +140,10 @@ impl Run {
                     ));
                 }
                 step.attempts.push(Attempt {
-                    number: step.attempts.len() + 1,
-                    started_at: at,
                     due_at,
-                    finished_at: None,
-                    status: Status::Running,
-                    output: None,
-                    outputs: None,
-                    intervention: None,
-                    session: None,
-                    error: None,
                     prompt,
                     profile: def.get("profile").cloned(),
-                    recovery: None,
                     external: super::external::External::plan(def),
-                    deployment: None,
                     resources: if let Some(config) = def.get("typescript") {
                         Some(json!({
                             "runtime":"Node 22.24.0", "inputs":script_inputs,
@@ -179,15 +152,15 @@ impl Run {
                             "timeoutSeconds":config["timeoutSeconds"].as_u64().unwrap_or(300)
                         }))
                     } else if let Some(config) = def.get("review") {
-                        let args=crate::workflow::map_result(config,&super::review::CONTRACT["inputs"],"review",&|text,_| Ok(resolve(&context,text))).expect("validated review references");
+                        let args=crate::workflow::resolve_references(config,&super::review::CONTRACT["inputs"],"review",&|text,_| Ok(resolve(&context,text))).expect("validated review references");
                         Some(json!({"review":args}))
                     } else if github_inputs.is_some() {
                         github_inputs
                     } else {
                         def.get("command").or(def.get("agent")).and_then(|_| {
-                            let mut resources = crate::execution::resources(&def["profile"]).ok()?;
+                            let mut resources = crate::execution::ensure_enforceable(&def["profile"]).ok()?;
                             if def["command"]["resolveEnvironment"] == true {
-                                resources["environment"] = crate::workflow::map_result(
+                                resources["environment"] = crate::workflow::resolve_references(
                                     &def["command"]["environment"], &Value::Null, "environment",
                                     &|text, _| Ok(resolve(&context, text)),
                                 ).expect("validated environment references");
@@ -195,6 +168,7 @@ impl Run {
                             Some(resources)
                         })
                     },
+                    ..Attempt::new(step.attempts.len()+1,at)
                 });
                 if crate::workflow::executable(def)
                     || step.attempts.last().unwrap().external.is_some()
@@ -347,7 +321,7 @@ impl Run {
             }
             if repair {
                 fallback = def["recovery"]["testFailure"]["fallback"].as_str();
-                if fallback.is_none() && !super::command::routes_exit(def, &outputs["exitCode"]) {
+                if fallback.is_none() && !super::dispatch::routes_exit(def, &outputs["exitCode"]) {
                     let reason = format!(
                         "Command exited with status {}. Inspect stderr and retry after repair.",
                         outputs["exitCode"]
@@ -385,13 +359,7 @@ impl Run {
                     break;
                 }
                 if let Some(rule) = edge.get("when") {
-                    let actual = lookup(&context, rule["ref"].as_str().unwrap());
-                    let value = actual.or_else(|| rule.get("fallback"));
-                    let matched = if rule.get("exists").is_some() {
-                        value.is_some()
-                    } else {
-                        value == rule.get("equals")
-                    };
+                    let (actual, value, matched) = condition(&context, rule);
                     let mut evidence = json!({"rule":rule,"value":value,"matched":matched});
                     if rule.get("fallback").is_some() {
                         evidence["usedFallback"] = json!(actual.is_none());
@@ -453,7 +421,7 @@ pub(super) fn lookup<'a>(context: &'a Value, path: &str) -> Option<&'a Value> {
 }
 
 pub(super) fn result(def: &Value, context: &Value) -> anyhow::Result<Value> {
-    crate::workflow::map_result(&def["result"], &def["outputs"], "result", &|text, _| {
+    crate::workflow::resolve_references(&def["result"], &def["outputs"], "result", &|text, _| {
         Ok(resolve(context, text))
     })
 }
@@ -464,4 +432,38 @@ pub(super) fn resolve(context: &Value, text: &str) -> Value {
         .cloned()
         .or(reference.fallback)
         .unwrap_or_default()
+}
+
+impl Run {
+    pub(super) fn step_outputs(&self) -> Value {
+        let mut values = json!({});
+        for step in &self.steps {
+            if let Some(outputs) = step.attempts.last().and_then(Attempt::effective_outputs) {
+                values[&step.id] = json!({"outputs":outputs});
+            }
+        }
+        values
+    }
+}
+pub(super) fn render_prompt(text: &str, context: &Value) -> anyhow::Result<String> {
+    crate::workflow::interpolate(text, |key| {
+        let value = resolve(context, key);
+        Ok(value
+            .as_str()
+            .map(str::to_owned)
+            .unwrap_or_else(|| value.to_string()))
+    })
+}
+pub(super) fn condition<'a>(
+    context: &'a Value,
+    rule: &'a Value,
+) -> (Option<&'a Value>, Option<&'a Value>, bool) {
+    let actual = lookup(context, rule["ref"].as_str().expect("validated condition"));
+    let value = actual.or_else(|| rule.get("fallback"));
+    let matched = if rule.get("exists").is_some() {
+        value.is_some()
+    } else {
+        value == rule.get("equals")
+    };
+    (actual, value, matched)
 }

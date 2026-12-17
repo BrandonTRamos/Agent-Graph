@@ -1,10 +1,10 @@
 mod profile;
-pub(crate) use profile::resources;
+pub(crate) use profile::{ExecutionProfile, resources as ensure_enforceable};
 mod redaction;
 pub(crate) fn clean(text: &str) -> String {
     redaction::Filter::default().clean(text.as_bytes())
 }
-pub(crate) use redaction::public_data;
+pub(crate) use redaction::reject_credentials;
 mod sandbox;
 pub(crate) mod teardown;
 use crate::workspace::Workspace;
@@ -18,13 +18,17 @@ use std::{
     time::{Duration, Instant},
 };
 
-struct Guard(Child, std::io::PipeReader, Option<tempfile::NamedTempFile>);
+struct Guard {
+    child: Child,
+    reaped: std::io::PipeReader,
+    info: Option<tempfile::NamedTempFile>,
+}
 impl Drop for Guard {
     fn drop(&mut self) {
-        let _ = self.0.kill();
-        let _ = self.0.wait();
-        let _ = self.1.read(&mut [0]);
-        if let Some(info) = &self.2
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+        let _ = self.reaped.read(&mut [0]);
+        if let Some(info) = &self.info
             && teardown::wait(info.path()).is_err()
         {
             eprintln!("Unable to verify command teardown. Check Host pidfd support.");
@@ -93,7 +97,7 @@ pub(crate) fn run(
     authorization: Option<&crate::approval::Authorization>,
     mut update: impl FnMut(Option<(&str, &str)>) -> Result<()>,
 ) -> Result<Value> {
-    if profile == "fullAccess" {
+    if ExecutionProfile::from(profile) == ExecutionProfile::FullAccess {
         ensure!(
             authorization.is_some_and(|a| a.allows_full_access()),
             "Full access requires human authorization"
@@ -111,15 +115,15 @@ fn supervise(
 ) -> Result<Value> {
     let start = Instant::now();
     let timeout = Duration::from_secs(config["timeoutSeconds"].as_u64().unwrap_or(300));
-    let mut stdout = Stream::new("stdout", child.0.stdout.take().unwrap())?;
-    let mut stderr = Stream::new("stderr", child.0.stderr.take().unwrap())?;
+    let mut stdout = Stream::new("stdout", child.child.stdout.take().unwrap())?;
+    let mut stderr = Stream::new("stderr", child.child.stderr.take().unwrap())?;
     loop {
         update(None)?;
-        let status = child.0.try_wait()?;
+        let status = child.child.try_wait()?;
         let timed_out = status.is_none() && start.elapsed() >= timeout;
         if timed_out {
-            child.0.kill()?;
-            child.0.wait()?;
+            child.child.kill()?;
+            child.child.wait()?;
         }
         let done = status.is_some() || timed_out;
         for stream in [&mut stdout, &mut stderr] {
@@ -152,7 +156,7 @@ pub(crate) fn inspect_git(ws: &Workspace, args: &[&str]) -> Result<String> {
     let result = run(
         ws,
         &json!("readOnly"),
-        &json!({"argv":argv,"timeoutSeconds":10,"environment":{"GIT_NO_REPLACE_OBJECTS":"1","GIT_ALLOW_PROTOCOL":""}}),
+        &json!({"argv":argv,"timeoutSeconds":10,"environment":crate::execution::git_env()}),
         None,
         |_| Ok(()),
     )?;
@@ -183,7 +187,7 @@ pub(crate) fn candidate_pack(
         printf '%s\n^%s\n' "$1" "$2" | git pack-objects --stdout --revs
     "#;
     let config = json!({"argv":["sh","-ec",script,"pack",head,base,previous],
-        "environment":{"GIT_ALLOW_PROTOCOL":"","GIT_NO_REPLACE_OBJECTS":"1"}});
+        "environment":crate::execution::git_env()});
     export_pack(ws, &config)
 }
 
@@ -191,7 +195,7 @@ pub(crate) fn history(ws: &Workspace, head: &str) -> Result<Vec<u8>> {
     export_pack(
         ws,
         &json!({"argv":["sh","-ec",r#"printf '%s\n' "$1" | git pack-objects --stdout --revs"#,"export",head],
-        "environment":{"GIT_ALLOW_PROTOCOL":"","GIT_NO_REPLACE_OBJECTS":"1"}}),
+        "environment":crate::execution::git_env()}),
     )
 }
 
@@ -201,7 +205,7 @@ pub(crate) fn import_pack(ws: &Workspace, bytes: &[u8]) -> Result<()> {
     pack.write_all(bytes)?;
     pack.rewind()?;
     let config = json!({"argv":["sh","-ec","git index-pack --strict --stdin < /candidate.pack"],
-        "environment":{"GIT_NO_REPLACE_OBJECTS":"1","GIT_ALLOW_PROTOCOL":""},"timeoutSeconds":45});
+        "environment":crate::execution::git_env(),"timeoutSeconds":45});
     let guard = sandbox::spawn_with_pack(ws, &json!("developer"), &config, Some(&pack))?;
     let out = supervise(guard, &config, |_| Ok(()))?;
     ensure!(
@@ -214,13 +218,13 @@ pub(crate) fn import_pack(ws: &Workspace, bytes: &[u8]) -> Result<()> {
 pub(crate) fn review_pack(ws: &Workspace, head: &str) -> Result<Vec<u8>> {
     let config = json!({"argv":["sh","-ec",r#"test "$(git rev-parse HEAD)" = "$1"
         printf '%s\n' "$1" | git pack-objects --stdout --revs"#,"review",head],
-        "environment":{"GIT_ALLOW_PROTOCOL":"","GIT_NO_REPLACE_OBJECTS":"1"}});
+        "environment":crate::execution::git_env()});
     export_pack(ws, &config)
 }
 fn export_pack(ws: &Workspace, config: &Value) -> Result<Vec<u8>> {
     let mut guard = sandbox::spawn(ws, &json!("readOnly"), config)?;
-    let mut stream = Stream::new("pack", guard.0.stdout.take().unwrap())?;
-    drop(guard.0.stderr.take());
+    let mut stream = Stream::new("pack", guard.child.stdout.take().unwrap())?;
+    drop(guard.child.stderr.take());
     let start = Instant::now();
     let mut data = vec![];
     let mut buf = [0; 65536];
@@ -230,7 +234,7 @@ fn export_pack(ws: &Workspace, config: &Value) -> Result<Vec<u8>> {
             "Candidate export timed out"
         );
         match stream.pipe.read(&mut buf) {
-            Ok(0) if guard.0.try_wait()?.is_some() => break,
+            Ok(0) if guard.child.try_wait()?.is_some() => break,
             Ok(n) if n > 0 => {
                 ensure!(data.len() + n <= 64 << 20, "Candidate pack exceeds 64 MiB");
                 data.extend_from_slice(&buf[..n]);
@@ -243,7 +247,7 @@ fn export_pack(ws: &Workspace, config: &Value) -> Result<Vec<u8>> {
         std::thread::sleep(Duration::from_millis(5));
     }
     ensure!(
-        guard.0.wait()?.success() && data.starts_with(b"PACK"),
+        guard.child.wait()?.success() && data.starts_with(b"PACK"),
         "Cannot export candidate. Verify Workspace HEAD, base and ancestry."
     );
     Ok(data)
@@ -257,7 +261,15 @@ pub(crate) fn script(
 ) -> Result<Value> {
     active()?;
     let (child, reaped) = sandbox::script(source, inputs)?;
-    let out = supervise(Guard(child, reaped, None), config, |_| active())?;
+    let out = supervise(
+        Guard {
+            child,
+            reaped,
+            info: None,
+        },
+        config,
+        |_| active(),
+    )?;
     ensure!(
         out["timedOut"] != true,
         "TypeScript timed out. Check the script or increase its timeout."
@@ -269,4 +281,8 @@ pub(crate) fn script(
     );
     serde_json::from_str(out["stdout"].as_str().unwrap())
         .map_err(|_| anyhow::anyhow!("Invalid TypeScript result. Return one JSON object."))
+}
+
+pub(crate) fn git_env() -> Value {
+    json!({"GIT_NO_REPLACE_OBJECTS":"1","GIT_ALLOW_PROTOCOL":""})
 }

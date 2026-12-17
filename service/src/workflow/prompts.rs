@@ -104,7 +104,7 @@ pub(super) fn edit(
     };
     let digest = |content: &str| revision(json!([content, workflows]).to_string().as_bytes());
     let content = if let Some(text) = text {
-        crate::execution::public_data(&json!(text))?;
+        crate::execution::reject_credentials(&json!(text))?;
         ensure!(
             expected == previous.as_deref().map(digest),
             "Prompt or affected Workflows changed. Reload before saving."
@@ -123,6 +123,6 @@ pub(super) fn edit(
     } else {
         previous.context("Prompt not found. Create it before saving the Workflow.")?
     };
-    crate::execution::public_data(&json!(content))?;
+    crate::execution::reject_credentials(&json!(content))?;
     Ok(json!({"revision":digest(&content),"text":content,"workflows":workflows}))
 }

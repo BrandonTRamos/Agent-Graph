@@ -40,7 +40,7 @@ impl Store {
             "UPDATE runs SET state=?, due=? WHERE id=?",
             (serde_json::to_string(run)?, run.due(), run.id),
         )?;
-        if run.command_pending() {
+        if run.work_pending() {
             tx.execute("INSERT OR IGNORE INTO commands(id) VALUES (?)", [run.id])?;
         } else if run.status == crate::run::Status::Cancelled {
             tx.execute("DELETE FROM commands WHERE id=? AND claimed=0", [run.id])?;

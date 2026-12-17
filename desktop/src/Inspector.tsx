@@ -43,13 +43,14 @@ const labels: Record<string, string> = {
   cancelled: "Run cancelled",
   retried: "Run retried",
   started: "Run started",
-  branchStepStarted: "Branch Step started",
-  branchStepSucceeded: "Branch Step finished",
-  branchFailed: "Branch failed",
-  branchCancelled: "Branch cancelled",
-  branchSucceeded: "Branch finished",
+  branchStepStarted: "Parallel Branch Step started",
+  branchStepSucceeded: "Parallel Branch Step finished",
+  branchFailed: "Parallel Branch failed",
+  branchCancelled: "Parallel Branch cancelled",
+  branchSucceeded: "Parallel Branch finished",
   milestoneReached: "Milestone reached",
   stepFailed: "Step failed · recovery route selected",
+  workspaceChanges: "Workspace changes",
   command: "Command output",
   githubProgress: "GitHub requirements updated",
   githubFinished: "GitHub operation finished",
@@ -441,7 +442,7 @@ function Panel({
     ...(step.iterations ? ["Iterations"] : []),
   ];
   const script = run.snapshot?.definition.steps?.find(
-    (s) => s.id === step.id && s.typescript,
+    (s) => s.id === step.id,
   );
   const timeline = useRef<HTMLDivElement>(null);
   const id = attempt && attemptId(attempt);
@@ -606,8 +607,8 @@ function Panel({
                 .map((e) => (
                   <Field key={e.seq} label="Workspace" value={e.data} />
                 ))}
-              <Field label="Diff" value={attempt?.diff} />
-              <Field label="Artifacts" value={attempt?.artifacts} />
+              {attempt?.diff != null && <Field label="Diff summary" value={attempt.diff} />}
+              {attempt?.artifacts != null && <Field label="Artifacts and working tree" value={attempt.artifacts} />}
             </>
           )}
           {tab === "Details" && (
@@ -626,16 +627,7 @@ function Panel({
               {attempt?.resources && (
                 <Field label="Allowed resources" value={attempt.resources} />
               )}
-              {run.snapshot?.definition.steps?.find((s) => s.id === step.id)
-                ?.command && (
-                <Field
-                  label="Command"
-                  value={
-                    run.snapshot.definition.steps.find((s) => s.id === step.id)
-                      ?.command
-                  }
-                />
-              )}
+              {script?.command && <Field label="Command" value={script.command}/>}
               {script?.scriptFile && (
                 <>
                   <Field
@@ -663,7 +655,7 @@ function Panel({
       )}
       {attempt?.routing && (
         <div className="next">
-          <h3>Next step</h3>
+          <h3>Next Step</h3>
           {redact(attempt.routing)}
         </div>
       )}

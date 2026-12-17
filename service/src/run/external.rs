@@ -160,7 +160,7 @@ impl External {
             let timeout = Some(Duration::from_secs(10));
             socket.set_read_timeout(timeout)?;
             socket.set_write_timeout(timeout)?;
-            let mut req = run.command_event("operation", crate::now());
+            let mut req = run.work_event("operation", crate::now());
             req["prompt"] = serde_json::json!(prompt);
             req["action"] = serde_json::json!(self.action);
             req["key"] = Value::from(run.operation_key());
@@ -169,7 +169,7 @@ impl External {
             if reply.get("failure").is_some() {
                 return Err(serde_json::from_value::<Failure>(reply)?.into());
             }
-            crate::execution::public_data(&reply)?;
+            crate::execution::reject_credentials(&reply)?;
             return Ok(reply["outputs"].clone());
         }
         let _ = (run, prompt);

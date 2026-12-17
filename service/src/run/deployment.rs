@@ -71,12 +71,12 @@ impl Store {
     ) -> Result<Deployment> {
         let mut run = self.load_run(id)?;
         ensure!(
-            run.status == super::Status::Running && run.command_pending(),
+            run.status == super::Status::Running && run.work_pending(),
             "Deployment stopped before dispatch. Retry after reviewing the Run."
         );
         let tx = self.0.transaction()?;
         let key: String = tx.query_row("SELECT lower(hex(randomblob(16)))", [], |r| r.get(0))?;
-        let mut event = run.command_event("deploymentRequested", now());
+        let mut event = run.work_event("deploymentRequested", now());
         let operation = json!({"key":key,"target":target,"revision":revision});
         event["operation"] = operation.clone();
         let attempt = run.active_attempt_mut().unwrap();
@@ -228,8 +228,8 @@ impl Broker {
             {
                 let store = service.store.lock().unwrap();
                 let run = store.load_run(id)?;
-                ensure!(run.command_pending(), "Cancelled");
-                let mut event = run.command_event("deploymentChecking", now());
+                ensure!(run.work_pending(), "Cancelled");
+                let mut event = run.work_event("deploymentChecking", now());
                 event["operation"] = d.operation.clone();
                 store
                     .0

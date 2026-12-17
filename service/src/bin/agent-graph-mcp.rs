@@ -7,11 +7,13 @@ use rmcp::{
 use serde_json::{Value, json};
 use std::sync::LazyLock;
 
-struct Bridge(String);
+struct Bridge {
+    token: String,
+}
 
 impl Bridge {
     async fn request(&self, op: Operation) -> anyhow::Result<Value> {
-        let mut replies = Replies::connect(op, Some(&self.0)).await.map_err(|_| {
+        let mut replies = Replies::connect(op, Some(&self.token)).await.map_err(|_| {
             anyhow::anyhow!("Cannot reach Agent Graph. Check the service and XDG_STATE_HOME.")
         })?;
         let reply = replies.receive().await;
@@ -39,7 +41,7 @@ impl Bridge {
             "#).unwrap()
         });
         anyhow::ensure!(
-            !text.contains(&self.0) && !CREDENTIAL.is_match(text),
+            !text.contains(&self.token) && !CREDENTIAL.is_match(text),
             "Remove credentials from Workflow data and rotate any exposed grants."
         );
         Ok(())
@@ -252,6 +254,10 @@ async fn main() -> anyhow::Result<()> {
         .ok()
         .filter(|s| s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit()))
         .ok_or_else(|| anyhow::anyhow!("Supply a Workflow credential in AGENT_GRAPH_TOKEN"))?;
-    Bridge(token).serve(stdio_pipes()).await?.waiting().await?;
+    Bridge { token }
+        .serve(stdio_pipes())
+        .await?
+        .waiting()
+        .await?;
     Ok(())
 }

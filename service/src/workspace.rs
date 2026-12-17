@@ -423,7 +423,7 @@ impl Service {
         let mut latest = store.load_run(run.id)?;
         ensure!(
             latest.finished_at == run.finished_at
-                && !store.has_command(run.id)?
+                && !store.has_work(run.id)?
                 && latest
                     .workspace
                     .as_ref()
@@ -596,7 +596,7 @@ impl Workspace {
             self,
             &json!("developer"),
             &json!({"argv":argv,"timeoutSeconds":45,
-            "environment":{"GIT_ALLOW_PROTOCOL":"","GIT_NO_REPLACE_OBJECTS":"1"}}),
+            "environment":crate::execution::git_env()}),
             None,
             |_| Ok(()),
         )?;
@@ -634,7 +634,7 @@ impl Workspace {
             &json!("readOnly"),
             &json!({
                 "argv":["sh","-ec",script,"inspect",self.branch,self.base],"timeoutSeconds":15,
-                "environment":{"GIT_ALLOW_PROTOCOL":"","GIT_NO_REPLACE_OBJECTS":"1"}
+                "environment":crate::execution::git_env()
             }),
             None,
             |_| Ok(()),

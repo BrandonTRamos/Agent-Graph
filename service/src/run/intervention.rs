@@ -73,7 +73,7 @@ impl Store {
                 );
             }
         }
-        crate::execution::public_data(&json!([reason, instructions, outputs]))?;
+        crate::execution::reject_credentials(&json!([reason, instructions, outputs]))?;
         if workflow::executable(def) {
             ensure!(
                 instructions.is_none(),

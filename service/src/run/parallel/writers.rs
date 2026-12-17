@@ -43,7 +43,7 @@ impl Run {
                 join.status = "paused".into();
                 join.error = Some(error.to_string());
                 self.status = Status::Paused;
-                let mut event = self.command_event("integrationPaused", now());
+                let mut event = self.work_event("integrationPaused", now());
                 event["reason"] = json!(error.to_string());
                 events.push(event);
             } else {
@@ -113,7 +113,7 @@ impl Service {
                 "Integration paused. Resume to recheck the combined changes."
             );
         }
-        let mut event = run.command_event(kind, now());
+        let mut event = run.work_event(kind, now());
         update(run.batch_mut()?, &mut event);
         let tx = store.0.transaction()?;
         Store::save(&tx, &run, vec![event])?;
@@ -286,7 +286,7 @@ impl Service {
         let resolver = config
             .get("resolver")
             .or_else(|| {
-                crate::workflow::parallel::agents(run.pending_command()?.1)
+                crate::workflow::parallel::agents(run.pending_work()?.1)
                     .find(|s| s["profile"] == "developer")
                     .map(|s| &s["agent"])
             })
@@ -345,7 +345,7 @@ impl Service {
                 &json!("developer"),
                 &config["validation"],
                 None,
-                |chunk| self.check_command(run.id, chunk, run),
+                |chunk| self.check_work(run.id, chunk, run),
             )?;
             self.checkpoint(run.id, "validationFinished", |b, event| {
                 b.integration.as_mut().unwrap().validation = Some(outcome.clone());
@@ -370,7 +370,7 @@ impl Service {
             parent.clean_head()? == base,
             "Run branch changed before integration"
         );
-        self.check_command(run.id, None, run)?;
+        self.check_work(run.id, None, run)?;
         execution::import_pack(parent, &pack)?;
         self.checkpoint(run.id, "integrationPublishing", |b, event| {
             b.integration.as_mut().unwrap().status = "publishing".into();
@@ -476,7 +476,7 @@ impl Service {
                         || (s.get("subworkflow").is_some()
                             && snapshot.children
                                 [&crate::workflow::parallel::key(&step.id, path, s)]
-                                .has_command_where(|v| {
+                                .has_executable_where(|v| {
                                     v["profile"] == "developer"
                                         || v["profile"]["workspace"] == "write"
                                 }))
@@ -507,7 +507,7 @@ impl Service {
                         .as_mut()
                         .context("Missing Parallel Branch")?;
                     b.branches[focus.index].workspace = Some(ws.clone());
-                    let mut event = latest.command_event("branchWorkspace", now());
+                    let mut event = latest.work_event("branchWorkspace", now());
                     event["workspace"] = json!(ws);
                     let tx = store.0.transaction()?;
                     Store::save(&tx, &latest, vec![event])?;
