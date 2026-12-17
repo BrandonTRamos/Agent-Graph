@@ -121,6 +121,9 @@ impl Run {
     }
 
     pub fn due(&self) -> Option<i64> {
+        if !matches!(self.status, Status::Running | Status::Paused) {
+            return None;
+        }
         let step = &self.steps[self.current];
         if let Some(child) = step.iterations.last() {
             return child.due();
@@ -232,7 +235,14 @@ impl Run {
             }
             Operation::Cancel { .. } if matches!(self.status, Status::Running | Status::Paused) => {
                 self.status = Status::Cancelled;
-                if let Some(auth) = &mut self.authorization {
+                self.loop_pause = None;
+                if let Some(pending) = self
+                    .authorization
+                    .as_mut()
+                    .and_then(|auth| auth.pending.take())
+                {
+                    let (auth, _) = self.decision_scope(pending.depth);
+                    auth.pending = Some(pending);
                     auth.withdraw();
                 }
                 self.finished_at = Some(at);
@@ -242,14 +252,6 @@ impl Run {
                         .map(|ws| format!("Workspace retained at {}", ws.path.display()))
                         .collect(),
                 );
-                if let Some(attempt) = self.steps[self.current]
-                    .attempts
-                    .last_mut()
-                    .filter(|a| a.status == Status::Running)
-                {
-                    attempt.status = Status::Cancelled;
-                    attempt.finished_at = Some(at);
-                }
                 "cancelled"
             }
             Operation::Retry { .. }
@@ -276,10 +278,23 @@ impl Run {
             }
             _ => return Err("Action unavailable for this Run status"),
         };
-        if matches!(kind, "retried" | "resumed")
-            && let Some(batch) = &mut self.steps[self.current].parallel
-        {
-            batch.recover(kind == "retried");
+        if matches!(kind, "retried" | "resumed") {
+            let mut step = &mut self.steps[self.current];
+            loop {
+                if let Some(batch) = &mut step.parallel {
+                    batch.recover(kind == "retried");
+                }
+                let Some(child) = step
+                    .iterations
+                    .last_mut()
+                    .filter(|c| c.status != Status::Succeeded)
+                else {
+                    break;
+                };
+                child.finished_at = None;
+                child.status = Status::Running;
+                step = &mut child.steps[child.current];
+            }
         }
         let mut event = self.event(kind, at);
         event["actor"] = json!(actor);
@@ -287,10 +302,31 @@ impl Run {
             event["remainingEffects"] = json!(effects);
         }
         let mut events = vec![];
-        if kind == "cancelled"
-            && let Some(batch) = &mut self.steps[self.current].parallel
-        {
-            batch.cancel(at, &event, &mut events);
+        if kind == "cancelled" {
+            let mut step = &mut self.steps[self.current];
+            loop {
+                if let Some(attempt) = step
+                    .attempts
+                    .last_mut()
+                    .filter(|a| a.status == Status::Running)
+                {
+                    attempt.status = Status::Cancelled;
+                    attempt.finished_at = Some(at);
+                }
+                if let Some(batch) = &mut step.parallel {
+                    batch.cancel(at, &event, &mut events);
+                }
+                let Some(child) = step
+                    .iterations
+                    .last_mut()
+                    .filter(|c| c.status != Status::Succeeded)
+                else {
+                    break;
+                };
+                child.status = Status::Cancelled;
+                child.finished_at = Some(at);
+                step = &mut child.steps[child.current];
+            }
         }
         events.push(event);
         self.advance(db, at, &mut events);

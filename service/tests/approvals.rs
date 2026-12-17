@@ -423,3 +423,63 @@ async fn parallel_work_waits_for_the_owners_decision_before_admitting_any_branch
     assert_eq!(branches[1]["status"], "blocked");
     assert_eq!(branches[2]["status"], "running");
 }
+
+#[tokio::test]
+async fn override_extends_exhausted_loops_but_cannot_remove_or_skip_nested_gates() {
+    let state = TempDir::new().unwrap();
+    let _service = launch(&state);
+    let mut child = definition();
+    child["outputs"] = json!({"type":"object","properties":{}});
+    child["result"] = json!({});
+    child["steps"][0]["approval"] = json!("Check each pass");
+    let child_source = json!({"file":"gated.workflow.json"});
+    let reply = request(
+        &state,
+        json!({"op":"saveWorkflow","source":child_source,"definition":child}),
+    )
+    .await;
+    assert!(reply["revision"].is_string());
+    request(
+        &state,
+        json!({"op":"setTrust","source":child_source,"trust":"trusted"}),
+    )
+    .await;
+    let mut def = definition();
+    def["steps"][0].as_object_mut().unwrap().remove("result");
+    def["steps"][0]["subworkflow"] =
+        json!({"scope":"global","file":"gated.workflow.json","inputs":{}});
+    def["steps"][0]["loop"] = json!({"maxIterations":1,"until":{"ref":"loop.index","equals":2}});
+    create(&state, def).await;
+    trust(&state, "trusted").await;
+    let operator = grant(&state, "runner", false, "operate").await;
+    let token = grant(&state, "owner", true, "override").await;
+    let gate = agent(&state, &token, start()).await;
+    let id = &gate["run"]["id"];
+    let extend = |decision: &Value| json!({"op":"extendLoop","id":id,"decision":decision,"additional":1,"reason":"one more check"});
+    assert!(
+        agent(
+            &state,
+            &token,
+            extend(&gate["run"]["authorization"]["pending"]["id"])
+        )
+        .await["error"]
+            .is_string()
+    );
+    let paused = request(&state, decide(&gate["run"], true)).await;
+    let op = extend(&paused["run"]["loopPause"]["id"]);
+    assert!(agent(&state, &operator, op.clone()).await["error"].is_string());
+    let next = agent(&state, &token, op).await;
+    assert_eq!(
+        next["run"]["authorization"]["pending"]["kind"], "gate",
+        "{next}"
+    );
+    assert!(agent(&state, &token, decide(&next["run"], true)).await["error"].is_string());
+    let loaded = agent(
+        &state,
+        &token,
+        json!({"op":"loadWorkflow","source":source()}),
+    )
+    .await;
+    let remove=agent(&state,&token,json!({"op":"saveWorkflow","source":source(),"revision":loaded["revision"],"definition":definition()})).await;
+    assert!(remove["error"].is_string(), "{remove}");
+}

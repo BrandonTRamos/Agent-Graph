@@ -6,11 +6,12 @@ use serde_json::{Value, json};
 impl Run {
     // The single public decision lives on the root. Apply it only to the
     // invocation that requested it, against that invocation's frozen content.
-    pub(crate) fn decision_scope(&mut self) -> (&mut Authorization, &Snapshot) {
+    pub(crate) fn decision_scope(&mut self, depth: usize) -> (&mut Authorization, &Snapshot) {
         let mut snapshot = self.snapshot.as_ref().unwrap();
         let mut auth = self.authorization.as_mut().unwrap();
         let mut step = &mut self.steps[self.current];
-        while let Some(child) = step.iterations.last_mut() {
+        for _ in 0..depth {
+            let child = step.iterations.last_mut().unwrap();
             snapshot = &snapshot.children[&step.id];
             auth = child.authorization.as_mut().unwrap();
             step = &mut child.steps[child.current];
@@ -65,6 +66,9 @@ impl Call<'_> {
                 .last()
                 .is_none_or(|c| c.status == Status::Succeeded)
             {
+                if *self.status == Status::Paused {
+                    return Ok(None);
+                }
                 let inputs = crate::workflow::map_result(
                     &def["subworkflow"]["inputs"],
                     &snapshot.definition["inputs"],
@@ -138,6 +142,7 @@ impl Call<'_> {
                     auth.identify(&mut pending, snapshot, child.inputs.as_ref().unwrap());
                     pending.call.as_mut().unwrap()["iteration"] = json!(index);
                 }
+                pending.depth += 1;
                 pending.step_id = step.id.clone();
                 self.auth.pending = Some(pending);
             }

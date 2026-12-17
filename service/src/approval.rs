@@ -149,6 +149,8 @@ pub struct Decision {
     kind: String,
     #[serde(rename = "stepId")]
     pub(crate) step_id: String,
+    #[serde(default)]
+    pub(crate) depth: usize,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) source: Option<Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -202,6 +204,7 @@ impl Authorization {
         self.pending = Some(Decision {
             id,
             step_id: String::new(),
+            depth: 0,
             source: None,
             call: None,
             kind: kind.into(),
@@ -286,7 +289,7 @@ impl Store {
             "Only Full access authorization can be remembered"
         );
         let at = now();
-        let (auth, snapshot) = run.decision_scope();
+        let (auth, snapshot) = run.decision_scope(pending.depth);
         if approve {
             if pending.kind == "fullAccess" {
                 auth.full_access = true;

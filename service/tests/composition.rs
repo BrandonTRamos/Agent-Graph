@@ -276,6 +276,12 @@ async fn invalid_contracts_and_loop_references_are_rejected_before_saving() {
     ] {
         let mut def = repeat(2);
         *def.pointer_mut(path).unwrap() = bad;
+        let validation = request(
+            &state,
+            json!({"op":"validateWorkflow","source":{"file":ROOT},"definition":def}),
+        )
+        .await;
+        assert!(validation["error"].is_string(), "{path}: {validation}");
         let reply = request(
             &state,
             json!({"op":"saveWorkflow","source":{"file":ROOT},"definition":def}),
@@ -283,4 +289,102 @@ async fn invalid_contracts_and_loop_references_are_rejected_before_saving() {
         .await;
         assert!(reply["error"].is_string(), "{path}: {reply}");
     }
+}
+
+#[tokio::test]
+async fn cancel_retry_cannot_transfer_a_child_approval_to_the_parent() {
+    let state = TempDir::new().unwrap();
+    let _service = launch(&state);
+    write(&state, ROOT, &call(CHILD));
+    write(&state, CHILD, &leaf());
+    trust(&state, ROOT, "trusted").await;
+    let first = request(&state, start()).await;
+    let id = &first["run"]["id"];
+    request(&state, json!({"op":"cancel","id":id})).await;
+    let next = request(&state, json!({"op":"retry","id":id})).await;
+    let pending = &next["run"]["authorization"]["pending"];
+    assert_eq!(pending["source"]["file"], CHILD, "{next}");
+    assert_ne!(
+        pending["id"],
+        first["run"]["authorization"]["pending"]["id"]
+    );
+    assert_eq!(approve(&state, &next["run"]).await["status"], "succeeded");
+}
+
+#[tokio::test]
+async fn retry_resumes_the_same_iteration_then_skips_the_review_without_reusing_its_output() {
+    let state = TempDir::new().unwrap();
+    let service = launch(&state);
+    let mut body = leaf();
+    let mut review = call(LEAF)["steps"][0].clone();
+    review["id"] = json!("review");
+    review["next"] = json!([{"to":"work"}]);
+    body["steps"] = json!([
+    {"id":"pick","outputs":record(),"result":{"n":"{{ loop.index }}"},"next":[{"to":"review","when":{"ref":"loop.index","equals":1}},{"to":"work"}]},
+    review,
+    {"id":"work","outputs":{"type":"object","properties":{"n":{"type":"integer"},"before":{"type":"integer"},"past":{"type":"array"}},"required":["n"]},
+    "result":{"n":"{{ steps.review.outputs.n ?? 0 }}","before":"{{ loop.previous.review.outputs.n ?? -1 }}","past":"{{ loop.history }}"}}
+    ]);
+    let mut nested = leaf();
+    let mut branch = record();
+    branch["properties"]["n"]["minimum"] = json!(2);
+    nested["steps"] = json!([
+    {"id":"parallel","parallel":{"concurrency":1,"branches":[{"id":"a","steps":[{"id":"test","outputs":branch,"result":{"n":"{{ branch.attempt }}"}}]}]},
+    "outputs":{"type":"object","properties":{"results":{"type":"array","items":{"type":"object","properties":{"id":{"type":"string"},"outputs":{"type":"object"}}}}},"required":["results"]},"next":[{"to":"work"}]},
+    nested["steps"][0]
+    ]);
+    write(&state, LEAF, &nested);
+    write(&state, CHILD, &body);
+    write(&state, ROOT, &repeat(3));
+    for file in [ROOT, CHILD] {
+        trust(&state, file, "trusted").await;
+    }
+    trust(&state, LEAF, "everyRun").await;
+    let run = request(&state, start()).await;
+    let failed = approve(&state, &run["run"]).await;
+    assert_eq!(failed["status"], "failed");
+    drop(service);
+    write(&state, LEAF, &leaf());
+    let _service = launch(&state);
+    let done = request(&state, json!({"op":"retry","id":failed["id"]})).await;
+    assert_eq!(done["run"]["status"], "succeeded", "{done}");
+    let iterations = &done["run"]["steps"][0]["iterations"];
+    let attempts = &iterations[0]["steps"][1]["iterations"][0]["steps"][0]["attempts"];
+    assert_eq!(attempts[0]["status"], "failed");
+    assert_eq!(attempts[1]["status"], "succeeded");
+    assert_eq!(iterations[1]["steps"][1]["iterations"], Value::Null);
+    let results = |i: usize| &iterations[i]["steps"][2]["attempts"][0]["outputs"];
+    assert_eq!(results(0)["n"], 7);
+    assert_eq!(results(1)["n"], 0);
+    assert_eq!(results(1)["before"], 7);
+    assert_eq!(results(2)["before"], -1);
+    assert_eq!(results(2)["past"][0]["steps"]["review"]["outputs"]["n"], 7);
+    assert!(results(2)["past"][1]["steps"].get("review").is_none());
+}
+
+#[tokio::test]
+async fn cancelled_child_wait_cannot_wake_after_restart_and_retry_uses_the_frozen_prompt() {
+    let state = TempDir::new().unwrap();
+    let service = launch_at(&state, Some(0));
+    let mut child = leaf();
+    child["steps"][0]["waitSeconds"] = json!(1);
+    child["steps"][0]["prompt"] = json!("First");
+    write(&state, CHILD, &child);
+    write(&state, ROOT, &call(CHILD));
+    for file in [ROOT, CHILD] {
+        trust(&state, file, "trusted").await;
+    }
+    let reply = request(&state, start()).await;
+    let id = &reply["run"]["id"];
+    request(&state, json!({"op":"cancel","id":id})).await;
+    drop(service);
+    write(&state, CHILD, &leaf());
+    let _service = launch_at(&state, Some(2000));
+    let frame = request(&state, json!({"op":"watch","after":0})).await;
+    let run = &frame["runs"][0];
+    assert_eq!(run["status"], "cancelled");
+    let retry = request(&state, json!({"op":"retry","id":id})).await;
+    let attempts = &retry["run"]["steps"][0]["iterations"][0]["steps"][0]["attempts"];
+    assert_eq!(attempts[0]["status"], "cancelled");
+    assert_eq!(attempts[1]["prompt"], "First");
 }

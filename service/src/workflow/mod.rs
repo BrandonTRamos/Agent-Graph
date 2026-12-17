@@ -49,7 +49,9 @@ impl super::Service {
         match op {
             Operation::LoadWorkflow { source } => load(&source),
             Operation::ValidateWorkflow { source, definition } => {
-                validate(&definition, &path(&source, false)?)?;
+                let files = validate(&definition, &path(&source, false)?)?;
+                let children = children(&source, &definition, &mut vec![])?;
+                check::graph(&definition, &files, &children)?;
                 Ok(json!({"valid":true}))
             }
             Operation::SaveWorkflow {
@@ -62,13 +64,12 @@ impl super::Service {
                     && crate::approval::Policy::load(&self.store.lock().unwrap().0, &key)?.trust
                         == agent_graph_api::Trust::Trusted
                 {
-                    let before = load(&source)?;
-                    let steps = before["definition"]["steps"].as_array().unwrap();
-                    if steps.iter().any(|s| s.get("approval").is_some()) {
+                    let before = read(&source, &mut vec![])?;
+                    if before.has_gate() {
                         // An author must not remove a gate, move the protected action
                         // ahead of it or reroute around it under automatic trust.
                         ensure!(
-                            crate::approval::logic(before["definition"].clone())
+                            crate::approval::logic(before.definition)
                                 == crate::approval::logic(definition.clone()),
                             "Trusted Workflow contains Human Approval Gates. Ask the owner to require review before editing execution."
                         );
@@ -316,6 +317,17 @@ pub struct Snapshot {
     pub files: Files,
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub children: std::collections::BTreeMap<String, Snapshot>,
+}
+
+impl Snapshot {
+    fn has_gate(&self) -> bool {
+        self.definition["steps"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|s| s.get("approval").is_some())
+            || self.children.values().any(Self::has_gate)
+    }
 }
 
 fn capture(source: Source, inputs: Value, expected: Option<String>) -> Result<Snapshot> {
