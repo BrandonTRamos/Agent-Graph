@@ -582,3 +582,35 @@ async fn loop_extension_follows_service_support_and_requires_override() {
     );
     assert!(agent.call("extendLoop", args).await["error"].is_string());
 }
+
+#[tokio::test]
+async fn credential_literals_in_prompts_and_activity_stay_private() {
+    let state = tempfile::tempdir().unwrap();
+    let _service = launch(&state);
+    let source = prepare(&state, review()).await;
+    let agent = Client::connect(&state, &source, true, "override").await;
+    let secret = "ghp_examplePrivateValueForTestOnly";
+    let mut def = review();
+    def["steps"][2]["prompt"] = json!(format!("Bearer {secret}"));
+    let path = state
+        .path()
+        .join("agent-graph/workflows/review.workflow.json");
+    std::fs::write(&path, def.to_string()).unwrap();
+    let result = agent.call("loadWorkflow", json!({"source":source})).await;
+    assert!(!result.to_string().contains(secret));
+    assert!(result["error"].is_string());
+    std::fs::write(path, review().to_string()).unwrap();
+    request(
+        &state,
+        json!({"op":"setTrust","source":source,"trust":"trusted"}),
+    )
+    .await;
+    let started = agent.call("startWorkflow", start(&source)).await;
+    let id = &started["run"]["id"];
+    agent.call("pause", json!({"id":id})).await;
+    let mut args = change(id);
+    args["reason"] = json!(format!("api_key={secret}"));
+    assert!(agent.call("overrideStep", args).await["error"].is_string());
+    let frame = request(&state, json!({"op":"watch","after":0})).await;
+    assert!(!frame.to_string().contains(secret));
+}

@@ -5,6 +5,7 @@ use rmcp::{
     transport::stdio_pipes,
 };
 use serde_json::{Value, json};
+use std::sync::LazyLock;
 
 struct Bridge(String);
 
@@ -24,9 +25,22 @@ impl Bridge {
     }
 
     fn check_credential(&self, text: &str) -> anyhow::Result<()> {
+        // Fail closed instead of returning a partially redacted definition that
+        // an author could save over the original. Check both directions.
+        static CREDENTIAL: LazyLock<regex::Regex> = LazyLock::new(|| {
+            regex::Regex::new(r#"(?ix)
+                \bbearer\s+[^\s"']+ | \bbasic\s+[a-z0-9+/]{12,}={0,2}
+                | (?:token|password|secret|api[_-]?key|authorization|credential|private[_-]?key|access[_-]?key|cookie)
+                  (?: "\s*:\s*"[^"]+ | \s*[:=]\s*[^\s"']+ )
+                | \b(?:gh[pousr]_|github_pat_|sk-|xox[baprs]-)[a-z0-9_-]{8,}
+                | (?:AKIA|ASIA)[A-Z0-9]{16}
+                | ://[^/\s]+:[^/\s]+@
+                | -----BEGIN\s+.*PRIVATE\s+KEY-----
+            "#).unwrap()
+        });
         anyhow::ensure!(
-            !text.contains(&self.0),
-            "Remove the agent credential from Workflow data and rotate the grant."
+            !text.contains(&self.0) && !CREDENTIAL.is_match(text),
+            "Remove credentials from Workflow data and rotate any exposed grants."
         );
         Ok(())
     }
@@ -77,14 +91,29 @@ fn tools(author: bool, level: Level, loops: bool) -> Vec<Tool> {
             json!({"source":source,"definition":{"type":"object"}}),
             &["source", "definition"],
         ));
-        tools.push(tool("saveWorkflow","Save a complete definition. Omit revision only to create a new import, which resets grants.",json!({"source":source,"definition":{"type":"object"},"revision":revision}),&["source","definition"]));
+        tools.push(tool(
+            "saveWorkflow",
+            "Save a complete definition. Omit revision only to create a new import, which resets grants.",
+            json!({"source":source,"definition":{"type":"object"},"revision":revision}),
+            &["source","definition"],
+        ));
     }
     if level >= Level::Observe {
-        tools.push(tool("watch","Read current Runs, Step Attempts, pending decisions and activity after an exclusive event cursor (0 for all). Poll with the returned cursor.",json!({"after":{"type":"integer","minimum":0}}),&["after"]));
+        tools.push(tool(
+            "watch",
+            "Read Runs, Attempts, pending decisions and activity after a cursor (0 for all). Poll with the returned cursor.",
+            json!({"after":{"type":"integer","minimum":0}}),
+            &["after"],
+        ));
     }
     let id = json!({"type":"integer","minimum":1});
     if level >= Level::Operate {
-        tools.push(tool("startWorkflow","Start a new Run with typed Workflow inputs. Pass revision to reject stale definitions.",json!({"source":source,"revision":revision,"inputs":{"type":"object"}}),&["source","inputs"]));
+        tools.push(tool(
+            "startWorkflow",
+            "Start a Run with typed Workflow inputs. Pass revision to reject stale definitions.",
+            json!({"source":source,"revision":revision,"inputs":{"type":"object"}}),
+            &["source", "inputs"],
+        ));
         for (name, description) in [
             (
                 "pause",
@@ -109,10 +138,15 @@ fn tools(author: bool, level: Level, loops: bool) -> Vec<Tool> {
                 &["id","decision","additional","reason"],
             ));
         }
-        tools.push(tool("overrideStep","Adjust a paused active wait in an unprotected data Workflow. Provide instructions, replacement outputs or a declared outgoing Step ID as branch.",json!({
-            "id":id,"stepId":{"type":"string"},"attempt":id,"reason":{"type":"string"},
-            "instructions":{"type":"string"},"outputs":{"type":"object"},"branch":{"type":"string"}
-        }),&["id","stepId","attempt","reason"]));
+        tools.push(tool(
+            "overrideStep",
+            "Adjust a paused active wait in a data Workflow without gates. Supply instructions, outputs or an outgoing Step ID as branch.",
+            json!({
+                "id":id,"stepId":{"type":"string"},"attempt":id,"reason":{"type":"string"},
+                "instructions":{"type":"string"},"outputs":{"type":"object"},"branch":{"type":"string"}
+            }),
+            &["id","stepId","attempt","reason"],
+        ));
     }
     tools
 }

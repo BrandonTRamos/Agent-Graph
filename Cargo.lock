@@ -39,6 +39,7 @@ dependencies = [
  "futures-util",
  "hostname",
  "jsonschema",
+ "regex",
  "rmcp",
  "rusqlite",
  "serde",

@@ -9,6 +9,7 @@ rmcp = { version = "3.15", default-features = false, features = ["client", "tran
 
 [dependencies]
 rmcp = { version = "3.15", default-features = false, features = ["server", "transport-io"] }
+regex = "1"
 anyhow.workspace = true
 futures-util.workspace = true
 agent-graph-api = { path = "../local-api" }
