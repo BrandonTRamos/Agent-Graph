@@ -1,6 +1,6 @@
 mod publish;
 mod pull;
-use crate::workspace::Workspace;
+use crate::{run::external::Failure, workspace::Workspace};
 use anyhow::{Context, Result, bail, ensure};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -197,17 +197,44 @@ impl Github {
             .header("Authorization", format!("Bearer {}", self.grant.token))
             .body(body.map(|v| v.to_string()).unwrap_or_default())
             .map_err(|_| anyhow::anyhow!("Invalid GitHub request"))?;
-        self.http
-            .run(request)
-            .ok()
-            .context("GitHub response unknown. Check network and remote state.")
+        self.http.run(request).map_err(|_| {
+            if method == "GET" || path == "/graphql" {
+                Failure::Network.into()
+            } else {
+                Failure::Unknown.into()
+            }
+        })
     }
     fn request(&self, method: &str, path: &str, body: Option<Value>) -> Result<Value> {
         let mut response = self.send(method, path, body)?;
+        let seconds = |name: &str| {
+            response
+                .headers()
+                .get(name)?
+                .to_str()
+                .ok()?
+                .parse::<i64>()
+                .ok()?
+                .checked_mul(1000)
+        };
+        let limited = seconds("x-ratelimit-remaining") == Some(0)
+            || response.headers().contains_key("retry-after");
         match response.status().as_u16() {
             200..=299 => (),
-            401 | 403 => bail!("GitHub access denied. Check sign-in, permissions and rate limit."),
-            429 => bail!("GitHub rate limit. Wait before retrying."),
+            n if n == 429 || (n == 403 && limited) => {
+                let now = crate::now();
+                let reset_at = seconds("x-ratelimit-reset")
+                    .into_iter()
+                    .chain(seconds("retry-after").and_then(|ms| now.checked_add(ms)))
+                    .filter(|t| *t > now && *t <= 8_640_000_000_000_000)
+                    .max()
+                    .unwrap_or(now + 60_000);
+                return Err(Failure::RateLimit { reset_at }.into());
+            }
+            401 | 403 => return Err(Failure::Authentication.into()),
+            502..=504 if method == "GET" || path == "/graphql" => {
+                return Err(Failure::Network.into());
+            }
             n => bail!("GitHub HTTP {n}. Inspect repository and permissions."),
         };
         let bytes = response
@@ -226,6 +253,27 @@ impl Github {
     }
 }
 pub fn execute(ws: &Workspace, args: &Value, profile: &Value, journal: Journal) -> Result<Value> {
+    let service = journal.service;
+    let prefix = format!("{}-*", journal.identity);
+    let result = execute_inner(ws, args, profile, journal);
+    if result.as_ref().is_ok_and(|v| v["status"] != "uncertain") {
+        return result;
+    }
+    // Once a mutation was dispatched, a failed status lookup cannot prove
+    // absence. Keep its journal and the same Attempt for human rechecking.
+    let attempted: bool = service.store.lock().unwrap().0.query_row(
+        "SELECT EXISTS(SELECT 1 FROM github_writes WHERE key GLOB ?)",
+        [prefix],
+        |row| row.get(0),
+    )?;
+    if attempted {
+        return Err(Failure::Unknown)
+            .context("GitHub write uncertain. Inspect GitHub and resume to check again.");
+    }
+    result
+}
+
+fn execute_inner(ws: &Workspace, args: &Value, profile: &Value, journal: Journal) -> Result<Value> {
     validate(args, profile, |_, _| bail!("Invalid resolved GitHub input"))?;
     let gh = Github::open(ws, args, profile)?;
     let repo = &gh.grant.repository;

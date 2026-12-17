@@ -539,3 +539,49 @@ async fn a_workflow_output_error_cannot_repeat_a_verified_deployment() {
     let retry = request(&state, json!({"op":"retry","id":1})).await;
     assert!(retry["error"].is_string());
 }
+
+#[tokio::test]
+async fn verified_absence_schedules_a_retry_behind_a_fresh_deployment_gate() {
+    let _slot = SLOTS.acquire().await.unwrap();
+    let state = TempDir::new().unwrap();
+    let service = launch_scripts(&state);
+    let target = target(&state);
+    write(&state, "export default () => ({n:42})");
+    let mut def = deployment();
+    def["steps"][0]["recovery"] = json!({"network":{"maxRetries":1,"delaySeconds":60}});
+    save(&state, def).await;
+    let gate = approve(&state, &start(&state).await).await;
+    approve(&state, &gate).await;
+    let (stream, write) = incoming(&target);
+    assert_eq!(write["action"], "deploy");
+    drop(stream);
+    let (mut stream, check) = incoming(&target);
+    assert_eq!(check["action"], "status");
+    assert_eq!(check["operation"], write["operation"]);
+    writeln!(
+        stream,
+        "{}",
+        json!({"operation":check["operation"],"status":"absent"})
+    )
+    .unwrap();
+    let mut watch = connect(&state, json!({"op":"watch","after":0})).await;
+    let at = loop {
+        let msg = receive(&mut watch).await;
+        let run = &msg["runs"][0];
+        assert_eq!(run["status"], "running", "{run}");
+        if let Some(at) = run["retryAt"].as_i64() {
+            let a = &run["steps"][0]["attempts"][0];
+            assert_eq!(a["deployment"]["status"], "absent");
+            assert_eq!(at, a["finishedAt"].as_i64().unwrap() + 60000);
+            break at;
+        }
+    };
+    drop(service);
+    let _service = launch_at(&state, Some(at));
+    let msg = settled(&state).await;
+    let decision = &msg["runs"][0]["authorization"]["pending"];
+    assert_eq!(decision["kind"], "gate");
+    assert_ne!(decision["id"], gate["authorization"]["pending"]["id"]);
+    target.set_nonblocking(true).unwrap();
+    assert!(target.accept().is_err());
+}

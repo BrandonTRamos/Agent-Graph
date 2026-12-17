@@ -110,12 +110,9 @@ fn tools(cmd: &mut Command, names: &[&str]) -> Result<()> {
     Ok(())
 }
 
-pub(super) fn spawn(
-    ws: &Workspace,
-    profile: &Value,
-    config: &Value,
-) -> Result<(std::process::Child, io::PipeReader)> {
+pub(super) fn spawn(ws: &Workspace, profile: &Value, config: &Value) -> Result<super::Guard> {
     let workspace = ws.open_private()?;
+    let info = super::teardown::record()?;
     let cwd = Path::new(config["cwd"].as_str().unwrap_or("."));
     ensure!(
         cwd.components()
@@ -132,12 +129,14 @@ pub(super) fn spawn(
     cmd.env_clear().args([
         "--unshare-user",
         "--unshare-pid",
+        "--info-fd",
+        &info.as_raw_fd().to_string(),
         "--new-session",
         "--die-with-parent",
         "--sync-fd",
         &lifetime.as_raw_fd().to_string(),
     ]);
-    let mut fds = vec![lifetime.as_raw_fd()];
+    let mut fds = vec![lifetime.as_raw_fd(), info.as_raw_fd()];
     // Full access is a separate, human-authorized plan. Keep PID supervision
     // and a clean environment but expose the user's Host files and network.
     let mut mounts = None;
@@ -265,7 +264,7 @@ pub(super) fn spawn(
     }
     let child = launch(cmd, fds)?;
     drop(mounts);
-    Ok((child, reaped))
+    Ok(super::Guard(child, reaped, Some(info)))
 }
 
 fn launch(mut cmd: Command, fds: Vec<i32>) -> Result<std::process::Child> {

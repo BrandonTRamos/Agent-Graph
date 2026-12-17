@@ -40,7 +40,7 @@ Use full lowercase 40-character commit IDs. Pass reviewedHead from the approved 
 
 Inspect **Data** or MCP watch for evidence. An inspection can succeed with status pending, unknown, stale, failed or changesRequested. Route on status, including timedOut when set. A merge requires a clean, mergeable PR with matching base and head, complete passing check evidence, and current required approvals. Missing rollups and truncated lists (over 100 checks or reviews) block merge. Optional failing checks also block. Failed GitHub Actions checks include up to the last 32 KiB of filtered job logs for downloads up to 4 MiB. Other jobs retain their links. Inspect logs before sharing because redaction cannot recognize arbitrary secrets.
 
-Push exports are limited to 64 MiB. Writes are journaled before sending. On restart or retry the service verifies refs, issue markers, PR state, review requests or merge results. Unconfirmed writes fail closed. Inspect GitHub before starting a new Run. Retry within the same Run only rechecks uncertain writes. Issue reconciliation checks the 100 newest issues and pull requests. Cancellation cannot roll back remote effects.
+Push exports are limited to 64 MiB. Writes are journaled before sending. On restart or retry the service verifies refs, issue markers, PR state, review requests or merge results. Unconfirmed writes pause for human inspection. Resume rechecks the outstanding operation with the original journal. Safe reads use [failure-specific recovery](recovery.md) for temporary network errors, rate limits and sign-in failures. Issue reconciliation checks the 100 newest issues and pull requests. Cancellation cannot roll back remote effects.
 
 ## Opt-in live verification
 

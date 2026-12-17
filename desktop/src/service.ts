@@ -10,7 +10,16 @@ type Status =
   | "failed"
   | "waiting"
   | "skipped";
+interface Recovery extends Visibility {
+  category: string;
+  nextAction: string;
+  retryAt?: number;
+  resetAt?: number;
+  fallback?: string;
+}
 export interface Attempt extends Visibility {
+  recovery?: Recovery;
+  external?: { action: "execute" | "reattach" | "verify" };
   session?: import("./Session").Session;
   workspace?: string;
   profile?: import("./editor/Command").Profile;
@@ -95,6 +104,7 @@ export interface Run extends Visibility {
   steps: Step[];
 }
 export interface Definition {
+  recovery?: Record<string, { fallback?: string }>;
   scriptFile?: string;
   typescript?: import("./editor/definition").Step["typescript"];
   loop?: import("./editor/definition").Step["loop"];
@@ -115,6 +125,7 @@ export interface Step extends Visibility, Definition {
   attempts: Attempt[];
 }
 export interface Activity extends Visibility {
+  recovery?: Recovery;
   data?: Visibility & {
     request?: string;
     stdout?: string;

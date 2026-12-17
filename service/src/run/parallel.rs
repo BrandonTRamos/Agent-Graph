@@ -270,6 +270,8 @@ impl Branch {
             error: None,
             prompt: None,
             profile: None,
+            recovery: None,
+            external: None,
             resources: None,
             deployment: None,
         });

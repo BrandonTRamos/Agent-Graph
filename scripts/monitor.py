@@ -296,3 +296,44 @@ async def exercise_terminal(app, ws, runs):
     assert app.evaluate(panel + "return pane.scrollTop") == 55
     app.click("Resume following output")
     assert app.evaluate(at_end)
+    app.click("Dashboard")
+    await exercise_interventions(app, ws, runs)
+
+
+async def exercise_interventions(app, ws, runs):
+    # A refused write ends Attempt 1. An uncertain write pauses Attempt 2
+    # until verification. Neither decision can expose the final result early.
+    auth = dict(category="authentication", nextAction="Sign in again, then resume from the desktop")
+    unknown = dict(category="unknown", nextAction="Inspect the remote outcome. Resume to verify again or cancel")
+    write = step("Write", "failed", finishedAt=START, recovery=auth, error="Authentication failed")
+    write["attempts"].append(dict(number=2, status="succeeded", startedAt=START, finishedAt=START,
+                                  outputs={"receipt": "confirmed-write"}))
+    runs.insert(0, run(191, "Relay", "Write recovery", "succeeded", [write]))
+    history = [
+        dict(kind="interventionRequired", attempt=1, recovery=auth, error="Authentication failed"),
+        dict(kind="resumed", attempt=1, reason="authentication"),
+        dict(kind="stepStarted", attempt=2),
+        dict(kind="interventionRequired", attempt=2, recovery=unknown, error="Outcome unknown"),
+        dict(kind="resumed", attempt=2, reason="unknown"),
+        dict(kind="writeConfirmed", attempt=2),
+        dict(kind="stepSucceeded", attempt=2),
+    ]
+    events = [dict(seq=305+i, at=START, runId=191, stepId="Write", **e) for i, e in enumerate(history)]
+    await ws.send(json.dumps(dict(cursor=311, runs=runs, events=events)))
+    await asyncio.to_thread(app.expect, "Write recovery")
+    app.click("Write recovery")
+    app.click("Replay")
+    for _ in range(3):
+        app.click("Previous event")
+    pane = "return document.querySelector('aside .identity').innerText"
+    app.expect("Inspect the remote outcome", "Outcome unknown")
+    assert "Paused" in app.evaluate(pane), app.text()
+    assert not app.evaluate("return !!document.querySelector('header button.resume,header button.cancel')")
+    app.click("Next event")
+    assert "Running" in app.evaluate(pane) and "Outcome unknown" not in app.evaluate(pane)
+    app.click("Data")
+    assert "confirmed-write" not in app.text()
+    for _ in range(4):
+        app.click("Previous event")
+    app.expect("Paused", "Sign in again", "Authentication failed")
+    assert "Failed" in app.evaluate(pane) and "Attempt 2" not in app.text()

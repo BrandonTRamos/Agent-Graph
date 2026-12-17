@@ -2,9 +2,11 @@ mod agent;
 mod calls;
 mod command;
 mod deployment;
+pub(crate) mod external;
 mod graph;
 mod intervention;
 mod parallel;
+mod recovery;
 use crate::workflow::Snapshot;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -15,6 +17,8 @@ pub struct Run {
     pub id: i64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     loop_pause: Option<Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    retry_at: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     inputs: Option<Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -83,6 +87,10 @@ struct Attempt {
     #[serde(skip_serializing_if = "Option::is_none")]
     resources: Option<Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    recovery: Option<Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    external: Option<external::External>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     deployment: Option<deployment::Deployment>,
 }
 
@@ -91,6 +99,7 @@ impl Run {
         Self {
             id,
             loop_pause: None,
+            retry_at: None,
             inputs: None,
             outputs: None,
             workspace: None,
@@ -123,6 +132,8 @@ impl Run {
                         error: None,
                         prompt: None,
                         profile: None,
+                        recovery: None,
+                        external: None,
                         resources: None,
                         deployment: None,
                     }],
@@ -142,6 +153,12 @@ impl Run {
     pub fn due(&self) -> Option<i64> {
         if !matches!(self.status, Status::Running | Status::Paused) || self.command_pending() {
             return None;
+        }
+        if self.status == Status::Paused && self.waiting_for_retry() {
+            return None;
+        }
+        if let Some(at) = self.retry_at {
+            return Some(at);
         }
         let step = &self.steps[self.current];
         if let Some(child) = step.iterations.last() {
@@ -220,6 +237,8 @@ impl Run {
             error: None,
             prompt: None,
             profile: None,
+            recovery: None,
+            external: None,
             resources: None,
             deployment: None,
         });
@@ -245,6 +264,73 @@ impl Run {
         {
             return self.extend(db, at, actor, &decision, additional, &reason);
         }
+        let mut invocation = &*self;
+        while let Some(child) = invocation.steps[invocation.current]
+            .iterations
+            .last()
+            .filter(|c| c.status != Status::Succeeded)
+        {
+            invocation = child;
+        }
+        let last = invocation.steps[invocation.current].attempts.last();
+        if matches!(op, Operation::Retry { .. })
+            && invocation.status == Status::Failed
+            && last.is_some_and(|attempt| attempt.status == Status::Succeeded)
+        {
+            return Err(
+                "The final Step completed. Correct the Workflow output mapping and start a new Run.",
+            );
+        }
+        if matches!(op, Operation::Retry { .. })
+            && last
+                .and_then(|a| a.recovery.as_ref())
+                .and_then(|r| r["resetAt"].as_i64())
+                .is_some_and(|reset| at < reset)
+        {
+            return Err("Wait for the provider rate limit to reset before retrying");
+        }
+        let category = last
+            .and_then(|a| a.recovery.as_ref())
+            .and_then(|r| r["category"].as_str());
+        let blocked = matches!(
+            category,
+            Some("authentication" | "unknown" | "sessionUnavailable")
+        );
+        if category == Some("sessionUnavailable")
+            && last.is_some_and(|a| {
+                a.external
+                    .as_ref()
+                    .is_some_and(|op| op.kind == external::Kind::LocalSession)
+            })
+            && matches!(op, Operation::Resume { .. } | Operation::Retry { .. })
+        {
+            return Err(
+                "Cannot reattach a terminated session. Inspect the Workspace and cancel this Run.",
+            );
+        }
+        let uncertain = last.is_some_and(|a| {
+            a.deployment.is_none()
+                && a.external.as_ref().is_some_and(|op| {
+                    matches!(
+                        op.kind,
+                        external::Kind::Session | external::Kind::Write | external::Kind::Journal
+                    )
+                })
+                && matches!(
+                    a.status,
+                    Status::Running | Status::Paused | Status::Cancelled
+                )
+        });
+        if uncertain && matches!(op, Operation::Retry { .. }) {
+            return Err("Cannot repeat an unresolved external operation");
+        }
+        if blocked
+            && matches!(op, Operation::Resume { .. } | Operation::Retry { .. })
+            && actor != "local user"
+        {
+            return Err("Human intervention required");
+        }
+        let reason = category.map(str::to_owned);
         let kind = match op {
             Operation::Pause { .. } if self.status == Status::Running => {
                 self.status = Status::Paused;
@@ -260,6 +346,15 @@ impl Run {
                 }
                 if self.loop_pause.is_some() {
                     return Err("Extend the Loop or cancel this Run");
+                }
+                if matches!(category, Some("unknown" | "sessionUnavailable")) {
+                    let a = self.active_attempt_mut().unwrap();
+                    a.status = Status::Running;
+                    a.error = None;
+                    a.recovery = None;
+                    if let Some(op) = a.external.as_mut() {
+                        op.failure = None;
+                    }
                 }
                 if let Some(a) = self.unresolved_deployment() {
                     a.status = Status::Running;
@@ -287,6 +382,12 @@ impl Run {
                         .map(|ws| format!("Workspace retained at {}", ws.path.display()))
                         .collect(),
                 );
+                if uncertain {
+                    self.remaining_effects
+                        .as_mut()
+                        .unwrap()
+                        .push("External effect may remain. Inspect the remote system.".into());
+                }
                 if let Some(a) = self.unresolved_deployment() {
                     let d = a.deployment.as_mut().unwrap();
                     d.status = deployment::State::Unknown;
@@ -333,6 +434,8 @@ impl Run {
                         error: None,
                         prompt: None,
                         profile: None,
+                        recovery: None,
+                        external: None,
                         resources: None,
                         deployment: None,
                     });
@@ -361,6 +464,9 @@ impl Run {
         }
         let mut event = self.event(kind, at);
         event["actor"] = json!(actor);
+        if blocked {
+            event["reason"] = json!(reason);
+        }
         if let Some(effects) = &self.remaining_effects {
             event["remainingEffects"] = json!(effects);
         }

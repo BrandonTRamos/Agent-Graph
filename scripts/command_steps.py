@@ -84,3 +84,72 @@ def exercise_commands(app, home):
     app.click("Iterations")
     app.click("Iteration 1")
     app.expect("Stopping condition unmet", "verified", "[Redacted]")
+
+    # Inspect a completed recovery through both installed clients.
+    review = {"id": "review", "prompt": "Review", "result": {}, "outputs": outputs,
+              "recovery": {"invalidOutput": {"maxRetries": 1, "delaySeconds": 1, "fallback": "stop"}}}
+    recovery = {"version": 1, "name": "Correction", "inputs": empty,
+                "steps": [review, {"id": "stop", "result": {}, "outputs": empty}]}
+    (folder / "correction.workflow.json").write_text(json.dumps(recovery))
+    app.click("Dashboard")
+    app.click("Open Workflow")
+    app.click("Change Workflow")
+    fill("file", "correction.workflow.json")
+    app.click("Load Workflow")
+    app.expect("Correction")
+    app.click("Trust and grants")
+    app.expect("No agent grants")
+    fill("agentLabel", "Recovery-observer")
+    app.click("Grant access")
+    app.expect("Copy this credential now")
+    token = app.evaluate("return document.querySelector('.workflow-access input[readonly]').value")
+    app.click("Trust and grants")
+    app.click("Start Workflow")
+    app.expect("Review execution")
+    app.call(app.element("//input[@name='decisionReason']") + "/value", {"text": "Exercise recovery"})
+    app.click("Approve")
+    app.expect("Attempt 2", "Continue to stop")
+    app.click("Attempt 1")
+    app.expect("Request a corrected result", "Retry scheduled", "invalidOutput")
+    observation = call(home, token, "watch", {"after": 0})
+    attempts = observation["runs"][0]["steps"][0]["attempts"]
+    assert attempts[0]["recovery"]["retryAt"] <= attempts[1]["startedAt"]
+    assert attempts[1]["recovery"]["fallback"] == "stop"
+
+    # Use the installed adapter's public Watch history as the Replay cursor.
+    run = observation["runs"][0]
+    events = [e for e in observation["events"] if e["runId"] == run["id"]]
+    scheduled = next(i for i, e in enumerate(events) if e["kind"] == "retryScheduled")
+    failed = next(i for i, e in enumerate(events) if e["kind"] == "stepFailed")
+    retry_at = events[scheduled]["recovery"]["retryAt"]
+    assert retry_at == events[scheduled]["at"] + 1000
+
+    def check_retry():
+        app.expect("Request a corrected result", "Retry scheduled for", "invalidOutput")
+        assert app.evaluate("""
+            const pane = document.querySelector('aside .identity');
+            return pane.querySelector('button[aria-pressed=true]').innerText === 'Attempt 1' &&
+                pane.innerText.includes('Failed') && pane.innerText.includes(arguments[0]) &&
+                [...pane.querySelectorAll('time')].some(t => Date.parse(t.dateTime) === arguments[1]);
+        """, attempts[0]["error"], retry_at), app.text()
+        assert "Continue to stop" not in app.text()
+
+    check_retry()
+    app.click("Replay")
+    for _ in events[scheduled + 1:]:
+        app.click("Previous event")
+    check_retry()
+    assert "Attempt 2" not in app.text()
+    assert not app.evaluate("""
+        return [...document.querySelectorAll('button:enabled')].some(b =>
+            b.getClientRects().length && ['Pause', 'Cancel', 'Retry', 'Approve', 'Resume', 'Edit'].includes(b.innerText.trim()))
+    """)
+    app.click("Previous event")
+    assert "Request a corrected result" not in app.text() and attempts[0]["error"] not in app.text()
+    for _ in events[scheduled:failed + 1]:
+        app.click("Next event")
+    app.expect("Attempt 2", "Continue to stop", attempts[1]["error"])
+    assert "Retry scheduled" not in app.text()
+    app.click("Attempt 1")
+    check_retry()
+    app.click("Live")

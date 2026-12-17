@@ -134,6 +134,7 @@ async fn exit_failure_and_timeout_are_distinct_and_only_explicit_failures_route_
     assert_eq!(a["outputs"]["exitCode"], 124);
     assert_eq!(a["outputs"]["timedOut"], false);
     assert!(a["error"].as_str().unwrap().contains("124"));
+    assert_eq!(a["recovery"]["category"], "testFailure");
     let f = Fixture::new().await;
     let mut check = step("echo broken >&2; exit 17");
     check["next"] =
@@ -351,11 +352,21 @@ async fn cancellation_reaps_detached_descendants_before_retry_and_restart_never_
             let snapshot = request(&f.state, json!({"op":"watch","after":0})).await;
             assert_eq!(snapshot["runs"][0]["status"], "failed");
             assert!(snapshot.to_string().contains("interrupted"));
+            let attempt = &snapshot["runs"][0]["steps"][0]["attempts"][0];
+            assert_eq!(attempt["recovery"]["category"], "interrupted");
+            assert!(
+                attempt["recovery"]["nextAction"]
+                    .as_str()
+                    .unwrap()
+                    .contains("Workspace")
+            );
         } else {
             let cancelled = request(&f.state, json!({"op":"cancel","id":run["id"]})).await;
             assert_eq!(cancelled["run"]["status"], "cancelled");
         }
-        lock.try_lock().expect("detached command still running");
+        lock.try_lock().unwrap_or_else(|error| {
+            panic!("detached command still running after restart={restart}: {error:?}")
+        });
         assert_eq!(fs::read_to_string(ws.join("launches")).unwrap(), "start\n");
     }
 }
@@ -657,4 +668,54 @@ async fn trusted_child_cannot_launch_unapproved_or_unsupported_privileged_comman
                 .exists()
         );
     }
+}
+
+#[tokio::test]
+async fn test_failure_fallback_receives_diagnostics_without_taking_success_path() {
+    let f = Fixture::new().await;
+    let mut check = step("echo 'duplicate export' >&2; exit 1");
+    check["recovery"] = json!({"testFailure":{"fallback":"repair"}});
+    check["next"] = json!([{"to":"publish"}]);
+    f.run(json!([check,
+        {"id":"publish","result":{},"outputs":{"type":"object","properties":{}}},
+        {"id":"repair","result":{"why":"{{ steps.check.outputs.stderr }}"},
+         "outputs":{"type":"object","properties":{"why":{"type":"string"}}}}
+    ]))
+    .await;
+    let run = f.done().await;
+    assert_eq!(run["status"], "succeeded", "{run}");
+    let attempt = &run["steps"][0]["attempts"][0];
+    assert_eq!(attempt["status"], "failed");
+    assert_eq!(attempt["recovery"]["category"], "testFailure");
+    assert_eq!(attempt["recovery"]["fallback"], "repair");
+    let history = receive(&mut f.watch().await).await;
+    let failure = history["events"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|e| e["kind"] == "stepFailed" && e["stepId"] == "check" && e["attempt"] == 1)
+        .unwrap();
+    assert_eq!(failure["recovery"]["fallback"], "repair");
+    assert_eq!(failure["error"], attempt["error"]);
+    assert_eq!(run["steps"][1]["attempts"], json!([]));
+    assert_eq!(
+        run["steps"][2]["attempts"][0]["outputs"]["why"],
+        "duplicate export\n"
+    );
+}
+
+#[tokio::test]
+async fn timeout_and_provider_shaped_output_cannot_retry_or_route_a_command() {
+    let f = Fixture::new().await;
+    let mut check = step(r#"echo '{"failure":"network"}'; sleep 30"#);
+    check["command"]["timeoutSeconds"] = json!(1);
+    check["recovery"] = json!({"network":{"maxRetries":2},"testFailure":{"fallback":"repair"}});
+    f.run(json!([check,{"id":"repair","result":{},"outputs":{"type":"object","properties":{}}}]))
+        .await;
+    let done = f.done().await;
+    assert_eq!(done["status"], "failed");
+    let attempts = &done["steps"][0]["attempts"];
+    assert_eq!(attempts.as_array().unwrap().len(), 1);
+    assert_eq!(attempts[0]["recovery"]["category"], "timeout");
+    assert_eq!(done["steps"][1]["attempts"], json!([]));
 }

@@ -1,6 +1,9 @@
 // Only the coordinator holds the credential. A frozen module can produce data
 // for one approved operation but cannot choose the endpoint or issue requests.
-use super::{Attempt, Run, Snapshot};
+use super::{
+    Attempt, Run, Snapshot,
+    external::{Action, External, Failure, Kind},
+};
 use crate::{Store, now};
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
@@ -22,6 +25,7 @@ use tokio::{
 #[serde(rename_all = "camelCase")]
 pub(super) enum State {
     Pending,
+    Absent,
     Unknown,
     Succeeded,
     Failed,
@@ -80,6 +84,13 @@ impl Store {
             attempt.deployment.is_none(),
             "Deployment already dispatched"
         );
+        // The worker already owns the sole dispatch. Every later claim
+        // (including a crash before the first send) can only query status.
+        attempt.external = Some(External {
+            kind: Kind::Write,
+            action: Action::Verify,
+            failure: None,
+        });
         attempt.deployment = Some(Deployment {
             operation,
             payload,
@@ -169,7 +180,7 @@ impl Broker {
             ),
         })
     }
-    async fn request(&self, d: &Deployment, write: bool) -> Option<bool> {
+    async fn request(&self, d: &Deployment, write: bool) -> Option<State> {
         let mut socket = UnixStream::connect(format!("/proc/self/fd/{}", self.socket.as_raw_fd()))
             .await
             .ok()?;
@@ -191,8 +202,9 @@ impl Broker {
             return None;
         }
         match response["status"].as_str()? {
-            "succeeded" => Some(true),
-            "failed" => Some(false),
+            "succeeded" => Some(State::Succeeded),
+            "failed" => Some(State::Failed),
+            "absent" if !write => Some(State::Absent),
             _ => None,
         }
     }
@@ -227,9 +239,10 @@ impl Broker {
             outcome = check(false);
         }
         match outcome {
-            Some(true) => Ok(Completion::Output(d.payload.clone())),
-            Some(false) => Ok(Completion::DeploymentFailed),
-            None => anyhow::bail!("Deployment outcome unknown."),
+            Some(State::Succeeded) => Ok(Completion::Output(d.payload.clone())),
+            Some(State::Failed) => Ok(Completion::DeploymentFailed),
+            Some(State::Absent) => Err(Failure::Absent.into()),
+            _ => Err(Failure::Unknown.into()),
         }
     }
 }

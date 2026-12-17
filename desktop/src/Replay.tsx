@@ -40,6 +40,8 @@ export function atEvent(source: Run, events: Activity[]): Run {
   };
   const steps = new Map(run.steps.map((s) => [s.id, s]));
   const recordedSteps = new Map(source.steps.map((s) => [s.id, s]));
+  // Resume is recorded on the Run even when a nested Attempt was blocked.
+  let blocked: Attempt | undefined;
   for (const e of events) {
     if (restricted(e)) continue;
     const step = steps.get(e.stepId);
@@ -48,9 +50,17 @@ export function atEvent(source: Run, events: Activity[]): Run {
       e.kind === "approvalRequested" ||
       e.kind === "paused" ||
       e.kind === "deploymentUnknown" ||
+      e.kind === "interventionRequired" ||
       e.outcome === "pause"
     )
       run.status = "paused";
+    if (e.kind === "resumed" && blocked) {
+      blocked.status = "running";
+      blocked.error = undefined;
+      blocked.recovery = undefined;
+      blocked.output = null;
+      blocked = undefined;
+    }
     if (["approved", "resumed", "retried", "loopExtended"].includes(e.kind)) {
       run.status = "running";
       run.finishedAt = null;
@@ -112,8 +122,21 @@ export function atEvent(source: Run, events: Activity[]): Run {
     if (e.kind === "callSucceeded") parent.status = "succeeded";
     if (e.kind === "failed") parent.status = "failed";
     if (e.limit) current.limit = e.limit;
+    if (e.recovery && !restricted(e.recovery)) a.recovery = e.recovery;
+    if (e.kind === "interventionRequired") {
+      // Authentication refused the operation. Verification and reattachment
+      // instead continue the same Attempt after the user resumes.
+      if (a.recovery?.category === "authentication") {
+        a.status = "failed";
+        a.finishedAt = e.at;
+      } else {
+        a.status = "paused";
+        blocked = a;
+      }
+    }
     if (e.kind === "deploymentUnknown") {
       a.status = "paused";
+      blocked = a;
       a.output = e.reason ?? null;
       a.deployment = { status: "unknown", operation: e.operation };
     } else if (
@@ -122,11 +145,14 @@ export function atEvent(source: Run, events: Activity[]): Run {
         "deploymentChecking",
         "deploymentVerified",
         "deploymentFailed",
+        "deploymentAbsent",
       ].includes(e.kind)
     ) {
       if (a.status === "paused") {
         a.status = "running";
         a.output = null;
+        a.recovery = undefined;
+        blocked = undefined;
         run.status = "running";
       }
       a.deployment = {
@@ -182,6 +208,7 @@ export function atEvent(source: Run, events: Activity[]): Run {
       continue;
     }
     if (
+      e.kind === "retryScheduled" ||
       e.kind === "stepFailed" ||
       e.kind === "stepSucceeded" ||
       e.kind === "succeeded" ||
@@ -195,6 +222,7 @@ export function atEvent(source: Run, events: Activity[]): Run {
           e.kind === "cancelled"
             ? "cancelled"
             : e.kind === "failed" ||
+                e.kind === "retryScheduled" ||
                 e.kind === "stepFailed" ||
                 e.timedOut ||
                 e.exitCode

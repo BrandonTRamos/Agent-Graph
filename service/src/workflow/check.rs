@@ -98,6 +98,14 @@ fn mapping(fields: &Availability, value: &Value, schema: &Value, label: &str) ->
     Ok(())
 }
 
+fn recovery_edges(step: &Value) -> impl Iterator<Item = (&str, &str)> {
+    step["recovery"]
+        .as_object()
+        .into_iter()
+        .flatten()
+        .filter_map(|(category, rule)| Some((category.as_str(), rule["fallback"].as_str()?)))
+}
+
 pub fn graph(
     definition: &Value,
     files: &super::Files,
@@ -123,6 +131,12 @@ pub fn graph(
     let mut incoming = vec![0; steps.len()];
     for step in steps {
         let id = step["id"].as_str().unwrap();
+        for (category, to) in recovery_edges(step) {
+            let dest = ids
+                .get(to)
+                .with_context(|| format!("Step {id}.recovery.{category}: unknown Step {to}"))?;
+            incoming[*dest] += 1;
+        }
         if let Some(to) = step["loop"]["fallback"].as_str() {
             let dest = ids
                 .get(to)
@@ -286,6 +300,25 @@ pub fn graph(
                 Ok(String::new())
             })
             .with_context(|| format!("Step {id}.prompt"))?;
+        }
+        for (category, to) in recovery_edges(step) {
+            let dest = ids[to];
+            let mut branch = fields.clone();
+            // Test failures expose a validated Command result. No other failure
+            // promises a value, including invalid agent output.
+            branch.declare(&format!("steps.{id}.outputs"), &step["outputs"]);
+            if category != "testFailure" {
+                branch.certain.clone_from(&fields.certain);
+            }
+            if let Some(previous) = &mut paths[dest] {
+                previous.merge(branch);
+            } else {
+                paths[dest] = Some(branch);
+            }
+            incoming[dest] -= 1;
+            if incoming[dest] == 0 {
+                ready.push_back(dest);
+            }
         }
         fields.declare(&format!("steps.{id}.outputs"), &step["outputs"]);
         if let Some(until) = step["loop"].get("until") {

@@ -305,13 +305,28 @@ async fn failure_diagnostics_never_publish_invalid_results_or_private_details() 
     ] {
         let f = Fixture::new(false).await;
         let mut step = agent("test", prompt);
+        // Exercise terminal diagnostics with correction retries disabled.
+        if prompt == "bad" {
+            step["recovery"] = json!({"invalidOutput":{"maxRetries":0}});
+        }
         if prompt == "unsupported" {
             step["agent"]["effort"] = json!("ultra");
         }
         f.run(json!([step])).await;
-        let run = f.done().await;
+        let mut client = f.watch().await;
+        let run = loop {
+            let msg = receive(&mut client).await;
+            let run = &msg["runs"][0];
+            if run["status"] != "running" || run["retryAt"].is_number() {
+                break run.clone();
+            }
+        };
         let attempt = &run["steps"][0]["attempts"][0];
-        assert_eq!(run["status"], "failed", "{prompt}");
+        match prompt {
+            "expired" => assert_eq!(run["status"], "paused"),
+            "quota" => assert_eq!(run["retryAt"], 2_000_000_000_000_i64),
+            _ => assert_eq!(run["status"], "failed", "{prompt}"),
+        }
         assert!(attempt["outputs"].is_null());
         assert!(
             attempt["error"].as_str().unwrap().contains(expected),
@@ -381,7 +396,20 @@ async fn interrupt_and_service_restart_retain_identity_without_replaying_the_tur
             let r=request(&f.state,json!({"op":"sessionAction","id":run["id"],"turn":session["turn"],"action":"interrupt"})).await;
             assert!(r["run"].is_object(), "{r}");
         }
-        let done = f.done().await;
+        let done = if crash {
+            let msg = receive(&mut f.watch().await).await;
+            let run = &msg["runs"][0];
+            assert_eq!(run["status"], "paused");
+            assert_eq!(
+                run["steps"][0]["attempts"][0]["recovery"]["category"],
+                "sessionUnavailable"
+            );
+            let attempt = request(&f.state, json!({"op":"resume","id":run["id"]})).await;
+            assert!(attempt["error"].as_str().unwrap().contains("reattach"));
+            run.clone()
+        } else {
+            f.done().await
+        };
         let a = &done["steps"][0]["attempts"][0];
         assert_eq!(a["session"]["id"], session["id"]);
         assert_eq!(a["session"]["actions"], json!([]));
@@ -511,4 +539,26 @@ async fn repeated_call_keeps_frozen_prompts_and_one_fresh_conversation_per_itera
     assert_eq!(first["outputs"]["answer"], "iteration 1");
     assert_eq!(second["outputs"]["answer"], "iteration 2");
     assert_ne!(first["session"]["id"], second["session"]["id"]);
+}
+
+#[tokio::test]
+async fn malformed_agent_result_requests_correction_without_repeating_a_completed_step() {
+    let f = Fixture::new(false).await;
+    let mut first = agent("base", "fresh");
+    first["next"] = json!([{"to":"review"}]);
+    let mut review = agent("review", "bad");
+    review["recovery"] = json!({"invalidOutput":{"maxRetries":1,"delaySeconds":1}});
+    f.run(json!([first, review])).await;
+    let run = f.done().await;
+    assert_eq!(run["status"], "succeeded");
+    let attempts = &run["steps"][1]["attempts"];
+    assert_eq!(attempts[0]["status"], "failed");
+    assert_eq!(attempts[0]["recovery"]["category"], "invalidOutput");
+    assert!(
+        attempts[1]["outputs"]["answer"]
+            .as_str()
+            .unwrap()
+            .contains("Correct")
+    );
+    assert_eq!(run["steps"][0]["attempts"].as_array().unwrap().len(), 1);
 }

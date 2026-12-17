@@ -51,12 +51,21 @@ const labels: Record<string, string> = {
   githubProgress: "GitHub requirements updated",
   githubFinished: "GitHub operation finished",
   scriptFinished: "TypeScript finished",
+  deploymentAbsent: "Deployment confirmed absent",
   deploymentChecking: "Checking deployment status",
   deploymentVerified: "Deployment verified",
   deploymentRequested: "Deployment requested",
   deploymentFailed: "Deployment failed",
   deploymentUnknown: "Deployment outcome unknown",
   commandOutput: "Command output",
+  retryScheduled: "Retry scheduled",
+  interventionRequired: "Human intervention required",
+  verifyingWrite: "Checking remote outcome",
+  writeConfirmed: "Remote write confirmed",
+  reattachingSession: "Reconnecting to session",
+  sessionReattached: "Session reconnected",
+  operationRecovered: "Resuming read",
+  operationFinished: "Operation finished",
   commandFinished: "Command finished",
   stepStarted: "Step started",
   stepSucceeded: "Step finished",
@@ -166,7 +175,7 @@ export default function Inspector({
                       )
                     : latest(s)?.status === "running",
                 ) && "Wait still running. "}
-                Resume to allow the next Step to start.
+                Check the current Step before resuming.
               </>
             )}
           </p>
@@ -264,6 +273,27 @@ function Field({ label, value }: { label: string; value: unknown }) {
   );
 }
 
+function Recovery({ value }: { value?: Attempt["recovery"] }) {
+  if (!value || restricted(value)) return null;
+  return (
+    <p>
+      {redact(value.category)} · {redact(value.nextAction)}
+      {value.retryAt == null && value.resetAt != null && (
+        <>
+          {" "}
+          · Reset <Time at={value.resetAt} />
+        </>
+      )}
+      {value.retryAt != null && (
+        <>
+          {" "}
+          · Retry scheduled for <Time at={value.retryAt} />
+        </>
+      )}
+    </p>
+  );
+}
+
 function Event({ event: e }: { event: Activity }) {
   if (restricted(e)) return <article>Restricted</article>;
   return (
@@ -298,6 +328,7 @@ function Event({ event: e }: { event: Activity }) {
       )}
       {e.data !== undefined && <pre>{evidence(e.data)}</pre>}
       {e.error && <p role="alert">{redact(e.error)}</p>}
+      {e.callPath && <Recovery value={e.recovery} />}
       {e.timedOut && (
         <p role="alert">
           Command timed out. Inspect the Workspace before retrying.
@@ -436,6 +467,7 @@ function Panel({
               !step.parallel &&
               !step.iterations &&
               !attempt.resources &&
+              !attempt.external &&
               attempt.dueAt && (
                 <>
                   Due <Time at={attempt.dueAt} />
@@ -444,6 +476,7 @@ function Panel({
             )}
           </p>
         )}
+        <Recovery value={attempt?.recovery} />
         {reason(attempt) ??
           (step.reason && redact(step.reason)) ??
           (!attempt && skipReason(run, step, events))}
