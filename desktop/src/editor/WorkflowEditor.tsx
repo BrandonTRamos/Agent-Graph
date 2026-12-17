@@ -1,3 +1,4 @@
+import { githubStep } from "./GitHub";
 import { commandStep } from "./Command";
 import { useState, useEffect, useRef } from "react";
 import { invoke } from "@tauri-apps/api/core";
@@ -143,7 +144,14 @@ export default function WorkflowEditor({
     });
   }
   function add(
-    kind: "Wait" | "Data" | "TypeScript" | "Command" | "Subworkflow" | "Loop",
+    kind:
+      | "Wait"
+      | "Data"
+      | "GitHub"
+      | "TypeScript"
+      | "Command"
+      | "Subworkflow"
+      | "Loop",
   ) {
     const call = kind === "Loop" || kind === "Subworkflow";
     let index = draft.steps.length + 1;
@@ -153,12 +161,14 @@ export default function WorkflowEditor({
       id,
       name: kind,
       ...(kind === "Wait" ? { waitSeconds: 1 } : {}),
-      ...(kind === "Command"
-        ? commandStep()
-        : {
-            outputs: { type: "object", properties: {} },
-            result: call || kind === "TypeScript" ? undefined : {},
-          }),
+      ...(kind === "GitHub"
+        ? githubStep()
+        : kind === "Command"
+          ? commandStep()
+          : {
+              outputs: { type: "object", properties: {} },
+              result: call || kind === "TypeScript" ? undefined : {},
+            }),
       position: { x: 0, y: draft.steps.length * 120 },
     };
     if (kind === "TypeScript") {
@@ -330,6 +340,7 @@ export default function WorkflowEditor({
               <Terminal />
               Command
             </button>
+            <button onClick={() => add("GitHub")}>GitHub</button>
             <button onClick={() => select("")}>
               <GitBranch />
               Workflow

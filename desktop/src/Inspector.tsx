@@ -36,6 +36,8 @@ const labels: Record<string, string> = {
   milestoneReached: "Milestone reached",
   stepFailed: "Step failed · recovery route selected",
   command: "Command output",
+  githubProgress: "GitHub requirements updated",
+  githubFinished: "GitHub operation finished",
   scriptFinished: "TypeScript finished",
   deploymentChecking: "Checking deployment status",
   deploymentVerified: "Deployment verified",
@@ -288,6 +290,7 @@ function Event({ event: e }: { event: Activity }) {
           Command timed out. Inspect the Workspace before retrying.
         </p>
       )}
+      {e.github !== undefined && <Field label="GitHub" value={e.github} />}
       {e.operation !== undefined && (
         <Field label="Deployment operation" value={e.operation} />
       )}

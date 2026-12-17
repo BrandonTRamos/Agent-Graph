@@ -73,12 +73,15 @@ impl Store {
             .collect::<Result<Vec<i64>, _>>()?;
         for id in ids {
             let mut run = self.load_run(id)?;
-            if run.command_pending()
-                && run
-                    .active_attempt_mut()
-                    .is_some_and(|a| a.deployment.is_some())
+            if run
+                .pending_command()
+                .is_some_and(|(_, def, _)| def.get("github").is_some())
+                || run.command_pending()
+                    && run
+                        .active_attempt_mut()
+                        .is_some_and(|a| a.deployment.is_some())
             {
-                // A durable deployment record changes this job into a status lookup.
+                // Deployment records and GitHub write intents allow safe reconciliation.
                 self.0
                     .execute("UPDATE commands SET claimed=0 WHERE id=?", [id])?;
                 continue;
@@ -100,12 +103,23 @@ impl Store {
         if let Some((_, step, _)) = run.pending_command() {
             let at = now();
             let mut event = run.command_event("commandFinished", at);
+            let github = step.get("github").is_some();
             let script = step.get("typescript").is_some();
-            if script {
+            if github {
+                event["kind"] = json!("githubFinished");
+            } else if script {
                 event["kind"] = json!("scriptFinished");
             }
             let error = match &result {
-                Ok(Completion::Output(out)) if !script => command_failure(step, out),
+                Ok(Completion::Output(out))
+                    if step["github"]["action"] == "merge" && out["status"] != "merged" =>
+                {
+                    Some(
+                        "Merge blocked. Inspect the reviewed revision, required checks and GitHub reviews."
+                            .into(),
+                    )
+                }
+                Ok(Completion::Output(out)) if !script && !github => command_failure(step, out),
                 _ => None,
             };
             let a = run.active_attempt_mut().unwrap();
@@ -144,8 +158,12 @@ impl Store {
                     )
                 }
                 Ok(Completion::Output(out)) => {
-                    for field in ["exitCode", "timedOut", "durationMs"] {
-                        event[field] = out[field].clone();
+                    if github {
+                        event["github"] = out.clone()
+                    } else {
+                        for field in ["exitCode", "timedOut", "durationMs"] {
+                            event[field] = out[field].clone();
+                        }
                     }
                     a.error = error;
                     a.outputs = Some(out);
@@ -239,9 +257,38 @@ impl Service {
             return Ok(Completion::Output(result));
         }
         let ws = run.workspace.as_ref().context(
-            "Register the repository and start a Project Workflow to use a Command Step",
+            "Register the repository and start a Project Workflow to use a Command Step or GitHub Step",
         )?;
-
+        if step.get("github").is_some() {
+            let attempt = invocation.steps[invocation.current]
+                .attempts
+                .last()
+                .unwrap();
+            let args = attempt
+                .resources
+                .as_ref()
+                .context("Missing GitHub operation")?;
+            let mut event = run.command_event("github", 0);
+            // Attempts share a remote identity. Loop Iterations do not.
+            event.as_object_mut().unwrap().remove("attempt");
+            for call in event["callPath"].as_array_mut().into_iter().flatten() {
+                call.as_object_mut().unwrap().remove("attempt");
+            }
+            let identity = crate::workflow::revision(&serde_json::to_vec(&(event, &ws.path))?);
+            return crate::github::execute(
+                ws,
+                args,
+                &step["profile"],
+                crate::github::Journal {
+                    service: self,
+                    id,
+                    identity,
+                    progress: run.command_event("githubProgress", 0),
+                    started: attempt.started_at,
+                },
+            )
+            .map(Completion::Output);
+        }
         execution::resources(&step["profile"])?;
         ws.verify()?;
         execution::run(

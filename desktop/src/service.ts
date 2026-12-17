@@ -123,6 +123,7 @@ export interface Activity extends Visibility {
   outputs?: unknown;
   outcome?: string;
   limit?: number;
+  github?: unknown;
   callPath?: {
     file: string;
     stepId: string;

@@ -135,7 +135,9 @@ pub fn schema() -> Value {
 type Files = std::collections::BTreeMap<String, String>;
 
 pub(crate) fn executable(step: &Value) -> bool {
-    step.get("command").is_some() || step.get("typescript").is_some()
+    step.get("command").is_some()
+        || step.get("github").is_some()
+        || step.get("typescript").is_some()
 }
 
 fn validate(definition: &Value, file: &std::path::Path) -> Result<Files> {
