@@ -148,6 +148,9 @@ export function RunGraph({
       id: step.id,
       type: "step",
       width,
+      // An approval can replace the controlled nodes before the first resize
+      // callback. Seed both dimensions so the cards stay visible until measured.
+      initialHeight: parallel ? 82 : 54,
       position: def.position ?? { x, y: row * 102 },
       className: parallel ? "parallel" : "",
       data: {

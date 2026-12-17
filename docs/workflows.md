@@ -61,7 +61,7 @@ Only the desktop can call `access`, `setTrust` (`trust` is `onChange`, `everyRun
 
 ## Parallel Branches
 
-Load [the delivery simulation](../examples/parallel.workflow.json) and start with the form defaults. Select **Delivery** on the execution graph. The API and docs branches run together. The UI branch waits through the API merge until `deploymentVerified`. Expand a branch for its reached milestones, Steps, Attempts and validated outputs. The example uses local timers and data. It performs no GitHub or deployment operations.
+Load [the delivery simulation](../examples/parallel.workflow.json) and start with the form defaults. Review the execution when prompted. Select **Delivery** on the execution graph. The API and docs branches run together. The UI branch waits through the API merge until `deploymentVerified`. Expand a branch for its reached milestones, Steps, Attempts and validated outputs. The example uses local timers and data. It performs no GitHub or deployment operations.
 
 A parallel Step declares `parallel` in place of `result`. Supply a positive integer `concurrency` and one of two configurations.
 
