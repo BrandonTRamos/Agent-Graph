@@ -4,6 +4,10 @@ Agent Graph is a planned native application for coordinating coding agents, buil
 
 The project is in design. The [glossary](GLOSSARY.md) defines the shared vocabulary, and the [architecture decisions](docs/adr/) record the design and its trade-offs.
 
+## Interactive design studies
+
+Open the [workflow editor](docs/design/workflow-editor.html) locally to arrange steps, change reviewer settings, and preview the graph as JSON. The [step inspector](docs/design/step-inspector.html) shows a sample run of the same workflow. Both mockups are self-contained. Edits last until reload, and simulated runs never launch agents or touch a repository.
+
 ## Release roadmap
 
 ### V1 — Linux desktop and execution service

@@ -1,0 +1,684 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Agent Graph · Workflow editor</title>
+<style>
+* {box-sizing:border-box}
+body {margin:0}
+main {
+  --panel:#18191f;--bg:#121318;--raised:#21232b;--edge:#30323e;
+  --sub:#adb0c0;--muted-ink:#9296aa;--violet:#bba7ff;--mint:#68ddbb;
+  --amber:#ffbc79;--blue:#87c5ff;--ink:#f1f2f8;
+  max-width:1380px;margin:auto;color-scheme:dark;color:var(--ink);
+  font:13px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",Arial,sans-serif;
+  -webkit-font-smoothing:antialiased
+}
+button,input,select,textarea {font:inherit;color:inherit;min-width:0}
+button {padding:0;background:transparent;border:0;cursor:pointer}
+button:disabled {opacity:.4;cursor:default}
+button:hover:not(:disabled) {filter:brightness(1.2)}
+button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible {outline:2px solid var(--violet);outline-offset:2px}
+[hidden] {display:none!important}
+svg {vertical-align:middle;flex:none}
+.row,header,footer,.tools,.canvasbar,.btn,.tabs,.step,.between,.library button,.picker button,.input {display:flex;align-items:center;gap:8px}
+.between,header,footer,.canvasbar {justify-content:space-between}
+header,footer {background:var(--panel);padding:14px 16px;gap:9px}
+header {border-bottom:1px solid var(--edge);border-radius:12px 12px 0 0}
+footer {border-top:1px solid var(--edge);border-radius:0 0 12px 12px;padding-block:10px;color:var(--sub);font-size:11px}
+.sub,.crumb {font-size:12px;color:var(--sub)}
+.mono,code {font:11px/1.55 var(--font-mono,ui-monospace,monospace)}
+h1,h2,p {margin:0}
+h1 {font-size:18px;font-weight:600;letter-spacing:-.4px}
+h2 {font-size:15px;font-weight:600;letter-spacing:-.25px}
+.crumb {gap:7px;margin-bottom:2px}
+.crumb span {color:#686b7b}
+.eyebrow {font-size:10px;letter-spacing:.11em;color:var(--muted-ink);font-weight:600;text-transform:uppercase}
+.switch {display:flex;align-items:center;padding:3px;background:#101116;border:1px solid #2c2e37;border-radius:9px}
+.switch button,.btn {border-radius:6px;padding:7px 10px;font-size:12px;display:flex;align-items:center;gap:6px;font-weight:500;white-space:nowrap}
+.switch button {color:var(--sub)}
+.switch [aria-pressed=true] {color:white;background:#2a2b36;box-shadow:0 2px 3px #0004}
+.primary {background:#bda9ff;color:#251841;font-weight:600;padding:10px 13px;border-radius:8px}
+.workspace {display:grid;grid-template-columns:minmax(0,1fr) clamp(265px,32%,322px);height:700px;background:var(--panel);position:relative}
+.library {display:none;border-right:1px solid var(--edge);padding:17px 14px}
+.stage {position:relative;overflow:hidden;isolation:isolate;min-width:0;background:var(--bg) radial-gradient(#31333f 0.8px,transparent 1px) center / 18px 18px;touch-action:none}
+#viewport {position:absolute;inset:0;cursor:grab;user-select:none;-webkit-user-select:none}
+#viewport.moving,.moving .step {cursor:grabbing}
+#world {position:absolute;top:0;left:0;transform-origin:0 0}
+#wires {position:absolute;left:0;top:0;overflow:visible;pointer-events:none}
+.route {fill:none;stroke-width:1.7;stroke:#666c81}
+.route.fork {stroke:#9082c4}
+.route.good {stroke:#5ec4a1}
+.route.retry {stroke:#d39660;stroke-width:1.5;stroke-dasharray:5 5}
+.route.hot {stroke:var(--mint);stroke-dasharray:5 4;animation:flow 650ms linear infinite}
+@keyframes flow {to{stroke-dashoffset:-18}}
+.hit {stroke:transparent;stroke-width:15;pointer-events:stroke;cursor:pointer;fill:none}
+.hit:hover+.route {stroke:white;stroke-width:2.5}
+.wiretag {position:absolute;transform:translate(-50%,-50%);display:flex;align-items:center;gap:4px;cursor:pointer;font-size:10.5px;font-weight:500;color:var(--amber);padding:3px 7px;border:1px solid #554032;background:#281f1d;border-radius:6px;white-space:nowrap}
+.wiretag.good {background:var(--bg);color:var(--mint);border:0}
+.box {position:absolute;transform:translate(-50%,-50%);--color:var(--sub)}
+.step {width:100%;height:100%;text-align:left;padding:10px 12px;gap:10px;cursor:grab;border:1px solid #393b47;border-radius:11px;background:linear-gradient(#20222a,#1c1e25);box-shadow:0 3px 8px #0003}
+.step:hover:not(:disabled) {border-color:#77788a;filter:none}
+.box.selected .step {border-color:var(--violet);box-shadow:0 0 0 3px #aa8cff25,0 3px 18px #0003;background:linear-gradient(115deg,#2e2841,#201e2c)}
+.box.visited .step {border-color:#519b85}
+.box.running .step {border-color:var(--mint);box-shadow:0 0 0 3px #68ddbb26}
+.box[data-kind="trigger"] .step {border-radius:23px;padding:5px 12px;justify-content:center;gap:7px;background:#162824;border-color:#336154;color:#8aebca}
+.box[data-kind="trigger"].selected .step {border-color:var(--violet)}
+.icon {display:grid;place-items:center;width:31px;height:31px;border-radius:8px;flex:none;background:color-mix(in srgb,var(--color) 12%,transparent);color:var(--color)}
+[data-kind="trigger"] .step .icon {background:none;width:auto}
+.step .copy {min-width:0;flex:1}
+.step b,.step small {display:block;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.step b {font-weight:600;font-size:13px;letter-spacing:-.1px}
+.step small {margin-top:2px;color:var(--sub);font-size:11px}
+.step .grip {color:#727687;opacity:.8}
+.port {position:absolute;width:18px;height:18px;display:grid;place-items:center;left:50%;transform:translate(-50%,-50%);top:0;cursor:crosshair}
+.port::after {content:"";width:7px;height:7px;border:1.5px solid #86899d;border-radius:50%;background:#17181e}
+.port.out {top:100%}
+.port:hover::after,.selected .port::after,.linking .port.in::after {border-color:var(--violet);background:#7459c6}
+.port.chosen::after,.linking .port.in:hover::after {box-shadow:0 0 0 5px #ae96ff33;background:var(--violet)}
+.port.side {left:100%;top:50%;pointer-events:none}
+.port.side:after {border-color:#e9a366}
+.box[data-kind=gate] .out:after {border-color:var(--mint)}
+.canvasbar {position:absolute;top:13px;left:13px;right:13px;pointer-events:none}
+.canvasbar>* {pointer-events:auto}
+.tools,.soft {background:#202129;border-radius:8px;border:1px solid #373945;box-shadow:0 3px 9px #0002}
+.tools {gap:0;padding:2px}
+.square,.tools button {display:grid;place-items:center;border-radius:5px;height:29px;min-width:29px;color:var(--sub)}
+.tools button:hover:not(:disabled),.square:hover {color:white;background:#323440}
+.tools .divide {height:15px;width:1px;background:#40424d;margin:0 3px}
+#zoom {padding:0 6px;font-size:11px}
+#zoomtools {position:absolute;bottom:13px;left:13px}
+#hint {position:absolute;bottom:21px;right:13px;font-size:11px;color:var(--muted-ink);pointer-events:none;background:var(--bg)}
+#hint.active {background:#302946;color:#e2d9ff;padding:6px 10px;bottom:14px;border-radius:6px}
+.inspector {position:relative;min-width:0;display:flex;flex-direction:column;border-left:1px solid var(--edge);background:var(--panel)}
+#identify {padding:16px}
+#identify .icon {width:36px;height:36px}
+#identify .between>.row {min-width:0}
+#identify h2 {white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
+#identify .name {min-width:0}
+.tabs {padding:0 16px;gap:20px;border-bottom:1px solid var(--edge)}
+.tabs button {padding:0 0 10px;color:var(--sub);font-size:12px;border-bottom:2px solid transparent}
+.tabs [aria-pressed=true] {border-color:var(--violet);color:var(--violet)}
+#fields {padding:16px;overflow:auto;scrollbar-width:thin;scrollbar-color:#484955 transparent;flex:1}
+label,.field-title {display:block;font-size:12px;font-weight:500;margin-bottom:6px;color:#c3c6d4}
+.field {margin-bottom:14px;min-width:0}
+input,select,textarea,.input {display:block;border-radius:7px;border:1px solid #393b47;background:#202129;width:100%;padding:8px 10px;font-size:12px;line-height:1.5}
+select {height:36px;padding:6px 7px;cursor:pointer}
+textarea {resize:vertical;min-height:85px}
+.input {display:flex;padding:0 9px;gap:4px}
+.input select,.input input {border:0;background:transparent}
+.input:focus-within {outline:1px solid var(--violet)}
+.input :focus {outline:none}
+option {background:#202129}
+.dual {display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr);gap:9px}
+#prompt {background:#111218;border-color:transparent;border-radius:7px 7px 0 0;min-height:114px;line-height:1.55;font-size:12px}
+.promptbox {border:1px solid #393b47;border-radius:8px;background:#111218}
+.promptbox .between {padding:7px 9px;border-top:1px solid #2d303b}
+.inline {display:flex;align-items:center;gap:5px;color:var(--violet);font-size:11px}
+.small {font-size:11px;color:var(--muted-ink)}
+hr {border:0;border-top:1px solid var(--edge);margin:16px 0}
+.rows {display:grid;gap:10px}
+.rows button,.info {text-align:left;width:100%;background:#21232b;padding:10px;border-radius:8px;overflow-wrap:anywhere}
+.info {background:#131419;margin:8px 0 14px;white-space:pre-wrap}
+.key {color:var(--violet);font:11px var(--font-mono,monospace)}
+#library,#dialog,#source {position:absolute;z-index:5}
+#library {inset:57px auto auto 12px;width:min(300px,calc(100% - 24px));padding:13px;background:#1e2028;border:1px solid #424551;box-shadow:0 12px 38px #08091099;border-radius:12px}
+.library button,.picker button {padding:8px;width:100%;border-radius:7px;text-align:left}
+.library button:hover,.picker button:hover {background:#2d2f39}
+.library p,.picker p {margin:15px 0 6px}
+.library .icon,.picker .icon {width:27px;height:27px}
+#dialog {inset:0;background:#08091090;display:grid;place-items:center;padding:12px}
+#card {width:min(340px,100%);border:1px solid #40434d;box-shadow:0 15px 40px #08091099;background:#1c1e25;border-radius:12px;padding:16px}
+#card p {margin:10px 0;font-size:12px;color:var(--sub);overflow-wrap:anywhere}
+#source {inset:0;background:#14151b;padding:16px}
+pre {height:calc(100% - 44px);overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;font:12px/1.65 var(--font-mono,monospace);color:#c7bdff}
+#valid {color:var(--mint)}
+#valid.warn {color:var(--amber)}
+.danger {color:#ff9988}
+@media(min-width:1050px) {
+  .workspace {grid-template-columns:192px minmax(0,1fr) 304px;height:752px}
+  .library {display:block}
+  .canvasbar #add {display:none}
+  .canvasbar {justify-content:flex-end}
+  #fields {padding:19px}
+  #prompt {min-height:135px}
+}
+@media(max-width:655px) {
+  .workspace {grid-template-columns:minmax(0,1fr);height:auto}
+  .stage {height:620px}
+  .inspector {border:0;border-top:1px solid var(--edge)}
+  header {padding:12px;flex-wrap:wrap}
+  header .controls {flex:1;justify-content:space-between}
+  #hint {font-size:10px}
+  .canvasbar {top:10px;left:10px;right:10px}
+  #zoomtools {left:10px;bottom:10px}
+  .inspector #fields {max-height:none}
+  #dialog {align-items:start;padding-top:140px}
+  #source {height:100%}
+  .crumb {font-size:11px}
+  h1 {font-size:16px}
+  .hide-small {display:none}
+  .switch button {padding:6px}
+  .primary {padding:9px}
+  footer {font-size:10px;padding-inline:10px}
+}
+@media(prefers-reduced-motion:reduce){.route.hot {animation:none}}
+</style>
+</head>
+<body>
+<main>
+<header>
+  <div>
+    <div class="row crumb">
+      <svg viewBox="0 0 20 20" width="17" height="17" fill="none" stroke="#b9a4ff" stroke-width="1.8" aria-hidden="true">
+        <path d="M5 5v10m0-5h5q5 0 5-5"/><circle cx="5" cy="4" r="2.5" fill="#25213b"/><circle cx="5" cy="16" r="2.5" fill="#25213b"/><circle cx="15" cy="4" r="2.5" fill="#b9a4ff"/>
+      </svg>
+      Relay <span>/</span> Workflows
+    </div>
+    <h1>Issue to PR</h1>
+  </div>
+  <div class="row controls">
+    <div class="switch"><button id="graph" aria-pressed="true">Canvas</button><button id="json" aria-pressed="false">JSON</button></div>
+    <button class="btn primary" id="test">Test run</button>
+  </div>
+</header>
+<div class="workspace">
+  <aside class="library" aria-label="Step library"></aside>
+  <section class="stage" aria-label="Graph editor">
+    <div id="viewport"><div id="world">
+      <svg id="wires" width="1" height="1" aria-label="Connections"></svg>
+      <div id="labels"></div>
+      <div id="nodes"></div>
+    </div></div>
+    <div class="canvasbar">
+      <button class="btn soft" id="add">Add step</button>
+      <div class="tools"><button id="undo" title="Undo"></button><button id="redo" title="Redo"></button><span class="divide"></span><button id="tidy" title="Arrange steps"></button></div>
+    </div>
+    <div id="zoomtools" class="tools"><button id="minus" title="Zoom out"></button><button id="zoom" title="Reset zoom">100%</button><button id="plus" title="Zoom in"></button><span class="divide"></span><button id="fit" title="Fit graph"></button></div>
+    <div id="hint" aria-live="polite"></div>
+    <section id="library" class="picker" hidden></section>
+  </section>
+  <aside class="inspector" aria-label="Step settings">
+    <div id="identify"></div>
+    <div class="tabs"></div>
+    <div id="fields"></div>
+  </aside>
+  <section id="source" hidden><div class="between"><span class="row">issue-to-pr.workflow.json <span class="small">Preview</span></span><button id="closeJson" class="square" title="Back to canvas"></button></div><pre></pre></section>
+  <div id="dialog" hidden><section id="card" role="dialog" aria-modal="true" aria-label="Editor actions"></section></div>
+</div>
+<footer><span id="valid" class="row"></span><span class="row"><span class="hide-small">linux-01 · </span>Interactive mockup</span></footer>
+</main>
+<script>
+const $ = s=>document.querySelector(s);
+const esc = str=>String(str).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;');
+const paths={
+  code:'M8 5l-6 7 6 7 M16 5l6 7-6 7 M13 5l-2 14',
+  claude:'M12 2v20M2 12h20M5 5l14 14M19 5 5 19M8 3l8 18M3 16l18-8M16 3 8 21M3 8l18 8',
+  gem:'M12 2Q13 11 22 12Q13 13 12 22Q11 13 2 12Q11 11 12 2Z',
+  trigger:'M14 2 4 14h7l-1 8 10-13h-7z',
+  cmd:'M4 6l6 6-6 6M12 18h8',
+  gate:'M10.5 3a2 2 0 0 1 3 0L21 10.5a2 2 0 0 1 0 3L13.5 21a2 2 0 0 1-3 0L3 13.5a2 2 0 0 1 0-3z M8 12l3 3 5-6',
+  pr:'M5 8v8 M8 5a3 3 0 1 1-6 0 3 3 0 0 1 6 0 M8 19a3 3 0 1 1-6 0 3 3 0 0 1 6 0 M13 5h3q3 0 3 3v8 M15 2l-3 3 3 3 M22 19a3 3 0 1 1-6 0 3 3 0 0 1 6 0',
+  sub:'M3 4h18v16H3z M8 9h8v6H8z',
+  approve:'M12 2 3 6v6q0 6 9 10 9-4 9-10V6z M8 12l3 3 5-6',
+  undo:'M8 4 3 9l5 5 M4 9h10a6 6 0 0 1 0 12h-3',
+  redo:'M16 4l5 5-5 5M20 9H10a6 6 0 0 0 0 12h3',
+  tidy:'M9 2h6v5H9z M2 17h6v5H2z M16 17h6v5h-6z M12 7v5M5 17v-5h14v5',
+  plus:'M4 12h16M12 4v16',minus:'M4 12h16',close:'M5 5l14 14M5 19 19 5',
+  fit:'M9 3H3v6m12-6h6v6M3 15v6h6m6 0h6v-6M9 9h6v6H9z',
+  play:'M6 4 20 12 6 20z',stop:'M5 5h14v14H5z',
+  check:'M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0 M8 12l3 3 5-6',
+  warn:'M12 3 2 21h20zM12 10v4m0 3v.2',
+  vars:'M9 3H8Q5 3 5 6v3q0 3-3 3 3 0 3 3v3q0 3 3 3h1m6 0h1q3 0 3-3v-3q0-3 3-3-3 0-3-3V6q0-3-3-3h-1',
+  reset:'M4 5v6h6 M4 11a8 8 0 1 1 1 6',
+  trash:'M3 6h18m-13 0V3h8v3M5 6l1 15h12l1-15M10 10v7m4-7v7',
+  grip:'M9 5v.5M9 12v.5M9 19v.5M15 5v.5M15 12v.5M15 19v.5',
+  session:'M3 5h18v12H9l-5 4v-4H3zM8 10h8',
+  lock:'M6 10h12v11H6z M8 10V7a4 4 0 1 1 8 0v3 M12 14v3',
+  arrow:'M5 12h14m-5-5 5 5-5 5'
+};
+const icon=(name,size=16)=>'<svg width="'+size+'" height="'+size+'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="'+(name==='grip'?3:1.8)+'" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="'+paths[name]+'"/></svg>';
+const providers={
+  'Codex':['code','var(--violet)',['GPT-5','GPT-5 mini']],
+  'Claude Code':['claude','#ffac7e',['Sonnet 4.5','Opus 4.5']],
+  'Antigravity':['gem','#82d4ff',['Gemini Pro','Gemini Flash']]
+};
+const kinds={
+  trigger:['Trigger','var(--mint)'],agent:['Agent','var(--violet)'],cmd:['Command','var(--blue)'],
+  gate:['Review decision','var(--amber)'],pr:['GitHub','#c0baff'],approve:['Human approval','#ff99b7'],sub:['Subworkflow','#77dbc7']
+};
+const tpl={
+  trigger:{event:'Issue selected'},
+  agent:{provider:'Codex',model:'GPT-5',effort:'High',prompt:'Review the changes for issue {{ inputs.issue }}.',session:'Fresh session',access:'Read-only'},
+  cmd:{command:'npm test',directory:'.',timeout:300,access:'Developer'},
+  gate:{rule:'Unanimous',max:5,limit:'Pause for approval'},
+  pr:{action:'Open pull request',base:'main',access:'Maintainer'},
+  approve:{message:'Approve this change before continuing.'},
+  sub:{workflow:'Deploy and verify'}
+};
+const make=(id,kind,name,settings={})=>({id,kind,name,...tpl[kind],...settings});
+const all=[
+  make('issue','trigger','Issue selected'),
+  make('fix','agent','Implement fix',{provider:'Claude Code',model:'Sonnet 4.5',access:'Developer',prompt:'Implement {{ inputs.issue }} in the run worktree. On a repeat pass, address the review findings.'}),
+  make('tests','cmd','Run tests'),
+  make('codex','agent','Codex review',{prompt:'Review the diff for {{ inputs.issue }}. Check that export jobs are isolated per user. Return a verdict and findings.'}),
+  make('claude','agent','Claude review',{provider:'Claude Code',model:'Sonnet 4.5',prompt:'Inspect the same commit for duplicate jobs under concurrent requests. Return a verdict and findings.'}),
+  make('decision','gate','Evaluate reviews'),
+  make('open','pr','Open pull request')
+];
+const edges=[
+  ['issue','fix'],['fix','tests'],['tests','codex'],['tests','claude'],
+  ['codex','decision'],['claude','decision'],['decision','open','good'],['decision','fix','retry']
+].map(([from,to,type='next'])=>({from,to,type}));
+let flow={name:'Issue to PR',steps:all,edges}, chosen='codex', tab='Setup', wire=null;
+let zoom=1,panX=0,panY=0, drag=null, run=null, toastTimer;
+const past=[],future=[];
+const node=id=>flow.steps.find(n=>n.id===id);
+const outgoing=id=>flow.edges.filter(e=>e.from===id&&e.type!=='retry');
+const incoming=id=>flow.edges.filter(e=>e.to===id&&e.type!=='retry');
+const theme=n=>n.kind==='agent'?providers[n.provider]:[n.kind,kinds[n.kind][1]];
+const tile=n=>'<span class="icon" style="--color:'+theme(n)[1]+'">'+icon(theme(n)[0],18)+'</span>';
+function capture(){
+  if(run)stop();
+  past.push(JSON.stringify({flow,chosen}));if(past.length>80)past.shift();
+  future.length=0;
+}
+function restore(stack,other){
+  if(!stack.length)return;
+  stop();other.push(JSON.stringify({flow,chosen}));
+  ({flow,chosen}=JSON.parse(stack.pop()));tab='Setup';wire=null;hide();render();fit();
+}
+function levels(){
+  const rank=new Map();
+  for(let i=0;i<flow.steps.length;i++){
+    for(const n of flow.steps){
+      const prev=incoming(n.id);
+      if(prev.every(e=>rank.has(e.from))) rank.set(n.id,Math.max(0,...prev.map(e=>rank.get(e.from)+1)));
+    }
+  }
+  return rank;
+}
+function arrange(){
+  const rank=levels();
+  flow.steps.forEach(n=>{
+    const row=rank.get(n.id);
+    const peers=flow.steps.filter(item=>rank.get(item.id)===row);
+    n.x=(peers.indexOf(n)-(peers.length-1)/2)*198;
+    n.y=row*100+(row>=3?13:0)+(row>=4?14:0)-(row>0?15:0);
+  });
+}
+const height=n=>n.kind==='trigger'?38:62;
+const width=n=>n.kind==='trigger'?170:incoming(n.id).some(e=>outgoing(e.from).length>1)?172:217;
+function summary(n){
+  switch(n.kind){
+    case 'agent':return n.provider.replace(' Code','')+' · '+(n.access==='Read-only'?'Read-only':n.model);
+    case 'gate':return n.rule+' · '+incoming(n.id).length+' inputs';
+    case 'cmd':return n.command;
+    case 'pr':return 'GitHub · '+n.base;
+    case 'approve':return 'Pause for decision';
+    case 'sub':return n.workflow;
+    default:return '';
+  }
+}
+function drawNodes(){
+  $('#nodes').innerHTML=flow.steps.map(n=>{
+    const selected=n.id===chosen, portLabel=esc(n.name);
+    const detail=summary(n);
+    const phase=run?.active.includes(n.id)?' running':run?.done.includes(n.id)?' visited':'';
+    const style='left:'+n.x+'px;top:'+n.y+'px;width:'+width(n)+'px;height:'+height(n)+'px;--color:'+theme(n)[1];
+    return '<div class="box '+(selected?'selected':'')+phase+'" data-id="'+n.id+'" data-kind="'+n.kind+'" style="'+style+'">'+
+      '<button class="step" aria-pressed="'+selected+'">'+tile(n)+'<span class="copy"><b>'+esc(n.name)+'</b>'+(detail?'<small>'+esc(detail)+'</small>':'')+'</span>'+
+      (phase?' <span style="color:var(--mint)">'+icon(phase===' running'?'play':'check',15)+'</span>':width(n)>180?'<span class="grip">'+icon('grip',13)+'</span>':'')+'</button>'+
+      (n.kind==='trigger'?'':'<button class="port in" title="Connect to '+portLabel+'"></button>')+
+      '<button class="port out" title="Connect from '+portLabel+'"></button>'+
+      (flow.edges.some(e=>e.type==='retry'&&(e.from===n.id||e.to===n.id))?'<span class="port side"></span>':'')+'</div>';
+  }).join('');
+  $('#nodes').classList.toggle('linking',Boolean(wire));
+}
+function rail(){
+  return Math.max(...flow.steps.map(n=>n.x+width(n)/2))+18;
+}
+function drawLinks(){
+  let labels='';
+  $('#wires').innerHTML=flow.edges.map((e,i)=>{
+    const a=node(e.from),b=node(e.to);
+    const x=a.x,y=a.y+height(a)/2,u=b.x,v=b.y-height(b)/2;
+    let path='M'+x+' '+y+' C'+x+' '+(y+(v-y)*.56)+' '+u+' '+(v-(v-y)*.56)+' '+u+' '+v;
+    let type=e.type;
+    if(type==='retry'){
+      const r=rail(), delta=Math.sign(a.y-b.y)*14;
+      path='M'+(x+width(a)/2)+' '+a.y+' H'+(r-14)+' Q'+r+' '+a.y+' '+r+' '+(a.y-delta)+' V'+(b.y+delta)+' Q'+r+' '+b.y+' '+(r-14)+' '+b.y+' H'+(u+width(b)/2);
+      labels+='<button data-edge="'+i+'" class="wiretag retry" style="left:'+(r-25)+'px;top:'+(b.y+43)+'px">'+icon('reset',12)+' Fix · '+a.max+'×</button>';
+    }else if(type==='good'){
+      labels+='<button data-edge="'+i+'" class="wiretag good" style="left:'+((x+u)/2+38)+'px;top:'+((y+v)/2)+'px">Approved</button>';
+    }else if(outgoing(a.id).length>1||incoming(b.id).length>1)type='fork';
+    if(run?.active.includes(b.id)&&run.done.includes(a.id)&&type!=='retry')type+=' hot';
+    return '<path class="hit" data-edge="'+i+'" d="'+path+'"/><path class="route '+type+'" d="'+path+'"/>';
+  }).join('');
+  $('#labels').innerHTML=labels;
+}
+function moveWorld(){
+  $('#world').style.transform='translate('+panX+'px,'+panY+'px) scale('+zoom+')';
+  $('#zoom').textContent=Math.round(zoom*100)+'%';
+}
+function fit(reset=false){
+  const stage=$('.stage'), ns=flow.steps;
+  const left=Math.min(...ns.map(n=>n.x-width(n)/2)), right=rail()+4;
+  const top=Math.min(...ns.map(n=>n.y-height(n)/2)),bottom=Math.max(...ns.map(n=>n.y+height(n)/2));
+  zoom=reset?1:Math.min(1.13,(stage.clientWidth-30)/(right-left),(stage.clientHeight-124)/(bottom-top));
+  panX=(stage.clientWidth-(left+right)*zoom)/2;
+  panY=(stage.clientHeight-(top+bottom)*zoom)/2;
+  moveWorld();
+}
+function magnify(factor,x=$('.stage').clientWidth/2,y=$('.stage').clientHeight/2){
+  const z=Math.max(.2,Math.min(2.5,zoom*factor));
+  panX=x-(x-panX)*z/zoom;panY=y-(y-panY)*z/zoom;zoom=z;moveWorld();
+}
+function form(n,key,title,options,ico){
+  const id='field-'+key;
+  const label='<label for="'+id+'">'+title+'</label>';
+  const attrs='id="'+id+'" data-field="'+key+'"';
+  let input;
+  if(Array.isArray(options))input='<select '+attrs+'>'+options.map(value=>'<option '+(n[key]===value?'selected':'')+'>'+esc(value)+'</option>').join('')+'</select>';
+  else if(options==='text')input='<textarea rows="4" '+attrs+'>'+esc(n[key])+'</textarea>';
+  else input='<input '+attrs+' value="'+esc(n[key])+'" '+(typeof n[key]==='number'?'type="number" min="1"':'')+'>';
+  if(ico)input='<div class="input">'+icon(ico,15)+input+'</div>';
+  return '<div class="field">'+label+input+'</div>';
+}
+const outputs={
+  agent:['verdict','findings'],trigger:['issue','repository'],cmd:['exitCode','stdout','stderr'],
+  gate:['verdict','findings'],sub:['result'],approve:['approved'],pr:['url','number']
+};
+function settingFields(n){
+  const field=(...args)=>form(n,...args);
+  let html=field('name','Step name');
+  switch(n.kind){
+    case 'agent':
+      html+=field('provider','Provider',Object.keys(providers),theme(n)[0])+
+        '<div class="dual">'+field('model','Model',providers[n.provider][2])+field('effort','Effort',['Low','Medium','High'])+'</div>'+
+        '<div class="field"><label for="prompt">Prompt</label><div class="promptbox"><textarea id="prompt" rows="5" data-field="prompt">'+esc(n.prompt)+'</textarea>'+
+        '<div class="between"><button class="inline" id="var">'+icon('vars',14)+' Insert variable</button><span class="small">Inline</span></div></div></div>'+
+        field('session','Session',['Fresh session','Resume previous'], 'session');
+      break;
+    case 'cmd': html+=field('command','Shell command','text')+field('directory','Working directory')+field('timeout','Timeout (seconds)');break;
+    case 'gate':
+      html+=field('rule','Decision rule',['Unanimous','Adjudicated'])+
+        '<hr><div class="row field-title">'+icon('reset',14)+' Fix loop</div>'+
+        field('max','Maximum iterations')+field('limit','At limit',['Pause for approval','Fail run','Fallback branch']);
+      break;
+    case 'trigger':html+=field('event','Trigger',['Issue selected','Manual','MCP request','Issue labeled']);break;
+    case 'approve':html+=field('message','Approval request','text');break;
+    case 'pr':html+=field('action','Action',['Open pull request','Monitor checks','Request review'])+field('base','Base branch');break;
+    case 'sub':html+=field('workflow','Workflow');break;
+  }
+  if(n.access)html+=field('access','Execution profile',['Read-only','Developer','Maintainer','Deployment','Full access'],'lock');
+  return html;
+}
+function inspect(){
+  const n=node(chosen);
+  $('#identify').innerHTML='<div class="between"><div class="row">'+tile(n)+'<div class="name"><h2>'+esc(kinds[n.kind][0])+' step</h2><div class="small mono">'+n.id+'</div></div></div>'+
+    (n.kind==='trigger'?'':'<button class="square" id="remove" title="Remove step">'+icon('trash',16)+'</button>')+'</div>';
+  if($('#remove'))$('#remove').onclick=()=>dialog('Remove step?',esc(n.name)+' and its connections will be removed.',[['Remove step',()=>{
+    capture();flow.steps=flow.steps.filter(item=>item!==n);flow.edges=flow.edges.filter(e=>e.from!==n.id&&e.to!==n.id);select('issue');fit();
+  }]]);
+  $('.tabs').innerHTML=['Setup','Inputs','Outputs'].map(t=>'<button aria-pressed="'+(tab===t)+'">'+t+'</button>').join('');
+  $('.tabs').querySelectorAll('button').forEach(b=>b.onclick=()=>{tab=b.textContent;inspect()});
+  let html='';
+  if(tab==='Setup')html=settingFields(n);
+  else{
+    const list=tab==='Inputs'?flow.edges.filter(e=>e.to===n.id):flow.edges.filter(e=>e.from===n.id);
+    html='<div class="field-title">'+(tab==='Inputs'?'Available inputs':'Output fields')+'</div>';
+    const keys=tab==='Inputs'?['inputs.issue',...incoming(n.id).flatMap(e=>outputs[node(e.from).kind].map(k=>e.from+'.'+k))]:outputs[n.kind];
+    html+='<div class="info mono">'+keys.map(esc).join('\n')+'</div><p class="field-title">'+(tab==='Inputs'?'Incoming connections':'Outgoing connections')+'</p><div class="rows">'+
+    list.map(e=>'<button data-edge="'+flow.edges.indexOf(e)+'">'+esc(node(e.from).name)+' → '+esc(node(e.to).name)+'<br><span class="key">'+(e.type==='next'?'On completion':e.type==='good'?'Approved':'Changes requested')+'</span></button>').join('')+'</div>';
+    if(!list.length)html+='<p class="sub">No connections in this direction.</p>';
+  }
+  const fields=$('#fields');
+  fields.innerHTML=html;fields.scrollTop=0;
+  fields.querySelectorAll('[data-field]').forEach(el=>{
+    const key=el.dataset.field;
+    let editing=false;
+    el.onblur=()=>editing=false;
+    el.oninput=()=>{
+      if(!editing){capture();editing=true}
+      n[key]=el.type==='number'?Math.max(1,Math.floor(+el.value)):el.value;
+      if(key==='provider'){
+        if(['Claude review','Codex review','Antigravity review'].includes(n.name))n.name=n.provider.replace(' Code','')+' review';
+        n.model=providers[n.provider][2][0];
+      }
+      if(key==='event'||key==='action')n.name=el.value;
+      update();redrawLibrary();
+    };
+    el.onchange=()=>{
+      if(el.type==='number')el.value=n[key];
+      if(['provider','event','action'].includes(key))inspect();
+    };
+  });
+  if($('#var'))$('#var').onclick=()=>{
+    const text=$('#prompt'), start=text.selectionStart, end=text.selectionEnd;
+    const choices=['inputs.issue','inputs.repository',...incoming(n.id).flatMap(e=>outputs[node(e.from).kind].map(k=>'steps.'+e.from+'.outputs.'+k))];
+    dialog('Insert variable','Choose a value from this workflow.',choices.map(key=>[key,()=>{
+      capture();text.setRangeText('{{ '+key+' }}',start,end,'end');n.prompt=text.value;text.focus();update();
+    }]));
+  };
+}
+function check(){
+  if(levels().size!==flow.steps.length)return 'Unexpected cycle';
+  if(flow.steps.some(n=>n.kind!=='trigger'&&!incoming(n.id).length))return 'Disconnected step';
+  if(flow.steps.some(n=>!n.name.trim()||(n.kind==='agent'&&!n.prompt.trim())||(n.kind==='cmd'&&!n.command.trim())))return 'Missing field';
+  if(flow.steps.some(n=>n.kind==='gate'&&incoming(n.id).length<2))return 'Missing reviewer';
+  return '';
+}
+function update(){
+  drawNodes();drawLinks();
+  $('#undo').disabled=!past.length;$('#redo').disabled=!future.length;
+  const err=check();
+  $('#valid').className='row'+(err?' warn':'');
+  $('#valid').innerHTML=icon(err?'warn':'check',14)+(err||'Graph valid')+' · '+flow.steps.length+' steps';
+}
+function render(){update();inspect();redrawLibrary()}
+function select(id){chosen=id;tab='Setup';wire=null;render()}
+function hint(message='',delay=0){
+  clearTimeout(toastTimer);
+  $('#hint').className=message?'active':'';
+  $('#hint').textContent=message||'Drag to arrange';
+  if(delay)toastTimer=setTimeout(()=>hint(),delay);
+}
+function hide(){
+  $('#library').hidden=true;$('#dialog').hidden=true;
+  if(wire){wire=null;drawNodes()}
+  if(!run)hint();
+}
+function dialog(title,description,actions){
+  hide();
+  $('#dialog').hidden=false;
+  $('#card').innerHTML='<div class="between"><h2>'+title+'</h2><button class="square" title="Close">'+icon('close')+'</button></div><p>'+description+'</p><div class="rows">'+
+    actions.map(([label])=>'<button>'+esc(label)+'</button>').join('')+'</div>';
+  $('#card .square').onclick=hide;
+  $('#card .square').focus({preventScroll:true});
+  $('#card').querySelectorAll('.rows button').forEach((b,i)=>b.onclick=()=>{hide();actions[i][1]()});
+}
+function addStep(kind,after=chosen,edge=null,parallel=false){
+  capture();
+  let i=1;
+  while(node(kind+i))i++;
+  const id=kind+i;
+  const names={agent:'Review changes',cmd:'Run command',approve:'Approve release',sub:'Deploy and verify',pr:'Open pull request'};
+  const n=make(id,kind,names[kind]);
+  flow.steps.push(n);
+  if(parallel){
+    for(const e of incoming(after))flow.edges.push({...e,to:id});
+    for(const e of outgoing(after))flow.edges.push({...e,from:id});
+  }else{
+    for(const e of edge?[edge]:outgoing(after))e.from=id;
+    flow.edges.push({from:after,to:id,type:node(after).kind==='gate'?'good':'next'});
+  }
+  arrange();select(id);fit();hint('Step added',1600);
+}
+function palette(el,edge=null){
+  const from=edge?edge.from:chosen;
+  const item=(kind,text= kinds[kind][0])=>'<button data-kind="'+kind+'">'+tile({kind,provider:'Codex'})+text+'</button>';
+  const parallel=!edge&&node(from).kind==='agent'&&incoming(from).length&&outgoing(from).length;
+  el.innerHTML='<div class="between"><h2>Add step</h2>'+(el.id==='library'?'<button class="square" title="Close">'+icon('close')+'</button>':'')+
+    '</div><p class="eyebrow">After '+esc(node(from).name)+'</p>'+['agent','cmd','pr','approve','sub'].map(k=>item(k)).join('')+
+    (parallel?'<p class="eyebrow">In parallel</p><button data-kind="parallel"><span class="icon" style="--color:var(--violet)">'+icon('tidy')+'</span>Another agent</button>':'');
+  if(el.id==='library')el.querySelector('.square').onclick=hide;
+  el.querySelectorAll('[data-kind]').forEach(b=>b.onclick=()=>{
+    hide();const k=b.dataset.kind;addStep(k==='parallel'?'agent':k,from,edge,k==='parallel');
+  });
+}
+function showLibrary(edge=null){
+  hide();palette($('#library'),edge);$('#library').hidden=false;
+}
+function editConnection(e){
+  const title=esc(node(e.from).name)+' → '+esc(node(e.to).name);
+  const actions=[];
+  if(e.type!=='retry')actions.push(['Insert a step here',()=>showLibrary(e)]);
+  else actions.push(['Edit loop settings',()=>select(e.from)]);
+  actions.push(['Remove connection',()=>{capture();flow.edges=flow.edges.filter(item=>item!==e);render()}]);
+  dialog('Connection',title,actions);
+}
+function connect(to){
+  const from=wire;wire=null;
+  if(!from||!to||from===to||node(to).kind==='trigger'||flow.edges.some(e=>e.from===from&&e.to===to)){
+    drawNodes();hint('Choose a different input',2000);return;
+  }
+  const edge={from,to,type:node(from).kind==='gate'?'good':'next'};
+  flow.edges.push(edge);
+  const cycle=levels().size!==flow.steps.length;
+  flow.edges.pop();
+  if(cycle){
+    if(node(from).kind!=='gate'||flow.edges.some(e=>e.from===from&&e.type==='retry')){
+      drawNodes();hint('Use a review decision for loops',2200);return;
+    }
+    edge.type='retry';
+  }
+  capture();flow.edges.push(edge);render();hint('Connected',1600);
+}
+const viewport=$('#viewport');
+let cable=null;
+function traceCable(e){
+  const r=viewport.getBoundingClientRect(),start=node(wire);
+  const x=(e.clientX-r.left-panX)/zoom,y=(e.clientY-r.top-panY)/zoom;
+  const top=start.y+height(start)/2;
+  const path='M'+start.x+' '+top+' C'+start.x+' '+(top+55)+' '+x+' '+(y-55)+' '+x+' '+y;
+  $('#draft').setAttribute('d',path);
+}
+function redrawLibrary(){palette($('.library'))}
+viewport.onpointerdown=e=>{
+  if(e.button!==0||run||e.target.closest('[data-edge]'))return;
+  $('#library').hidden=true;
+  const id=e.target.closest('.box')?.dataset.id;
+  if(e.target.closest('.out')){
+    wire=id;drawNodes();hint('Select a target step');
+    cable={x:e.clientX,y:e.clientY};
+    viewport.setPointerCapture(e.pointerId);
+    $('#wires').insertAdjacentHTML('beforeend','<path id="draft" class="route fork"/>');return;
+  }
+  if(wire){
+    if(id)connect(id);else hide();
+    return;
+  }
+  if(e.target.closest('.in')){hint('Start at a bottom port',1800);return}
+  viewport.setPointerCapture(e.pointerId);
+  drag={x:e.clientX,y:e.clientY,id,ox:id?node(id).x:panX,oy:id?node(id).y:panY};
+};
+viewport.onpointermove=e=>{
+  if(cable&&wire&&$('#draft')){traceCable(e);return}
+  if(!drag)return;
+  const dx=e.clientX-drag.x,dy=e.clientY-drag.y;
+  if(!drag.moved){
+    if(Math.hypot(dx,dy)<4)return;
+    drag.moved=true;viewport.classList.add('moving');
+    if(drag.id){capture();select(drag.id)}
+  }
+  if(drag.id){
+    const n=node(drag.id);
+    n.x=Math.round(drag.ox+dx/zoom);n.y=Math.round(drag.oy+dy/zoom);
+    const box=$('.box[data-id="'+n.id+'"]');
+    box.style.left=n.x+'px';box.style.top=n.y+'px';drawLinks();
+  }else{panX=drag.ox+dx;panY=drag.oy+dy;moveWorld()}
+};
+viewport.onlostpointercapture=viewport.onpointerup=e=>{
+  if(cable){
+    $('#draft')?.remove();
+    if(wire&&Math.hypot(e.clientX-cable.x,e.clientY-cable.y)>6){
+      const target=document.elementFromPoint(e.clientX,e.clientY)?.closest('.box');
+      if(target)connect(target.dataset.id);else hide();
+    }
+    cable=null;return;
+  }
+  if(!drag)return;
+  if(drag.id&&!drag.moved)select(drag.id);
+  drag=null;viewport.classList.remove('moving');
+};
+viewport.onwheel=e=>{
+  if(!e.ctrlKey&&!e.metaKey)return;
+  e.preventDefault();
+  const rect=viewport.getBoundingClientRect();
+  magnify(e.deltaY>0?.91:1.1,e.clientX-rect.left,e.clientY-rect.top);
+};
+$('main').addEventListener('click',e=>{
+  const edge=e.target.closest('[data-edge]');
+  if(edge&&!run)editConnection(flow.edges[+edge.dataset.edge]);
+  if(e.detail===0&&e.target.closest('.box')&&!run){
+    const id=e.target.closest('.box').dataset.id;
+    if(e.target.closest('.out')){wire=id;drawNodes();hint('Select a target step')}
+    else if(wire)connect(id);else select(id);
+  }
+});
+function source(open){
+  hide();stop();
+  $('#source').hidden=!open;
+  $('#graph').setAttribute('aria-pressed',!open);
+  $('#json').setAttribute('aria-pressed',open);
+  if(open)$('pre').textContent=JSON.stringify(flow,null,2);
+}
+function stop(message){
+  if(!run)return;
+  clearInterval(run.timer);run=null;
+  $('#test').innerHTML=icon('play',14)+'Test run';
+  update();hint(message||'',message?3500:0);
+}
+function simulate(){
+  if(run){stop();return}
+  source(false);
+  const problem=check();
+  if(problem){dialog('Cannot preview',problem+'. Fix the graph before testing.',[]);return}
+  const ranks=levels(),max=Math.max(...ranks.values());
+  let rank=0;
+  run={done:[],active:[]};
+  $('#test').innerHTML=icon('stop',14)+'Stop test';
+  function advance(){
+    if(rank>max){stop('Simulation complete');return}
+    run.done.push(...run.active);
+    run.active=flow.steps.filter(n=>ranks.get(n.id)===rank).map(n=>n.id);
+    rank++;update();hint('Simulated · '+run.active.length+' active');
+  }
+  advance();run.timer=setInterval(advance,1250);
+}
+function control(id,symbol,handler){
+  const button=$('#'+id);
+  button.innerHTML=icon(symbol,16)+button.textContent;
+  button.onclick=handler;
+}
+control('add','plus',()=>$('#library').hidden?showLibrary():hide());
+control('undo','undo',()=>restore(past,future));
+control('redo','redo',()=>restore(future,past));
+control('tidy','tidy',()=>{capture();arrange();update();fit()});
+control('minus','minus',()=>magnify(.85));control('plus','plus',()=>magnify(1.15));
+control('fit','fit',()=>fit());$('#zoom').onclick=()=>fit(true);
+control('test','play',simulate);control('graph','tidy',()=>source(false));
+control('json','vars',()=>source(true));control('closeJson','close',()=>source(false));
+$('#dialog').onclick=e=>{if(e.target===$('#dialog'))hide()};
+document.onkeydown=e=>{
+  if(e.key==='Escape'){hide();stop();source(false)}
+  if(e.target.closest('input,textarea,select')||!$('#source').hidden||!$('#dialog').hidden)return;
+  if((e.metaKey||e.ctrlKey)&&e.key.toLowerCase()==='z'){e.preventDefault();$('#'+(e.shiftKey?'redo':'undo')).click()}
+};
+arrange();render();hint();
+new ResizeObserver(()=>fit()).observe($('.stage'));
+</script>
+</body>
+</html>
