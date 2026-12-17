@@ -109,6 +109,18 @@ impl Service {
                 project["id"] = json!(id);
                 Ok(json!({"project":project}))
             }
+            Operation::GithubReadiness { project } => {
+                let path: String = self
+                    .store
+                    .lock()
+                    .unwrap()
+                    .0
+                    .query_row("SELECT path FROM projects WHERE id=?", [project], |row| {
+                        row.get(0)
+                    })
+                    .context("Unknown Project")?;
+                crate::github::readiness(Path::new(&path))
+            }
             Operation::Projects => self.projects(None),
             Operation::StartProject {
                 project,

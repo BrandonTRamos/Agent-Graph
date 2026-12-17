@@ -88,6 +88,9 @@ pub enum Operation {
         path: PathBuf,
     },
     Projects,
+    GithubReadiness {
+        project: i64,
+    },
     InspectWorkspace {
         id: i64,
     },

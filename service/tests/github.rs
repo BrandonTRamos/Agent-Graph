@@ -1023,3 +1023,15 @@ async fn definitive_refusal_allows_a_guarded_new_attempt() {
         "{run}"
     );
 }
+
+#[tokio::test]
+async fn owner_checks_project_readiness_before_starting_a_run() {
+    let f = Fixture::new(|path, _| {
+        assert_eq!(path, "GET /repos/test/demo");
+        ok(json!({"full_name":"test/demo","permissions":{"push":true}}))
+    })
+    .await;
+    let ready = request(&f.state, json!({"op":"githubReadiness","project":1})).await;
+    assert_eq!(ready["repositories"][0]["canPush"], true, "{ready}");
+    assert!(!ready.to_string().contains(SECRET));
+}

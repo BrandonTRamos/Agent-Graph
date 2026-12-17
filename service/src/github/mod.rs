@@ -189,7 +189,7 @@ pub fn validate(
 pub(crate) fn matches_project(ws: &Workspace, repository: &Value) -> Result<()> {
     project_grant(&ws.source, repository).map(|_| ())
 }
-fn project_grant(project: &std::path::Path, repository: &Value) -> Result<Grant> {
+fn grants() -> Result<Vec<Grant>> {
     let file = fs::OpenOptions::new()
         .read(true)
         .custom_flags(libc::O_NOFOLLOW)
@@ -201,7 +201,21 @@ fn project_grant(project: &std::path::Path, repository: &Value) -> Result<Grant>
     );
     let grants: Vec<Grant> =
         serde_json::from_reader(file).map_err(|_| anyhow::anyhow!("Invalid github.json"))?;
-    grants
+    Ok(grants)
+}
+pub(crate) fn readiness(project: &std::path::Path) -> Result<Value> {
+    let mut repositories = vec![];
+    for grant in grants()?.into_iter().filter(|g| g.project == project) {
+        let args = json!({"repository":grant.repository});
+        let response = Github::open(project, &args, &json!("readOnly")).and_then(|gh| gh.get(""));
+        let verified = response.ok().filter(|r| r["full_name"] == grant.repository);
+        repositories.push(json!({"repository":grant.repository,"ready":verified.is_some(),"canPush":grant.maintainer && verified.is_some_and(|r|r["permissions"]["push"]==true)}));
+    }
+    Ok(json!({"repositories":repositories}))
+}
+
+fn project_grant(project: &std::path::Path, repository: &Value) -> Result<Grant> {
+    grants()?
         .into_iter()
         .find(|g| g.project == project && *repository == g.repository)
         .context("GitHub repository not granted for this Project")
