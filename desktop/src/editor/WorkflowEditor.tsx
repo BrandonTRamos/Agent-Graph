@@ -31,7 +31,7 @@ interface Props {
   initial?: Workflow;
   disabled: boolean;
   selectedStep?: string;
-  onExit: (saved?: Workflow, test?: boolean) => void;
+  onExit: (saved?: Workflow, test?: boolean, changed?: boolean) => void;
 }
 
 const library = [
@@ -61,7 +61,7 @@ function reviewStep(): Pick<Step, "review" | "profile" | "outputs"> {
       reviewers: [],
     },
     // Validation requires the exact service contract, including constraints.
-    outputs: reviewContract.outputs as Step["outputs"],
+    outputs: structuredClone(reviewContract.outputs) as Step["outputs"],
   };
 }
 
@@ -77,6 +77,7 @@ export default function WorkflowEditor({
   const [keyOnly, setKeyOnly] = useState(false);
   const parent = navStack.at(-1);
   const [saved, setSaved] = useState(initial);
+  const savedAny = useRef(false);
   const [draft, setDraft] = useState<Definition>(
     initial?.definition ?? {
       name: source.file.replace(/\.workflow\.json$/, ""),
@@ -299,11 +300,26 @@ export default function WorkflowEditor({
   function remove() {
     const steps = draft.steps
       .filter((s) => s !== step)
-      .map((s) =>
-        s.next?.some((e) => e.to === selected)
-          ? { ...s, next: s.next.filter((e) => e.to !== selected) }
-          : s,
-      );
+      .map((s) => {
+        const next = { ...s };
+        if (s.next) next.next = s.next.filter((edge) => edge.to !== selected);
+        if (s.recovery) {
+          next.recovery = { ...s.recovery };
+          for (const [category, rule] of Object.entries(s.recovery)) {
+            if (rule.fallback !== selected) continue;
+            const { fallback, ...rest } = rule;
+            if (Object.keys(rest).length) next.recovery[category] = rest;
+            else delete next.recovery[category];
+          }
+          if (!Object.keys(next.recovery).length) delete next.recovery;
+        }
+        if (s.loop?.fallback === selected) {
+          next.loop = { ...s.loop };
+          delete next.loop.fallback;
+          if (next.loop.onLimit === "fallback") next.loop.onLimit = "pause";
+        }
+        return next;
+      });
     edit({ ...draft, steps });
     select("");
   }
@@ -327,7 +343,7 @@ export default function WorkflowEditor({
         });
         setValid(true);
         setError("");
-        if (action === "run" && saved) onExit(saved, true);
+        if (action === "run" && saved) onExit(saved, true, savedAny.current);
         return;
       }
       const result =
@@ -342,6 +358,7 @@ export default function WorkflowEditor({
               },
             });
       setExternal("");
+      if (action === "save") savedAny.current = true;
       setSaved(result);
       if (action === "reload") {
         past.current = [];
@@ -439,7 +456,9 @@ export default function WorkflowEditor({
         </button>
         <button
           onClick={() =>
-            dirty || parentDirty ? setConfirm("close") : onExit(rootSaved)
+            dirty || parentDirty
+              ? setConfirm("close")
+              : onExit(rootSaved, false, savedAny.current)
           }
           aria-label="Close editor"
         >
@@ -490,13 +509,19 @@ export default function WorkflowEditor({
               <button
                 className="ed-focus"
                 aria-pressed={keyOnly}
-                title={keyOnly ? "Show all steps" : "Hide internal steps"}
                 onClick={() => {
-                  if (!keyOnly && step && isInternalStep(step)) select("");
-                  setKeyOnly(!keyOnly);
+                  if (step && isInternalStep(step)) select("");
+                  setKeyOnly(true);
                 }}
               >
-                {keyOnly ? "Key steps" : "All steps"}
+                Key steps
+              </button>
+              <button
+                className="ed-focus"
+                aria-pressed={!keyOnly}
+                onClick={() => setKeyOnly(false)}
+              >
+                All steps
               </button>
               <button
                 aria-label="Undo"
@@ -628,7 +653,9 @@ export default function WorkflowEditor({
             </span>
             <button onClick={() => setConfirm(undefined)}>Keep editing</button>
             {confirm === "close" ? (
-              <button onClick={() => onExit(rootSaved)}>
+              <button
+                onClick={() => onExit(rootSaved, false, savedAny.current)}
+              >
                 Discard and close
               </button>
             ) : confirm === "back" ? (

@@ -150,7 +150,11 @@ export function Inspector({
               }}
             />
           ) : step.review ? (
-            <ReviewSetup review={step.review} update={update} />
+            <ReviewSetup
+              review={step.review}
+              update={update}
+              error={error.includes(step.id + ".review") ? error : ""}
+            />
           ) : step.github ? (
             <GitHubFields step={step} update={update} />
           ) : step.typescript ? (
@@ -279,9 +283,11 @@ export function Inspector({
 }
 
 function ReviewSetup({
+  error,
   review,
   update,
 }: {
+  error: string;
   review: NonNullable<Step["review"]>;
   update: (patch: Partial<Step>) => void;
 }) {
@@ -291,6 +297,7 @@ function ReviewSetup({
   return (
     <div className="ed-section">
       <b>Read-only review</b>
+      {error && <span role="alert">{error}</span>}
       {(["repository", "base", "head", "strategy"] as const).map((key) => (
         <label key={key}>
           {
@@ -318,49 +325,74 @@ function ReviewSetup({
       {Array.isArray(reviewers) ? (
         <>
           <small>Assign two reviewers. Add a third for adjudication.</small>
-          {reviewers.map((reviewer, index) => (
-            <details className="ed-reviewer" key={index}>
-              <summary>
-                {reviewer.id || "Reviewer " + (index + 1)} ·{" "}
-                {reviewer.model || "Choose model"}
-              </summary>
-              {(["id", "area", "provider", "model", "effort"] as const).map(
-                (key) => (
-                  <label key={key}>
-                    {
-                      {
-                        id: "Reviewer ID",
-                        area: "Focus area",
-                        provider: "Provider",
-                        model: "Model",
-                        effort: "Reasoning effort",
-                      }[key]
-                    }
+          {reviewers.map((reviewer, index) => {
+            const isObject =
+              reviewer !== null &&
+              typeof reviewer === "object" &&
+              !Array.isArray(reviewer);
+            const replace = (value: unknown) =>
+              change({
+                reviewers: reviewers.map((row, i) =>
+                  i === index ? value : row,
+                ),
+              });
+            const title = "Reviewer " + (index + 1);
+            return (
+              <details className="ed-reviewer" key={index}>
+                <summary>
+                  {isObject
+                    ? (reviewer.id || title) +
+                      " · " +
+                      (reviewer.model || "Choose model")
+                    : title + " · " + String(reviewer ?? "")}
+                </summary>
+                {isObject ? (
+                  <>
+                    {(
+                      ["id", "area", "provider", "model", "effort"] as const
+                    ).map((key) => (
+                      <label key={key}>
+                        {
+                          {
+                            id: "Reviewer ID",
+                            area: "Focus area",
+                            provider: "Provider",
+                            model: "Model",
+                            effort: "Reasoning effort",
+                          }[key]
+                        }
+                        <input
+                          name={"reviewer-" + index + "-" + key}
+                          value={reviewer[key] ?? ""}
+                          onChange={(e) =>
+                            replace({ ...reviewer, [key]: e.target.value })
+                          }
+                        />
+                      </label>
+                    ))}
+                  </>
+                ) : (
+                  <label>
+                    Reviewer variable
                     <input
-                      name={"reviewer-" + index + "-" + key}
-                      value={reviewer[key] ?? ""}
-                      onChange={(e) =>
-                        change({
-                          reviewers: reviewers.map((row, i) =>
-                            i === index
-                              ? { ...row, [key]: e.target.value }
-                              : row,
-                          ),
-                        })
-                      }
+                      name={"reviewer-" + index}
+                      value={String(reviewer ?? "")}
+                      onChange={(e) => replace(e.target.value)}
                     />
                   </label>
-                ),
-              )}
-              <button
-                onClick={() =>
-                  change({ reviewers: reviewers.filter((_, i) => i !== index) })
-                }
-              >
-                Remove reviewer
-              </button>
-            </details>
-          ))}
+                )}
+                <button
+                  onClick={() =>
+                    change({
+                      reviewers: reviewers.filter((_, i) => i !== index),
+                    })
+                  }
+                >
+                  Remove reviewer
+                </button>
+              </details>
+            );
+          })}
           {reviewers.length < 3 && (
             <button
               onClick={() =>

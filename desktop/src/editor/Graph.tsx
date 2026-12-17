@@ -208,10 +208,15 @@ interface Props {
 // Bypass hidden helpers only in the view. Keep branch conditions and
 // recovery paths, and stop walking at cycles in unfinished drafts.
 function visibleRoutes(step: Step, hidden: Map<string, Step>) {
+  type Hop = ReturnType<typeof routes>[number];
+  const label = (edge: Hop) =>
+    edge.when || edge.metadata?.label || edge.fallbackKind
+      ? humanRouteLabel(edge, edge.fallbackKind)
+      : undefined;
   return routes(step).flatMap((first) => {
     const seen = new Set<string>();
     const pending = [first];
-    const result: typeof pending = [];
+    const result: Hop[] = [];
     for (const edge of pending) {
       const helper = hidden.get(edge.to);
       if (!helper) {
@@ -221,15 +226,14 @@ function visibleRoutes(step: Step, hidden: Map<string, Step>) {
       if (seen.has(helper.id)) continue;
       seen.add(helper.id);
       for (const next of routes(helper)) {
-        pending.push(
-          edge.when || edge.metadata?.label || edge.fallbackKind
-            ? {
-                ...edge,
-                to: next.to,
-                fallbackKind: edge.fallbackKind ?? next.fallbackKind,
-              }
-            : next,
-        );
+        if (next.to === step.id) continue;
+        pending.push({
+          to: next.to,
+          fallbackKind: edge.fallbackKind ?? next.fallbackKind,
+          metadata: {
+            label: [label(edge), label(next)].filter(Boolean).join(" · "),
+          },
+        });
       }
     }
     return result;

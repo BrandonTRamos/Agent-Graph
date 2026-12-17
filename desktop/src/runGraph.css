@@ -7,7 +7,7 @@
 :root.light {
   --run-blue: #325e9c;
   --run-cyan: #096e86;
-  --run-route: #9299af;
+  --run-route: #7c8299;
   --run-active: var(--violet);
 }
 .run-canvas {

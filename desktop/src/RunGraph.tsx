@@ -1,5 +1,13 @@
-import { createContext, memo, useContext, useMemo, useState } from "react";
-import { ReviewGraph } from "./ReviewRound";
+import {
+  createContext,
+  memo,
+  useContext,
+  useEffect,
+  useEffectEvent,
+  useMemo,
+  useState,
+} from "react";
+import { ReviewGraph, reviews } from "./ReviewRound";
 import { Canvas } from "./Canvas";
 import { arrange } from "./editor/definition";
 import {
@@ -36,7 +44,8 @@ import {
   edgeLabel,
   formatCondition,
   hidden,
-  isInternalStep,
+  isInternalStepDef,
+  reviewBranch,
   latestPass,
   loopLimit,
   metadataSummary,
@@ -66,7 +75,23 @@ function targetsOf(step: RichDefinition) {
   return destinations;
 }
 
-export function skipReason(run: Run, step: Step, events: Activity[]) {
+function localRoute(e: Activity) {
+  return (
+    e.kind === "routed" && !e.callPath?.length && !e.branchId && !restricted(e)
+  );
+}
+
+export function pauseReason(root: Run) {
+  if (root.authorization?.pending) return "Waiting for human approval.";
+  if (root.loopPause) return "Loop limit reached.";
+}
+
+export function skipReason(
+  run: Run,
+  step: Step,
+  events: Activity[],
+  root = run,
+) {
   if (step.attempts.length) return "Restricted";
   const upstream = definitions(run).filter(
     (source) =>
@@ -75,10 +100,7 @@ export function skipReason(run: Run, step: Step, events: Activity[]) {
   );
   const route = events
     .filter(
-      (e) =>
-        e.kind === "routed" &&
-        !restricted(e) &&
-        upstream.some((source) => source.id === e.stepId),
+      (e) => localRoute(e) && upstream.some((source) => source.id === e.stepId),
     )
     .at(-1);
   if (route && route.to !== step.id)
@@ -87,10 +109,10 @@ export function skipReason(run: Run, step: Step, events: Activity[]) {
     );
   if (run.status === "cancelled")
     return "Run cancelled before this Step started.";
-  if (run.authorization?.pending) return "Waiting for human approval.";
-  if (run.loopPause) return "Loop limit reached.";
   if (run.status === "paused")
-    return "Paused. Resume to allow the next Step to start.";
+    return (
+      pauseReason(root) ?? "Paused. Resume to allow the next Step to start."
+    );
   if (run.status === "failed") return "Run failed before this Step started.";
   if (run.status === "succeeded")
     return "Skipped. No active path reached this Step.";
@@ -201,9 +223,7 @@ export function graphEdges(
 ) {
   const steps = new Map(run.steps.map((s) => [s.id, s]));
   const routes = new Map(
-    events
-      .filter((e) => e.kind === "routed" && !restricted(e))
-      .map((e) => [e.stepId, e.to]),
+    events.filter(localRoute).map((e) => [e.stepId, e.to]),
   );
   const implicit = !run.snapshot && !graph.some((d) => d.next);
   const outgoing = new Map<string, Link[]>();
@@ -248,12 +268,14 @@ export function graphEdges(
       const key = link.to + ":" + link.active;
       if (seen.has(key)) continue;
       seen.add(key);
-      for (const next of outgoing.get(link.to) ?? [])
+      for (const next of outgoing.get(link.to) ?? []) {
+        if (next.to === source) continue;
         queue.push({
           to: next.to,
           active: link.active && next.active,
           label: [link.label, next.label].filter(Boolean).join(" · "),
         });
+      }
     }
     for (const { to, active, label } of destinations.values()) {
       edges.push({
@@ -381,7 +403,9 @@ function Navigation({
           </div>
           <small>
             {calls.length} / {loopLimit(def, step)} passes
-            {def?.loop && " · Stop when " + formatCondition(def.loop.until)}
+            {def?.loop &&
+              !hidden(def.loop) &&
+              " · Stop when " + formatCondition(def.loop.until)}
           </small>
         </>
       )}
@@ -390,6 +414,8 @@ function Navigation({
 }
 
 export function RunGraph({
+  focus,
+  root,
   run,
   events,
   selected,
@@ -400,6 +426,8 @@ export function RunGraph({
   pass,
   onDrillIn,
 }: {
+  focus?: Activity;
+  root: Run;
   run: Run;
   events: Activity[];
   selected: string;
@@ -423,17 +451,38 @@ export function RunGraph({
       .filter(
         (d) =>
           (run.snapshot || d.metadata || d.result) &&
-          isInternalStep(d, steps.get(d.id)),
+          isInternalStepDef(d, stepKind(d, steps.get(d.id))),
       )
       .map((d) => d.id),
   );
+  const pending = root.authorization?.pending;
   const visible = graph.filter(
-    ({ id }) =>
+    ({ id, approval }) =>
       all ||
       !internal.has(id) ||
       id === selected ||
+      id === pending?.stepId ||
+      id === pending?.call?.stepId ||
+      id === root.loopPause?.stepId ||
+      (run.status === "paused" && !!approval) ||
       ["running", "failed", "paused"].includes(stateOf(run, steps.get(id)!)),
   );
+  const move = useEffectEvent((event: KeyboardEvent) => {
+    if (
+      !event.altKey ||
+      !["ArrowUp", "ArrowDown"].includes(event.key) ||
+      document.querySelector("dialog[open]")
+    )
+      return;
+    event.preventDefault();
+    const index = visible.findIndex((s) => s.id === selected);
+    const target = visible[index + (event.key === "ArrowUp" ? -1 : 1)];
+    if (target) select(target.id);
+  });
+  useEffect(() => {
+    window.addEventListener("keydown", move);
+    return () => window.removeEventListener("keydown", move);
+  }, []);
   const edges = graphEdges(
     run,
     graph,
@@ -452,10 +501,9 @@ export function RunGraph({
   for (const def of visible) {
     const rank = positions.get(def.id)!.y;
     const row = rows.get(rank) ?? { height: 0, groups: new Set<string>() };
-    const call = latestPass(
-      steps.get(def.id)!,
-      run.snapshot?.children?.[def.id],
-    );
+    const call = def.parallel
+      ? undefined
+      : latestPass(steps.get(def.id)!, run.snapshot?.children?.[def.id]);
     const height = (internal.has(def.id) ? 50 : 66) + (call ? 32 : 0);
     sizes.set(def.id, { pass: call, height });
     row.height = Math.max(row.height, height);
@@ -537,6 +585,12 @@ export function RunGraph({
     };
   });
   const batch = steps.get(selected)?.parallel;
+  const stream = events.filter((e) => e.stepId === selected);
+  const lastReview = reviews(stream).at(-1);
+  const branch =
+    focus?.stepId === selected && focus.branchId
+      ? reviewBranch(focus)
+      : lastReview && reviewBranch(lastReview);
   return (
     <div className="canvas run-canvas">
       <div className="row execution-heading">
@@ -567,7 +621,11 @@ export function RunGraph({
           edges={edges}
         />
       </Selection.Provider>
-      <ReviewGraph stream={events.filter((e) => e.stepId === selected)} />
+      {branch !== undefined && (
+        <ReviewGraph
+          stream={stream.filter((e) => reviewBranch(e) === branch)}
+        />
+      )}
       {batch && !restricted(batch) && (
         <ParallelBranches batch={batch} status={run.status} />
       )}

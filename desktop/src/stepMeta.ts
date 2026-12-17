@@ -1,4 +1,5 @@
 import { evidence, redact, restricted, type Visibility } from "./evidence";
+import type { Step as EditorStep } from "./editor/definition";
 import type { Activity, Definition, Run, Step } from "./service";
 import { latest, stateOf } from "./presentation";
 
@@ -50,23 +51,30 @@ export function definition(run: Run, step: Step): RichDefinition | undefined {
   return hidden(def) ? undefined : ((def ?? step) as RichDefinition);
 }
 
-export function stepKind(def?: RichDefinition, step?: Step): StepKind {
-  const d = def ?? (step as RichDefinition | undefined);
-  if (d?.loop || step?.limit || (step?.iterations?.length ?? 0) > 1)
-    return "loop";
-  if (d?.subworkflow || step?.iterations?.length) return "subworkflow";
-  if (d?.parallel || step?.parallel) return "parallel";
-  if (d?.review) return "review";
-  if (d?.github) return "github";
-  if (d?.agent) return "agent";
-  if (d?.command) return "command";
-  if (d?.typescript || d?.scriptFile)
-    return d.profile === "deployment" || d.typescript?.target
+export function classifyStepKind(def?: RichDefinition | EditorStep): StepKind {
+  if (def?.loop) return "loop";
+  if (def?.subworkflow) return "subworkflow";
+  if (def?.review) return "review";
+  if (def?.agent) return "agent";
+  if (def?.github) return "github";
+  if (def?.typescript || def?.scriptFile)
+    return def.profile === "deployment" || def.typescript?.target
       ? "deployment"
       : "typescript";
-  if (d?.waitSeconds != null || ((!def || def === step) && step?.id === "wait"))
-    return "wait";
-  const attempt = step && latest(step);
+  if (def?.command) return "command";
+  if (def?.parallel) return "parallel";
+  if (def?.waitSeconds != null) return "wait";
+  return "data";
+}
+
+// Legacy watch streams may only have runtime evidence for a step's kind.
+export function stepKind(def?: RichDefinition, step?: Step): StepKind {
+  const kind = classifyStepKind(def ?? step);
+  if (kind !== "data" || !step || (def && def !== step)) return kind;
+  if (step.limit || (step.iterations?.length ?? 0) > 1) return "loop";
+  if (step.iterations?.length) return "subworkflow";
+  if (step.id === "wait") return "wait";
+  const attempt = latest(step);
   if (attempt?.session) return "agent";
   if (attempt?.deployment) return "deployment";
   return "data";
@@ -82,10 +90,13 @@ export function stepTitle(def?: RichDefinition, step?: Step) {
   );
 }
 
-export function isInternalStep(def?: RichDefinition, step?: Step) {
+export function isInternalStepDef(
+  def: RichDefinition | EditorStep,
+  kind = classifyStepKind(def),
+) {
   if (!hidden(def?.metadata) && typeof def?.metadata?.internal === "boolean")
     return def.metadata.internal;
-  return stepKind(def, step) === "data";
+  return kind === "data";
 }
 
 const actions = new Map(
@@ -110,7 +121,11 @@ export function providerName(provider?: string) {
 }
 
 export function loopLimit(def?: RichDefinition, step?: Step) {
-  return step?.limit ?? def?.loop?.maxIterations ?? 5;
+  return (
+    step?.limit ??
+    (!hidden(def?.loop) ? def?.loop?.maxIterations : undefined) ??
+    5
+  );
 }
 
 export function metadataSummary(def?: RichDefinition) {
@@ -285,7 +300,9 @@ export function resolveScope(root: Run, stack: Drill[]) {
   const levels: DrillLevel[] = [];
   for (const frame of stack) {
     const step = run.steps.find((s) => s.id === frame.stepId && !restricted(s));
-    if (!step) break;
+    // A branch call belongs to its branch step, even if Replay assembled
+    // iterations on the parallel container from the event path.
+    if (!step || definition(run, step)?.parallel || step.parallel) break;
     const child = step.iterations?.[frame.iteration - 1];
     const snapshot = child?.snapshot ?? run.snapshot?.children?.[step.id];
     if (hidden(child) || hidden(snapshot)) break;
@@ -322,6 +339,14 @@ export function resolveScope(root: Run, stack: Drill[]) {
   return { run, levels };
 }
 
+// ReviewRound matches by step, attempt and call path. Parallel branches can
+// share all three, so keep their streams separate before reconstructing rounds.
+export function reviewBranch(event: Activity) {
+  return event.branchId
+    ? JSON.stringify([event.branchId, event.branchStepId])
+    : "";
+}
+
 // Each call names the *inner* step, but its iteration belongs to its caller.
 export function eventStack(e: Activity): Drill[] {
   const calls = e.callPath ?? [];
@@ -331,12 +356,51 @@ export function eventStack(e: Activity): Drill[] {
   }));
 }
 
+// A branch is not a callPath frame. Its parked iterations are stored on
+// the branch step, so a path through the caller's iterations can miss them.
+function hiddenBranchCall(step: Step, event: Activity, depth: number) {
+  let current: Step | undefined = step;
+  const calls = event.callPath ?? [];
+  for (let i = depth; i < calls.length; i++) {
+    const call = calls[i];
+    const batch: Step["parallel"] = current?.parallel;
+    if (batch) {
+      if (restricted(batch)) return true;
+      const branch: (typeof batch.branches)[number] | undefined =
+        batch.branches.find((b) => b.id === event.branchId);
+      if (branch && restricted(branch)) return true;
+      const inner: Step | undefined = branch?.steps.find(
+        (s) => s.id === event.branchStepId,
+      );
+      if (
+        inner &&
+        (restricted(inner) ||
+          hidden(
+            inner.attempts.find((a) => a.number === (event.branchAttempt ?? 1)),
+          ))
+      )
+        return true;
+      if (inner?.iterations?.length) current = inner;
+    }
+    const child: Run | undefined = current?.iterations?.[call.iteration - 1];
+    if (hidden(child)) return true;
+    current = child?.steps.find((s) => s.id === call.stepId);
+    if (!current) break;
+    if (
+      restricted(current) ||
+      hidden(current.attempts.find((a) => a.number === call.attempt))
+    )
+      return true;
+  }
+  return false;
+}
+
 export function scopeEvents(events: Activity[], levels: Drill[], run: Run) {
-  const ids = new Set(run.steps.map((s) => s.id));
+  const steps = new Map(run.steps.map((s) => [s.id, s]));
   return events.flatMap((e) => {
     const calls = e.callPath ?? [];
     if (calls.some(hidden)) return [];
-    if (calls.length !== levels.length) return [];
+    if (calls.length < levels.length) return [];
     if (
       !levels.every(
         ({ stepId, iteration }, i) =>
@@ -345,8 +409,20 @@ export function scopeEvents(events: Activity[], levels: Drill[], run: Run) {
       )
     )
       return [];
-    const leaf = calls.at(-1);
-    if (!ids.has(leaf?.stepId ?? e.stepId)) return [];
-    return leaf ? [{ ...e, stepId: leaf.stepId, attempt: leaf.attempt }] : [e];
+    const current = levels.length ? calls[levels.length - 1] : e;
+    const step = steps.get(current.stepId);
+    if (!step || restricted(step)) return [];
+    if (e.branchId && calls.length && hiddenBranchCall(step, e, levels.length))
+      return [];
+    if (!levels.length && (!e.callPath || calls.length)) return [e];
+    return [
+      {
+        ...e,
+        stepId: current.stepId,
+        attempt: current.attempt,
+        callPath:
+          calls.length > levels.length ? calls.slice(levels.length) : undefined,
+      },
+    ];
   });
 }

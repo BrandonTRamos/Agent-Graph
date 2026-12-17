@@ -100,7 +100,3 @@ export function HumanData({
     </div>
   );
 }
-
-export function KeyValueList({ data }: { data: Record<string, unknown> }) {
-  return <HumanData value={data} />;
-}

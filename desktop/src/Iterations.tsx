@@ -120,15 +120,18 @@ export function Iterations({
     .at(-1);
   const iteration = selected ?? latestVisible ?? 1;
   const child = calls[iteration - 1];
-  const def = snapshot?.definition.steps?.find(
-    (s) => s.id === step.id && !hidden(s),
-  );
+  const raw = snapshot?.definition.steps?.find((s) => s.id === step.id);
+  const def = hidden(raw) ? undefined : raw;
   const inner =
     (child && !restricted(child) && child.snapshot) ||
     snapshot?.children?.[step.id];
   const decision = events.find(
     (e) =>
-      !restricted(e) && e.kind === "loopEvaluated" && e.iteration === iteration,
+      !restricted(e) &&
+      !e.callPath?.length &&
+      !e.branchId &&
+      e.kind === "loopEvaluated" &&
+      e.iteration === iteration,
   );
   const limit = decision?.limit ?? loopLimit(def, step);
   const remaining = decision?.remaining ?? Math.max(0, limit - iteration);
@@ -140,12 +143,16 @@ export function Iterations({
     <>
       <h3>
         {redact(
-          (!hidden(inner) && inner?.source?.file) ||
-            def?.subworkflow?.file ||
+          (!hidden(raw) &&
+            !hidden(def?.subworkflow) &&
+            ((!hidden(inner) &&
+              !hidden(inner?.source) &&
+              inner?.source?.file) ||
+              def?.subworkflow?.file)) ||
             "Iterations",
         )}
       </h3>
-      {def?.loop && (
+      {def?.loop && !hidden(def.loop) && (
         <p>
           {child
             ? `Iteration ${iteration} of ${limit} · ${remaining} remaining`

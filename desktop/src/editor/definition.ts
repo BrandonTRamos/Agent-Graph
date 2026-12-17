@@ -1,3 +1,4 @@
+import { classifyStepKind, isInternalStepDef } from "../stepMeta";
 import type { GitHub } from "./GitHub";
 import type { Command, Profile } from "./Command";
 import type { XYPosition } from "@xyflow/react";
@@ -117,25 +118,26 @@ export interface Workflow {
   files: Record<string, string>;
 }
 
+const kindLabels = {
+  loop: "Loop",
+  subworkflow: "Subworkflow",
+  review: "Review",
+  agent: "Agent",
+  github: "GitHub",
+  deployment: "Deployment",
+  typescript: "TypeScript",
+  command: "Command",
+  parallel: "Parallel",
+  wait: "Wait",
+  data: "Data",
+} as const;
+
 export function stepKindLabel(step: Step) {
-  if (step.loop) return "Loop";
-  if (step.subworkflow) return "Subworkflow";
-  if (step.review) return "Review";
-  if (step.agent) return "Agent";
-  if (step.github) return "GitHub";
-  if (step.typescript)
-    return step.profile === "deployment" ? "Deployment" : "TypeScript";
-  if (step.command) return "Command";
-  if (step.parallel) return "Parallel";
-  if (step.waitSeconds !== undefined) return "Wait";
-  return "Data";
+  return kindLabels[classifyStepKind(step)];
 }
 
 export function isInternalStep(step: Step) {
-  return (
-    step.metadata?.internal === true ||
-    (step.metadata?.internal !== false && stepKindLabel(step) === "Data")
-  );
+  return isInternalStepDef(step);
 }
 
 export function editMetadata(
@@ -162,7 +164,7 @@ export function stepSubtitle(step: Step) {
   const kind = stepKindLabel(step);
   if (step.subworkflow) {
     const child =
-      step.subworkflow.file.replace(/\.workflow\.json$/, "") ||
+      step.subworkflow.file?.replace(/\.workflow\.json$/, "") ||
       "Choose a workflow";
     return (
       kind +
@@ -171,9 +173,11 @@ export function stepSubtitle(step: Step) {
       (step.loop ? " (×" + (step.loop.maxIterations ?? 5) + ")" : "")
     );
   }
-  if (step.review) return "Review · " + step.review.strategy;
+  if (step.review)
+    return step.review.strategy ? "Review · " + step.review.strategy : kind;
   if (step.agent) {
     const { provider, model } = step.agent;
+    if (!provider) return kind;
     const name =
       provider === "agy"
         ? "Antigravity"
@@ -181,12 +185,13 @@ export function stepSubtitle(step: Step) {
     return [name, model].filter(Boolean).join(" · ");
   }
   if (step.github) {
+    if (!step.github.action) return kind;
     const action = words(step.github.action)
       .replace("pull", "PR")
       .replace(/^merge$/, "merge PR");
     return "GitHub · " + action.charAt(0).toUpperCase() + action.slice(1);
   }
-  if (step.command) return "Command · " + step.command.argv[0];
+  if (step.command?.argv?.[0]) return "Command · " + step.command.argv[0];
   if (step.scriptFile) return kind + " · " + step.scriptFile;
   if (step.waitSeconds !== undefined)
     return "Wait · " + step.waitSeconds + " s";

@@ -14,7 +14,7 @@ import {
   latest,
   reason,
 } from "./presentation";
-import { RunGraph, skipReason } from "./RunGraph";
+import { RunGraph, skipReason, pauseReason } from "./RunGraph";
 import { redact, restricted } from "./evidence";
 import type { Run, Activity, Step, Attempt } from "./service";
 
@@ -30,6 +30,7 @@ import {
   metadataSummary,
   providerName,
   resolveScope,
+  reviewBranch,
   scopeEvents,
   stepKind,
   stepSummary,
@@ -91,11 +92,16 @@ function Navigator({
     levels.length === drillStack.length
       ? drillStack
       : drillStack.slice(0, levels.length);
-  // Older watch streams may provide review paths but no child runs to open.
-  const events =
-    !levels.length && !root.snapshot && !root.steps.some((s) => s.iterations)
-      ? history
-      : scopeEvents(history, stack, run);
+  const events = scopeEvents(history, stack, run);
+  const rootStepId = stack[0]?.stepId;
+  const notify = useRef(onSelection);
+  useLayoutEffect(() => {
+    notify.current = onSelection;
+  }, [onSelection]);
+  const reportSelection = React.useCallback(
+    (id: string) => notify.current(rootStepId ?? id),
+    [rootStepId],
+  );
   const activeFocus = focus && events.find((e) => e.seq === focus.seq);
   const rootName = redact(
     root.snapshot?.definition.name || root.title || workflowOf(root),
@@ -130,7 +136,7 @@ function Navigator({
   return (
     <Scope
       key={JSON.stringify(stack)}
-      {...{ run, events, levels, rootName, trail, jump, pass, open }}
+      {...{ root, run, events, levels, rootName, trail, jump, pass, open }}
       initial={
         returnTo ??
         activeFocus?.stepId ??
@@ -139,12 +145,13 @@ function Navigator({
       alert={cursor ? undefined : activeFocus}
       cursor={cursor && activeFocus}
       replay={!!cursor}
-      onSelection={(id) => onSelection(stack[0]?.stepId ?? id)}
+      onSelection={reportSelection}
     />
   );
 }
 
 function Scope({
+  root,
   run,
   events,
   initial,
@@ -159,6 +166,7 @@ function Scope({
   open,
   replay,
 }: Omit<InspectorProps, "destination"> & {
+  root: Run;
   initial?: string;
   alert?: Activity;
   levels: ReturnType<typeof resolveScope>["levels"];
@@ -218,23 +226,8 @@ function Scope({
   useEffect(() => {
     localStorage.setItem("execution-width", String(width));
   }, [width]);
-  useEffect(() => {
-    function move(event: KeyboardEvent) {
-      if (
-        document.querySelector("dialog[open]") ||
-        !event.altKey ||
-        !["ArrowUp", "ArrowDown"].includes(event.key)
-      )
-        return;
-      event.preventDefault();
-      const index = run.steps.findIndex((s) => s.id === selected);
-      const target = run.steps[index + (event.key === "ArrowUp" ? -1 : 1)];
-      if (target) select(target.id);
-    }
-    window.addEventListener("keydown", move);
-    return () => window.removeEventListener("keydown", move);
-  }, [run.steps, selected]);
   if (!step) return <p className="empty">Steps unavailable</p>;
+  const pausedFor = pauseReason(root);
   return (
     <>
       {run.decisions
@@ -244,10 +237,12 @@ function Scope({
             {redact(d.title)}
           </p>
         ))}
+      {!replay && levels.length > 0 && run.status === "paused" && pausedFor && (
+        <p className="notice">{pausedFor}</p>
+      )}
       {!replay &&
         run.status === "paused" &&
-        !run.authorization?.pending &&
-        !run.loopPause &&
+        !pausedFor &&
         (run.snapshot || !!run.seconds) && (
           <p className="notice">
             {events.at(-1)?.kind === "deploymentUnknown" ? (
@@ -279,10 +274,12 @@ function Scope({
         }}
       >
         <RunGraph
+          root={root}
           run={run}
           events={events}
           selected={selected}
           select={select}
+          focus={cursor ?? alert}
           {...{ levels, rootName, jump, pass }}
           onDrillIn={open}
         />
@@ -323,6 +320,7 @@ function Scope({
             <Reviews lanes={lanes} select={select} />
           ) : (
             <Panel
+              root={root}
               replay={replay}
               trail={trail}
               open={open}
@@ -342,6 +340,7 @@ function Scope({
           )}
           {secondary && (
             <Panel
+              root={root}
               replay={replay}
               trail={trail}
               open={open}
@@ -393,6 +392,20 @@ function ActionsLink({ data }: { data: unknown }) {
   );
 }
 
+function eventPath(e: Activity, path: string) {
+  return [
+    path,
+    e.branchId && redact(e.branchId),
+    e.branchStepId && redact(e.branchStepId),
+    ...(e.callPath ?? []).map(
+      (call) =>
+        `Pass ${call.iteration} › ${humanize(call.stepId)} · Attempt ${call.attempt}`,
+    ),
+  ]
+    .filter(Boolean)
+    .join(" › ");
+}
+
 const Event = React.memo(function Event({
   event: e,
   path,
@@ -404,7 +417,9 @@ const Event = React.memo(function Event({
   return (
     <article data-seq={e.seq}>
       <Time at={e.at} /> {redact(e.message ?? labels[e.kind] ?? e.kind)}
-      {!!e.callPath?.length && <p className="event-path">{path}</p>}
+      {(!!e.callPath?.length || e.branchId) && (
+        <p className="event-path">{eventPath(e, path)}</p>
+      )}
       {e.kind === "loopEvaluated" && (
         <p>
           Iteration {e.iteration} · {redact(e.reason ?? "")}
@@ -420,11 +435,14 @@ const Event = React.memo(function Event({
           {e.reason && " · " + redact(e.reason)}
         </p>
       )}
-      {e.branchId && (
+      {e.branchId && (e.branchAttempt != null || e.milestone) && (
         <p>
-          {redact(e.branchId)} · {redact(e.branchStepId ?? "")} · Attempt{" "}
-          {e.branchAttempt}
-          {e.milestone && " · " + redact(e.milestone)}
+          {[
+            e.branchAttempt != null && "Branch attempt " + e.branchAttempt,
+            e.milestone && redact(e.milestone),
+          ]
+            .filter(Boolean)
+            .join(" · ")}
         </p>
       )}
       {e.data !== undefined && <Field value={e.data} />}
@@ -489,6 +507,7 @@ function identity(def: RichDefinition | undefined, step: Step) {
 }
 
 function Panel({
+  root,
   trail,
   open,
   replay,
@@ -500,6 +519,7 @@ function Panel({
   events,
   focus,
 }: {
+  root: Run;
   run: Run;
   step: Step;
   trail: string;
@@ -514,7 +534,12 @@ function Panel({
   const [chosenTab, show] = useState<string>();
   const [selected, choose] = useState<string | undefined>(
     focus?.stepId === step.id
-      ? [focus.iteration ?? 1, focus.attempt].join("/")
+      ? [
+          focus.callPath?.length || focus.branchId || step.iterations
+            ? 1
+            : (focus.iteration ?? 1),
+          focus.attempt,
+        ].join("/")
       : undefined,
   );
   const [following, follow] = useState(!focus);
@@ -534,23 +559,50 @@ function Panel({
         (!selected &&
           e.attempt > step.attempts.length &&
           ["approvalRequested", "rejected", "approved"].includes(e.kind))) &&
-      (step.iterations || (e.iteration ?? 1) === (attempt?.iteration ?? 1)),
+      (step.iterations ||
+        e.callPath?.length ||
+        e.branchId ||
+        (e.iteration ?? 1) === (attempt?.iteration ?? 1)),
   );
-  const hasReviews = reviews(stream).length > 0;
+  const starts = reviews(stream);
+  const lastReview = starts.at(-1);
+  const hasReviews = !!lastReview;
+  const branches = new Map(starts.map((e) => [reviewBranch(e), e]));
+  const [chosenBranch, chooseBranch] = useState(focus && reviewBranch(focus));
+  const branch =
+    chosenBranch !== undefined && branches.has(chosenBranch)
+      ? chosenBranch
+      : lastReview && reviewBranch(lastReview);
+  const reviewFocus =
+    !focus ||
+    starts.some(
+      (start) =>
+        reviewBranch(start) === reviewBranch(focus) &&
+        JSON.stringify(start.callPath) === JSON.stringify(focus.callPath),
+    );
   const tab =
     chosenTab === "Reviews" && !hasReviews
       ? "Activity"
-      : (chosenTab ?? (hasReviews ? "Reviews" : "Activity"));
+      : (chosenTab ?? (hasReviews && reviewFocus ? "Reviews" : "Activity"));
+  const script = definition(run, step);
+  const hasIterations = !script?.parallel && !!step.iterations;
   const panelTabs = [
     ...(hasReviews ? ["Reviews"] : []),
     ...tabs,
-    ...(step.iterations ? ["Iterations"] : []),
+    ...(hasIterations ? ["Iterations"] : []),
   ];
-  const script = definition(run, step);
   const title = stepTitle(script, step);
-  const pass = latestPass(step, run.snapshot?.children?.[step.id]);
+  const pass = script?.parallel
+    ? undefined
+    : latestPass(step, run.snapshot?.children?.[step.id]);
   const kind = stepKind(script, step);
   const summary = metadataSummary(script);
+  const changes = stream.filter(
+    (e) =>
+      !restricted(e) &&
+      (e.kind === "agentChanges" ||
+        (e.kind === "workspaceChanges" && (e.callPath?.length || e.branchId))),
+  );
   const timeline = useRef<HTMLDivElement>(null);
   const id = attempt && attemptId(attempt);
   useLayoutEffect(() => {
@@ -636,7 +688,7 @@ function Panel({
         <Recovery value={attempt?.recovery} />
         {reason(attempt) ??
           (step.reason && redact(step.reason)) ??
-          (!attempt && skipReason(run, step, events))}
+          (!attempt && skipReason(run, step, events, root))}
       </div>
       <div className="tabs row">
         {panelTabs.map((name) => (
@@ -686,16 +738,35 @@ function Panel({
         )}
       </div>
       {tab === "Reviews" && (
-        <ReviewRound
-          key={id}
-          stream={stream}
-          run={run}
-          live={
-            !replay &&
-            attempt === attempts.at(-1) &&
-            attempt?.status === "running"
-          }
-        />
+        <>
+          {branches.size > 1 && (
+            <label>
+              Review branch
+              <select
+                value={branch}
+                onChange={(e) => chooseBranch(e.target.value)}
+              >
+                {Array.from(branches, ([key, e]) => (
+                  <option key={key} value={key}>
+                    {redact(
+                      [e.branchId, e.branchStepId].filter(Boolean).join(" › "),
+                    ) || title}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+          <ReviewRound
+            key={JSON.stringify([id, branch])}
+            stream={stream.filter((e) => reviewBranch(e) === branch)}
+            run={run}
+            live={
+              !replay &&
+              attempt === attempts.at(-1) &&
+              attempt?.status === "running"
+            }
+          />
+        </>
       )}
       {tab !== "Activity" && tab !== "Reviews" && (
         <div key={tab} className="content">
@@ -733,16 +804,20 @@ function Panel({
           )}
           {tab === "Changes" && (
             <>
-              {stream
-                .filter((e) => e.kind === "agentChanges" && !restricted(e))
-                .map((e) => (
-                  <Field key={e.seq} label="Workspace" value={e.data} />
-                ))}
+              {changes.map((e) => (
+                <Field
+                  key={e.seq}
+                  label={eventPath(e, "Workspace")}
+                  value={
+                    e.kind === "agentChanges"
+                      ? e.data
+                      : { diff: e.diff, artifacts: e.artifacts }
+                  }
+                />
+              ))}
               {attempt?.diff == null &&
                 attempt?.artifacts == null &&
-                !stream.some(
-                  (e) => e.kind === "agentChanges" && !restricted(e),
-                ) && (
+                !changes.length && (
                   <p>
                     Unavailable · No Workspace changes recorded for this
                     Attempt.
