@@ -75,16 +75,27 @@ class Desktop:
         return self.session + "/element/" + next(iter(found.values()))
 
     def click(self, label):
-        # A graph control can be visible but clipped until React Flow fits the canvas.
-        eventually(lambda: self.evaluate("""
-            const button = [...document.querySelectorAll('button')].find(b =>
-                b.getAttribute('aria-label') === arguments[0] || b.textContent.trim() === arguments[0]);
-            if (!button?.getClientRects().length || getComputedStyle(button).visibility !== 'visible')
-                return false;
-            if (!button.closest('.react-flow')) return true;
-            const {x, y, width, height} = button.getBoundingClientRect();
-            return button.contains(document.elementFromPoint(x + width / 2, y + height / 2));
-        """, label))
+        # A graph card can move under the pointer during the initial fit.
+        # Wait for a stable, hit-testable center before the WebDriver click.
+        previous = None
+
+        def ready():
+            nonlocal previous
+            center = self.evaluate("""
+                const button = [...document.querySelectorAll('button')].find(b =>
+                    b.getAttribute('aria-label') === arguments[0] || b.textContent.trim() === arguments[0]);
+                if (!button?.getClientRects().length || getComputedStyle(button).visibility !== 'visible')
+                    return null;
+                if (!button.closest('.react-flow')) return true;
+                const rect = button.getBoundingClientRect();
+                const x = rect.x + rect.width / 2, y = rect.y + rect.height / 2;
+                return button.contains(document.elementFromPoint(x, y)) ? [x, y] : null;
+            """, label)
+            stable = center is True or (center is not None and center == previous)
+            previous = center
+            return stable
+
+        eventually(ready)
         self.call(self.element(f"//button[normalize-space(.)='{label}' or @aria-label='{label}']") + "/click", {})
 
     def wait_seconds(self, seconds):
@@ -112,6 +123,13 @@ def smoke(home):
                     home / ".config/systemd/user/agent-graph.service"], env=env, check=True)
     subprocess.run(["desktop-file-validate", home / ".local/share/applications/agent-graph.desktop"],
                    env=env, check=True)
+    # Keep notification actions entirely inside the staged desktop test.
+    tools = home / "test-tools"
+    tools.mkdir()
+    notify = tools / "notify-send"
+    notify.write_text("#!/bin/sh\ncase \"$*\" in *--action=default=Open*Questions) echo default;; *) exit 1;; esac\n")
+    notify.chmod(0o700)
+    env["PATH"] = str(tools) + os.pathsep + env["PATH"]
     binaries = home / ".local/bin"
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))

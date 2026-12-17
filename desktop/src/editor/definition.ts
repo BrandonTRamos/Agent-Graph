@@ -102,7 +102,8 @@ export interface Workflow {
   files: Record<string, string>;
 }
 
-export function routes(step: Step): Route[] {
+type Vertex = Pick<Step, "id" | "next" | "loop">;
+export function routes(step: Vertex): Route[] {
   return [
     ...(step.next ?? []),
     ...(step.loop?.fallback ? [{ to: step.loop.fallback }] : []),
@@ -110,17 +111,17 @@ export function routes(step: Step): Route[] {
 }
 // Assign ranks only after all incoming paths are accounted for. Unconnected
 // or cyclic drafts still need selectable cards while they are being repaired.
-export function arrange(steps: Step[]) {
+export function arrange(steps: Vertex[]) {
   const incoming = new Map(steps.map((s) => [s.id, 0]));
   const lookup = new Map(steps.map((s) => [s.id, s]));
   for (const step of steps)
     for (const { to } of routes(step))
       incoming.set(to, (incoming.get(to) ?? 0) + 1);
-  const rows: Step[][] = [];
+  const rows: Vertex[][] = [];
   let ready = steps.filter((s) => !incoming.get(s.id));
   while (ready.length) {
     rows.push(ready);
-    const next: Step[] = [];
+    const next: Vertex[] = [];
     for (const s of ready)
       for (const { to } of routes(s)) {
         const count = incoming.get(to)! - 1;

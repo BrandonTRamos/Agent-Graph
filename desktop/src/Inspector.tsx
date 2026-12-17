@@ -1,4 +1,6 @@
 import { SessionControls } from "./Session";
+import { Columns2, X } from "lucide-react";
+import { sessions, Reviews } from "./Reviews";
 import { Iterations } from "./Iterations";
 import React, { useState, useEffect, useLayoutEffect, useRef } from "react";
 import {
@@ -45,6 +47,7 @@ const labels: Record<string, string> = {
   branchSucceeded: "Branch finished",
   milestoneReached: "Milestone reached",
   stepFailed: "Step failed · recovery route selected",
+  command: "Command output",
   githubProgress: "GitHub requirements updated",
   githubFinished: "GitHub operation finished",
   scriptFinished: "TypeScript finished",
@@ -64,13 +67,32 @@ const labels: Record<string, string> = {
 export default function Inspector({
   run,
   events,
-  initial,
+  destination,
+  cursor,
+  onSelection,
 }: {
   run: Run;
   events: Activity[];
-  initial?: string;
+  destination?: { step?: string; event?: Activity };
+  onSelection: (id: string) => void;
+  cursor?: Activity;
 }) {
-  const [selected, select] = useState(
+  const initial = destination?.step;
+  const alert = destination?.event;
+  const lanes = sessions(events);
+  const splitKey = "inspector-split-" + run.id;
+  const [pinned, pin] = useState(() => localStorage.getItem(splitKey));
+  const secondary = run.steps.find((s) => s.id === pinned);
+  function split(id: string | null) {
+    pin(id);
+    if (id) {
+      localStorage.setItem(splitKey, id);
+      const companion = lanes.find((l) => l.start.stepId !== id);
+      if (companion) select(companion.start.stepId);
+    } else localStorage.removeItem(splitKey);
+  }
+  const [combined, compare] = useState(!initial && lanes.length > 1);
+  const [selected, chooseStep] = useState(
     () =>
       initial ??
       run.authorization?.pending?.stepId ??
@@ -78,7 +100,22 @@ export default function Inspector({
       run.steps.find((s) => latest(s)?.status === "running")?.id ??
       run.steps[0]?.id,
   );
+  function select(id: string) {
+    compare(false);
+    chooseStep(id);
+  }
+  const [lastCursor, remember] = useState(cursor?.seq);
+  if (cursor?.seq !== lastCursor) {
+    remember(cursor?.seq);
+    if (cursor) select(cursor.stepId);
+  }
+  const [target, setTarget] = useState(destination);
+  if (target !== destination) {
+    setTarget(destination);
+    if (initial) select(initial);
+  }
   const step = run.steps.find((s) => s.id === selected);
+  useEffect(() => onSelection(selected), [selected, onSelection]);
   const [width, resize] = useState(
     () => Number(localStorage.getItem("execution-width")) || 44,
   );
@@ -87,7 +124,11 @@ export default function Inspector({
   }, [width]);
   useEffect(() => {
     function move(event: KeyboardEvent) {
-      if (!event.altKey || !["ArrowUp", "ArrowDown"].includes(event.key))
+      if (
+        document.querySelector("dialog[open]") ||
+        !event.altKey ||
+        !["ArrowUp", "ArrowDown"].includes(event.key)
+      )
         return;
       event.preventDefault();
       const index = run.steps.findIndex((s) => s.id === selected);
@@ -107,7 +148,8 @@ export default function Inspector({
             {d.title}
           </p>
         ))}
-      {run.status === "paused" &&
+      {!cursor &&
+        run.status === "paused" &&
         !run.authorization?.pending &&
         !run.loopPause &&
         (run.snapshot || !!run.seconds) && (
@@ -178,7 +220,35 @@ export default function Inspector({
             if (event.key === "ArrowLeft") resize(Math.max(30, width - 2));
           }}
         />
-        <Panel key={step.id} run={run} step={step} events={events} />
+        <div className="inspectors">
+          {combined && lanes.length > 1 ? (
+            <Reviews lanes={lanes} select={select} />
+          ) : (
+            <Panel
+              split={!secondary ? () => split(step.id) : undefined}
+              compare={
+                lanes.length > 1 &&
+                lanes.some((l) => l.start.stepId === step.id)
+                  ? () => compare(true)
+                  : undefined
+              }
+              key={JSON.stringify([step.id, cursor?.seq, alert?.seq])}
+              focus={cursor ?? (alert?.stepId === step.id ? alert : undefined)}
+              run={run}
+              step={step}
+              events={events}
+            />
+          )}
+          {secondary && (
+            <Panel
+              key={"pin-" + secondary.id}
+              step={secondary}
+              events={events}
+              run={run}
+              close={() => split(null)}
+            />
+          )}
+        </div>
       </div>
     </>
   );
@@ -197,7 +267,7 @@ function Field({ label, value }: { label: string; value: unknown }) {
 function Event({ event: e }: { event: Activity }) {
   if (restricted(e)) return <article>Restricted</article>;
   return (
-    <article>
+    <article data-seq={e.seq}>
       <Time at={e.at} /> {redact(e.message ?? labels[e.kind] ?? e.kind)}
       {e.callPath?.map((call, i) => (
         <p key={i}>
@@ -226,8 +296,13 @@ function Event({ event: e }: { event: Activity }) {
           {e.milestone && " · " + redact(e.milestone)}
         </p>
       )}
-      {e.branchId && e.error && <p role="alert">{redact(e.error)}</p>}
       {e.data !== undefined && <pre>{evidence(e.data)}</pre>}
+      {e.error && <p role="alert">{redact(e.error)}</p>}
+      {e.timedOut && (
+        <p role="alert">
+          Command timed out. Inspect the Workspace before retrying.
+        </p>
+      )}
       {e.github !== undefined && <Field label="GitHub" value={e.github} />}
       {e.operation !== undefined && (
         <Field label="Deployment operation" value={e.operation} />
@@ -243,7 +318,9 @@ function Event({ event: e }: { event: Activity }) {
       {e.exitCode != null && <small>Exit code {e.exitCode}</small>}
       {e.kind === "routed" && (
         <>
-          <Field label="Conditions" value={e.conditions} />
+          {e.conditions !== undefined && (
+            <Field label="Conditions" value={e.conditions} />
+          )}
           <p>→ {e.to ?? "End"}</p>
         </>
       )}
@@ -254,17 +331,35 @@ function Event({ event: e }: { event: Activity }) {
 const tabs = ["Activity", "Data", "Changes", "Details"];
 
 function Panel({
+  compare,
+  split,
+  close,
   run,
   step,
   events,
+  focus,
 }: {
   run: Run;
   step: Step;
+  split?: () => void;
+  close?: () => void;
+  focus?: Activity;
+  compare?: () => void;
   events: Activity[];
 }) {
   const [tab, show] = useState("Activity");
-  const [selected, choose] = useState<string>();
-  const [following, follow] = useState(true);
+  const [selected, choose] = useState<string | undefined>(
+    focus?.stepId === step.id
+      ? [focus.iteration ?? 1, focus.attempt].join("/")
+      : undefined,
+  );
+  const [following, follow] = useState(!focus);
+  useLayoutEffect(() => {
+    if (focus)
+      timeline.current
+        ?.querySelector('[data-seq="' + focus.seq + '"]')
+        ?.scrollIntoView({ block: "nearest" });
+  }, [focus?.seq]);
   const attempts = step.attempts.filter((a) => !restricted(a));
   const attempt =
     attempts.find((a) => attemptId(a) === selected) ?? attempts.at(-1);
@@ -289,9 +384,32 @@ function Panel({
   return (
     <aside>
       <div className="identity">
+        {compare && (
+          <button className="both" onClick={compare}>
+            Both reviews
+          </button>
+        )}
         <div className="row">
           <h1 className="copy">{capitalize(step.id)}</h1>
           <Status value={attempt?.status ?? stateOf(run, step)} />
+          {split && (
+            <button
+              title="Pin this Step and inspect another"
+              aria-label="Split inspector"
+              onClick={split}
+            >
+              <Columns2 />
+            </button>
+          )}
+          {close && (
+            <button
+              title="Close split"
+              aria-label="Close split"
+              onClick={close}
+            >
+              <X />
+            </button>
+          )}
         </div>
         <small>Host · {step.host}</small>
         <div className="row">
