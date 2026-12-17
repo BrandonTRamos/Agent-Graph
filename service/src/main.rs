@@ -1,3 +1,5 @@
+mod approval;
+mod authority;
 mod projects;
 mod run;
 mod store;
@@ -20,7 +22,10 @@ use tokio::{
     net::{UnixListener, UnixStream},
     sync::{Notify, watch},
 };
-use tokio_tungstenite::{accept_async, tungstenite::Message};
+use tokio_tungstenite::{
+    accept_hdr_async,
+    tungstenite::{Message, handshake::server::Request},
+};
 
 fn now() -> i64 {
     #[cfg(debug_assertions)]
@@ -36,6 +41,8 @@ fn now() -> i64 {
 }
 
 struct Service {
+    permissions: std::sync::RwLock<()>,
+    desktop: authority::Desktop,
     store: Mutex<Store>,
     reschedule: Notify,
     changes: watch::Sender<()>,
@@ -59,8 +66,28 @@ impl Service {
 }
 
 async fn serve(stream: UnixStream, service: Arc<Service>) -> Result<()> {
-    let mut ws = accept_async(stream).await?;
+    let desktop = service.desktop.matches(&stream);
+    let mut token = None;
+    let mut ws = accept_hdr_async(stream, |request: &Request, response| {
+        token = request.headers().get("authorization").map(|value| {
+            let secret = value
+                .to_str()
+                .ok()
+                .and_then(|v| v.strip_prefix("Bearer "))
+                .unwrap_or_default();
+            workflow::revision(secret.as_bytes())
+        });
+        Ok(response)
+    })
+    .await?;
     let request = ws.next().await.context("missing request")??;
+    if !desktop && token.is_none() {
+        ws.send(Message::text(
+            json!({"error":"Desktop or Workflow grant required"}).to_string(),
+        ))
+        .await?;
+        return Ok(());
+    }
     let op = match serde_json::from_str(request.to_text()?) {
         Ok(op) => op,
         Err(_) => {
@@ -74,7 +101,12 @@ async fn serve(stream: UnixStream, service: Arc<Service>) -> Result<()> {
         let mut changes = service.changes.subscribe();
         let mut first = true;
         loop {
-            let snapshot = service.store.lock().unwrap().snapshot(after)?;
+            let snapshot = service
+                .store
+                .lock()
+                .unwrap()
+                .watch(after, token.as_deref())
+                .unwrap_or_else(|e| json!({"error":e.to_string()}));
             let Some(cursor) = snapshot["cursor"].as_i64() else {
                 ws.send(Message::text(snapshot.to_string())).await?;
                 break;
@@ -94,30 +126,11 @@ async fn serve(stream: UnixStream, service: Arc<Service>) -> Result<()> {
             }
         }
     } else {
-        let reply = match op {
-            Operation::Start { seconds } => service.store.lock().unwrap().start(seconds, None)?,
-            Operation::Pause { id }
-            | Operation::Cancel { id }
-            | Operation::Retry { id }
-            | Operation::Resume { id } => service.store.lock().unwrap().intervene(id, op)?,
-            Operation::Watch { .. } => unreachable!(),
-            Operation::WorkflowSchema => workflow::schema(),
-            Operation::LoadWorkflow { .. }
-            | Operation::SaveWorkflow { .. }
-            | Operation::StartWorkflow { .. } => {
-                let owner = service.clone();
-                tokio::task::spawn_blocking(move || owner.workflow_action(op))
-                    .await?
-                    .unwrap_or_else(|e| json!({"error":format!("{e:#}")}))
-            }
-            _ => {
-                let owner = service.clone();
-                tokio::task::spawn_blocking(move || owner.project_action(op))
-                    .await?
-                    .unwrap_or_else(|error| json!({"error":error.to_string()}))
-            }
-        };
-        if reply.get("run").is_some() {
+        let owner = service.clone();
+        let reply = tokio::task::spawn_blocking(move || owner.action(op, token))
+            .await?
+            .unwrap_or_else(|e| json!({"error":format!("{e:#}")}));
+        if reply.get("run").is_some() || reply.get("grants").is_some() {
             service.reschedule.notify_one();
             service.changes.send_replace(());
         }
@@ -145,6 +158,8 @@ async fn main() -> Result<()> {
     let mut store = Store::open(&dir.join("state.sqlite"))?;
     store.tick()?;
     let service = Arc::new(Service {
+        desktop: authority::Desktop::installed(),
+        permissions: Default::default(),
         store: Mutex::new(store),
         reschedule: Notify::new(),
         changes: watch::channel(()).0,

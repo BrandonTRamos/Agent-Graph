@@ -1,3 +1,4 @@
+import { WorkflowAccess } from "./Access";
 import { useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { FolderOpen, Play } from "lucide-react";
@@ -87,6 +88,7 @@ export function WorkflowForm({
   const [workflow, setWorkflow] = useState<Workflow>();
   const [projectScope, setProjectScope] = useState(false);
   const [source, setSource] = useState<{ file: string; project?: string }>();
+  const [session, reset] = useState(0);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const schema = workflow?.definition.inputs;
@@ -137,6 +139,7 @@ export function WorkflowForm({
       <dialog
         className="workflow"
         ref={dialog}
+        onClose={() => reset((n) => n + 1)}
         aria-labelledby="workflow-title"
         onCancel={(e) => {
           if (busy) e.preventDefault();
@@ -249,6 +252,13 @@ export function WorkflowForm({
             </div>
           </fieldset>
         </form>
+        {workflow && source && (
+          <WorkflowAccess
+            key={session}
+            source={source}
+            disabled={disabled || busy}
+          />
+        )}
       </dialog>
     </>
   );

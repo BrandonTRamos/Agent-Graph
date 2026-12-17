@@ -51,6 +51,9 @@ def check_projects(app, home):
     app.call(app.element("//dialog//input[@name='issue']") + "/value", {"text": "9"})
     app.call(app.element("//select[@name='approved']/option[@value='false']") + "/click", {})
     app.click("Start Workflow")
+    app.expect("Review execution", "Execution changes")
+    app.call(app.element("//input[@name='decisionReason']") + "/value", {"text": "Project checked"})
+    app.click("Approve")
     app.expect("Isolated", str(repo), "agent-graph/run-", "Route selected",
                "→ fix", "Skipped", "Eligible for cleanup")
     app.click("Fix")

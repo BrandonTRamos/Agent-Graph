@@ -55,7 +55,9 @@ The installed smoke test first drives a disposable service. It then starts a sep
 
 ## Public local protocol
 
-The service owns a private per-user directory at `$XDG_STATE_HOME/agent-graph`. The desktop and other local clients connect over WebSocket on the Unix socket `control.sock`. No TCP listener or browser endpoint is needed. Processes running as the same user can control these demo Runs. Use the Rust `agent-graph-api` crate or send one JSON text request per connection.
+The service owns a private per-user directory at `$XDG_STATE_HOME/agent-graph`. The desktop and other local clients connect over WebSocket on the Unix socket `control.sock`. No TCP listener or browser endpoint is needed. The installed desktop controls demo Runs and projects. Other clients need a [Workflow grant](workflows.md#trust-and-agent-grants). Send one JSON text request per connection.
+
+The service opens its sibling `agent-graph` executable at startup. It compares each Linux Unix-socket peer's executable device and inode with that pinned file using kernel peer credentials and `/proc`. A client-supplied identity cannot select the desktop role. If the binary or peer information is unavailable, desktop access fails closed. Restart the service after replacing either executable. Keep the installed binaries, service state, desktop process and user session private. This boundary distinguishes ordinary clients. It cannot protect against unrestricted code running as the owner that can rewrite the installation or database, inject into the desktop or automate its UI.
 
 | Request | Result |
 | --- | --- |

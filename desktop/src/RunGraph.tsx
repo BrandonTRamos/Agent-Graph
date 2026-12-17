@@ -34,6 +34,7 @@ export function skipReason(run: Run, step: Step, events: Activity[]) {
     return `${route.stepId} selected ${route.to ?? "End"} instead of ${step.id}.`;
   if (run.status === "cancelled")
     return "Run cancelled before this Step started.";
+  if (run.authorization?.pending) return "Waiting for human approval.";
   if (run.status === "paused")
     return "Paused. Resume to allow the next Step to start.";
   if (run.status === "failed") return "Run failed before this Step started.";

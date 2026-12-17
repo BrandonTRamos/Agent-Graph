@@ -10,6 +10,7 @@ import time
 from urllib import request, error
 
 from monitor import monitor
+from approvals import check_approvals
 from workflow_form import exercise_workflow_form
 from smoke_projects import check_projects
 
@@ -147,6 +148,7 @@ def smoke(home):
             exercise_workflow_form(app, home)
             app.click("Dashboard")
             check_projects(app, home)
+            check_approvals(app, home)
             app.close()
             service.terminate()
             service.wait(timeout=5)

@@ -1,3 +1,4 @@
+import { Approval } from "./Approval";
 import React, { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import {
@@ -103,7 +104,8 @@ function App() {
             </div>
             <Status value={run.status} />
             {actions[run.status]
-              ?.filter((op) => op !== "retry" || !run.workspace?.cleaned)
+              ?.filter((op) => op !== "resume" || !run.authorization?.pending)
+              .filter((op) => op !== "retry" || !run.workspace?.cleaned)
               .map((op) => (
                 <button
                   className={"btn " + op}
@@ -166,6 +168,14 @@ function App() {
           </p>
         )}
         {error && <p role="alert">{error}</p>}
+        {run?.authorization?.pending && (
+          <Approval
+            key={run.authorization.pending.id}
+            run={run}
+            disabled={disabled}
+            act={act}
+          />
+        )}
         {run ? (
           <React.Suspense fallback={<p className="empty">Loading graph…</p>}>
             <Inspector

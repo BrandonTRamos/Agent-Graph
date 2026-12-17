@@ -418,7 +418,10 @@ async fn registered_workflow_keeps_its_private_workspace_and_snapshot_on_retry()
     .await;
     assert!(saved["revision"].is_string(), "{saved}");
     let start = json!({"op":"startWorkflow","source":source,"inputs":{"issue":9,"approved":false},"revision":saved["revision"]});
-    let reply = request(&state, start).await;
+    let pending = request(&state, start).await;
+    assert_eq!(pending["run"]["status"], "paused", "{pending}");
+    let reply=request(&state,json!({"op":"decide","id":pending["run"]["id"],
+        "decision":pending["run"]["authorization"]["pending"]["id"],"approve":true,"reason":"Workspace reviewed"})).await;
     let run = &reply["run"];
     let id = &run["id"];
     let ws = &run["workspace"];

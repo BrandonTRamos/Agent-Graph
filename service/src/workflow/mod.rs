@@ -8,14 +8,77 @@ use std::{env, fs, path::PathBuf, sync::LazyLock};
 
 impl super::Service {
     // File access and schema validation must not hold the scheduler's store lock.
-    pub fn workflow_action(&self, op: Operation) -> Result<Value> {
+    pub fn workflow_action(
+        &self,
+        mut op: Operation,
+        grant: Option<&crate::authority::Grant>,
+    ) -> Result<Value> {
+        let source = match &mut op {
+            Operation::Grant { source, .. }
+            | Operation::Revoke { source, .. }
+            | Operation::Access { source }
+            | Operation::SetTrust { source, .. }
+            | Operation::Reimport { source }
+            | Operation::LoadWorkflow { source }
+            | Operation::SaveWorkflow { source, .. }
+            | Operation::StartWorkflow { source, .. } => source,
+            _ => unreachable!(),
+        };
+        if let Some(project) = &mut source.project {
+            ensure!(project.is_absolute(), "Expected absolute project directory");
+            *project = project.canonicalize()?;
+        }
+        path(source, false)?;
+        let key = serde_json::to_string(source)?;
+        let actor = grant
+            .map(|g| g.authorize(&key, &op))
+            .transpose()?
+            .unwrap_or_else(|| "local user".into());
+        match &op {
+            Operation::Grant { .. }
+            | Operation::Revoke { .. }
+            | Operation::Access { .. }
+            | Operation::SetTrust { .. }
+            | Operation::Reimport { .. } => {
+                return self.store.lock().unwrap().access(&key, op);
+            }
+            _ => {}
+        }
         match op {
             Operation::LoadWorkflow { source } => load(&source),
             Operation::SaveWorkflow {
                 source,
                 definition,
                 revision,
-            } => save(&source, definition, revision),
+            } => {
+                if revision.is_some()
+                    && grant.is_some()
+                    && crate::approval::Policy::load(&self.store.lock().unwrap().0, &key)?.trust
+                        == agent_graph_api::Trust::Trusted
+                {
+                    let before = load(&source)?;
+                    let steps = before["definition"]["steps"].as_array().unwrap();
+                    if steps.iter().any(|s| s.get("approval").is_some()) {
+                        // An author must not remove a gate, move the protected action
+                        // ahead of it or reroute around it under automatic trust.
+                        ensure!(
+                            crate::approval::logic(before["definition"].clone())
+                                == crate::approval::logic(definition.clone()),
+                            "Trusted Workflow contains Human Approval Gates. Ask the owner to require review before editing execution."
+                        );
+                    }
+                }
+                let creating = revision.is_none();
+                let reply = save(&source, definition, revision)?;
+                if creating {
+                    self.store
+                        .lock()
+                        .unwrap()
+                        .access(&key, Operation::Reimport { source })?;
+                    self.changes.send_replace(());
+                }
+                Ok(reply)
+            }
             Operation::StartWorkflow {
                 source,
                 inputs,
@@ -42,11 +105,16 @@ impl super::Service {
                             agent_graph_api::WorkspaceMode::Isolated,
                             None,
                             None,
-                            |store, workspace| store.start_workflow(snapshot, Some(workspace)),
+                            |store, workspace| {
+                                store.start_workflow(snapshot, &actor, Some(workspace))
+                            },
                         );
                     }
                 }
-                self.store.lock().unwrap().start_workflow(snapshot, None)
+                self.store
+                    .lock()
+                    .unwrap()
+                    .start_workflow(snapshot, &actor, None)
             }
             _ => unreachable!(),
         }
@@ -136,7 +204,7 @@ fn path(source: &Source, create: bool) -> Result<PathBuf> {
     Ok(root)
 }
 
-fn revision(data: &[u8]) -> String {
+pub(crate) fn revision(data: &[u8]) -> String {
     use sha2::{Digest, Sha256};
     Sha256::digest(data)
         .iter()
@@ -180,7 +248,7 @@ fn save(source: &Source, definition: Value, expected: Option<String>) -> Result<
 
 #[derive(serde::Serialize, serde::Deserialize)]
 pub struct Snapshot {
-    source: Source,
+    pub source: Source,
     pub definition: Value,
     revision: String,
     pub inputs: Value,

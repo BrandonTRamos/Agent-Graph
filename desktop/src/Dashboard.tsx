@@ -116,11 +116,26 @@ export function Dashboard({
   open: Open;
 }) {
   const decisions = runs.flatMap<Entry>((run) =>
-    run.decisions?.length
-      ? run.decisions.map((decision) => ({ run, decision }))
-      : run.status === "paused"
-        ? [{ run }]
-        : [],
+    run.authorization?.pending
+      ? [
+          {
+            run,
+            decision: {
+              title:
+                run.authorization.pending.kind === "start"
+                  ? "Review execution"
+                  : run.authorization.pending.kind === "fullAccess"
+                    ? "Authorize Full access"
+                    : "Review gate · " + run.authorization.pending.stepId,
+              stepId: run.authorization.pending.stepId,
+            },
+          },
+        ]
+      : run.decisions?.length
+        ? run.decisions.map((decision) => ({ run, decision }))
+        : run.status === "paused"
+          ? [{ run }]
+          : [],
   );
   const entries = runs.map((run) => ({ run }));
   const recent = entries.filter(

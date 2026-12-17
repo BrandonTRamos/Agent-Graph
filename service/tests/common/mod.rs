@@ -25,7 +25,27 @@ pub fn launch(state: &TempDir) -> Service {
 }
 
 pub fn launch_at(state: &TempDir, at: Option<i64>) -> Service {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_agent-graph-service"));
+    launch_as(state, at, true)
+}
+
+#[allow(dead_code)]
+pub fn launch_unprivileged(state: &TempDir) -> Service {
+    launch_as(state, None, false)
+}
+
+fn launch_as(state: &TempDir, at: Option<i64>, desktop: bool) -> Service {
+    // Stage the test client as the desktop alongside its own service binary.
+    let service = std::path::Path::new(env!("CARGO_BIN_EXE_agent-graph-service"));
+    let bin = tempfile::tempdir_in(service.parent().unwrap()).unwrap();
+    let installed = bin.path().join("agent-graph-service");
+    std::fs::hard_link(service, &installed).unwrap();
+    let peer = if desktop {
+        std::env::current_exe().unwrap()
+    } else {
+        service.to_owned()
+    };
+    std::fs::hard_link(peer, bin.path().join("agent-graph")).unwrap();
+    let mut command = Command::new(installed);
     if let Some(at) = at {
         command.env("AGENT_GRAPH_TEST_NOW_MS", at.to_string());
     }

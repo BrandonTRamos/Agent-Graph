@@ -12,6 +12,9 @@ import { evidence, redact, restricted } from "./evidence";
 import type { Run, Activity, Step, Attempt } from "./service";
 
 const labels: Record<string, string> = {
+  approvalRequested: "Approval requested",
+  approved: "Approved",
+  rejected: "Rejected",
   workspaceCleaned: "Workspace cleaned",
   workspaceRecovered: "Workspace recovered",
   paused: "Run paused",
@@ -37,6 +40,7 @@ export default function Inspector({
   const [selected, select] = useState(
     () =>
       initial ??
+      run.authorization?.pending?.stepId ??
       run.steps.find((s) => latest(s)?.status === "failed")?.id ??
       run.steps.find((s) => latest(s)?.status === "running")?.id ??
       run.steps[0]?.id,
@@ -70,13 +74,15 @@ export default function Inspector({
             {d.title}
           </p>
         ))}
-      {run.status === "paused" && (run.snapshot || !!run.seconds) && (
-        <p className="notice">
-          {run.steps.some((s) => latest(s)?.status === "running") &&
-            "Wait still running. "}
-          Resume to allow the next Step to start.
-        </p>
-      )}
+      {run.status === "paused" &&
+        !run.authorization?.pending &&
+        (run.snapshot || !!run.seconds) && (
+          <p className="notice">
+            {run.steps.some((s) => latest(s)?.status === "running") &&
+              "Wait still running. "}
+            Resume to allow the next Step to start.
+          </p>
+        )}
       {run.remainingEffects && (
         <p className="notice">
           {run.remainingEffects.join(", ") || "No remaining effects"}
@@ -147,6 +153,15 @@ function Event({ event: e }: { event: Activity }) {
   return (
     <article>
       <Time at={e.at} /> {redact(e.message ?? labels[e.kind] ?? e.kind)}
+      {e.scope && <small> · Attempt {e.attempt}</small>}
+      {e.actor && (
+        <p>
+          {e.actor}
+          {e.scope && " · " + e.scope}
+          {e.remember && " · Remembered"}
+          {e.reason && " · " + redact(e.reason)}
+        </p>
+      )}
       {e.tool && <p>{redact(e.tool)}</p>}
       {e.arguments !== undefined && (
         <Field label="Arguments" value={e.arguments} />
@@ -185,7 +200,10 @@ function Panel({
   const stream = events.filter(
     (e) =>
       e.stepId === step.id &&
-      e.attempt === attempt?.number &&
+      (e.attempt === (attempt?.number ?? 1) ||
+        (!selected &&
+          e.attempt > step.attempts.length &&
+          ["approvalRequested", "rejected", "approved"].includes(e.kind))) &&
       (e.iteration ?? 1) === (attempt?.iteration ?? 1),
   );
   const timeline = useRef<HTMLDivElement>(null);

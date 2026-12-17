@@ -19,7 +19,9 @@ pub struct Run {
     #[serde(default)]
     current: usize,
     #[serde(skip_serializing_if = "Option::is_none")]
-    snapshot: Option<Snapshot>,
+    pub snapshot: Option<Snapshot>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub authorization: Option<crate::approval::Authorization>,
 }
 
 #[derive(Serialize, Deserialize, PartialEq)]
@@ -69,6 +71,7 @@ impl Run {
             status: Status::Running,
             current: 0,
             snapshot: None,
+            authorization: None,
             steps: vec![
                 Step {
                     id: "wait".into(),
@@ -101,6 +104,14 @@ impl Run {
 
     pub fn event(&self, kind: &str, at: i64) -> Value {
         let mut event = json!({"kind":kind,"at":at,"runId":self.id,"stepId":self.steps[self.current].id,"attempt":self.steps[self.current].attempts.len().max(1)});
+        if self.snapshot.is_some()
+            && matches!(
+                kind,
+                "retried" | "approvalRequested" | "approved" | "rejected"
+            )
+        {
+            event["attempt"] = json!(self.steps[self.current].attempts.len() + 1);
+        }
         if let Some(ws) = &self.workspace {
             event["project"] = json!(ws.project);
         }
@@ -122,11 +133,15 @@ impl Run {
         events
     }
 
-    fn advance(&mut self, at: i64, events: &mut Vec<Value>) {
+    pub(crate) fn advance(&mut self, at: i64, events: &mut Vec<Value>) {
         if self.status != Status::Running || self.due().is_some() {
             return;
         }
         if self.snapshot.is_some() {
+            self.request_approval(at, events);
+            if self.status == Status::Paused {
+                return;
+            }
             return self.advance_graph(at, events);
         }
         self.status = Status::Succeeded;
@@ -147,7 +162,12 @@ impl Run {
         );
     }
 
-    pub fn intervene(&mut self, op: super::Operation, at: i64) -> Result<Vec<Value>, &'static str> {
+    pub fn intervene(
+        &mut self,
+        op: super::Operation,
+        at: i64,
+        actor: &str,
+    ) -> Result<Vec<Value>, &'static str> {
         use super::Operation;
         let kind = match op {
             Operation::Pause { .. } if self.status == Status::Running => {
@@ -155,11 +175,21 @@ impl Run {
                 "paused"
             }
             Operation::Resume { .. } if self.status == Status::Paused => {
+                if self
+                    .authorization
+                    .as_ref()
+                    .is_some_and(|auth| auth.pending.is_some())
+                {
+                    return Err("Human approval required");
+                }
                 self.status = Status::Running;
                 "resumed"
             }
             Operation::Cancel { .. } if matches!(self.status, Status::Running | Status::Paused) => {
                 self.status = Status::Cancelled;
+                if let Some(auth) = &mut self.authorization {
+                    auth.withdraw();
+                }
                 self.finished_at = Some(at);
                 self.remaining_effects = Some(
                     self.workspace
@@ -202,10 +232,7 @@ impl Run {
             _ => return Err("Action unavailable for this Run status"),
         };
         let mut event = self.event(kind, at);
-        if kind == "retried" && self.snapshot.is_some() {
-            event["attempt"] = json!(self.steps[self.current].attempts.len() + 1);
-        }
-        event["actor"] = json!("local user");
+        event["actor"] = json!(actor);
         if let Some(effects) = &self.remaining_effects {
             event["remainingEffects"] = json!(effects);
         }

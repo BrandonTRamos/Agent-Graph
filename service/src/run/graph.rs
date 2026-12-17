@@ -8,6 +8,7 @@ impl Run {
         at: i64,
         snapshot: Snapshot,
         workspace: Option<crate::workspace::Workspace>,
+        authorization: crate::approval::Authorization,
     ) -> (Self, Vec<Value>) {
         let steps = snapshot.definition["steps"]
             .as_array()
@@ -31,6 +32,7 @@ impl Run {
             steps,
             current: 0,
             snapshot: Some(snapshot),
+            authorization: Some(authorization),
         };
         let mut events = vec![run.event("started", at)];
         run.advance(at, &mut events);
@@ -55,6 +57,14 @@ impl Run {
                 .is_some_and(|a| a.status == Status::Running)
             {
                 if self.status == Status::Paused {
+                    return;
+                }
+                if self
+                    .authorization
+                    .as_mut()
+                    .is_some_and(|auth| auth.blocks_step(self.id, def))
+                {
+                    self.approval_event(at, events);
                     return;
                 }
                 let due_at = at + def["waitSeconds"].as_f64().unwrap_or_default() as i64 * 1000;

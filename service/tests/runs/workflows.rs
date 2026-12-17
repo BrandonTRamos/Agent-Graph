@@ -92,6 +92,13 @@ fn conditional() -> Value {
 }
 
 async fn start_graph(state: &TempDir, inputs: Value) -> Value {
+    // Exercise graph execution after the owner has selected Trusted.
+    let access = request(
+        state,
+        json!({"op":"setTrust","source":project(state),"trust":"trusted"}),
+    )
+    .await;
+    assert_eq!(access["trust"], "trusted", "{access}");
     request(
         state,
         json!({"op":"startWorkflow","source":project(state),"inputs":inputs}),

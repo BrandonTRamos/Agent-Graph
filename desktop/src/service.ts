@@ -32,7 +32,26 @@ export interface Attempt extends Visibility {
   status: Status;
   output: string | null;
 }
+export interface DecisionAction {
+  op: "decide";
+  id: number;
+  decision: string;
+  approve: boolean;
+  reason: string;
+  remember: boolean;
+}
 export interface Run extends Visibility {
+  authorization?: {
+    revision: string;
+    trust: "onChange" | "everyRun" | "trusted";
+    pending?: Visibility & {
+      stepId: string;
+      id: string;
+      kind: "start" | "gate" | "fullAccess";
+      detail: string;
+      changes: { path: string; before?: unknown; after?: unknown }[];
+    };
+  };
   id: number;
   seconds?: number;
   title?: string;
@@ -41,7 +60,7 @@ export interface Run extends Visibility {
   decisions?: (Visibility & { title: string; stepId: string })[];
   workspace?: import("./Projects").Workspace;
   snapshot?: {
-    source?: { project?: string };
+    source?: { project?: string; file?: string };
     inputs?: unknown;
     definition: { name: string; steps?: Definition[] };
   };
@@ -65,6 +84,10 @@ export interface Step extends Visibility, Definition {
   attempts: Attempt[];
 }
 export interface Activity extends Visibility {
+  actor?: string;
+  reason?: string;
+  scope?: string;
+  remember?: boolean;
   tool?: string;
   arguments?: unknown;
   result?: unknown;
@@ -89,7 +112,10 @@ interface Snapshot {
   events: Activity[];
 }
 export type Action = "pause" | "resume" | "cancel" | "retry";
-type Operation = { op: "start"; seconds: number } | { op: Action; id: number };
+type Operation =
+  | DecisionAction
+  | { op: "start"; seconds: number }
+  | { op: Action; id: number };
 
 export function useService() {
   const [connected, setConnected] = useState(false);
@@ -118,6 +144,16 @@ export function useService() {
             .filter((run) => !restricted(run))
             .map((run) => ({
               ...run,
+              authorization:
+                run.authorization?.pending &&
+                (restricted(run.authorization.pending) ||
+                  !run.steps.some(
+                    (step) =>
+                      step.id === run.authorization?.pending?.stepId &&
+                      !restricted(step),
+                  ))
+                  ? undefined
+                  : run.authorization,
               steps: run.steps.filter((step) => !restricted(step)),
               decisions: run.decisions?.filter(
                 (decision) =>

@@ -7,7 +7,7 @@ Copy the [example](../examples/review.workflow.json) to one of these locations.
 | Global | `$XDG_CONFIG_HOME/agent-graph/workflows` or `~/.config/agent-graph/workflows` by default |
 | Project | `.agent-graph/workflows` inside the repository |
 
-Choose **Open Workflow**, select the scope, enter the absolute repository directory for Project, and enter `review.workflow.json`. Select **Load Workflow**, fill in the issue number and approval, and select **Start Workflow**. The review waits two seconds. True selects `ready`, false selects `fix`. This example uses local data and performs no delivery actions.
+Choose **Open Workflow**, select the scope, enter the absolute repository directory for Project, and enter `review.workflow.json`. Select **Load Workflow**, fill in the issue number and approval, and select **Start Workflow**. On first launch inspect the execution changes, enter a reason and choose **Approve**. The review waits two seconds. True selects `ready`, false selects `fix`. This example uses local data and performs no delivery actions.
 
 For a [registered repository](workspaces.md), use the same checkout root in the Project form. Each Run captures the current Workflow files, including uncommitted edits, and creates a private Workspace from the checked-out local branch tip. Retry keeps both the snapshot and the Workspace. The Projects panel's branch and retention controls apply to **Start project Run** only. Global Workflows and unregistered directories still support data and wait Steps without a Workspace. Managed Workspaces cannot serve as Project directories.
 
@@ -33,3 +33,28 @@ Use the [local WebSocket](linux.md#public-local-protocol). A Global source is `{
 | `startWorkflow` | Pass `source` and `inputs`. Include the loaded `revision` to reject a stale form. A new Run reads the current files. The response includes `run.snapshot`. |
 | `watch` | Each `routed` event records `stepId`, the evaluated `conditions` with rules, values and matches, and `to` (null for an exit). Validated outputs appear on Attempts. |
 | `retry` | Retry a failed or cancelled Run by ID. The Run reuses its original snapshot and completed Steps across service restarts. Start a new Run to apply edits. |
+
+## Trust and agent grants
+
+In **Open Workflow**, load a Workflow and expand **Trust and grants**. The service stores settings in private local state keyed by the canonical project directory (or Global scope) and filename. A new source starts with **Approve on change** and no grants. Replacing a definition at the same path is an edit. Use **Reimport Workflow** when bringing a different Workflow to an existing path. Confirming resets trust, remembered authorizations and grants. Creating a new file through the service at a vacated path also resets access. Existing Runs keep their frozen content. New grants cannot access Runs from a prior import.
+
+- **Approve on change** compares execution with the last approved revision. The diff includes referenced Prompt and script contents. Names, description, canvas position, layout and presentation metadata are ignored. Inputs are shown for each Run.
+- **Approve every run** asks even when execution is unchanged.
+- **Trusted** skips start review after edits. An authoring agent cannot change execution through the service on a Trusted Workflow containing a gate. Switch to a review policy for those edits.
+
+A Step can specify `"approval": "Publish the verified build"`. Only reaching that Step requests a Human Approval Gate. Approval covers the pending Attempt. A retry that would start the Step again needs a fresh decision. The optional `"profile": "fullAccess"` requests separate authorization before starting a Step, even under Trusted. It applies to that Run unless remembered for the exact execution revision. Unrestricted host access can expose credentials and bypass Workflow controls. This version still executes only wait and data Steps.
+
+Open **Needs attention** or **Inbox** to review a decision. Check the source, Step, inputs, frozen content and any execution changes. Enter a reason and choose **Approve** or **Reject**. Rejection fails the Run before that Step starts. Activity retains the actor, time, decision, outcome and reason. Cancelling withdraws a pending decision. Resume cannot satisfy it. Approval always executes the frozen snapshot, even if the files have since changed.
+
+### Agent credentials
+
+Choose an agent name and grant authoring and Run access separately. Copy the one-time credential to a secure store. Send it in the WebSocket handshake as `Authorization: Bearer <credential>`. Reusing the name rotates the credential. Revocation also closes existing watches. Credentials are scoped to a single Workflow.
+
+| Grant | Public operations |
+| --- | --- |
+| Authoring | Load and save definitions with validation. Independent of Run access. |
+| Observe | Watch permitted Runs, decisions and history. The cursor is global. |
+| Operate | Observe plus start, pause, resume, retry and cancel. |
+| Override | Operate plus any supported overrides. No additional override operations are implemented yet. |
+
+Only the desktop can call `access`, `setTrust` (`trust` is `onChange`, `everyRun` or `trusted`), `grant` (`label`, boolean `author`, `level` of `none`, `observe`, `operate` or `override`), `revoke` (`label`) or `reimport`. Each takes a `source`. Only `grant` returns a usable `token`. A paused Run with `authorization.pending` requires a desktop `decide` with the Run `id`, pending ID in `decision`, boolean `approve` and nonempty `reason`. Only a Full access approval can set `remember` to true. Each decision ID is single-use.

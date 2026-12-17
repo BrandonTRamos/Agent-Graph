@@ -71,6 +71,8 @@
         "name": { "type": "string" },
         "position": { "type": "object" },
         "metadata": { "type": "object" },
+        "approval": { "type": "string", "pattern": "\\S" },
+        "profile": { "const": "fullAccess" },
         "waitSeconds": { "type": "integer", "minimum": 1, "maximum": 86400 },
         "prompt": { "type": "string" },
         "promptFile": { "type": "string" },

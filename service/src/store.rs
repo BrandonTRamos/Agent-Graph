@@ -11,6 +11,8 @@ impl Store {
     pub fn open(path: &Path) -> Result<Self> {
         let db = Connection::open(path)?;
         db.execute_batch("
+            CREATE TABLE IF NOT EXISTS grants(source TEXT NOT NULL, label TEXT NOT NULL, digest TEXT UNIQUE NOT NULL, grant_json TEXT NOT NULL, PRIMARY KEY(source,label));
+            CREATE TABLE IF NOT EXISTS authority(source TEXT PRIMARY KEY, policy TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS projects(id INTEGER PRIMARY KEY, path TEXT UNIQUE NOT NULL);
             CREATE TABLE IF NOT EXISTS runs (id INTEGER PRIMARY KEY, state TEXT NOT NULL, due INTEGER);
             CREATE INDEX IF NOT EXISTS scheduled ON runs(due) WHERE due IS NOT NULL;
@@ -66,9 +68,16 @@ impl Store {
     pub fn start_workflow(
         &mut self,
         snapshot: crate::workflow::Snapshot,
+        actor: &str,
         workspace: Option<crate::workspace::Workspace>,
     ) -> Result<Value> {
-        self.create(|id, host, at| Run::workflow(id, host, at, snapshot, workspace))
+        let policy = crate::approval::Policy::load(&self.0, &snapshot.key())?;
+        let authorization = crate::approval::Authorization::new(&snapshot, policy);
+        self.create(|id, host, at| {
+            let (run, mut events) = Run::workflow(id, host, at, snapshot, workspace, authorization);
+            events[0]["actor"] = json!(actor);
+            (run, events)
+        })
     }
 
     fn create(
@@ -88,7 +97,7 @@ impl Store {
         Ok(json!({"run":run}))
     }
 
-    pub fn intervene(&mut self, id: i64, op: Operation) -> Result<Value> {
+    pub fn intervene(&mut self, id: i64, op: Operation, actor: &str) -> Result<Value> {
         let tx = self.0.transaction()?;
         let data: Option<String> = tx
             .query_row("SELECT state FROM runs WHERE id=?", [id], |r| r.get(0))
@@ -107,7 +116,7 @@ impl Store {
                 return Ok(json!({"error":"Checkout in use by another Run"}));
             }
         }
-        let events = match run.intervene(op, now()) {
+        let events = match run.intervene(op, now(), actor) {
             Ok(events) => events,
             Err(error) => return Ok(json!({"error":error})),
         };

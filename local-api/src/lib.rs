@@ -24,9 +24,55 @@ pub struct Source {
     pub file: String,
 }
 
+#[derive(Deserialize, Serialize, PartialEq, PartialOrd)]
+#[serde(rename_all = "camelCase")]
+pub enum Level {
+    None,
+    Observe,
+    Operate,
+    Override,
+}
+
+#[derive(Default, Deserialize, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub enum Trust {
+    #[default]
+    OnChange,
+    EveryRun,
+    Trusted,
+}
+
 #[derive(Deserialize, Serialize)]
 #[serde(tag = "op", rename_all = "camelCase", deny_unknown_fields)]
 pub enum Operation {
+    Grant {
+        source: Source,
+        label: String,
+        author: bool,
+        level: Level,
+    },
+    Revoke {
+        source: Source,
+        label: String,
+    },
+    Access {
+        source: Source,
+    },
+    SetTrust {
+        source: Source,
+        trust: Trust,
+    },
+    Reimport {
+        source: Source,
+    },
+    Decide {
+        id: i64,
+        decision: String,
+        approve: bool,
+        reason: String,
+        #[serde(default)]
+        remember: bool,
+    },
     RegisterProject {
         path: PathBuf,
     },
