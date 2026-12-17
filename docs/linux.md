@@ -9,7 +9,8 @@ Use a Linux desktop with systemd user sessions, a current stable Rust toolchain 
 ```sh
 apt-get update
 apt-get install -y git bubblewrap gcc-13 cmake build-essential pkg-config libwebkit2gtk-4.1-dev libgtk-3-dev \
-  libssl-dev librsvg2-dev xvfb xauth dbus-daemon webkit2gtk-driver desktop-file-utils python3 python3-websockets
+  libssl-dev librsvg2-dev xvfb xauth dbus-daemon webkit2gtk-driver desktop-file-utils python3 python3-websockets \
+  libnotify-bin python3-dbus python3-gi
 ```
 
 Run the following as the desktop user from the checkout. The native build embeds the compiled React interface, so rebuild the frontend first after UI changes.
@@ -23,6 +24,8 @@ scripts/smoke.sh
 ```
 
 The [Command Step](commands.md) tests require x86-64 Linux, the Ubuntu 24.04 GCC 13 toolchain layout, Git, util-linux, bubblewrap with `--bind-fd`, `--disable-userns` and `--seccomp` support (0.11 tested), unprivileged user namespaces and seccomp. Check the installed bubblewrap version before running the tests. A Host that denies namespace creation cannot run restricted commands. They run real service processes with disposable state and use the public socket. The smoke test stages the release in a temporary home, validates the desktop launcher and systemd unit, starts its own service and drives the installed Tauri binary under Xvfb with WebKitWebDriver. It never contacts the user service manager.
+
+See the [Linux acceptance report](acceptance.md) for the performance exercise, reboot procedure and remaining release checks.
 
 ## Install and start automatically
 
@@ -76,7 +79,7 @@ The client reconstructs activity from public events. Completed Attempt results b
 
 Open the bell and select **Preferences**. Choose a Workflow, enable event types, group related alerts by Run and category, and set quiet hours in local time. A window can cross midnight. Equal start and end times silence banners all day. Quiet hours leave the alerts in the notification list. Click an alert to open its decision or Step timeline.
 
-Banners work in the running desktop app. Optional **Linux notifications** use `notify-send` with action support (Ubuntu package `libnotify-bin`). The system notification includes the Run number and category only. The Open action requires a desktop notification daemon with action support. The installed smoke uses a private replacement for this command.
+Banners work in the running desktop app. Optional **Linux notifications** use `notify-send` with action support (Ubuntu package `libnotify-bin`). The system notification includes the Run number and category only. The Open action requires a desktop notification daemon with action support. The installed smoke uses the real command with a private D-Bus notification service that invokes Open.
 
 The [Replay exercise](../scripts/replay.py) supplies representative Watch events for two reviewers on one commit, interleaved messages, split verdicts, questions, deployment failures, rate limits, authentication, stalls and thresholds. These events demonstrate client behavior while provider and delivery integrations are in development. They do not certify a provider, GitHub deployment or Linux notification daemon.
 
