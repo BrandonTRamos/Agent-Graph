@@ -38,3 +38,48 @@ export function evidence(data: unknown) {
     2,
   );
 }
+
+// A public event can reference a Step or Attempt whose visibility changed on
+// reconnect. Apply the current authorization before building *any* client view.
+export function visibleActivity(
+  run: import("./service").Run,
+  events: import("./service").Activity[],
+) {
+  const steps = new Map(run.steps.map((s) => [s.id, s]));
+  return events.filter((e) => {
+    if (e.runId !== run.id) return false;
+    let step = steps.get(e.stepId);
+    if (!step) return false;
+    function hidden(s: typeof step, number: number, iteration = 1) {
+      if (!s) return false;
+      const a = s.attempts.find(
+        (a) => a.number === number && (a.iteration ?? 1) === iteration,
+      );
+      return restricted(s) || (a && restricted(a));
+    }
+    if (hidden(step, e.attempt, e.callPath?.length ? 1 : e.iteration))
+      return false;
+    for (const call of e.callPath ?? []) {
+      const child: import("./service").Run | undefined =
+        step?.iterations?.[call.iteration - 1];
+      if (child && restricted(child)) return false;
+      step = child?.steps.find((s) => s.id === call.stepId);
+      if (hidden(step, call.attempt)) return false;
+    }
+    if (e.branchId && step?.parallel) {
+      const batch = step.parallel;
+      if (restricted(batch)) return false;
+      const branch = batch.branches.find((b) => b.id === e.branchId);
+      if (
+        branch &&
+        (restricted(branch) ||
+          hidden(
+            branch.steps.find((s) => s.id === e.branchStepId),
+            e.branchAttempt ?? 1,
+          ))
+      )
+        return false;
+    }
+    return true;
+  });
+}

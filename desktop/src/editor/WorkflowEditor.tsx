@@ -29,12 +29,14 @@ interface Props {
   source: Source;
   initial?: Workflow;
   disabled: boolean;
-  onExit: (saved?: Workflow) => void;
+  selectedStep?: string;
+  onExit: (saved?: Workflow, test?: boolean) => void;
 }
 
 export default function WorkflowEditor({
   source,
   initial,
+  selectedStep,
   disabled,
   onExit,
 }: Props) {
@@ -52,7 +54,7 @@ export default function WorkflowEditor({
   const past = useRef<Definition[]>([]);
   const future = useRef<Definition[]>([]);
   const dragging = useRef(false);
-  const [selected, setSelected] = useState("");
+  const [selected, setSelected] = useState(selectedStep ?? "");
   const [routing, setRouting] = useState(false);
   function select(id: string, routes = false) {
     setSelected(id);
@@ -224,7 +226,7 @@ export default function WorkflowEditor({
         });
         setValid(true);
         setError("");
-        if (action === "run" && saved) onExit(saved);
+        if (action === "run" && saved) onExit(saved, true);
         return;
       }
       const result =

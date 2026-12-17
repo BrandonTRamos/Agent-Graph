@@ -1,6 +1,7 @@
 """Drive the installed desktop against representative Watch frames on a private socket."""
 import asyncio
 import json
+from replay import exercise_replay
 
 from websockets import unix_serve
 
@@ -187,18 +188,114 @@ async def monitor(app, socket_path):
                    "agent-graph/writer-1", "Integration · merging", "/private/join")
         assert secret not in app.evaluate("return document.body.innerHTML")
         app.click("Dashboard")
-        question = step("Inspect", "running", session=dict(
-            provider="codex", id="conversation", model="fixture", effort="high",
-            turn="turn1", actions=["reply", "interrupt"], request="Which module?"))
-        runs.append(run(188, "Relay", "Session actions", "running", [question]))
-        waiting = event(49, "Inspect", "Waiting for a reply", runId=188)
-        await ws.send(json.dumps(dict(cursor=49, runs=runs, events=[waiting])))
-        await asyncio.to_thread(app.expect, "Session actions")
-        app.click("Session actions")
-        app.expect("Which module?", "Reply", "Interrupt")
-        app.call(app.element("//textarea[@name='sessionText']") + "/value", {"text": "exports"})
-        await asyncio.to_thread(app.click, "Reply")
-        peer, action = await asyncio.wait_for(connections.get(), 5)
-        assert action == dict(op="sessionAction", id=188, turn="turn1", action="reply", text="exports"), action
-        await peer.send(json.dumps({"run": runs[-1]}))
+        ws = await exercise_replay(app, ws, runs, connect)
+        app.click("Dashboard")
+        await exercise_session(app, ws, runs, connections)
         app.close()
+
+
+async def exercise_session(app, ws, runs, connections):
+    session = dict(provider="codex", id="conversation", model="fixture", effort="high", turn="turn1")
+    waiting = dict(session, actions=["reply", "interrupt"], request="Which module?")
+    question = step("Inspect", "running", session=waiting)
+    runs.append(run(189, "Relay", "Session actions", "running", [question]) | dict(workflow="Inspect code"))
+
+    def activity(seq, kind, data):
+        return dict(seq=seq, at=START, runId=189, stepId="Inspect", attempt=1, kind=kind, data=data)
+
+    events = [activity(279, "sessionStarted", dict(session, actions=["redirect", "interrupt"])),
+              activity(280, "agentMessage", dict(text="Reading the module")),
+              activity(281, "agentTerminal", dict(stdout="module found")),
+              activity(282, "agentChanges", dict(status="M module.ts", head="e862f10")),
+              activity(283, "sessionWaiting", waiting)]
+    await ws.send(json.dumps(dict(cursor=283, runs=runs, events=events)))
+    await asyncio.to_thread(app.expect, "Session actions")
+    app.click("Notifications")
+    assert "Which module?" in app.text(), app.text()
+    app.click("Which module?")
+    app.expect("Run #189", "Which module?", "Reply", "Interrupt")
+    app.click("Bottom panel")
+    app.click("Terminal")
+    output = "return document.querySelector('.bottom .output').innerText"
+    assert "module found" in app.evaluate(output), app.evaluate(output)
+    app.click("Replay")
+    app.expect("5 / 5", "Which module?", "Reading the module")
+    controls = """return !!document.querySelector(
+        'textarea[name=sessionText],section[aria-label="Agent Session"]')"""
+    assert not app.evaluate(controls)
+    app.click("Previous event")
+    app.click("Changes")
+    app.expect("M module.ts")
+    assert "Which module?" not in app.text()
+    app.click("Previous event")
+    app.expect("3 / 5", "module found")
+    assert "M module.ts" not in app.text()
+    app.click("Previous event")
+    app.expect("2 / 5", "Reading the module")
+    assert not app.evaluate(controls)
+    for future in ["Which module?", "M module.ts", "module found", "Reply", "Interrupt", "Cancel"]:
+        assert future not in app.text(), app.text()
+    app.click("Details")
+    assert "Which module?" not in app.text()
+    app.click("Live")
+    app.expect("Reply", "Interrupt")
+    app.call(app.element("//textarea[@name='sessionText']") + "/value", {"text": "exports"})
+    await asyncio.to_thread(app.click, "Reply")
+    peer, action = await asyncio.wait_for(connections.get(), 5)
+    assert action == dict(op="sessionAction", id=189, turn="turn1", action="reply", text="exports"), action
+    waiting["actions"] = []
+    await peer.send(json.dumps({"run": runs[-1]}))
+
+    # The latest Run and its completed Attempt arrive while Replay is paused.
+    # Even at equal timestamps the result belongs only to its own event.
+    app.click("Replay")
+    app.expect("5 / 5")
+    result = dict(answer="Resolved exports")
+    question["attempts"][0].update(status="succeeded", finishedAt=START, outputs=result)
+    runs[-1].update(status="succeeded", finishedAt=START)
+    finished = [activity(284, "sessionAction", dict(turn="turn1", action="reply", text="exports")),
+                dict(seq=285, at=START, runId=189, stepId="Inspect", attempt=1, kind="agentResult", result=result),
+                dict(seq=286, at=START, runId=189, stepId="Inspect", attempt=1, kind="stepSucceeded")]
+    await ws.send(json.dumps(dict(cursor=286, runs=runs, events=finished)))
+    await asyncio.to_thread(app.expect, "5 / 8")
+    assert not app.evaluate(controls)
+    assert "Resolved exports" not in app.text()
+    app.click("Data")
+    assert "Resolved exports" not in app.text()
+    app.click("Next event")
+    app.expect("Session action")
+    assert "Resolved exports" not in app.text()
+    app.click("Next event")
+    app.expect("Resolved exports")
+    app.click("Next event")
+    app.click("Data")
+    app.expect("Resolved exports")
+    app.click("Dashboard")
+    await exercise_terminal(app, ws, runs)
+
+
+async def exercise_terminal(app, ws, runs):
+    runs.insert(0, run(190, "Relay", "Stream command", "running", [step("Build", "running")]))
+
+    async def send(first, last):
+        chunks = [dict(seq=i, runId=190, stepId="Build", attempt=1, at=START + i,
+                       kind="commandOutput", stdout=f"Building target {i}\n")
+                  for i in range(first, last + 1)]
+        await ws.send(json.dumps(dict(cursor=last, runs=runs, events=chunks)))
+
+    await send(287, 287)
+    await asyncio.to_thread(app.expect, "Stream command")
+    app.click("Stream command")
+    app.expect("Building target 287")
+    panel = "const pane = document.querySelector('.bottom .output');"
+    at_end = panel + "return pane.scrollTop > 0 && pane.scrollTop + pane.clientHeight >= pane.scrollHeight - 1"
+    await send(288, 302)
+    await asyncio.to_thread(app.expect, "Building target 302")
+    assert app.evaluate(at_end), "Terminal did not follow streamed output"
+    app.click("Stop following output")
+    assert app.evaluate(panel + "pane.scrollTop = 55; return pane.scrollTop") == 55
+    await send(303, 304)
+    await asyncio.to_thread(app.expect, "Building target 304")
+    assert app.evaluate(panel + "return pane.scrollTop") == 55
+    app.click("Resume following output")
+    assert app.evaluate(at_end)
