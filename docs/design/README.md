@@ -1,0 +1,68 @@
+# Agent Graph screen gallery
+
+Follow **Issue to PR** from the dashboard to the editor and into run **#184**. The screenshots show simulated data from three standalone HTML mockups. Open the linked files locally to explore them. Changes stay in the current page until reload.
+
+[Dashboard](#dashboard) · [Workflow editor](#workflow-editor) · [Step inspector](#step-inspector) · [Narrow screens](#narrow-screens) · [Screen inventory](#screen-inventory)
+
+## Dashboard
+
+The [dashboard mockup](dashboard.html) puts pending decisions above running work. The expanded **Prevent duplicate exports** row shows two reviewers working at once. Select a reviewer for its session, or open **Inspect run** for the combined status. The sidebar filters by project.
+
+![Desktop dashboard with a deployment approval, an agent question, three active runs, and recent results](screenshots/dashboard-wide.png)
+
+## Workflow editor
+
+In the [editor mockup](workflow-editor.html), passing tests start Codex and Claude Code in parallel. Select a step to edit its provider, model, prompt, or permissions. The dashed return path sends requested changes back to implementation. Select **Fix · 5×** to inspect the [loop limit](../adr/0006-declarative-workflow-graphs.md#loop-limits).
+
+![Workflow editor with a step library, two parallel review branches, a fix loop, and the Codex settings panel](screenshots/workflow-editor-wide.png)
+
+## Step inspector
+
+The [inspector mockup](step-inspector.html) starts with two independent, read-only sessions on commit `e862f10`. Codex checks data isolation while Claude Code checks concurrency. The [review strategy](../adr/0024-multi-agent-review.md) requires both to approve.
+
+![Parallel review with separate activity summaries for Codex and Claude Code and zero of two verdicts received](screenshots/step-inspector.png)
+
+### Inspect one reviewer
+
+Select **Codex** to see the timestamped activity and diff while the graph keeps Claude Code in view. **Data**, **Changes**, and **Details** expose the prompt, outputs, files, and session context. **Both reviews** returns to the combined view.
+
+![Codex activity timeline with the changed lines in the export handler and the current isolation check](screenshots/step-activity.png)
+
+### Replay a failure
+
+Select **Replay** to revisit the first failed test. The assertion expected one export job and received two. The routing decision explains why the workflow returned to implementation. Advance the timeline to see the fix and the passing second test.
+
+![Replay paused on the failed concurrency assertion, with the review steps still waiting](screenshots/replay.png)
+
+### Resolve a split decision
+
+From **Live**, select **Next verdict** twice, then **Evaluate**. Claude Code approves the concurrency fix, but Codex finds a missing user ID. The pull request remains blocked while the workflow routes the finding back to implementation.
+
+![Review panel showing one approval and one change request, with the pull request blocked](screenshots/verdict.png)
+
+## Narrow screens
+
+These are 390-pixel-wide browser views of the mockups. The [planned iPhone client](../adr/0021-shared-client-interface.md#iphone-experience) prioritizes monitoring, approvals, and intervention.
+
+| Dashboard | Parallel review |
+| --- | --- |
+| ![Narrow dashboard with pending actions and expanded reviewer activity](screenshots/dashboard-narrow.png) | ![Narrow inspector with both reviewers above the activity details](screenshots/step-inspector-narrow.png) |
+
+## Screen inventory
+
+The three interactive studies above cover the main workflow. The dashboard also contains sample views for **Inbox**, **Runs**, **Workflows**, and **Agents**. The remaining screen ideas below are proposals. Their placement and release timing are open.
+
+| Area | Proposed views |
+| --- | --- |
+| Projects and workspaces | Project overview, repository settings, branches, worktrees, and cleanup |
+| Workflow authoring | Workflow library, reusable prompts, version history, approval diffs, triggers, and schedules |
+| Run monitoring | Run history, human decisions, agent conversations, and interactive terminal |
+| Code review | Reviewer comparison, findings, Git diffs, and conflict resolution |
+| Analytics | Run duration, success rates, agent usage, and bottlenecks |
+| Settings | Providers, models, permissions, hosts, paired devices, credentials, integrations, notifications, appearance, and shortcuts |
+
+### Earlier inspector design
+
+The [original single-reviewer revision](https://github.com/BrandonTRamos/Agent-Graph/blob/60b16034d35d43b87bd72521221d17d44b231df5/docs/design/step-inspector.html) showed only Codex. The current inspector adds the parallel branches and combined decision while preserving the individual timeline.
+
+![Original inspector with a single Codex review between tests and opening a pull request](screenshots/single-review.png)
