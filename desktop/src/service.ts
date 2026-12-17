@@ -14,6 +14,7 @@ interface Recovery extends Visibility {
   category: string;
   nextAction: string;
   retryAt?: number;
+  resetAt?: number;
   fallback?: string;
 }
 export interface Attempt extends Visibility {

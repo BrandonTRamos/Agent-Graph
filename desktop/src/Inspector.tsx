@@ -196,6 +196,12 @@ function Recovery({ value }: { value?: Attempt["recovery"] }) {
   return (
     <p>
       {redact(value.category)} · {redact(value.nextAction)}
+      {value.retryAt == null && value.resetAt != null && (
+        <>
+          {" "}
+          · Reset <Time at={value.resetAt} />
+        </>
+      )}
       {value.retryAt != null && (
         <>
           {" "}

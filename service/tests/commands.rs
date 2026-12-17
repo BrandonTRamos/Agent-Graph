@@ -134,6 +134,7 @@ async fn exit_failure_and_timeout_are_distinct_and_only_explicit_failures_route_
     assert_eq!(a["outputs"]["exitCode"], 124);
     assert_eq!(a["outputs"]["timedOut"], false);
     assert!(a["error"].as_str().unwrap().contains("124"));
+    assert_eq!(a["recovery"]["category"], "testFailure");
     let f = Fixture::new().await;
     let mut check = step("echo broken >&2; exit 17");
     check["next"] =

@@ -59,6 +59,9 @@ impl Run {
         attempt.status = Status::Failed;
         attempt.error = Some(reason.clone());
         let mut recovery = json!({"category":category,"maxRetries":limit});
+        if let Some(reset_at) = reset_at {
+            recovery["resetAt"] = json!(reset_at);
+        }
         let fallback = rule["fallback"].as_str();
         if category == "invalidOutput" {
             attempt.outputs = None;
@@ -95,7 +98,9 @@ impl Run {
             recovery["nextAction"] = json!(format!("Continue to {to}"));
             event["kind"] = json!("stepFailed");
         } else {
-            recovery["nextAction"] = if matches!(category, "timeout" | "interrupted") {
+            recovery["nextAction"] = if category == "rateLimit" {
+                json!("Retry manually after the provider reset")
+            } else if matches!(category, "timeout" | "interrupted") {
                 json!("Inspect partial output and the retained Workspace before retrying")
             } else {
                 json!("Inspect the failure before retrying")

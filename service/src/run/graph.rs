@@ -303,6 +303,14 @@ impl Run {
             let repair = def.get("command").is_some() && outputs["exitCode"] != 0;
             if repair {
                 fallback = def["recovery"]["testFailure"]["fallback"].as_str();
+                if fallback.is_none() && !super::command::routes_exit(def, &outputs["exitCode"]) {
+                    let reason = format!(
+                        "Command exited with status {}. Inspect stderr and retry after repair.",
+                        outputs["exitCode"]
+                    );
+                    self.fail_step("testFailure", reason, at, events);
+                    return;
+                }
                 attempt.recovery = Some(
                     json!({"category":"testFailure","fallback":fallback,"nextAction":"Follow repair route"}),
                 );

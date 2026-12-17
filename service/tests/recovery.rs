@@ -125,6 +125,9 @@ impl Remote {
         req
     }
     async fn until(&self, kind: &str) -> Value {
+        self.until_attempt(kind, None).await
+    }
+    async fn until_attempt(&self, kind: &str, attempt: Option<usize>) -> Value {
         let mut client = connect(&self.state, json!({"op":"watch","after":0})).await;
         loop {
             let msg = receive(&mut client).await;
@@ -132,7 +135,7 @@ impl Remote {
                 .as_array()
                 .unwrap()
                 .iter()
-                .any(|e| e["kind"] == kind)
+                .any(|e| e["kind"] == kind && attempt.is_none_or(|n| e["attempt"] == n))
             {
                 return msg["runs"][0].clone();
             }
@@ -156,15 +159,8 @@ async fn safe_network_backoff_and_rate_limit_reset_survive_pause_and_reboot() {
     drop(service);
     let service = fixture.launch(13000, "read");
     fixture.reply("execute", json!({"failure":"network"})).await;
-    let mut client = connect(&fixture.state, json!({"op":"watch","after":0})).await;
-    loop {
-        let msg = receive(&mut client).await;
-        let run = &msg["runs"][0];
-        if run["retryAt"].is_number() {
-            assert_eq!(run["retryAt"], 19000);
-            break;
-        }
-    }
+    let second = fixture.until_attempt("retryScheduled", Some(2)).await;
+    assert_eq!(second["retryAt"], 19000);
     request(&fixture.state, json!({"op":"pause","id":1})).await;
     drop(service);
     let service = fixture.launch(20000, "read");
@@ -180,15 +176,8 @@ async fn safe_network_backoff_and_rate_limit_reset_survive_pause_and_reboot() {
     fixture
         .reply("execute", json!({"failure":"rateLimit","resetAt":45000}))
         .await;
-    loop {
-        let msg = frame(&fixture.state).await;
-        let run = &msg["runs"][0];
-        if run["retryAt"].is_number() {
-            assert_eq!(run["retryAt"], 45000);
-            break;
-        }
-        assert_eq!(run["status"], "running", "{run}");
-    }
+    let limited = fixture.until_attempt("retryScheduled", Some(3)).await;
+    assert_eq!(limited["retryAt"], 45000);
     drop(service);
     let _service = fixture.launch(45000, "read");
     fixture.reply("execute", json!({"outputs":{"id":43}})).await;
@@ -470,4 +459,29 @@ async fn nested_retries_preserve_the_frozen_prompt_and_call_path() {
     let done = fixture.until("succeeded").await;
     assert_eq!(done["steps"][0]["iterations"][0], calls[0]);
     assert_eq!(done["steps"][0]["attempts"][0]["outputs"]["id"], 2);
+}
+
+#[tokio::test]
+async fn exhausted_rate_limit_still_prevents_manual_retry_before_reset() {
+    let fixture = Remote::new();
+    let service = fixture.launch(1000, "read");
+    let mut step = remote_step();
+    step["recovery"] = json!({"rateLimit":{"maxRetries":0}});
+    start(&fixture.state, json!([step])).await;
+    fixture
+        .reply("execute", json!({"failure":"rateLimit","resetAt":10000}))
+        .await;
+    let failed = fixture.until("failed").await;
+    assert_eq!(
+        failed["steps"][0]["attempts"][0]["recovery"]["resetAt"],
+        10000
+    );
+    let early = request(&fixture.state, json!({"op":"retry","id":1})).await;
+    assert!(early["error"].is_string());
+    drop(service);
+    let _service = fixture.launch(10000, "read");
+    request(&fixture.state, json!({"op":"retry","id":1})).await;
+    fixture.reply("execute", json!({"outputs":{"id":8}})).await;
+    let done = fixture.until("succeeded").await;
+    assert_eq!(done["steps"][0]["attempts"][1]["outputs"]["id"], 8);
 }

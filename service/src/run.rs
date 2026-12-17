@@ -272,6 +272,14 @@ impl Run {
                 "The final Step completed. Correct the Workflow output mapping and start a new Run.",
             );
         }
+        if matches!(op, Operation::Retry { .. })
+            && last
+                .and_then(|a| a.recovery.as_ref())
+                .and_then(|r| r["resetAt"].as_i64())
+                .is_some_and(|reset| at < reset)
+        {
+            return Err("Wait for the provider rate limit to reset before retrying");
+        }
         let category = last
             .and_then(|a| a.recovery.as_ref())
             .and_then(|r| r["category"].as_str());

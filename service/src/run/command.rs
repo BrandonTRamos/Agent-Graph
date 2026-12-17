@@ -189,7 +189,7 @@ impl Store {
                             .into(),
                     )
                 }
-                Ok(Completion::Output(out)) if !script && !github && !remote => command_failure(step, out),
+                Ok(Completion::Output(out)) if !script && !github && !remote => command_failure(out),
                 _ => None,
             };
             let a = run.active_attempt_mut().unwrap();
@@ -426,7 +426,7 @@ impl Service {
 
 // A nonzero exit can only take an explicit repair route or matching exitCode edge.
 // A default success edge must never swallow a failed build.
-fn command_failure(step: &Value, out: &Value) -> Option<String> {
+fn command_failure(out: &Value) -> Option<String> {
     if out["timedOut"] == true {
         return Some("Command timed out. Inspect the Workspace before retrying.".into());
     }
@@ -437,22 +437,18 @@ fn command_failure(step: &Value, out: &Value) -> Option<String> {
     {
         return Some("Sandbox setup or command launch failed. Check bubblewrap, tools and working directory.".into());
     }
-    let Some(code) = out["exitCode"].as_i64() else {
-        return Some("Command terminated by signal".into());
-    };
-    if code == 0 || step["recovery"]["testFailure"]["fallback"].is_string() {
-        return None;
-    }
+    out["exitCode"]
+        .as_i64()
+        .is_none()
+        .then(|| "Command terminated by signal".into())
+}
+
+pub(super) fn routes_exit(step: &Value, code: &Value) -> bool {
     let path = format!("steps.{}.outputs.exitCode", step["id"].as_str().unwrap());
-    if step["next"].as_array().is_some_and(|edges| {
+    step["next"].as_array().is_some_and(|edges| {
         edges
             .iter()
             .take_while(|e| e["when"]["ref"] == path && e["when"].get("equals").is_some())
-            .any(|e| e["when"]["equals"] == code)
-    }) {
-        return None;
-    }
-    Some(format!(
-        "Command exited with status {code}. Inspect stderr and retry after repair."
-    ))
+            .any(|e| &e["when"]["equals"] == code)
+    })
 }
