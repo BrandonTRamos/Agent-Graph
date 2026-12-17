@@ -3,7 +3,7 @@ pub(crate) use webhooks::listen;
 mod poll;
 mod rules;
 use crate::{Service, Store, approval::Policy, now, workflow::Snapshot};
-use anyhow::{Result, ensure};
+use anyhow::{Context, Result, ensure};
 pub(crate) use rules::{map, workflow_finished};
 use serde_json::{Value, json};
 
@@ -213,9 +213,24 @@ impl Service {
         if let Some(sub) = request.subscription {
             rules::check(self.store.lock().unwrap().db(), sub, &snapshot)?;
         }
+        // A terminal cancellation removes a Run from the active group, but
+        // cannot confirm a mutation. Keep this dependency across restarts.
+        let waiting = request.info["verifyRuns"].as_array();
         let policy = &snapshot.definition["overlap"]["policy"];
+        ensure!(
+            waiting.is_none() || policy == "replace",
+            "Replacement policy changed while verifying work"
+        );
         if policy != "parallel" && !policy.is_null() {
             let mut store = self.store.lock().unwrap();
+            for prior in waiting.into_iter().flatten() {
+                let mut run =
+                    store.load_run(prior.as_i64().context("Invalid replacement dependency")?)?;
+                ensure!(
+                    run.status != crate::run::Status::Cancelled || !run.uncertain_effect(),
+                    "Original Run cancelled with an unresolved operation. Inspect the external system before starting again."
+                );
+            }
             let active = store.matching(&snapshot)?;
             let previous = {
                 let mut stmt = store
@@ -248,6 +263,9 @@ impl Service {
                 }
                 if unresolved {
                     let tx = store.transaction()?;
+                    if request.info["verifyRuns"] != json!(active) {
+                        tx.execute("UPDATE requests SET data=json_set(data,'$.info.verifyRuns',json(?)) WHERE id=?",(serde_json::to_string(&active)?,id))?;
+                    }
                     for prior in previous {
                         finish(
                             &tx,

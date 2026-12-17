@@ -633,3 +633,41 @@ async fn offline_linux_notifications_use_saved_preferences_and_fixed_text() {
     socket.read_to_string(&mut message).await.unwrap();
     assert_eq!(message, "Run #1 · Completion");
 }
+
+#[tokio::test]
+async fn cancelling_an_unverified_write_never_releases_its_waiting_replacement() {
+    let fixture = Remote::new();
+    let state = &fixture.state;
+    let _service = fixture.launch(1000, "write");
+    let source = json!({"file":"replace.workflow.json"});
+    let mut def = workflow(json!([remote_step()]));
+    def["overlap"] = json!({"policy":"replace"});
+    request(
+        state,
+        json!({"op":"saveWorkflow","source":source,"definition":def}),
+    )
+    .await;
+    let start = json!({"op":"startWorkflow","source":source,"inputs":{}});
+    let first = request(state, start.clone()).await;
+    approve(state, &first["run"]).await;
+    fixture.reply("execute", json!({"failure":"unknown"})).await;
+    fixture.reply("verify", json!({"failure":"unknown"})).await;
+    fixture.until("interventionRequired").await;
+    let queued = request(state, start).await;
+    assert_eq!(queued["request"]["status"], "queued");
+    request(state, json!({"op":"cancel","id":1})).await;
+    let mut watch = connect(state, json!({"op":"watch","after":0})).await;
+    loop {
+        let msg = receive(&mut watch).await;
+        assert_eq!(
+            msg["runs"].as_array().unwrap().len(),
+            1,
+            "Cancellation released an unresolved replacement"
+        );
+        if msg["events"].as_array().unwrap().iter().any(|e| {
+            e["request"]["id"] == queued["request"]["id"] && e["request"]["status"] == "failed"
+        }) {
+            break;
+        }
+    }
+}
