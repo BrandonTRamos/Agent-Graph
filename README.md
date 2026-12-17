@@ -6,11 +6,13 @@ The project is in design. The [glossary](GLOSSARY.md) defines the shared vocabul
 
 ## Interactive design studies
 
-Open any of the three self-contained HTML mockups locally. Changes last until reload, and simulated runs never launch agents or touch a repository.
+[Browse the screenshot gallery and screen inventory](docs/design/README.md) or select a preview below to see it at full resolution.
 
-- [Dashboard](docs/design/dashboard.html) — Filter runs by project, respond to pending decisions, inspect parallel reviewers, and retry a failed test.
-- [Workflow editor](docs/design/workflow-editor.html) — Arrange steps, change reviewer settings, and preview the graph as JSON.
-- [Step inspector](docs/design/step-inspector.html) — Follow the Issue to PR example from the dashboard and replay its test and review history.
+| [Dashboard](docs/design/dashboard.html) | [Workflow editor](docs/design/workflow-editor.html) | [Step inspector](docs/design/step-inspector.html) |
+| --- | --- | --- |
+| [![Dashboard with two pending decisions and three active runs](docs/design/screenshots/dashboard.png)](docs/design/screenshots/dashboard.png) | [![Issue to PR graph with the Codex review selected](docs/design/screenshots/workflow-editor.png)](docs/design/screenshots/workflow-editor.png) | [![Codex and Claude Code reviewing the same commit](docs/design/screenshots/step-inspector.png)](docs/design/screenshots/step-inspector.png) |
+
+Open the HTML files locally to try the mockups. Each uses simulated data and resets on reload. No action launches an agent or changes a repository.
 
 ## Release roadmap
 
