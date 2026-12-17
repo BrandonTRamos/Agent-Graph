@@ -1,4 +1,7 @@
-use super::{Run, Status};
+use super::{
+    Run, Status,
+    deployment::{self, Completion, State},
+};
 use crate::{Service, Store, execution, now};
 use anyhow::{Context, Result};
 use serde_json::{Value, json};
@@ -7,7 +10,7 @@ use std::sync::Arc;
 impl Run {
     // Only the root stores the frozen tree. Traverse it alongside the active
     // invocations so a command always uses its own definition and approval.
-    fn pending_command(&self) -> Option<(&Run, &Value)> {
+    pub(super) fn pending_command(&self) -> Option<(&Run, &Value, &super::Snapshot)> {
         let mut run = self;
         let mut snapshot = self.snapshot.as_ref()?;
         loop {
@@ -24,7 +27,7 @@ impl Run {
                 run = child;
             } else {
                 let def = &snapshot.definition["steps"][run.current];
-                return def.get("command").map(|_| (run, def));
+                return crate::workflow::executable(def).then_some((run, def, snapshot));
             }
         }
     }
@@ -33,7 +36,7 @@ impl Run {
         self.pending_command().is_some()
     }
 
-    fn command_event(&self, kind: &str, at: i64) -> Value {
+    pub(super) fn command_event(&self, kind: &str, at: i64) -> Value {
         let mut event = self.event(kind, at);
         let mut step = &self.steps[self.current];
         let mut snapshot = self.snapshot.as_ref().unwrap();
@@ -69,6 +72,17 @@ impl Store {
             .query_map([], |r| r.get(0))?
             .collect::<Result<Vec<i64>, _>>()?;
         for id in ids {
+            let mut run = self.load_run(id)?;
+            if run.command_pending()
+                && run
+                    .active_attempt_mut()
+                    .is_some_and(|a| a.deployment.is_some())
+            {
+                // A durable deployment record changes this job into a status lookup.
+                self.0
+                    .execute("UPDATE commands SET claimed=0 WHERE id=?", [id])?;
+                continue;
+            }
             self.finish_command(
                 id,
                 Err(anyhow::anyhow!(
@@ -79,24 +93,57 @@ impl Store {
         Ok(())
     }
 
-    fn finish_command(&mut self, id: i64, result: Result<Value>) -> Result<()> {
+    fn finish_command(&mut self, id: i64, result: Result<Completion>) -> Result<()> {
         let mut run = self.load_run(id)?;
         let tx = self.0.transaction()?;
         tx.execute("DELETE FROM commands WHERE id=?", [id])?;
-        if let Some((_, step)) = run.pending_command() {
+        if let Some((_, step, _)) = run.pending_command() {
             let at = now();
             let mut event = run.command_event("commandFinished", at);
-            let error = result
-                .as_ref()
-                .ok()
-                .and_then(|out| command_failure(step, out));
-            let mut active = &mut run.steps[run.current];
-            while let Some(child) = active.iterations.last_mut() {
-                active = &mut child.steps[child.current];
+            let script = step.get("typescript").is_some();
+            if script {
+                event["kind"] = json!("scriptFinished");
             }
-            let a = active.attempts.last_mut().unwrap();
+            let error = match &result {
+                Ok(Completion::Output(out)) if !script => command_failure(step, out),
+                _ => None,
+            };
+            let a = run.active_attempt_mut().unwrap();
+            if let Some(d) = &mut a.deployment {
+                event["operation"] = d.operation.clone();
+                match &result {
+                    Ok(Completion::Output(_)) => {
+                        d.status = State::Succeeded;
+                        event["kind"] = json!("deploymentVerified");
+                    }
+                    Ok(Completion::DeploymentFailed) => {
+                        d.status = State::Failed;
+                        event["kind"] = json!("deploymentFailed");
+                    }
+                    Err(_) => {
+                        // Any interruption after recording intent could hide a successful write.
+                        // Do not route, consume the payload or create another Attempt.
+                        d.status = State::Unknown;
+                        a.status = Status::Paused;
+                        a.output = Some(deployment::UNKNOWN.into());
+                        event["kind"] = json!("deploymentUnknown");
+                        event["reason"] = json!(deployment::UNKNOWN);
+                        run.status = Status::Paused;
+                        Self::save(&tx, &run, vec![event])?;
+                        tx.commit()?;
+                        return Ok(());
+                    }
+                }
+            }
             match result {
-                Ok(out) => {
+                Ok(Completion::Output(out)) if script => a.outputs = Some(out),
+                Ok(Completion::DeploymentFailed) => {
+                    a.error = Some(
+                        "Deployment failed. Inspect the target and revision before retrying."
+                            .into(),
+                    )
+                }
+                Ok(Completion::Output(out)) => {
                     for field in ["exitCode", "timedOut", "durationMs"] {
                         event[field] = out[field].clone();
                     }
@@ -150,12 +197,51 @@ impl Service {
         Ok(())
     }
 
-    fn execute(&self, id: i64) -> Result<Value> {
+    fn execute(&self, id: i64) -> Result<Completion> {
         let run = self.store.lock().unwrap().load_run(id)?;
+        let (invocation, step, snapshot) = run.pending_command().context("Command unavailable")?;
+        if let Some(config) = step.get("typescript") {
+            let attempt = invocation.steps[invocation.current]
+                .attempts
+                .last()
+                .unwrap();
+            let inputs = &attempt.resources.as_ref().unwrap()["inputs"];
+            crate::workflow::instance(&config["inputSchema"], inputs)
+                .map_err(|_| anyhow::anyhow!("Invalid TypeScript inputs. Check input mappings."))?;
+            execution::public_data(inputs)?;
+            let broker = config["target"]
+                .as_str()
+                .map(|target| deployment::Broker::open(target, snapshot, step, inputs))
+                .transpose()?;
+            if let Some(record) = &attempt.deployment {
+                return broker
+                    .context("Deployment grant unavailable")?
+                    .send(record, false, self, id);
+            }
+            let source = &snapshot.files[step["scriptFile"].as_str().unwrap()];
+            let result = execution::script(source, inputs, config, || {
+                self.check_command(id, None, &run)
+            })?;
+            execution::public_data(&result)?;
+            crate::workflow::instance(&step["outputs"], &result).map_err(|_| {
+                anyhow::anyhow!("Invalid TypeScript result. Check the output schema.")
+            })?;
+            if let Some(broker) = broker {
+                let record = self.store.lock().unwrap().record_deployment(
+                    id,
+                    result,
+                    config["target"].clone(),
+                    inputs["revision"].clone(),
+                )?;
+                self.changes.send_replace(());
+                return broker.send(&record, true, self, id);
+            }
+            return Ok(Completion::Output(result));
+        }
         let ws = run.workspace.as_ref().context(
             "Register the repository and start a Project Workflow to use a Command Step",
         )?;
-        let (invocation, step) = run.pending_command().context("Command unavailable")?;
+
         execution::resources(&step["profile"])?;
         ws.verify()?;
         execution::run(
@@ -163,24 +249,28 @@ impl Service {
             &step["profile"],
             &step["command"],
             invocation.authorization.as_ref(),
-            |chunk| {
-                let store = self.store.lock().unwrap();
-                let active: bool = store.0.query_row(
-                    "SELECT json_extract(state,'$.status') IN ('running','paused') FROM runs WHERE id=?",
-                    [id], |r|r.get(0)
-                )?;
-                anyhow::ensure!(active, "Command cancelled");
-                if let Some((channel, data)) = chunk {
-                    let mut event = run.command_event("commandOutput", now());
-                    event[channel] = json!(data);
-                    store
-                        .0
-                        .execute("INSERT INTO events(event) VALUES (?)", [event.to_string()])?;
-                    self.changes.send_replace(());
-                }
-                Ok(())
-            },
+            |chunk| self.check_command(id, chunk, &run),
         )
+        .map(Completion::Output)
+    }
+
+    fn check_command(&self, id: i64, chunk: Option<(&str, &str)>, run: &Run) -> Result<()> {
+        let store = self.store.lock().unwrap();
+        let active: bool = store.0.query_row(
+            "SELECT json_extract(state,'$.status') IN ('running','paused') FROM runs WHERE id=?",
+            [id],
+            |r| r.get(0),
+        )?;
+        anyhow::ensure!(active, "Command cancelled");
+        if let Some((channel, data)) = chunk {
+            let mut event = run.command_event("commandOutput", now());
+            event[channel] = json!(data);
+            store
+                .0
+                .execute("INSERT INTO events(event) VALUES (?)", [event.to_string()])?;
+            self.changes.send_replace(());
+        }
+        Ok(())
     }
 }
 

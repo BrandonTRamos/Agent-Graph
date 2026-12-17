@@ -270,6 +270,7 @@ impl Branch {
             prompt: None,
             profile: None,
             resources: None,
+            deployment: None,
         });
 
         self.status = State::Running;

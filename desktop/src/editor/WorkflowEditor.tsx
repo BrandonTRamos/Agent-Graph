@@ -140,7 +140,9 @@ export default function WorkflowEditor({
       steps: draft.steps.map((s) => (s === step ? { ...s, ...patch } : s)),
     });
   }
-  function add(kind: "Wait" | "Data" | "Command" | "Subworkflow" | "Loop") {
+  function add(
+    kind: "Wait" | "Data" | "TypeScript" | "Command" | "Subworkflow" | "Loop",
+  ) {
     const call = kind === "Loop" || kind === "Subworkflow";
     let index = draft.steps.length + 1;
     while (draft.steps.some((s) => s.id === "step" + index)) index++;
@@ -153,10 +155,19 @@ export default function WorkflowEditor({
         ? commandStep()
         : {
             outputs: { type: "object", properties: {} },
-            result: call ? undefined : {},
+            result: call || kind === "TypeScript" ? undefined : {},
           }),
       position: { x: 0, y: draft.steps.length * 120 },
     };
+    if (kind === "TypeScript") {
+      next.scriptFile = "";
+      next.profile = "readOnly";
+      next.typescript = {
+        inputSchema: { type: "object", properties: {} },
+        inputs: {},
+        timeoutSeconds: 300,
+      };
+    }
     if (call) {
       next.subworkflow = { file: "", scope: "global", inputs: {} };
       if (kind === "Loop")
@@ -312,6 +323,7 @@ export default function WorkflowEditor({
             </button>
             <button onClick={() => add("Subworkflow")}>Subworkflow</button>
             <button onClick={() => add("Loop")}>Loop</button>
+            <button onClick={() => add("TypeScript")}>TypeScript</button>
             <button onClick={() => add("Command")}>
               <Terminal />
               Command

@@ -96,8 +96,8 @@ export function CommandFields({
         </p>
       ) : ["maintainer", "deployment"].includes(profile) ? (
         <p role="alert">
-          Blocked on this Host. Scoped delivery and deployment credentials are
-          unavailable.
+          Blocked for Command Steps. For a scoped deployment, use a TypeScript
+          Step with the Deployment profile.
         </p>
       ) : (
         <small>
