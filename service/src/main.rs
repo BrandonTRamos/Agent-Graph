@@ -6,6 +6,7 @@ mod projects;
 mod provider;
 mod run;
 mod store;
+mod triggers;
 mod workflow;
 mod workspace;
 
@@ -44,6 +45,7 @@ fn now() -> i64 {
 }
 
 struct Service {
+    admission: Mutex<()>,
     permissions: std::sync::RwLock<()>,
     desktop: authority::Desktop,
     store: Mutex<Store>,
@@ -135,7 +137,10 @@ async fn serve(stream: UnixStream, service: Arc<Service>) -> Result<()> {
         let reply = tokio::task::spawn_blocking(move || owner.action(op, token))
             .await?
             .unwrap_or_else(|e| json!({"error":format!("{e:#}")}));
-        if reply.get("run").is_some() || reply.get("grants").is_some() {
+        if reply.get("request").is_some()
+            || reply.get("run").is_some()
+            || reply.get("grants").is_some()
+        {
             service.reschedule.notify_one();
             service.changes.send_replace(());
         }
@@ -166,12 +171,14 @@ async fn main() -> Result<()> {
     store.tick()?;
     let service = Arc::new(Service {
         desktop: authority::Desktop::installed(),
+        admission: Default::default(),
         permissions: Default::default(),
         store: Mutex::new(store),
         reschedule: Notify::new(),
         commands_finished: Default::default(),
         changes: watch::channel(()).0,
     });
+    tokio::spawn(service.clone().triggers());
     let cleanup = service.clone();
     tokio::spawn(async move {
         loop {
@@ -180,6 +187,9 @@ async fn main() -> Result<()> {
             tokio::time::sleep(Duration::from_secs(60)).await;
         }
     });
+    if triggers::listen(service.clone()).await.is_err() {
+        eprintln!("Webhook receiver disabled. Check private webhooks.json and loopback port.");
+    }
     let listener = UnixListener::bind(&socket)?;
     println!("Ready {}", socket.display());
     let scheduler = service.schedule();

@@ -1,3 +1,4 @@
+import type { Activity, TriggerActivity } from "./service";
 import { createPortal } from "react-dom";
 import { useImperativeHandle, type Ref } from "react";
 import { WorkflowAccess } from "./Access";
@@ -69,10 +70,12 @@ export interface EditorHandle {
 }
 export function WorkflowForm({
   ref,
+  events,
   suspended,
   disabled,
   onStart,
 }: {
+  events: Activity[];
   ref?: Ref<EditorHandle>;
   suspended?: boolean;
   disabled: boolean;
@@ -95,6 +98,8 @@ export function WorkflowForm({
       setManaging(false);
       setError("");
       setSource(source);
+      setTrigger("");
+      showHistory(false);
       setWorkflow(undefined);
       setProjectScope(!!source.project);
       dialog.current?.showModal();
@@ -114,6 +119,20 @@ export function WorkflowForm({
     },
   }));
   const schema = workflow?.definition.inputs;
+  const [trigger, setTrigger] = useState("");
+  const [history, showHistory] = useState(false);
+  const manual = workflow?.definition.triggers?.filter(
+    (r) => r.kind === "manual",
+  );
+  const activity = events
+    .filter(
+      (e) =>
+        e.request &&
+        e.request.source.file === source?.file &&
+        (e.request.source.project ?? "") === (source?.project ?? ""),
+    )
+    .slice(-100)
+    .reverse();
   async function submit(
     form: HTMLFormElement,
     action: string | null | undefined,
@@ -126,11 +145,21 @@ export function WorkflowForm({
           op: "startWorkflow",
           source,
           revision: workflow.revision,
-          inputs: parse(form, schema.properties),
+          trigger: trigger || undefined,
+          inputs: trigger
+            ? JSON.parse(String(new FormData(form).get("event")))
+            : parse(form, schema.properties),
         };
-        const { run } = await invoke<{ run: { id: number } }>("act", {
+        const { run, request } = await invoke<{
+          run?: { id: number };
+          request: TriggerActivity;
+        }>("act", {
           operation,
         });
+        if (!run) {
+          setError(request.status + " · " + request.reason);
+          return;
+        }
         dialog.current?.close();
         onStart(run.id);
       } else {
@@ -194,6 +223,7 @@ export function WorkflowForm({
                   if (fromRun && !test) dialog.current?.close();
                   returnToRun(undefined);
                   setWorkflow(saved);
+                  setTrigger("");
                   setEditing(false);
                   setError("");
                 }}
@@ -232,23 +262,44 @@ export function WorkflowForm({
                       <small>
                         {source?.project ?? "Global"} · {source?.file}
                       </small>
-                      {Object.entries(schema.properties).map(
-                        ([name, field]) => {
-                          const required =
-                            schema.required?.includes(name) ?? false;
-                          return (
-                            <label key={name}>
-                              <span>
-                                {field.title ?? name}
-                                {required ? " *" : ""} · {field.type}
-                              </span>
-                              {control(name, field, required)}
-                              {field.description && (
-                                <small>{field.description}</small>
-                              )}
-                            </label>
-                          );
-                        },
+                      {!!manual?.length && (
+                        <label>
+                          Manual Trigger
+                          <select
+                            value={trigger}
+                            onChange={(e) => setTrigger(e.target.value)}
+                          >
+                            <option value="">Direct inputs</option>
+                            {manual.map((r) => (
+                              <option key={r.id}>{r.id}</option>
+                            ))}
+                          </select>
+                        </label>
+                      )}
+                      {trigger ? (
+                        <label>
+                          Event data · JSON
+                          <textarea name="event" defaultValue="{}" />
+                        </label>
+                      ) : (
+                        Object.entries(schema.properties).map(
+                          ([name, field]) => {
+                            const required =
+                              schema.required?.includes(name) ?? false;
+                            return (
+                              <label key={name}>
+                                <span>
+                                  {field.title ?? name}
+                                  {required ? " *" : ""} · {field.type}
+                                </span>
+                                {control(name, field, required)}
+                                {field.description && (
+                                  <small>{field.description}</small>
+                                )}
+                              </label>
+                            );
+                          },
+                        )
                       )}
                     </>
                   ) : (
@@ -309,6 +360,8 @@ export function WorkflowForm({
                         type="button"
                         onClick={() => {
                           setWorkflow(undefined);
+                          setTrigger("");
+                          showHistory(false);
                           setError("");
                         }}
                       >
@@ -338,6 +391,50 @@ export function WorkflowForm({
                   )}
                 </fieldset>
               </form>
+              {workflow &&
+              (workflow.definition.triggers?.length ||
+                workflow.definition.overlap ||
+                activity.length) ? (
+                <fieldset>
+                  <button
+                    className="btn"
+                    aria-expanded={history}
+                    onClick={() => showHistory(!history)}
+                  >
+                    Trigger activity
+                  </button>
+                  {history &&
+                    (!activity.length ? (
+                      <small>No requests yet</small>
+                    ) : (
+                      activity.map((e) => {
+                        const r = e.request!;
+                        return (
+                          <div key={e.seq}>
+                            <small>
+                              {new Date(e.at).toLocaleString()} · {r.sourceKind}{" "}
+                              {r.trigger} {r.id && "#" + r.id}
+                            </small>
+                            <div>
+                              {r.status} · {r.reason}
+                            </div>
+                            {r.runId && (
+                              <button
+                                className="btn"
+                                onClick={() => {
+                                  dialog.current?.close();
+                                  onStart(r.runId!);
+                                }}
+                              >
+                                Run #{r.runId}
+                              </button>
+                            )}
+                          </div>
+                        );
+                      })
+                    ))}
+                </fieldset>
+              ) : null}
               {managing && (
                 <small>
                   Creating a Workflow resets prior grants. Grant authoring again
@@ -346,6 +443,7 @@ export function WorkflowForm({
               )}
               {(workflow || managing) && source && (
                 <WorkflowAccess
+                  workflow={workflow}
                   key={session + (managing ? "-source" : "-loaded")}
                   source={source}
                   disabled={disabled || busy}

@@ -1,3 +1,4 @@
+import { Triggers } from "./Triggers";
 import { agentStep } from "./Agent";
 import { githubStep } from "./GitHub";
 import { commandStep } from "./Command";
@@ -424,6 +425,17 @@ export default function WorkflowEditor({
                   change={(inputs) => edit({ ...draft, inputs })}
                 />
                 <Returns draft={draft} edit={edit} />
+                <Triggers
+                  key={
+                    generation +
+                    ":" +
+                    draft.triggers?.length +
+                    ":" +
+                    saved?.revision
+                  }
+                  draft={draft}
+                  edit={edit}
+                />
               </>
             )}
           </div>

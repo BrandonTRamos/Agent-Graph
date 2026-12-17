@@ -40,6 +40,8 @@ use std::collections::HashSet;
 
 #[derive(Serialize, Deserialize)]
 pub struct Grant {
+    #[serde(skip)]
+    pub(crate) digest: String,
     label: String,
     author: bool,
     level: Level,
@@ -50,7 +52,10 @@ pub struct Grant {
 }
 
 impl Grant {
-    fn permits(&self, run: &crate::Run) -> bool {
+    pub(crate) fn can_operate(&self) -> bool {
+        self.level >= Level::Operate
+    }
+    pub(crate) fn permits(&self, run: &crate::Run) -> bool {
         run.snapshot
             .as_ref()
             .is_some_and(|s| s.key() == self.source)
@@ -70,6 +75,7 @@ impl Store {
             Operation::SetTrust { trust, .. } => policy.trust = trust,
             Operation::Reimport { .. } => {
                 tx.execute("DELETE FROM grants WHERE source=?", [key])?;
+                tx.execute("DELETE FROM subscriptions WHERE source=?", [key])?;
                 policy = Policy::reset(policy.generation + 1);
             }
             Operation::Grant {
@@ -118,11 +124,20 @@ impl Store {
                 grants.push(serde_json::from_str::<Grant>(&row?)?);
             }
         }
+        let automation: Option<String> = tx
+            .query_row(
+                "SELECT grants.label FROM subscriptions
+             JOIN grants ON json_extract(subscriptions.data,'$.digest')=grants.digest
+             WHERE subscriptions.source=? LIMIT 1",
+                [key],
+                |r| r.get(0),
+            )
+            .optional()?;
         tx.commit()?;
-        Ok(json!({"trust":policy.trust,"grants":grants,"token":token}))
+        Ok(json!({"trust":policy.trust,"grants":grants,"token":token,"automation":automation}))
     }
 
-    fn grant(&self, hash: &str) -> Result<Grant> {
+    pub(crate) fn grant(&self, hash: &str) -> Result<Grant> {
         let (source, data): (String, String) = self
             .0
             .query_row(
@@ -135,6 +150,7 @@ impl Store {
         let mut grant: Grant = serde_json::from_str(&data)?;
         grant.generation = Policy::load(&self.0, &source)?.generation;
         grant.source = source;
+        grant.digest = hash.into();
         Ok(grant)
     }
 
@@ -153,10 +169,11 @@ impl Store {
                     && run["authorization"]["generation"] == grant.generation
                     && ids.insert(run["id"].as_i64().unwrap())
             });
-            frame["events"]
-                .as_array_mut()
-                .unwrap()
-                .retain(|event| event["runId"].as_i64().is_some_and(|id| ids.contains(&id)));
+            frame["events"].as_array_mut().unwrap().retain(|event| {
+                event["runId"].as_i64().is_some_and(|id| ids.contains(&id))
+                    || (event["request"]["source"] == source
+                        && event["request"]["generation"] == grant.generation)
+            });
         }
         Ok(frame)
     }
@@ -165,10 +182,11 @@ impl Store {
 impl Service {
     pub fn action(&self, op: Operation, token: Option<String>) -> Result<Value> {
         // A revocation waits for already authorized operations, including file saves.
-        // The scheduler never takes this lock.
+        // Trigger admission takes the same read lock as interactive starts.
         if matches!(
             op,
-            Operation::SetTrust { .. }
+            Operation::SetTriggers { .. }
+                | Operation::SetTrust { .. }
                 | Operation::Reimport { .. }
                 | Operation::Access { .. }
                 | Operation::Grant { .. }
@@ -223,6 +241,8 @@ impl Service {
             | Operation::Resume { id }
             | Operation::Retry { id }
             | Operation::Cancel { id } => {
+                let _admission =
+                    matches!(op, Operation::Retry { .. }).then(|| self.admission.lock().unwrap());
                 let mut store = self.store.lock().unwrap();
                 if let Some(g) = grant {
                     ensure!(
@@ -237,6 +257,7 @@ impl Service {
                         !store.has_command(id)?,
                         "Command still stopping. Wait for cancellation before retrying."
                     );
+                    store.check_retry_group(id)?;
                 }
                 let reply = store.intervene(id, op, &actor)?;
                 if cancel && reply.get("run").is_some() {

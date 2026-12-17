@@ -17,6 +17,7 @@ from composition import exercise_composition
 from command_steps import exercise_commands
 from github_steps import exercise_github
 from typescript_steps import exercise_typescript
+from trigger_smoke import exercise_triggers
 from workflow_form import exercise_workflow_form
 from smoke_projects import check_projects
 
@@ -187,6 +188,10 @@ def smoke(home):
             exercise_github(app, home)
             exercise_typescript(app, home)
             check_mcp(app, home)
+            app.close()
+            app.launch()
+            app.expect("Connected", "Start Run")
+            exercise_triggers(app)
             app.close()
             service.terminate()
             service.wait(timeout=5)

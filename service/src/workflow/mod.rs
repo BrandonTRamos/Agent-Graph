@@ -16,7 +16,8 @@ impl super::Service {
         grant: Option<&crate::authority::Grant>,
     ) -> Result<Value> {
         let source = match &mut op {
-            Operation::Grant { source, .. }
+            Operation::SetTriggers { source, .. }
+            | Operation::Grant { source, .. }
             | Operation::Revoke { source, .. }
             | Operation::Access { source }
             | Operation::SetTrust { source, .. }
@@ -49,6 +50,18 @@ impl super::Service {
             _ => {}
         }
         match op {
+            Operation::SetTriggers {
+                source,
+                revision,
+                label,
+            } => {
+                let snapshot = read(&source, &mut vec![])?;
+                ensure!(
+                    snapshot.revision == revision,
+                    "Workflow changed. Reload before enabling Triggers."
+                );
+                self.subscribe(snapshot, label)
+            }
             Operation::Prompt {
                 source,
                 file,
@@ -117,44 +130,74 @@ impl super::Service {
                 Ok(reply)
             }
             Operation::StartWorkflow {
+                trigger,
                 source,
                 inputs,
                 revision,
             } => {
-                let snapshot = capture(source, inputs, revision)?;
-                if let Some(path) = &snapshot.source.project {
-                    let path = path.canonicalize()?;
-                    let project = self
-                        .store
-                        .lock()
-                        .unwrap()
-                        .0
-                        .query_row(
-                            "SELECT id FROM projects WHERE path=?",
-                            [path.to_str().context("Expected UTF-8 path")?],
-                            |row| row.get(0),
-                        )
-                        .optional()?;
-                    if let Some(project) = project {
-                        return self.start_in_workspace(
-                            project,
-                            path,
-                            agent_graph_api::WorkspaceMode::Isolated,
-                            None,
-                            None,
-                            |store, workspace| {
-                                store.start_workflow(snapshot, &actor, Some(workspace))
-                            },
-                        );
-                    }
-                }
-                self.store
-                    .lock()
-                    .unwrap()
-                    .start_workflow(snapshot, &actor, None)
+                let snapshot = if let Some(id) = &trigger {
+                    let mut snapshot = read(&source, &mut vec![])?;
+                    ensure!(
+                        revision.is_none_or(|r| r == snapshot.revision),
+                        "Workflow revision changed. Reload before starting."
+                    );
+                    let kind = if grant.is_some() { "agent" } else { "manual" };
+                    let rule = snapshot.definition["triggers"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .find(|r| r["id"] == *id && r["kind"] == kind)
+                        .context("No matching Trigger for this caller")?;
+                    ensure!(inputs.is_object(), "Expected event object");
+                    let mapped = crate::triggers::map(rule, &inputs)?
+                        .context("Event did not match Trigger filter")?;
+                    snapshot.validate_inputs(&mapped)?;
+                    snapshot.inputs = mapped;
+                    snapshot
+                } else {
+                    capture(source, inputs, revision)?
+                };
+                self.admit(snapshot, &actor, grant, trigger)
             }
             _ => unreachable!(),
         }
+    }
+    pub(crate) fn launch(
+        &self,
+        snapshot: Snapshot,
+        actor: &str,
+        request: Option<i64>,
+    ) -> Result<Value> {
+        if let Some(path) = &snapshot.source.project {
+            let path = path.canonicalize()?;
+            let project = self
+                .store
+                .lock()
+                .unwrap()
+                .0
+                .query_row(
+                    "SELECT id FROM projects WHERE path=?",
+                    [path.to_str().context("Expected UTF-8 path")?],
+                    |row| row.get(0),
+                )
+                .optional()?;
+            if let Some(project) = project {
+                return self.start_in_workspace(
+                    project,
+                    path,
+                    agent_graph_api::WorkspaceMode::Isolated,
+                    None,
+                    None,
+                    |store, workspace| {
+                        store.start_workflow(snapshot, actor, request, Some(workspace))
+                    },
+                );
+            }
+        }
+        self.store
+            .lock()
+            .unwrap()
+            .start_workflow(snapshot, actor, request, None)
     }
 }
 
@@ -193,6 +236,7 @@ fn validate(definition: &Value, file: &std::path::Path) -> Result<Files> {
         }
         anyhow::bail!("Workflow {path}: {e}");
     }
+    crate::triggers::validate(definition)?;
     let mut files = Files::new();
     for step in definition["steps"].as_array().unwrap() {
         for (field, suffix) in [("promptFile", ".md"), ("scriptFile", ".ts")] {
@@ -358,7 +402,7 @@ fn save(source: &Source, definition: Value, expected: Option<String>) -> Result<
 pub struct Snapshot {
     pub source: Source,
     pub definition: Value,
-    revision: String,
+    pub(crate) revision: String,
     pub inputs: Value,
     pub files: Files,
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
@@ -395,7 +439,7 @@ impl Snapshot {
     }
 }
 
-fn capture(source: Source, inputs: Value, expected: Option<String>) -> Result<Snapshot> {
+pub(crate) fn capture(source: Source, inputs: Value, expected: Option<String>) -> Result<Snapshot> {
     let mut snapshot = read(&source, &mut vec![])?;
     ensure!(
         expected.is_none_or(|r| r == snapshot.revision),

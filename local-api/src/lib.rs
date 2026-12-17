@@ -58,6 +58,11 @@ pub enum Operation {
     Access {
         source: Source,
     },
+    SetTriggers {
+        source: Source,
+        revision: String,
+        label: Option<String>,
+    },
     SetTrust {
         source: Source,
         trust: Trust,
@@ -127,6 +132,7 @@ pub enum Operation {
     },
     WorkflowSchema,
     StartWorkflow {
+        trigger: Option<String>,
         source: Source,
         inputs: Value,
         revision: Option<String>,

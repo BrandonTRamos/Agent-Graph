@@ -570,3 +570,115 @@ async fn credential_literals_in_prompts_and_activity_stay_private() {
     let frame = request(&state, json!({"op":"watch","after":0})).await;
     assert!(!frame.to_string().contains(secret));
 }
+
+#[tokio::test]
+async fn named_agent_events_map_into_the_same_group_and_history_is_scoped() {
+    let state = tempfile::tempdir().unwrap();
+    let _service = launch(&state);
+    let source = json!({"file":"tickets.workflow.json"});
+    let def = json!({"name":"Triage","version":1,"inputs":{"type":"object","properties":{"issue":{"type":"integer"}},"required":["issue"]},
+        "triggers":[{"id":"bot","kind":"agent","filter":{"kind":"issue"},"inputs":{"issue":"{{event.number}}"}},{"id":"human","kind":"manual","inputs":{"issue":"{{event.ticket}}"}}],
+        "overlap":{"policy":"skip","groupBy":["issue"]},
+        "steps":[{"id":"work","outputs":{"type":"object","properties":{}},"result":{}}]});
+    let saved = request(
+        &state,
+        json!({"op":"saveWorkflow","source":source,"definition":def}),
+    )
+    .await;
+    assert!(saved["revision"].is_string(), "{saved}");
+    let agent = Client::connect(&state, &source, true, "operate").await;
+    let caller = json!({"source":source,"trigger":"bot","inputs":{"kind":"issue","number":5}});
+    let started = agent.call("startWorkflow", caller.clone()).await;
+    assert_eq!(started["run"]["status"], "paused", "{started}");
+    assert_eq!(started["run"]["snapshot"]["inputs"]["issue"], 5);
+    let manual = request(
+        &state,
+        json!({"op":"startWorkflow","source":source,"trigger":"human","inputs":{"ticket":5}}),
+    )
+    .await;
+    assert_eq!(manual["request"]["status"], "skipped", "{manual}");
+    for invalid in [
+        json!({"trigger":"human","source":source,"inputs":{"ticket":7}}),
+        json!({"trigger":"bot","source":source,"inputs":{"kind":"issue","number":"7"}}),
+    ] {
+        assert!(agent.call("startWorkflow", invalid).await["error"].is_string());
+    }
+    let observer = Client::connect(&state, &source, false, "observe").await;
+    assert!(observer.call("startWorkflow", caller).await["error"].is_string());
+    let frame = observer.call("watch", json!({"after":0})).await;
+    assert!(
+        frame["events"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|e| e["request"]["trigger"] == "bot" && e["request"]["status"] == "started")
+    );
+    assert!(
+        frame["events"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|e| e["request"]["status"] == "skipped")
+    );
+    let other = Client::connect(
+        &state,
+        &json!({"file":"other.workflow.json"}),
+        false,
+        "observe",
+    )
+    .await;
+    assert_eq!(
+        other.call("watch", json!({"after":0})).await["events"],
+        json!([])
+    );
+}
+
+#[tokio::test]
+async fn queued_agent_request_cannot_use_a_reissued_operate_grant() {
+    let state = tempfile::tempdir().unwrap();
+    let _service = launch(&state);
+    let source = prepare(
+        &state,
+        json!({
+            "version":1,"name":"Triage","inputs":{"type":"object","properties":{}},
+            "triggers":[{"kind":"agent","id":"bot","inputs":{}}],
+            "overlap":{"policy":"queue"},
+            "steps":[{"id":"work","result":{},"outputs":{"type":"object","properties":{}}}]
+        }),
+    )
+    .await;
+    let first = request(
+        &state,
+        json!({"op":"startWorkflow","source":source,"inputs":{}}),
+    )
+    .await;
+    assert_eq!(first["run"]["status"], "paused");
+    let agent = Client::connect(&state, &source, false, "operate").await;
+    let queued = agent
+        .call(
+            "startWorkflow",
+            json!({"source":source,"trigger":"bot","inputs":{}}),
+        )
+        .await;
+    assert_eq!(queued["request"]["status"], "queued", "{queued}");
+    let _replacement = Client::connect(&state, &source, false, "operate").await;
+    request(&state, json!({"op":"cancel","id":first["run"]["id"]})).await;
+    let mut stream = common::connect(&state, json!({"op":"watch","after":0})).await;
+    loop {
+        let frame = common::receive(&mut stream).await;
+        if let Some(event) = frame["events"].as_array().unwrap().iter().find(|e| {
+            e["request"]["id"] == queued["request"]["id"]
+                && matches!(e["request"]["status"].as_str(), Some("failed" | "started"))
+        }) {
+            assert_eq!(event["request"]["status"], "failed", "{event}");
+            assert!(
+                event["request"]["reason"]
+                    .as_str()
+                    .unwrap()
+                    .contains("revoked")
+            );
+            assert_eq!(frame["runs"].as_array().unwrap().len(), 1);
+            break;
+        }
+    }
+}

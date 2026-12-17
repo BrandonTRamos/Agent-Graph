@@ -134,9 +134,9 @@ pub fn validate(
     Ok(())
 }
 pub(crate) fn matches_project(ws: &Workspace, repository: &Value) -> Result<()> {
-    project_grant(ws, repository).map(|_| ())
+    project_grant(&ws.source, repository).map(|_| ())
 }
-fn project_grant(ws: &Workspace, repository: &Value) -> Result<Grant> {
+fn project_grant(project: &std::path::Path, repository: &Value) -> Result<Grant> {
     let file = fs::OpenOptions::new()
         .read(true)
         .custom_flags(libc::O_NOFOLLOW)
@@ -150,12 +150,12 @@ fn project_grant(ws: &Workspace, repository: &Value) -> Result<Grant> {
         serde_json::from_reader(file).map_err(|_| anyhow::anyhow!("Invalid github.json"))?;
     grants
         .into_iter()
-        .find(|g| g.project == ws.source && *repository == g.repository)
+        .find(|g| g.project == project && *repository == g.repository)
         .context("GitHub repository not granted for this Project")
 }
 impl Github {
-    fn open(ws: &Workspace, args: &Value, profile: &Value) -> Result<Self> {
-        let grant = project_grant(ws, &args["repository"])?;
+    fn open(project: &std::path::Path, args: &Value, profile: &Value) -> Result<Self> {
+        let grant = project_grant(project, &args["repository"])?;
         ensure!(
             profile == "readOnly" || (profile == "maintainer" && grant.maintainer),
             "Maintainer access not granted"
@@ -281,7 +281,7 @@ pub fn execute(ws: &Workspace, args: &Value, profile: &Value, journal: Journal) 
 
 fn execute_inner(ws: &Workspace, args: &Value, profile: &Value, journal: Journal) -> Result<Value> {
     validate(args, profile, |_, _| bail!("Invalid resolved GitHub input"))?;
-    let gh = Github::open(ws, args, profile)?;
+    let gh = Github::open(&ws.source, args, profile)?;
     let repo = &gh.grant.repository;
     let url = format!("https://github.com/{repo}");
     match args["action"].as_str() {
@@ -367,4 +367,43 @@ fn sha(s: &str) -> bool {
     s.len() == 40
         && s.bytes()
             .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase())
+}
+
+// Reuse the repository-scoped read-only client. Never return a raw response
+// or credential in diagnostics, even if the remote echoes an authorization header.
+pub(crate) fn events(project: &std::path::Path, rule: &Value) -> Result<Vec<Value>> {
+    let gh = Github::open(project, rule, &json!("readOnly"))?;
+    let ci = rule["filter"]["type"] == "WorkflowRunEvent";
+    let path = if ci {
+        "/actions/runs?per_page=100"
+    } else {
+        "/events?per_page=100"
+    };
+    let data = gh.request("GET", path, None)?;
+    ensure!(
+        !data.to_string().contains(&gh.grant.token),
+        "Unsafe GitHub response"
+    );
+    let rows = if ci { &data["workflow_runs"] } else { &data };
+    let mut events = vec![];
+    for row in rows
+        .as_array()
+        .context("Invalid GitHub event page")?
+        .iter()
+        .rev()
+    {
+        if ci {
+            let id = row["id"].as_u64().context("Missing Actions run ID")?;
+            events.push(json!({"id":format!("{id}-{}-{}-{}",row["run_attempt"],row["status"],row["conclusion"]),"type":"WorkflowRunEvent","repo":{"name":gh.grant.repository},"payload":{"workflow_run":row}}));
+        } else {
+            ensure!(
+                row["repo"]["name"] == gh.grant.repository
+                    && row["id"].as_str().is_some_and(|v| !v.is_empty())
+                    && row["type"].is_string(),
+                "Invalid GitHub repository event"
+            );
+            events.push(row.clone());
+        }
+    }
+    Ok(events)
 }

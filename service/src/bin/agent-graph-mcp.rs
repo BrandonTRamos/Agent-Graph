@@ -108,7 +108,7 @@ fn tools(author: bool, level: Level, loops: bool) -> Vec<Tool> {
     if level >= Level::Observe {
         tools.push(tool(
             "watch",
-            "Read Runs, Attempts, pending decisions and activity after a cursor (0 for all). Poll with the returned cursor.",
+            "Read Runs, Attempts, pending decisions, Trigger requests and activity after a cursor (0 for all). Poll with the returned cursor.",
             json!({"after":{"type":"integer","minimum":0}}),
             &["after"],
         ));
@@ -117,8 +117,8 @@ fn tools(author: bool, level: Level, loops: bool) -> Vec<Tool> {
     if level >= Level::Operate {
         tools.push(tool(
             "startWorkflow",
-            "Start a Run with typed Workflow inputs. Pass revision to reject stale definitions.",
-            json!({"source":source,"revision":revision,"inputs":{"type":"object"}}),
+            "Supply typed inputs, or name an agent Trigger and pass event data in inputs. Returns a Run or a queued, skipped or failed request.",
+            json!({"source":source,"revision":revision,"trigger":{"type":"string"},"inputs":{"type":"object"}}),
             &["source", "inputs"],
         ));
         for (name, description) in [

@@ -201,6 +201,7 @@ function App() {
             ))}
           </select>
           <WorkflowForm
+            events={events}
             suspended={replaying}
             ref={editor}
             disabled={disabled || replaying}

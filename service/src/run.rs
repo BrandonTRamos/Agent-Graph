@@ -23,7 +23,7 @@ pub struct Run {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     inputs: Option<Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    outputs: Option<Value>,
+    pub(crate) outputs: Option<Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub workspace: Option<crate::workspace::Workspace>,
     coordinator: String,
@@ -95,7 +95,30 @@ struct Attempt {
     deployment: Option<deployment::Deployment>,
 }
 
+impl Attempt {
+    fn unresolved_external(&self) -> bool {
+        self.deployment.is_none()
+            && self.external.as_ref().is_some_and(|op| {
+                matches!(
+                    op.kind,
+                    external::Kind::Session | external::Kind::Write | external::Kind::Journal
+                )
+            })
+            && matches!(
+                self.status,
+                Status::Running | Status::Paused | Status::Cancelled
+            )
+    }
+}
+
 impl Run {
+    pub(crate) fn uncertain_effect(&mut self) -> bool {
+        self.unresolved_deployment().is_some()
+            || self
+                .active_attempt_mut()
+                .is_some_and(|a| a.unresolved_external())
+    }
+
     pub fn start(id: i64, host: String, at: i64, seconds: u32) -> Self {
         Self {
             id,
@@ -309,19 +332,7 @@ impl Run {
                 "Cannot reattach a terminated session. Inspect the Workspace and cancel this Run.",
             );
         }
-        let uncertain = last.is_some_and(|a| {
-            a.deployment.is_none()
-                && a.external.as_ref().is_some_and(|op| {
-                    matches!(
-                        op.kind,
-                        external::Kind::Session | external::Kind::Write | external::Kind::Journal
-                    )
-                })
-                && matches!(
-                    a.status,
-                    Status::Running | Status::Paused | Status::Cancelled
-                )
-        });
+        let uncertain = last.is_some_and(Attempt::unresolved_external);
         if uncertain && matches!(op, Operation::Retry { .. }) {
             return Err("Cannot repeat an unresolved external operation");
         }
