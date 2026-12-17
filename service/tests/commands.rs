@@ -364,7 +364,9 @@ async fn cancellation_reaps_detached_descendants_before_retry_and_restart_never_
             let cancelled = request(&f.state, json!({"op":"cancel","id":run["id"]})).await;
             assert_eq!(cancelled["run"]["status"], "cancelled");
         }
-        lock.try_lock().expect("detached command still running");
+        lock.try_lock().unwrap_or_else(|error| {
+            panic!("detached command still running after restart={restart}: {error:?}")
+        });
         assert_eq!(fs::read_to_string(ws.join("launches")).unwrap(), "start\n");
     }
 }

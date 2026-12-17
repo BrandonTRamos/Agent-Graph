@@ -6,7 +6,7 @@ A Command needs a registered Project Workflow. The service runs it in the Run’
 
 A Subworkflow can run commands when its parent Run has a private Workspace. All Iterations share that Workspace. Each invocation uses the child’s frozen command and profile and checks the child’s own approval policy. Select **Iterations** on the calling Step to inspect earlier Attempts. Command events in **Activity** identify the child file, Iteration, Step and Attempt.
 
-Each Attempt shows live standard output and standard error in **Activity**, the selected profile, command and allowed resources in **Details**, and the result in **Data**. The service continues while the app is closed. Cancellation waits for sandbox teardown. An interrupted command fails after service restart. Inspect the retained Workspace before retrying. A retry starts another Attempt in the same Workspace and can repeat effects.
+Each Attempt shows live standard output and standard error in **Activity**, the selected profile, command and allowed resources in **Details**, and the result in **Data**. The service continues while the app is closed. Cancellation and restart wait for sandbox teardown. Bubblewrap records its namespace identity in the service’s private state directory. The service uses Linux pidfds to wait for the matching namespace init to reap its descendants before recovery. An interrupted command fails after service restart. Inspect the retained Workspace before retrying. A retry starts another Attempt in the same Workspace and can repeat effects.
 
 See [Recover a Run](recovery.md) for failure categories, retry schedules and repair routes.
 

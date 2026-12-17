@@ -6,6 +6,7 @@ pub(crate) fn clean(text: &str) -> String {
 }
 pub(crate) use redaction::public_data;
 mod sandbox;
+pub(crate) mod teardown;
 use crate::workspace::Workspace;
 use anyhow::{Result, ensure};
 pub(crate) use sandbox::controller_filter;
@@ -17,12 +18,17 @@ use std::{
     time::{Duration, Instant},
 };
 
-struct Guard(Child, std::io::PipeReader);
+struct Guard(Child, std::io::PipeReader, Option<tempfile::NamedTempFile>);
 impl Drop for Guard {
     fn drop(&mut self) {
         let _ = self.0.kill();
         let _ = self.0.wait();
         let _ = self.1.read(&mut [0]);
+        if let Some(info) = &self.2
+            && teardown::wait(info.path()).is_err()
+        {
+            eprintln!("Unable to verify command teardown. Check Host pidfd support.");
+        }
     }
 }
 
@@ -94,8 +100,8 @@ pub(crate) fn run(
         );
     }
     update(None)?;
-    let (child, reaped) = sandbox::spawn(ws, profile, config)?;
-    supervise(Guard(child, reaped), config, update)
+    let guard = sandbox::spawn(ws, profile, config)?;
+    supervise(guard, config, update)
 }
 
 fn supervise(
@@ -178,8 +184,7 @@ pub(crate) fn candidate_pack(
     "#;
     let config = json!({"argv":["sh","-ec",script,"pack",head,base,previous],
         "environment":{"GIT_ALLOW_PROTOCOL":"","GIT_NO_REPLACE_OBJECTS":"1"}});
-    let (child, reaped) = sandbox::spawn(ws, &json!("readOnly"), &config)?;
-    let mut guard = Guard(child, reaped);
+    let mut guard = sandbox::spawn(ws, &json!("readOnly"), &config)?;
     let mut stream = Stream::new("pack", guard.0.stdout.take().unwrap())?;
     drop(guard.0.stderr.take());
     let start = Instant::now();
@@ -218,7 +223,7 @@ pub(crate) fn script(
 ) -> Result<Value> {
     active()?;
     let (child, reaped) = sandbox::script(source, inputs)?;
-    let out = supervise(Guard(child, reaped), config, |_| active())?;
+    let out = supervise(Guard(child, reaped, None), config, |_| active())?;
     ensure!(
         out["timedOut"] != true,
         "TypeScript timed out. Check the script or increase its timeout."

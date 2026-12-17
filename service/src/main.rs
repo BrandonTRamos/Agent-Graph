@@ -156,6 +156,7 @@ async fn main() -> Result<()> {
     let lock = fs::File::create(dir.join("service.lock"))?;
     lock.try_lock()
         .context("Another service owns this state directory")?;
+    execution::teardown::recover(&dir)?;
     let socket = dir.join("control.sock");
     if socket.exists() {
         fs::remove_file(&socket)?;
