@@ -303,9 +303,10 @@ export function Mapping({
   options: Variable[];
   error?: string;
 }) {
-  const value = Object.hasOwn(step.result, name)
-    ? step.result[name]
-    : undefined;
+  const value =
+    step.result && Object.hasOwn(step.result, name)
+      ? step.result[name]
+      : undefined;
   const [raw, setRaw] = useState(() =>
     typeof value === "string" ? value : (JSON.stringify(value) ?? ""),
   );

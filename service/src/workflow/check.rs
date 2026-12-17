@@ -138,6 +138,7 @@ pub fn graph(
         ready.push_back(0);
     }
     let mut visited = HashSet::new();
+    let mut exits: Option<Availability> = None;
     let mut paths = vec![None; steps.len()];
     let mut initial = Availability::default();
     initial.declare("inputs", &definition["inputs"]);
@@ -262,14 +263,12 @@ pub fn graph(
             .as_array()
             .and_then(|v| v.last())
             .is_none_or(|edge| edge.get("when").is_some());
-        if can_exit && let Some(outputs) = definition.get("outputs") {
-            record(outputs).context("Workflow outputs")?;
-            mapping(
-                &fields,
-                &definition["result"],
-                outputs,
-                &format!("Workflow result after Step {id}"),
-            )?;
+        if can_exit && definition.get("outputs").is_some() {
+            if let Some(exit) = &mut exits {
+                exit.merge(fields.clone());
+            } else {
+                exits = Some(fields.clone());
+            }
         }
         let fallback = step["loop"]
             .get("fallback")
@@ -321,6 +320,11 @@ pub fn graph(
             "Step {}.next: cycle or unreachable Step",
             step["id"]
         );
+    }
+    if let Some(fields) = exits {
+        let outputs = &definition["outputs"];
+        record(outputs).context("Workflow outputs")?;
+        mapping(&fields, &definition["result"], outputs, "Workflow result")?;
     }
     Ok(())
 }

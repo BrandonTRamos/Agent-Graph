@@ -171,9 +171,13 @@ impl Run {
     }
 
     pub(crate) fn advance(&mut self, db: &rusqlite::Connection, at: i64, events: &mut Vec<Value>) {
-        if self.status != Status::Running
-            || (self.steps[self.current].parallel.is_none() && self.due().is_some())
-        {
+        // A nested batch may have both outstanding timers and spare capacity.
+        // Resuming it must re-evaluate admission immediately.
+        let mut active = &self.steps[self.current];
+        while let Some(child) = active.iterations.last() {
+            active = &child.steps[child.current];
+        }
+        if self.status != Status::Running || (active.parallel.is_none() && self.due().is_some()) {
             return;
         }
         if self.snapshot.is_some() {

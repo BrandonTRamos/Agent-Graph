@@ -17,9 +17,8 @@ pub enum WorkspaceMode {
 }
 
 /// Omitting project selects the user's Global Workflow directory.
-#[derive(Deserialize, Serialize)]
+#[derive(Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
-#[derive(Clone)]
 pub struct Source {
     pub project: Option<PathBuf>,
     pub file: String,

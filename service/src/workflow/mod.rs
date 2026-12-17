@@ -320,6 +320,10 @@ pub struct Snapshot {
 }
 
 impl Snapshot {
+    pub fn validate_inputs(&self, inputs: &Value) -> Result<()> {
+        check::instance(&self.definition["inputs"], inputs).context("inputs")?;
+        parallel::check_inputs(&self.definition, inputs)
+    }
     fn has_gate(&self) -> bool {
         self.definition["steps"]
             .as_array()
@@ -336,8 +340,7 @@ fn capture(source: Source, inputs: Value, expected: Option<String>) -> Result<Sn
         expected.is_none_or(|r| r == snapshot.revision),
         "Workflow revision changed. Reload before starting."
     );
-    check::instance(&snapshot.definition["inputs"], &inputs).context("inputs")?;
-    parallel::check_inputs(&snapshot.definition, &inputs)?;
+    snapshot.validate_inputs(&inputs)?;
     snapshot.inputs = inputs;
     Ok(snapshot)
 }

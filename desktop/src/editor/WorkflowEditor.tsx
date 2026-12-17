@@ -147,11 +147,10 @@ export default function WorkflowEditor({
       name: call ?? (wait ? "Wait" : "Data"),
       ...(wait ? { waitSeconds: 1 } : {}),
       outputs: { type: "object", properties: {} },
-      result: {},
+      result: call ? undefined : {},
       position: { x: 0, y: draft.steps.length * 120 },
     };
     if (call) {
-      delete (next as Partial<Step>).result;
       next.subworkflow = { file: "", scope: "global", inputs: {} };
       if (call === "Loop")
         next.loop = { until: { ref: "loop.index", equals: 5 } };

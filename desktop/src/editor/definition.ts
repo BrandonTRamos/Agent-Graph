@@ -50,7 +50,7 @@ export interface Step {
   prompt?: string;
   promptFile?: string;
   scriptFile?: string;
-  result: Record<string, unknown>;
+  result?: Record<string, unknown>;
   outputs: Schema;
   next?: Route[];
 }
@@ -71,14 +71,14 @@ export interface Workflow {
   files: Record<string, string>;
 }
 
-// Assign ranks only after all incoming paths are accounted for. Unconnected
-// or cyclic drafts still need selectable cards while they are being repaired.
 export function routes(step: Step): Route[] {
   return [
     ...(step.next ?? []),
     ...(step.loop?.fallback ? [{ to: step.loop.fallback }] : []),
   ];
 }
+// Assign ranks only after all incoming paths are accounted for. Unconnected
+// or cyclic drafts still need selectable cards while they are being repaired.
 export function arrange(steps: Step[]) {
   const incoming = new Map(steps.map((s) => [s.id, 0]));
   const lookup = new Map(steps.map((s) => [s.id, s]));

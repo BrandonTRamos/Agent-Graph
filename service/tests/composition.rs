@@ -405,3 +405,53 @@ async fn loop_input_mapping_and_until_use_this_pass_and_the_previous_return_valu
     let reply = request(&state, start()).await;
     assert_eq!(reply["run"]["outputs"]["n"], 3, "{reply}");
 }
+
+#[tokio::test]
+async fn resuming_a_nested_parallel_step_admits_ready_work_while_a_peer_still_runs() {
+    let state = TempDir::new().unwrap();
+    let service = launch_at(&state, Some(0));
+    let mut body = leaf();
+    let steps = |seconds: u64| json!([{"id":"wait","outputs":record(),"result":{"n":1},"waitSeconds":seconds}]);
+    let outputs = json!({"type":"object","properties":{"results":{"type":"array","items":{"type":"object","properties":{"id":{"type":"string"},"outputs":{"type":"object"}}}}},"required":["results"]});
+    body["steps"] = json!([{"id":"parallel","outputs":outputs,"parallel":{"concurrency":2,"branches":[
+ {"id":"long","steps":steps(5)},{"id":"short","steps":steps(1)},{"id":"third","steps":steps(2)}
+ ]},"next":[{"to":"work"}]},body["steps"][0]]);
+    write(&state, CHILD, &body);
+    write(&state, ROOT, &call(CHILD));
+    for file in [ROOT, CHILD] {
+        trust(&state, file, "trusted").await;
+    }
+    let reply = request(&state, start()).await;
+    let id = &reply["run"]["id"];
+    request(&state, json!({"op":"pause","id":id})).await;
+    drop(service);
+    let _service = launch_at(&state, Some(1000));
+    let reply = request(&state, json!({"op":"resume","id":id})).await;
+    let branches = &reply["run"]["steps"][0]["iterations"][0]["steps"][0]["parallel"]["branches"];
+    assert_eq!(branches[0]["status"], "running");
+    assert_eq!(branches[1]["status"], "succeeded");
+    assert_eq!(branches[2]["status"], "running");
+}
+
+#[tokio::test]
+async fn child_return_mapping_uses_a_typed_fallback_on_a_separate_exit() {
+    let state = TempDir::new().unwrap();
+    let _service = launch(&state);
+    let mut child = leaf();
+    child["steps"][0]["next"] = json!([{"to":"review","when":{"ref":"inputs.n","equals":1}}]);
+    child["steps"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"id":"review","outputs":record(),"result":{"n":2}}));
+    child["result"]["n"] = json!("{{ steps.review.outputs.n ?? 0 }}");
+    write(&state, CHILD, &child);
+    write(&state, ROOT, &call(CHILD));
+    for file in [ROOT, CHILD] {
+        trust(&state, file, "trusted").await;
+    }
+    let reply = request(&state, start()).await;
+    assert_eq!(reply["run"]["outputs"]["n"], 0, "{reply}");
+    child["result"]["n"] = json!("{{ steps.review.outputs.n }}");
+    write(&state, CHILD, &child);
+    assert!(request(&state, start()).await["error"].is_string());
+}

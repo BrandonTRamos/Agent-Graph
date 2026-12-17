@@ -20,6 +20,36 @@ impl Run {
     }
 }
 
+impl Step {
+    fn iteration_context(&self, index: usize, context: &Value, looping: bool) -> (Value, Value) {
+        let history: Vec<_> = self.iterations[..index - 1]
+            .iter()
+            .enumerate()
+            .map(|(i, run)| {
+                let mut row = json!({"index":i+1,"steps":{},"outputs":run.outputs});
+                for s in &run.steps {
+                    if let Some(outputs) = s.attempts.last().and_then(|a| a.outputs.as_ref()) {
+                        row["steps"][&s.id] = json!({"outputs":outputs});
+                    }
+                }
+                row
+            })
+            .collect();
+        let iteration =
+            json!({"index":index,"previous":history.last().map(|r|&r["steps"]),"history":history});
+        // Inside the body, previous refers to individual Steps. At the
+        // call boundary only the declared return value is in scope.
+        let mut view = context.clone();
+        if looping {
+            view["loop"] = json!({"index":index,"history":history,"previous":{}});
+            if let Some(previous) = history.last() {
+                view["loop"]["previous"][&self.id] = json!({"outputs":previous["outputs"]});
+            }
+        }
+        (iteration, view)
+    }
+}
+
 pub(super) struct Call<'a> {
     pub pause: &'a mut Option<Value>,
     pub db: &'a rusqlite::Connection,
@@ -32,6 +62,59 @@ pub(super) struct Call<'a> {
 }
 
 impl Call<'_> {
+    // Reuse the graph scheduler within one Run. Child events carry the
+    // entire path while the outer Step remains the desktop selection.
+    fn advance_child(
+        &mut self,
+        step: &mut Step,
+        snapshot: &Snapshot,
+        index: usize,
+        iteration: Value,
+    ) {
+        let child = step.iterations.last_mut().unwrap();
+        // Store one snapshot per call site, shared by all its Iterations.
+        let frozen = child.snapshot.get_or_insert_with(|| snapshot.clone());
+        frozen.inputs = child.inputs.clone().unwrap();
+        child.authorization.as_mut().unwrap().sequence = self.auth.sequence;
+        let start = self.events.len();
+        child.status = if *self.status == Status::Paused {
+            Status::Paused
+        } else {
+            Status::Running
+        };
+        child.request_approval(self.at, self.events);
+        if child.authorization.as_ref().unwrap().pending.is_none() {
+            child.advance_graph(self.db, Some(iteration), self.at, self.events);
+        }
+        child.snapshot = None;
+        for event in &mut self.events[start..] {
+            let mut path = vec![
+                json!({"iteration":index,"file":snapshot.source.file,"stepId":event["stepId"],"attempt":event["attempt"]}),
+            ];
+            if let Some(inner) = event["callPath"].as_array() {
+                path.extend(inner.iter().cloned());
+            }
+            event["callPath"] = json!(path);
+            event["stepId"] = json!(step.id);
+            event["attempt"] = json!(step.attempts.len());
+            event["project"] = json!(self.project);
+            if event["kind"] == "succeeded" {
+                event["kind"] = json!("callSucceeded");
+            }
+        }
+        let auth = child.authorization.as_mut().unwrap();
+        self.auth.sequence = auth.sequence;
+        if let Some(mut pending) = auth.pending.take() {
+            if pending.source.is_none() {
+                auth.identify(&mut pending, snapshot, child.inputs.as_ref().unwrap());
+                pending.call.as_mut().unwrap()["iteration"] = json!(index);
+            }
+            pending.depth += 1;
+            pending.step_id = step.id.clone();
+            self.auth.pending = Some(pending);
+        }
+    }
+
     pub fn advance(
         &mut self,
         step: &mut Step,
@@ -66,29 +149,8 @@ impl Call<'_> {
                 .last()
                 .is_none_or(|c| c.status == Status::Succeeded);
             let index = step.iterations.len() + usize::from(fresh);
-            let history: Vec<_> = step.iterations[..index - 1]
-                .iter()
-                .enumerate()
-                .map(|(i, run)| {
-                    let mut row = json!({"index":i+1,"steps":{},"outputs":run.outputs});
-                    for s in &run.steps {
-                        if let Some(outputs) = s.attempts.last().and_then(|a| a.outputs.as_ref()) {
-                            row["steps"][&s.id] = json!({"outputs":outputs});
-                        }
-                    }
-                    row
-                })
-                .collect();
-            let iteration = json!({"index":index,"previous":history.last().map(|r|&r["steps"]),"history":history});
-            // Inside the body, previous refers to individual Steps. At the
-            // call boundary only the declared return value is in scope.
-            let mut view = context.clone();
-            if def.get("loop").is_some() {
-                view["loop"] = json!({"index":index,"history":history,"previous":{}});
-                if let Some(previous) = history.last() {
-                    view["loop"]["previous"][&step.id] = json!({"outputs":previous["outputs"]});
-                }
-            }
+            let (iteration, mut view) =
+                step.iteration_context(index, context, def.get("loop").is_some());
             if fresh {
                 if *self.status == Status::Paused {
                     return Ok(None);
@@ -99,7 +161,7 @@ impl Call<'_> {
                     "inputs",
                     &|text, _| Ok(graph::resolve(&view, text)),
                 )?;
-                crate::workflow::instance(&snapshot.definition["inputs"], &inputs)?;
+                snapshot.validate_inputs(&inputs)?;
                 let policy = Policy::load(self.db, &snapshot.key())?;
                 let auth = Authorization::new(snapshot, policy);
                 let mut run = Run::new_graph(
@@ -113,48 +175,8 @@ impl Call<'_> {
                 run.inputs = Some(inputs);
                 step.iterations.push(run);
             }
+            self.advance_child(step, snapshot, index, iteration);
             let child = step.iterations.last_mut().unwrap();
-            // Store one snapshot per call site, shared by all its Iterations.
-            let frozen = child.snapshot.get_or_insert_with(|| snapshot.clone());
-            frozen.inputs = child.inputs.clone().unwrap();
-            child.authorization.as_mut().unwrap().sequence = self.auth.sequence;
-            let start = self.events.len();
-            child.status = if *self.status == Status::Paused {
-                Status::Paused
-            } else {
-                Status::Running
-            };
-            child.request_approval(self.at, self.events);
-            if child.authorization.as_ref().unwrap().pending.is_none() {
-                child.advance_graph(self.db, Some(iteration), self.at, self.events);
-            }
-            child.snapshot = None;
-            for event in &mut self.events[start..] {
-                let mut path = vec![
-                    json!({"iteration":index,"file":snapshot.source.file,"stepId":event["stepId"],"attempt":event["attempt"]}),
-                ];
-                if let Some(inner) = event["callPath"].as_array() {
-                    path.extend(inner.iter().cloned());
-                }
-                event["callPath"] = json!(path);
-                event["stepId"] = json!(step.id);
-                event["attempt"] = json!(step.attempts.len());
-                event["project"] = json!(self.project);
-                if event["kind"] == "succeeded" {
-                    event["kind"] = json!("callSucceeded");
-                }
-            }
-            let auth = child.authorization.as_mut().unwrap();
-            self.auth.sequence = auth.sequence;
-            if let Some(mut pending) = auth.pending.take() {
-                if pending.source.is_none() {
-                    auth.identify(&mut pending, snapshot, child.inputs.as_ref().unwrap());
-                    pending.call.as_mut().unwrap()["iteration"] = json!(index);
-                }
-                pending.depth += 1;
-                pending.step_id = step.id.clone();
-                self.auth.pending = Some(pending);
-            }
             match child.status {
                 Status::Succeeded => {}
                 Status::Failed => anyhow::bail!("Subworkflow {} failed", snapshot.source.file),
@@ -186,7 +208,19 @@ impl Call<'_> {
             } else {
                 "repeat"
             };
-            self.events.push(json!({"at":self.at,"kind":"loopEvaluated","runId":self.id,"project":self.project,"stepId":step.id,"attempt":step.attempts.len(),"iteration":index,"rule":rule,"value":value,"outcome":outcome,"limit":limit,"reason":match outcome{"exit"=>"Stopping condition met","repeat"=>"Stopping condition unmet","fallback"=>"Loop limit reached. Taking fallback","fail"=>"Loop limit reached. Failing Run",_=>"Loop limit reached. Extend or cancel"}}));
+            let reason = match outcome {
+                "exit" => "Stopping condition met",
+                "repeat" => "Stopping condition unmet",
+                "fallback" => "Loop limit reached. Taking fallback",
+                "fail" => "Loop limit reached. Failing Run",
+                _ => "Loop limit reached. Extend or cancel",
+            };
+            self.events.push(json!({
+                "at":self.at, "kind":"loopEvaluated", "runId":self.id,
+                "project":self.project, "stepId":step.id, "attempt":step.attempts.len(),
+                "iteration":index, "limit":limit, "rule":rule, "value":value,
+                "outcome":outcome, "reason":reason,
+            }));
             if done || outcome == "fallback" {
                 return Ok(Some((outputs, !done)));
             }
