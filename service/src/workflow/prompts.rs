@@ -55,7 +55,7 @@ pub(super) fn edit(
                 continue;
             };
             let filename = format!("{prefix}{filename}");
-            for step in def["steps"].as_array().into_iter().flatten() {
+            for step in super::all_steps(&def["steps"]) {
                 if root == dir
                     && step["promptFile"]
                         .as_str()

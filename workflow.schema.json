@@ -164,9 +164,11 @@
       }
     },
     "loop": {
-      "type": "object", "required": ["until"], "additionalProperties": false,
+      "type": "object", "additionalProperties": false,
+      "oneOf": [{ "required": ["until"] }, { "required": ["steps"] }],
       "properties": {
         "until": { "$ref": "#/$defs/edge/properties/when" },
+        "steps": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/step" } },
         "maxIterations": { "type": "integer", "minimum": 1, "default": 5 },
         "onLimit": { "enum": ["pause", "fail", "fallback"], "default": "pause" },
         "fallback": { "$ref": "#/$defs/id" }
@@ -262,8 +264,14 @@
     },
     "step": {
       "type": "object",
-      "required": ["id", "outputs"],
+      "required": ["id"],
       "oneOf": [
+        { "required": ["loop"], "properties": { "loop": { "required": ["steps"] } }, "not": { "anyOf": [
+          { "required": ["outputs"] }, { "required": ["result"] }, { "required": ["subworkflow"] }, { "required": ["review"] },
+          { "required": ["agent"] }, { "required": ["typescript"] }, { "required": ["github"] }, { "required": ["command"] },
+          { "required": ["parallel"] }, { "required": ["waitSeconds"] }, { "required": ["profile"] }, { "required": ["prompt"] },
+          { "required": ["promptFile"] }, { "required": ["scriptFile"] }, { "required": ["recovery"] }
+        ] } },
         { "required": ["review", "profile"], "properties": { "profile": { "const": "readOnly" } } },
         { "required": ["agent", "profile"], "anyOf": [{"required":["prompt"]},{"required":["promptFile"]}],
           "properties":{"profile":{"enum":["readOnly","developer"]}} },
@@ -296,6 +304,12 @@
         ] } }
       ],
       "allOf": [{
+        "if": { "required": ["loop"], "properties": { "loop": { "required": ["steps"] } } },
+        "else": { "required": ["outputs"] }
+      }, {
+        "if": { "required": ["loop"], "properties": { "loop": { "required": ["until"] } } },
+        "then": { "required": ["subworkflow"] }
+      }, {
         "if": { "required": ["review"] },
         "then": {
           "required": ["profile"],
@@ -307,7 +321,7 @@
           ] }
         }
       }],
-      "dependentRequired": { "loop": ["subworkflow"], "typescript": ["scriptFile", "profile"] },
+      "dependentRequired": { "typescript": ["scriptFile", "profile"] },
       "not": { "required": ["prompt", "promptFile"] },
       "if": { "required": ["agent"] },
       "then": { "not": { "anyOf": [{"required":["result"]},{"required":["command"]},{"required":["parallel"]},{"required":["subworkflow"]},{"required":["scriptFile"]},{"required":["typescript"]},{"required":["github"]},{"required":["waitSeconds"]}] } },

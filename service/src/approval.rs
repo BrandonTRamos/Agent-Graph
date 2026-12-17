@@ -53,10 +53,25 @@ impl Snapshot {
     // A result or a JSON Schema property named "layout" still affects execution.
     fn execution(&self) -> Value {
         let mut execution = json!({"definition":logic(self.definition.clone()),"files":self.files});
-        for (id, child) in &self.children {
-            execution["children"][id] = child.execution();
-        }
+        self.dependencies(&mut execution);
         execution
+    }
+
+    // The definition already holds inline Loop bodies. List only the
+    // Workflows they call, by the calling Step's ID.
+    fn dependencies(&self, execution: &mut Value) {
+        for (id, child) in &self.children {
+            let inline = self.definition["steps"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .any(|s| s["id"] == *id && crate::workflow::body(s).is_some());
+            if inline {
+                child.dependencies(execution);
+            } else {
+                execution["children"][id] = child.execution();
+            }
+        }
     }
 }
 
@@ -67,6 +82,11 @@ pub fn logic(mut def: Value) -> Value {
     for field in ["$schema", "name", "description", "layout", "metadata"] {
         def.as_object_mut().unwrap().remove(field);
     }
+    strip_steps(&mut def);
+    def
+}
+
+fn strip_steps(def: &mut Value) {
     for step in def
         .get_mut("steps")
         .and_then(Value::as_array_mut)
@@ -79,6 +99,9 @@ pub fn logic(mut def: Value) -> Value {
         for field in ["name", "position", "metadata"] {
             step.as_object_mut().unwrap().remove(field);
         }
+        if let Some(body) = step.get_mut("loop") {
+            strip_steps(body);
+        }
         for edge in step
             .get_mut("next")
             .and_then(Value::as_array_mut)
@@ -90,7 +113,6 @@ pub fn logic(mut def: Value) -> Value {
             }
         }
     }
-    def
 }
 
 fn diff(path: &str, before: Option<&Value>, after: Option<&Value>, changes: &mut Vec<Value>) {
@@ -183,6 +205,20 @@ impl Authorization {
             && decision.kind == DecisionKind::Start
         {
             self.changes = Some(decision.changes);
+        }
+    }
+    // A Loop pass runs under the file's approval: no start review of its own,
+    // but a fresh gate and Full access decision each time a Step is reached.
+    pub(crate) fn pass(&self, policy: &Policy) -> Self {
+        Self {
+            revision: self.revision.clone(),
+            generation: self.generation,
+            trust: self.trust,
+            changes: None,
+            sequence: self.sequence,
+            gate_passed: false,
+            full_access: policy.full_access.as_ref() == Some(&self.revision),
+            pending: None,
         }
     }
     pub fn new(snapshot: &Snapshot, policy: Policy) -> Self {

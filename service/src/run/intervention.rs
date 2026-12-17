@@ -39,10 +39,21 @@ impl Store {
             event.get("callPath") == call_path.as_ref() && event.get("branchId").is_none(),
             "Refresh the Run and select the active call path"
         );
+        // A Loop body is part of its file. Data it changes reaches every
+        // Step of that file, not only the Steps of the body.
         let mut snapshot = run.snapshot.as_ref().unwrap();
+        let mut file = snapshot;
         let mut step = &mut run.steps[run.current];
         while !step.iterations.is_empty() {
+            let inline = snapshot.definition["steps"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|s| s["id"] == step.call_key() && workflow::body(s).is_some());
             snapshot = &snapshot.children[step.call_key()];
+            if !inline {
+                file = snapshot;
+            }
             let child = step.iterations.last_mut().unwrap();
             step = &mut child.steps[child.current];
         }
@@ -53,7 +64,7 @@ impl Store {
             .find(|d| d["id"] == step.id)
             .context("Missing Step")?;
         ensure!(
-            local_change(snapshot, def, call_path.is_some()),
+            local_change(snapshot, def, call_path.is_some(), file),
             "Intervention would affect a protected or external Step"
         );
         crate::execution::reject_credentials(&json!([reason, instructions, outputs]))?;
@@ -119,7 +130,12 @@ impl Store {
 // Explore *all* normal and recovery routes before the first protected
 // operation. Every path must terminate locally or reach the very same
 // operation. Neither skipped nor replaced data may flow across that cut.
-fn local_change(snapshot: &super::Snapshot, target: &Value, nested: bool) -> bool {
+fn local_change(
+    snapshot: &super::Snapshot,
+    target: &Value,
+    nested: bool,
+    file: &super::Snapshot,
+) -> bool {
     let def = &snapshot.definition;
     let steps = def["steps"].as_array().unwrap();
     let mut pending = vec![target];
@@ -174,13 +190,21 @@ fn local_change(snapshot: &super::Snapshot, target: &Value, nested: bool) -> boo
                     || text.contains(&format!("loop.previous.{id}."))
             })
     };
-    !reads(&def["result"].to_string())
+    // Judge each Step by its own fields. A Loop's body Steps are judged separately.
+    let own = |step: &Value| {
+        let mut step = step.clone();
+        if let Some(config) = step.get_mut("loop").and_then(Value::as_object_mut) {
+            config.remove("steps");
+        }
+        step.to_string()
+    };
+    !reads(&file.definition["result"].to_string())
         && steps.iter().all(|s| {
-            let body = s.to_string();
-            if body.contains("loop.history") || body.contains("loop.previous.") {
-                return false;
-            }
-            local.contains(s["id"].as_str().unwrap()) || !reads(&body)
+            let body = own(s);
+            !body.contains("loop.history") && !body.contains("loop.previous.")
         })
-        && !snapshot.files.values().any(|text| reads(text))
+        && workflow::all_steps(&file.definition["steps"])
+            .into_iter()
+            .all(|s| local.contains(s["id"].as_str().unwrap()) || !reads(&own(s)))
+        && !file.files.values().any(|text| reads(text))
 }

@@ -276,6 +276,7 @@ impl StepKind {
             ("github", Self::Github),
             ("typescript", Self::Script),
             ("subworkflow", Self::Call),
+            ("loop", Self::Call),
             ("parallel", Self::Parallel),
             ("waitSeconds", Self::Wait),
         ] {
@@ -308,32 +309,80 @@ pub(crate) fn executable(step: &Value) -> bool {
     StepKind::of(step).executable()
 }
 
+/// The Steps of an inline Loop body.
+pub(crate) fn body(step: &Value) -> Option<&Value> {
+    step["loop"].get("steps")
+}
+
+/// Every Step in a list, followed by the Steps of its inline Loop bodies.
+pub(crate) fn all_steps(steps: &Value) -> Vec<&Value> {
+    let mut all = vec![];
+    for step in steps.as_array().into_iter().flatten() {
+        all.push(step);
+        all.extend(body(step).map(all_steps).unwrap_or_default());
+    }
+    all
+}
+
+// Name the innermost Step at a schema error path such as /steps/2/loop/steps/0/next.
+fn step_at<'a>(definition: &'a Value, path: &str) -> Option<&'a str> {
+    let parts: Vec<_> = path.split('/').skip(1).collect();
+    let (mut node, mut id) = (definition, None);
+    let mut i = 0;
+    while parts.get(i) == Some(&"steps") {
+        node = node["steps"].get(parts.get(i + 1)?.parse::<usize>().ok()?)?;
+        id = node["id"].as_str().or(id);
+        if parts.get(i + 2) != Some(&"loop") {
+            break;
+        }
+        node = &node["loop"];
+        i += 3;
+    }
+    id
+}
+
+// Explain the inline Loop rules before the schema reports a mismatch.
+fn check_inline(steps: &Value) -> Result<()> {
+    for step in all_steps(steps) {
+        if body(step).is_none() {
+            continue;
+        }
+        let id = step["id"].as_str().unwrap_or("?");
+        ensure!(
+            step["loop"].get("until").is_none(),
+            "Step {id}.loop: an inline Loop has no until. Route back to {id} to request another pass."
+        );
+        for field in ["subworkflow", "outputs", "result"] {
+            ensure!(
+                step.get(field).is_none(),
+                "Step {id}.{field}: an inline Loop declares no {field}. Later Steps read its body Steps directly."
+            );
+        }
+    }
+    Ok(())
+}
+
 fn validate(definition: &Value, file: &std::path::Path) -> Result<Files> {
-    let commands = definition["steps"].as_array().is_some_and(|steps| {
-        steps
-            .iter()
-            .any(|s| executable(s) || parallel::agents(s).next().is_some())
-    });
+    let steps = all_steps(&definition["steps"]);
+    let commands = steps
+        .iter()
+        .any(|s| executable(s) || parallel::agents(s).next().is_some());
     if commands {
         crate::execution::reject_credentials(definition)?;
     }
+    check_inline(&definition["steps"])?;
     static VALIDATOR: LazyLock<jsonschema::Validator> =
         LazyLock::new(|| jsonschema::validator_for(&schema()).unwrap());
     if let Err(e) = VALIDATOR.validate(definition) {
         let path = e.instance_path().to_string();
-        if let Some(index) = path
-            .strip_prefix("/steps/")
-            .and_then(|p| p.split('/').next())
-            .and_then(|p| p.parse::<usize>().ok())
-            && let Some(id) = definition["steps"][index]["id"].as_str()
-        {
+        if let Some(id) = step_at(definition, &path) {
             anyhow::bail!("Step {id} ({path}): {e}");
         }
         anyhow::bail!("Workflow {path}: {e}");
     }
     crate::triggers::validate(definition)?;
     let mut files = Files::new();
-    for step in definition["steps"].as_array().unwrap() {
+    for step in steps {
         for (field, suffix) in [("promptFile", ".md"), ("scriptFile", ".ts")] {
             if let Some(name) = step[field].as_str() {
                 let label = format!("Step {}.{field}", step["id"].as_str().unwrap());
@@ -430,18 +479,46 @@ fn checked(
     stack: &mut Vec<PathBuf>,
 ) -> Result<(Files, std::collections::BTreeMap<String, Snapshot>)> {
     let files = validate(definition, file)?;
-    let children = children(source, definition, stack)?;
+    let children = children(source, definition, &files, stack)?;
     check::graph(definition, &files, &children)?;
     Ok((files, children))
 }
 fn children(
     source: &Source,
     definition: &Value,
+    files: &Files,
     stack: &mut Vec<PathBuf>,
 ) -> Result<std::collections::BTreeMap<String, Snapshot>> {
     stack.push(path(source, false)?);
+    let children = calls(source, &definition["steps"], stack, |body| Snapshot {
+        source: source.clone(),
+        definition: json!({"inputs":definition["inputs"],"steps":body}),
+        revision: String::new(),
+        files: files.clone(),
+        children: Default::default(),
+        inputs: Value::Null,
+    })?;
+    stack.pop();
+    Ok(children)
+}
+
+// An inline Loop body becomes an anonymous child keyed by the Loop's ID, so
+// passes reuse the nested-invocation scheduler. It shares the file's source,
+// inputs and assets, runs under the file's approval and is never reviewed alone.
+fn calls(
+    source: &Source,
+    steps: &Value,
+    stack: &mut Vec<PathBuf>,
+    inline: impl Fn(&Value) -> Snapshot + Copy,
+) -> Result<std::collections::BTreeMap<String, Snapshot>> {
     let mut children = std::collections::BTreeMap::new();
-    for step in definition["steps"].as_array().unwrap() {
+    for step in steps.as_array().unwrap() {
+        if let Some(body) = body(step) {
+            let mut child = inline(body);
+            child.children = calls(source, body, stack, inline)?;
+            children.insert(step["id"].as_str().unwrap().to_string(), child);
+            continue;
+        }
         let direct = step
             .get("subworkflow")
             .map(|call| (step["id"].as_str().unwrap().to_string(), call));
@@ -462,7 +539,6 @@ fn children(
             children.insert(id, loaded);
         }
     }
-    stack.pop();
     Ok(children)
 }
 
