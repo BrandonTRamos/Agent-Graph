@@ -193,7 +193,10 @@ impl Service {
             Operation::Capabilities => {
                 let grant = grant.context("Supply a Workflow grant")?;
                 let source: Value = serde_json::from_str(&grant.source)?;
-                Ok(json!({"source":source, "author":grant.author, "level":grant.level}))
+                Ok(json!({
+                    "source":source, "author":grant.author, "level":grant.level,
+                    "loops":crate::workflow::schema()["$defs"]["loop"].is_object()
+                }))
             }
             Operation::WorkflowSchema => Ok(crate::workflow::schema()),
             Operation::LoadWorkflow { .. }

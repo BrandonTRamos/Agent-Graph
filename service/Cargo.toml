@@ -4,7 +4,11 @@ default-run = "agent-graph-service"
 version = "0.1.0"
 edition = "2024"
 
+[dev-dependencies]
+rmcp = { version = "3.15", default-features = false, features = ["client", "transport-child-process"] }
+
 [dependencies]
+rmcp = { version = "3.15", default-features = false, features = ["server", "transport-io"] }
 anyhow.workspace = true
 futures-util.workspace = true
 agent-graph-api = { path = "../local-api" }
@@ -17,7 +21,3 @@ hostname = "0.4"
 jsonschema = { version = "0.66", default-features = false }
 sha2 = "0.11"
 tempfile = "3"
-rmcp = { version = "3.15", default-features = false, features = ["server", "transport-io"] }
-
-[dev-dependencies]
-rmcp = { version = "3.15", default-features = false, features = ["client", "transport-child-process"] }

@@ -44,7 +44,7 @@ fn tool(
 
 // Discovery reflects the grant. Calling a known tool always goes through the
 // service, including calls made from a stale tool list.
-fn tools(author: bool, level: Level) -> Vec<Tool> {
+fn tools(author: bool, level: Level, loops: bool) -> Vec<Tool> {
     let mut tools = vec![
         tool(
             "capabilities",
@@ -101,6 +101,14 @@ fn tools(author: bool, level: Level) -> Vec<Tool> {
         }
     }
     if level >= Level::Override {
+        if loops {
+            tools.push(tool(
+                "extendLoop",
+                "Grant additional Iterations at the current Loop limit using loopPause.id.",
+                json!({"id":id,"decision":{"type":"string"},"additional":{"type":"integer","minimum":1},"reason":{"type":"string"}}),
+                &["id","decision","additional","reason"],
+            ));
+        }
         tools.push(tool("overrideStep","Adjust a paused active wait in an unprotected data Workflow. Provide instructions, replacement outputs or a declared outgoing Step ID as branch.",json!({
             "id":id,"stepId":{"type":"string"},"attempt":id,"reason":{"type":"string"},
             "instructions":{"type":"string"},"outputs":{"type":"object"},"branch":{"type":"string"}
@@ -113,12 +121,13 @@ fn discovered(caps: &Value) -> Vec<Tool> {
     tools(
         caps["author"] == true,
         serde_json::from_value(caps["level"].clone()).unwrap_or(Level::None),
+        caps["loops"] == true,
     )
 }
 
 impl Bridge {
     async fn call(&self, request: CallToolRequestParams) -> anyhow::Result<Value> {
-        let tool = tools(true, Level::Override)
+        let tool = tools(true, Level::Override, true)
             .into_iter()
             .find(|t| t.name == request.name)
             .ok_or_else(|| anyhow::anyhow!("Unknown or human-only operation. Use tools/list."))?;

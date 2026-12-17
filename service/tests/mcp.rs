@@ -521,3 +521,64 @@ async fn a_planted_bridge_credential_cannot_leak_through_files_errors_or_interve
     let error = client.call("overrideStep", args).await;
     assert!(error["error"].as_str().unwrap().contains("credential"));
 }
+
+#[tokio::test]
+async fn loop_extension_follows_service_support_and_requires_override() {
+    let state = tempfile::tempdir().unwrap();
+    let _service = launch(&state);
+    let source = json!({"file":"review.workflow.json"});
+    let inspector = Client::connect(&state, &source, false, "override").await;
+    let tools = inspector.0.list_all_tools().await.unwrap();
+    let supports_loops =
+        inspector.call("workflowSchema", json!({})).await["$defs"]["loop"].is_object();
+    assert_eq!(
+        tools.iter().any(|tool| tool.name == "extendLoop"),
+        supports_loops
+    );
+    if !supports_loops {
+        return;
+    }
+    let child = json!({"file":"child.workflow.json"});
+    let schema = json!({"type":"object","properties":{"n":{"type":"integer"}},"required":["n"]});
+    let mut def = json!({"name":"Child","version":1,"inputs":schema,"steps":[{"id":"work","result":{"n":"{{ inputs.n }}"},"outputs":schema}],"outputs":schema,"result":{"n":"{{ steps.work.outputs.n }}"}});
+    let saved = request(
+        &state,
+        json!({"op":"saveWorkflow","source":child,"definition":def}),
+    )
+    .await;
+    assert!(saved["revision"].is_string(), "{saved}");
+    def["steps"][0] = json!({"id":"work","outputs":schema,"subworkflow":{"scope":"global","file":child["file"],"inputs":{"n":"{{ inputs.n }}"}},"loop":{"until":{"ref":"loop.index","equals":6}}});
+    prepare(&state, def).await;
+    for scope in [&source, &child] {
+        request(
+            &state,
+            json!({"op":"setTrust","source":scope,"trust":"trusted"}),
+        )
+        .await;
+    }
+    let operator = Client::connect(&state, &source, false, "operate").await;
+    let agent = Client::connect(&state, &source, false, "override").await;
+    let start = operator
+        .call("startWorkflow", json!({"source":source,"inputs":{"n":7}}))
+        .await;
+    let run = &start["run"];
+    assert_eq!(run["loopPause"]["limit"], 5, "{start}");
+    let args = json!({"id":run["id"],"decision":run["loopPause"]["id"],"additional":1,"reason":"One more pass"});
+    assert!(
+        operator.call("extendLoop", args.clone()).await["error"]
+            .as_str()
+            .unwrap()
+            .contains("Override")
+    );
+    let result = agent.call("extendLoop", args.clone()).await;
+    assert_eq!(result["run"]["status"], "succeeded", "{result}");
+    assert_eq!(result["run"]["snapshot"], run["snapshot"]);
+    assert_eq!(
+        result["run"]["steps"][0]["iterations"]
+            .as_array()
+            .unwrap()
+            .len(),
+        6
+    );
+    assert!(agent.call("extendLoop", args).await["error"].is_string());
+}
