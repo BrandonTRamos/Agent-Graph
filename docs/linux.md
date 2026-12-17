@@ -1,0 +1,59 @@
+# Run Agent Graph on Linux
+
+The first executable Workflow waits for a chosen number of seconds, then reports completion. The user service owns the timer, SQLite history and controls. You can close every window while it runs. No agent provider, GitHub login or T3 Code installation is required.
+
+## Build
+
+Use a Linux desktop with systemd user sessions, a current stable Rust toolchain (1.100 tested), Node.js 22.12+ with npm and WebKitGTK 4.1. On Ubuntu 24.04, install these build and test dependencies as an administrator.
+
+```sh
+apt-get update
+apt-get install -y build-essential pkg-config libwebkit2gtk-4.1-dev libgtk-3-dev \
+  libssl-dev librsvg2-dev xvfb xauth dbus-daemon webkit2gtk-driver desktop-file-utils python3
+```
+
+Run the following as the desktop user from the checkout. The native build embeds the compiled React interface, so rebuild the frontend first after UI changes.
+
+```sh
+npm --prefix desktop ci
+npm --prefix desktop run build
+cargo build --locked --release --workspace
+cargo test --locked
+scripts/smoke.sh
+```
+
+The service tests need only Rust and a C toolchain. They run real service processes with disposable state and use the public socket. The smoke test stages the release in a temporary home, validates the desktop launcher and systemd unit, starts its own service and drives the installed Tauri binary under Xvfb with WebKitWebDriver. It never contacts the user service manager.
+
+## Install and start automatically
+
+```sh
+scripts/install.sh
+loginctl enable-linger "$USER"
+loginctl show-user "$USER" -p Linger
+systemctl --user is-enabled agent-graph.service
+systemctl --user status agent-graph.service
+```
+
+The installer copies both executables into `~/.local/bin`, registers a desktop launcher, enables the systemd user unit and restarts it. Reinstalling keeps your data. Linger starts your user manager at boot and keeps it running after logout. This applies to all your enabled user services and may require administrator authorization. Check for `Linger=yes` and an enabled, active unit. Without linger, automatic start waits for login. The home directory must be available at boot.
+
+1. Launch **Agent Graph** from the application menu or run `~/.local/bin/agent-graph`. Choose a duration and select **Start Run**. Note the Run ID.
+2. Close the desktop while the wait is active. Reopen after its deadline. Verify the same Run, timestamps, output and single completion in Activity.
+3. Start another Run and pause it. The active wait continues. The report Step waits for **Resume**. Cancel an active wait and select **Retry** to see both Attempts.
+4. To verify boot recovery, start a longer wait, reboot, then inspect `journalctl --user -b -u agent-graph.service` and reopen the desktop. Verify the same deadline and Attempt. An overdue wait completes after service startup. A paused Run still needs **Resume**.
+
+For diagnosis, use `journalctl --user -u agent-graph.service`. Check that the app and service use the same absolute `XDG_STATE_HOME` (default `~/.local/state`). Stop and disable the service with `systemctl --user disable --now agent-graph.service`. This leaves history in place.
+
+## Public local protocol
+
+The service owns a private per-user directory at `$XDG_STATE_HOME/agent-graph`. The desktop and other local clients connect over WebSocket on the Unix socket `control.sock`. No TCP listener or browser endpoint is needed. Processes running as the same user can control these demo Runs. Use the Rust `agent-graph-api` crate or send one JSON text request per connection.
+
+| Request | Result |
+| --- | --- |
+| `{"op":"start","seconds":30}` | Start a separate Run. Accepts 1–86400 whole seconds. |
+| `{"op":"pause","id":1}` | Hold new scheduling while in-flight work finishes. |
+| `{"op":"resume","id":1}` | Release a paused Run. |
+| `{"op":"cancel","id":1}` | Cancel outstanding work and record remaining effects. A local wait has none. |
+| `{"op":"retry","id":1}` | Retry cancelled work in the same Run. Preserve completed Steps. |
+| `{"op":"watch","after":0}` | Receive current Runs and all events after this exclusive cursor, then stay connected for live updates. |
+
+Actions return `{"run": ...}` once committed. Errors return `{"error":"..."}`. Each watch frame contains `runs` (the full current list), `events` (ordered changes since the last frame) and `cursor` (the latest sequence). Replace current state and append events together before saving the cursor. Use zero to reconstruct history on a fresh launch. On disconnect, reopen with the last applied cursor. Avoid automatically resending actions after a lost response. Times are Unix milliseconds. Identify Attempts by Run ID, Step ID and Attempt number.

@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Agent Graph
+Comment=Monitor and control workflow Runs
+Icon=agent-graph
+Categories=Development;
+Terminal=false

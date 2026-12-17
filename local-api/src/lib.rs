@@ -1,0 +1,50 @@
+//! Local service protocol shared by the coordinator and its clients.
+use anyhow::{Context, Result, bail};
+use futures_util::{SinkExt, StreamExt};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::{env, path::PathBuf};
+use tokio::net::UnixStream;
+use tokio_tungstenite::{WebSocketStream, client_async, tungstenite::Message};
+
+#[derive(Deserialize, Serialize)]
+#[serde(tag = "op", rename_all = "camelCase", deny_unknown_fields)]
+pub enum Operation {
+    Start { seconds: u32 },
+    Watch { after: i64 },
+    Pause { id: i64 },
+    Cancel { id: i64 },
+    Retry { id: i64 },
+    Resume { id: i64 },
+}
+
+pub fn state_dir() -> Result<PathBuf> {
+    let dir = env::var_os("XDG_STATE_HOME")
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
+        .or_else(|| env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/state")))
+        .context("Set HOME or XDG_STATE_HOME")?
+        .join("agent-graph");
+    Ok(dir)
+}
+
+pub struct Replies(WebSocketStream<UnixStream>);
+
+impl Replies {
+    /// One reply for an action, or an initial snapshot followed by live updates for Watch.
+    pub async fn open(op: Operation) -> Result<Self> {
+        let socket = UnixStream::connect(state_dir()?.join("control.sock")).await?;
+        let (mut ws, _) = client_async("ws://localhost/", socket).await?;
+        ws.send(Message::text(serde_json::to_string(&op)?)).await?;
+        Ok(Self(ws))
+    }
+
+    pub async fn receive(&mut self) -> Result<Value> {
+        let message = self.0.next().await.context("Service disconnected")??;
+        let reply: Value = serde_json::from_str(message.to_text()?)?;
+        if let Some(error) = reply["error"].as_str() {
+            bail!("{error}");
+        }
+        Ok(reply)
+    }
+}

@@ -1,0 +1,121 @@
+use super::{Operation, Run, now};
+use anyhow::Result;
+use rusqlite::OptionalExtension;
+use rusqlite::{Connection, Transaction};
+use serde_json::{Value, json};
+use std::path::Path;
+
+pub struct Store(Connection);
+
+impl Store {
+    pub fn open(path: &Path) -> Result<Self> {
+        let db = Connection::open(path)?;
+        db.execute_batch("
+            CREATE TABLE IF NOT EXISTS runs (id INTEGER PRIMARY KEY, state TEXT NOT NULL, due INTEGER);
+            CREATE INDEX IF NOT EXISTS scheduled ON runs(due) WHERE due IS NOT NULL;
+            CREATE TABLE IF NOT EXISTS events (seq INTEGER PRIMARY KEY, event TEXT NOT NULL);
+        ")?;
+        Ok(Self(db))
+    }
+
+    // A cursor can never acknowledge a change without its corresponding Run state.
+    fn save(tx: &Transaction, run: &Run, events: Vec<Value>) -> Result<()> {
+        tx.execute(
+            "UPDATE runs SET state=?, due=? WHERE id=?",
+            (serde_json::to_string(run)?, run.due(), run.id),
+        )?;
+        for event in events {
+            tx.execute("INSERT INTO events(event) VALUES (?)", [event.to_string()])?;
+        }
+        Ok(())
+    }
+
+    pub fn start(&mut self, seconds: u32) -> Result<Value> {
+        if !(1..=86400).contains(&seconds) {
+            return Ok(json!({"error":"Wait must be 1 to 86400 whole seconds"}));
+        }
+        let tx = self.0.transaction()?;
+        tx.execute("INSERT INTO runs(state) VALUES ('{}')", [])?;
+        let at = now();
+        let run = Run::start(
+            tx.last_insert_rowid(),
+            hostname::get()?.to_string_lossy().into(),
+            at,
+            seconds,
+        );
+        Self::save(&tx, &run, vec![run.event("started", at)])?;
+        tx.commit()?;
+        Ok(json!({"run":run}))
+    }
+
+    pub fn intervene(&mut self, id: i64, op: Operation) -> Result<Value> {
+        let tx = self.0.transaction()?;
+        let data: Option<String> = tx
+            .query_row("SELECT state FROM runs WHERE id=?", [id], |r| r.get(0))
+            .optional()?;
+        let Some(data) = data else {
+            return Ok(json!({"error":"Unknown Run"}));
+        };
+        let mut run: Run = serde_json::from_str(&data)?;
+        let events = match run.intervene(op, now()) {
+            Ok(events) => events,
+            Err(error) => return Ok(json!({"error":error})),
+        };
+        Self::save(&tx, &run, events)?;
+        tx.commit()?;
+        Ok(json!({"run":run}))
+    }
+
+    pub fn tick(&mut self) -> Result<(Option<i64>, bool)> {
+        let tx = self.0.transaction()?;
+        let at = now();
+        let mut changed = false;
+        // Resolve every expired deadline at this instant before publishing a snapshot.
+        let next = loop {
+            let due: Option<i64> = tx.query_row("SELECT min(due) FROM runs", [], |r| r.get(0))?;
+            let Some(deadline) = due.filter(|d| *d <= at) else {
+                break due;
+            };
+            let data: String = tx.query_row(
+                "SELECT state FROM runs WHERE due=? LIMIT 1",
+                [deadline],
+                |r| r.get(0),
+            )?;
+            let mut run: Run = serde_json::from_str(&data)?;
+            let events = run.complete_wait(at);
+            Self::save(&tx, &run, events)?;
+            changed = true;
+        };
+        tx.commit()?;
+        Ok((next, changed))
+    }
+
+    pub fn snapshot(&self, after: i64) -> Result<Value> {
+        let latest: i64 =
+            self.0
+                .query_row("SELECT coalesce(max(seq),0) FROM events", [], |row| {
+                    row.get(0)
+                })?;
+        if !(0..=latest).contains(&after) {
+            return Ok(json!({"error":"Unknown event cursor. Reconnect from 0."}));
+        }
+        let mut runs = vec![];
+        let mut query = self.0.prepare("SELECT state FROM runs ORDER BY id DESC")?;
+        for row in query.query_map([], |r| r.get::<_, String>(0))? {
+            runs.push(serde_json::from_str::<Value>(&row?)?);
+        }
+        let mut events = vec![];
+        let mut cursor = after;
+        let mut query = self
+            .0
+            .prepare("SELECT seq,event FROM events WHERE seq>? ORDER BY seq")?;
+        let mut rows = query.query([after])?;
+        while let Some(row) = rows.next()? {
+            cursor = row.get(0)?;
+            let mut event: Value = serde_json::from_str(&row.get::<_, String>(1)?)?;
+            event["seq"] = json!(cursor);
+            events.push(event);
+        }
+        Ok(json!({"cursor":cursor,"runs":runs,"events":events}))
+    }
+}
