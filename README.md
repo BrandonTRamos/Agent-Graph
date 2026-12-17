@@ -6,7 +6,11 @@ The project is in design. The [glossary](GLOSSARY.md) defines the shared vocabul
 
 ## Interactive design studies
 
-Open the [workflow editor](docs/design/workflow-editor.html) locally to arrange steps, change reviewer settings, and preview the graph as JSON. The [step inspector](docs/design/step-inspector.html) shows a sample run of the same workflow. Both mockups are self-contained. Edits last until reload, and simulated runs never launch agents or touch a repository.
+Open any of the three self-contained HTML mockups locally. Changes last until reload, and simulated runs never launch agents or touch a repository.
+
+- [Dashboard](docs/design/dashboard.html) — Filter runs by project, respond to pending decisions, inspect parallel reviewers, and retry a failed test.
+- [Workflow editor](docs/design/workflow-editor.html) — Arrange steps, change reviewer settings, and preview the graph as JSON.
+- [Step inspector](docs/design/step-inspector.html) — Follow the Issue to PR example from the dashboard and replay its test and review history.
 
 ## Release roadmap
 
