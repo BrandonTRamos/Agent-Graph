@@ -111,6 +111,15 @@ fn tools(cmd: &mut Command, names: &[&str]) -> Result<()> {
 }
 
 pub(super) fn spawn(ws: &Workspace, profile: &Value, config: &Value) -> Result<super::Guard> {
+    spawn_with_pack(ws, profile, config, None)
+}
+
+pub(super) fn spawn_with_pack(
+    ws: &Workspace,
+    profile: &Value,
+    config: &Value,
+    pack: Option<&File>,
+) -> Result<super::Guard> {
     let workspace = ws.open_private()?;
     let info = super::teardown::record()?;
     let cwd = Path::new(config["cwd"].as_str().unwrap_or("."));
@@ -243,6 +252,14 @@ pub(super) fn spawn(ws: &Workspace, profile: &Value, config: &Value) -> Result<s
                     "agent-graph@localhost",
                 ]);
             }
+        }
+        if let Some(file) = pack {
+            fds.push(file.as_raw_fd());
+            cmd.args([
+                "--ro-bind-data",
+                &file.as_raw_fd().to_string(),
+                "/candidate.pack",
+            ]);
         }
         tools(&mut cmd, &selected)?;
         cmd.args(["--remount-ro", "/", "--chdir"])

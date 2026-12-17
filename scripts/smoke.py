@@ -78,8 +78,8 @@ class Desktop:
         self.click_xpath(f"//button[normalize-space(.)='{label}' or @aria-label='{label}']")
 
     def click_xpath(self, xpath):
-        # A graph card can move under the pointer during the initial fit.
-        # Wait for a stable, hit-testable center before the WebDriver click.
+        # Graph fitting and incoming Workspace or review evidence can move
+        # controls under the pointer. Wait for an enabled, hit-testable center.
         previous = None
 
         def ready():
@@ -89,7 +89,10 @@ class Desktop:
                     XPathResult.FIRST_ORDERED_NODE_TYPE, null).singleNodeValue;
                 if (!target?.getClientRects().length || getComputedStyle(target).visibility !== 'visible')
                     return null;
-                if (!target.closest('.react-flow')) return true;
+                if (target.matches(':disabled')) return null;
+                if (target.matches('.review-card, .approval button')) {
+                    target.scrollIntoView({block: 'center', inline: 'nearest'});
+                } else if (!target.closest('.react-flow')) return true;
                 const rect = target.getBoundingClientRect();
                 const x = rect.x + rect.width / 2, y = rect.y + rect.height / 2;
                 return target.contains(document.elementFromPoint(x, y)) ? [x, y] : null;

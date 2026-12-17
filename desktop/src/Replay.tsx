@@ -3,6 +3,16 @@ import { restricted } from "./evidence";
 import { Time } from "./presentation";
 import type { Activity, Attempt, Run, Step } from "./service";
 
+const integrationPhase = new Map([
+  ["integrationStarted", "merging"],
+  ["resolutionStarted", "resolving"],
+  ["validationStarted", "validating"],
+  ["validationFinished", "validating"],
+  ["integrationPaused", "paused"],
+  ["integrationPublishing", "publishing"],
+  ["integrated", "integrated"],
+]);
+
 // Watch sends the *latest* Run beside an append-only history. Never spread a
 // live Run, Step or Attempt into Replay. Even equal timestamps can span several
 // decisions. Only the ordered prefix can establish a transition.
@@ -49,6 +59,7 @@ export function atEvent(source: Run, events: Activity[]): Run {
     if (
       e.kind === "approvalRequested" ||
       e.kind === "paused" ||
+      e.kind === "integrationPaused" ||
       e.kind === "deploymentUnknown" ||
       e.kind === "interventionRequired" ||
       e.outcome === "pause"
@@ -177,6 +188,12 @@ export function atEvent(source: Run, events: Activity[]): Run {
         };
         batch.branches.push(branch);
       }
+      if (
+        e.kind === "branchWorkspace" &&
+        e.workspace &&
+        !restricted(e.workspace)
+      )
+        branch.workspace = e.workspace;
       if (e.milestone) branch.milestones.push(e.milestone);
       if (e.kind === "branchSucceeded") branch.status = "succeeded";
       if (e.kind === "branchCancelled") branch.status = "cancelled";
@@ -186,6 +203,7 @@ export function atEvent(source: Run, events: Activity[]): Run {
         const inner = findStep(branch.steps, e.branchStepId, coordinator);
         branch.current = branch.steps.indexOf(inner);
         const task = attempt(inner, e.branchAttempt, e.at);
+        if (e.kind === "agentResult") task.outputs = e.result;
         if (
           e.kind === "branchStepSucceeded" ||
           e.kind === "branchFailed" ||
@@ -201,6 +219,27 @@ export function atEvent(source: Run, events: Activity[]): Run {
           task.error = e.error;
         }
       }
+      continue;
+    }
+    const phase = integrationPhase.get(e.kind);
+    if (phase) {
+      const batch = (current.parallel ??= {
+        concurrency: recorded?.parallel?.concurrency ?? 0,
+        branches: [],
+      });
+      batch.integration = {
+        ...batch.integration,
+        status: phase,
+        error: e.reason,
+      };
+      if (e.workspace && !restricted(e.workspace))
+        batch.integration.workspace = e.workspace;
+      if (e.resolutionAttempt) batch.integration.attempts = e.resolutionAttempt;
+      if (e.head) batch.integration.head = e.head;
+      if (e.kind === "validationStarted")
+        batch.integration.validation = undefined;
+      if (e.kind === "validationFinished")
+        batch.integration.validation = e.result;
       continue;
     }
     if (e.kind === "routed") {

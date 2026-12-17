@@ -7,7 +7,7 @@ use std::{env, path::PathBuf};
 use tokio::net::UnixStream;
 use tokio_tungstenite::{WebSocketStream, client_async, tungstenite::Message};
 
-#[derive(Deserialize, Serialize, Default, PartialEq)]
+#[derive(Clone, Deserialize, Serialize, Default, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub enum WorkspaceMode {
     #[default]
