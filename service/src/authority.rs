@@ -67,7 +67,7 @@ impl Actor {
 impl Grant {
     fn require_override(&self, store: &Store, id: i64) -> Result<()> {
         ensure!(
-            self.level >= Level::Override && self.permits(&store.load_run(id)?),
+            self.level >= Level::Override && store.load_run(id).is_ok_and(|run| self.permits(&run)),
             "Override grant required for this Run"
         );
         Ok(())

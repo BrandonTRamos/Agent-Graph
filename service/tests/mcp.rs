@@ -256,6 +256,11 @@ async fn only_override_can_adjust_a_paused_attempt_within_the_frozen_graph() {
     let id = &started["run"]["id"];
     let args = json!({"id":id});
     let adjustment = change(id);
+    let foreign = request(&state, json!({"op":"start","seconds":60})).await;
+    for other in [&foreign["run"]["id"], &json!(99999)] {
+        let refusal = supervisor.call("overrideStep", change(other)).await;
+        assert_eq!(refusal["error"], "Override grant required for this Run");
+    }
     assert!(
         supervisor.call("overrideStep", adjustment.clone()).await["error"]
             .as_str()
