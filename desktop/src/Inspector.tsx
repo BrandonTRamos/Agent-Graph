@@ -547,6 +547,16 @@ function Panel({
                 .map((e) => (
                   <Field key={e.seq} label="Workspace" value={e.data} />
                 ))}
+              {attempt?.diff == null &&
+                attempt?.artifacts == null &&
+                !stream.some(
+                  (e) => e.kind === "agentChanges" && !restricted(e),
+                ) && (
+                  <p>
+                    Unavailable · No Workspace changes recorded for this
+                    Attempt.
+                  </p>
+                )}
               {attempt?.diff != null && (
                 <Field label="Diff summary" value={attempt.diff} />
               )}

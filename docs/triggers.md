@@ -55,7 +55,7 @@ Filters compare all dotted fields for exact JSON equality. An empty filter match
 
 ## Overlap and inspection
 
-The default is parallel. Grouping uses the declared input names after mapping. An empty list groups all requests for the Workflow. A paused Run counts as active. Queue waits in arrival order, skip records a reason, and replace cancels matching Runs and waits for outstanding workers to stop. Newer replacements supersede waiting replacements. Cancellation cannot undo external effects. Replacement fails if a write, deployment or remote session is unresolved. Inspect the original Run and use [recovery](recovery.md) to verify the outcome before requesting another Run.
+The default is parallel. Grouping uses the declared input names after mapping. An empty list groups all requests for the Workflow. A paused Run counts as active. Queue waits in arrival order, skip records a reason, and replace cancels matching Runs and waits for outstanding workers to stop. Newer replacements supersede waiting replacements. Cancellation cannot undo external effects. Replacement stays queued while a write, deployment or remote session is unresolved. Inspect the original Run and use [recovery](recovery.md) to verify its outcome. The latest authorized replacement can then proceed.
 
 Open **Trigger activity** on the loaded Workflow for recent requests and Run links. MCP watch returns scoped events with a request object containing sourceKind, Trigger ID when applicable, status and reason. Use the request ID to follow a queued request through to its Run ID. A start can return a request instead of a Run. Interactive queued requests require the same saved revision. Automatic requests use the current Workflow at admission and fail if the authorized rules have changed.
 

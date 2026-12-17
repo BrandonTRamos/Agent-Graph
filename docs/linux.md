@@ -19,11 +19,12 @@ Run the following as the desktop user from the checkout. The native build embeds
 npm --prefix desktop ci
 npm --prefix desktop run build
 cargo build --locked --release --workspace
+cargo build --locked --release -p agent-graph --features test-automation --bin agent-graph-test
 cargo test --locked
 scripts/smoke.sh
 ```
 
-The [Command Step](commands.md) tests require x86-64 Linux, the Ubuntu 24.04 GCC 13 toolchain layout, Git, util-linux, bubblewrap with `--bind-fd`, `--disable-userns` and `--seccomp` support (0.11 tested), unprivileged user namespaces and seccomp. Check the installed bubblewrap version before running the tests. A Host that denies namespace creation cannot run restricted commands. They run real service processes with disposable state and use the public socket. The smoke test stages the release in a temporary home, validates the desktop launcher and systemd unit, starts its own service and drives the installed Tauri binary under Xvfb with WebKitWebDriver. It never contacts the user service manager.
+The [Command Step](commands.md) tests require x86-64 Linux, the Ubuntu 24.04 GCC 13 toolchain layout, Git, util-linux, bubblewrap with `--bind-fd`, `--disable-userns` and `--seccomp` support (0.11 tested), unprivileged user namespaces and seccomp. Check the installed bubblewrap version before running the tests. A Host that denies namespace creation cannot run restricted commands. They run real service processes with disposable state and use the public socket. The smoke test stages the release in a temporary home, validates the desktop launcher and systemd unit, starts its own service and checks production automation refusal and drives the separately built test client under Xvfb with WebKitWebDriver. It never contacts the user service manager.
 
 See the [Linux acceptance report](acceptance.md) for the performance exercise, reboot procedure and remaining release checks.
 

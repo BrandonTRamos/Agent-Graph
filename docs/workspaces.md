@@ -1,6 +1,6 @@
 # Projects and Git Workspaces
 
-Install Git at `/usr/bin/git`. Open **Projects**, enter the absolute path to the root of a local Git checkout with an initial commit, and choose **Register**. Register more checkouts the same way. Choose a repository and use **Refresh** to see branch changes. A missing checkout stays listed with a diagnosis.
+Install Git at `/usr/bin/git`. Open **Projects**, enter the absolute path to the root of a local Git checkout with an initial commit, and choose **Register**. Register more checkouts the same way. Choose a repository and use **Refresh** to see branch changes. Choose **Check providers and GitHub** to check Host sign-in and granted repository access. A missing checkout stays listed with a diagnosis.
 
 **Start project Run** runs the local Wait and Report Steps with one shared Workspace. Ordinary **Start Run** still runs a wait without a repository. The Wait and Report Steps do not edit files or merge commits.
 
@@ -16,7 +16,7 @@ Select a Run and choose **Inspect** to refresh its branch, commit, file status a
 
 The service checks eligible copies at startup and every minute. Failed and cancelled isolated Runs default to seven days of retention from completion. Set the number of days before launch. Zero allows inspection at the next sweep. A successful Run requires a new commit for automatic removal. Manual cleanup can remove an eligible copy earlier.
 
-Cleanup requires the local target branch to contain the Workspace head. A squash merge, an unavailable target, or an out-of-date local branch can prevent verification. Dirty files (including ignored files), additional refs, unreferenced objects, submodules, unexpected metadata or in-progress Git operations can also block cleanup. Inspect and recover the copy if needed. The service never forces a discard.
+Cleanup requires the local target branch to contain the Workspace head or a matching GitHub merge verified by the broker. Dirty files (including ignored files), additional refs, unreferenced objects, submodules, unexpected metadata or in-progress Git operations can also block cleanup. Inspect and recover the copy if needed. The service never forces a discard.
 
 ## Local service requests
 
