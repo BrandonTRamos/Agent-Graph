@@ -47,7 +47,7 @@ Restricted profiles use bubblewrap, private namespaces, no inherited environment
 | Read-only | Read private files and Git history. Run shell commands, Git and basic analysis tools. Writes are confined to scratch space. |
 | Developer | Also write the private checkout and Git metadata, compile C with GCC 13, test and commit. No original checkout, remote or shared refs. |
 | Custom | Choose read-only or writable Workspace access and one or more of `cat`, `ls`, `grep`, `sleep`, `wc`, `mkdir`, `cp` and `touch`. Select a listed executable directly. Child creation is denied. |
-| Maintainer and Deployment | Blocked before payload execution. For scoped deployments, use a [TypeScript Step](scripts.md#deploy-through-a-host-adapter). |
+| Maintainer and Deployment | Blocked before payload execution. Use [built-in GitHub Steps](github.md) for scoped repository access. For scoped deployments, use a [TypeScript Step](scripts.md#deploy-through-a-host-adapter). |
 | Full access | Can reach Host files, credentials and network outside Workflow controls. Requires a separate human decision even under Trusted. Applies to the Run unless remembered for the exact execution revision. |
 
 For a custom profile set `profile` to an object such as `{"workspace":"readOnly","tools":["ls"],"subprocesses":false,"network":false,"credentials":[]}`. Custom grants of subprocesses, other tools, network or credentials are unsupported. The service rejects unsupported combinations and missing enforcement without fallback.

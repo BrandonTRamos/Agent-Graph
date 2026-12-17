@@ -145,6 +145,16 @@ impl Run {
                             "workspace":"none", "network":false, "credentials":[], "subprocesses":false,
                             "timeoutSeconds":config["timeoutSeconds"].as_u64().unwrap_or(300)
                         }))
+                    } else if let Some(config) = def.get("github") {
+                        Some(
+                            crate::workflow::map_result(
+                                config,
+                                &Value::Null,
+                                "github",
+                                &|text, _| Ok(resolve(&context, text)),
+                            )
+                            .expect("validated GitHub references"),
+                        )
                     } else {
                         def.get("command").or(def.get("agent")).and_then(|_| crate::execution::resources(&def["profile"]).ok())
                     },
@@ -224,7 +234,9 @@ impl Run {
                         format!(
                             "Step {}.{}: {error:#}",
                             step.id,
-                            if def.get("typescript").is_some() {
+                            if def.get("github").is_some() {
+                                "github"
+                            } else if def.get("typescript").is_some() {
                                 "typescript"
                             } else if def.get("agent").is_some() {
                                 "agent"

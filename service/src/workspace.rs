@@ -21,7 +21,7 @@ pub struct Workspace {
     pub cleaned: bool,
     inode: u64,
     pub project: i64,
-    source: PathBuf,
+    pub(crate) source: PathBuf,
     pub path: PathBuf,
     mode: WorkspaceMode,
     branch: String,

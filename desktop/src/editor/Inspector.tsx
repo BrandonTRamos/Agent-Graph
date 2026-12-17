@@ -1,4 +1,5 @@
 import { AgentFields, SharedPrompt } from "./Agent";
+import { GitHubFields } from "./GitHub";
 import { ScriptInputs, ScriptSetup } from "./TypeScript";
 import { CallSetup } from "./Composition";
 import { CommandFields } from "./Command";
@@ -54,17 +55,19 @@ export function Inspector({
                 ? "Subworkflow"
                 : step.agent
                   ? "Agent"
-                  : step.typescript
-                    ? step.profile === "deployment"
-                      ? "Deployment"
-                      : "TypeScript"
-                    : step.command
-                      ? "Command"
-                      : step.parallel
-                        ? "Parallel"
-                        : step.waitSeconds
-                          ? "Wait"
-                          : "Data"}{" "}
+                  : step.github
+                    ? "GitHub"
+                    : step.typescript
+                      ? step.profile === "deployment"
+                        ? "Deployment"
+                        : "TypeScript"
+                      : step.command
+                        ? "Command"
+                        : step.parallel
+                          ? "Parallel"
+                          : step.waitSeconds
+                            ? "Wait"
+                            : "Data"}{" "}
             Step
           </b>
           <small>{step.id}</small>
@@ -124,6 +127,8 @@ export function Inspector({
           </datalist>
           {step.subworkflow ? (
             <CallSetup {...{ draft, step, update, project: source.project }} />
+          ) : step.github ? (
+            <GitHubFields step={step} update={update} />
           ) : step.typescript ? (
             <ScriptSetup {...{ step, update, files }} />
           ) : step.command ? (

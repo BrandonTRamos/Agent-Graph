@@ -1,0 +1,329 @@
+{
+  "version": 1,
+  "name": "Dedicated GitHub delivery test",
+  "inputs": {
+    "type": "object",
+    "properties": {
+      "branch": {
+        "type": "string"
+      },
+      "base": {
+        "type": "string"
+      },
+      "head": {
+        "type": "string"
+      },
+      "reviewedHead": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "branch",
+      "base",
+      "head",
+      "reviewedHead"
+    ]
+  },
+  "steps": [
+    {
+      "id": "readiness",
+      "profile": "readOnly",
+      "github": {
+        "action": "readiness",
+        "repository": "EXAMPLE/agent-graph-delivery-test"
+      },
+      "outputs": {
+        "type": "object",
+        "properties": {
+          "ready": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ready"
+        ]
+      },
+      "next": [
+        {
+          "to": "createIssue"
+        }
+      ]
+    },
+    {
+      "id": "createIssue",
+      "profile": "maintainer",
+      "github": {
+        "action": "createIssue",
+        "repository": "EXAMPLE/agent-graph-delivery-test",
+        "title": "Verify Agent Graph delivery",
+        "body": "Dedicated integration test"
+      },
+      "outputs": {
+        "type": "object",
+        "properties": {
+          "issue": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "issue"
+        ]
+      },
+      "approval": "Create the disposable verification issue?",
+      "next": [
+        {
+          "to": "readIssue"
+        }
+      ]
+    },
+    {
+      "id": "readIssue",
+      "profile": "readOnly",
+      "github": {
+        "action": "readIssue",
+        "repository": "EXAMPLE/agent-graph-delivery-test",
+        "issue": "{{steps.createIssue.outputs.issue}}"
+      },
+      "outputs": {
+        "type": "object",
+        "properties": {
+          "issue": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "issue"
+        ]
+      },
+      "next": [
+        {
+          "to": "updateIssue"
+        }
+      ]
+    },
+    {
+      "id": "updateIssue",
+      "profile": "maintainer",
+      "github": {
+        "action": "updateIssue",
+        "repository": "EXAMPLE/agent-graph-delivery-test",
+        "issue": "{{steps.createIssue.outputs.issue}}",
+        "title": "Verify Agent Graph delivery and merge"
+      },
+      "outputs": {
+        "type": "object",
+        "properties": {
+          "issue": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "issue"
+        ]
+      },
+      "next": [
+        {
+          "to": "publish"
+        }
+      ]
+    },
+    {
+      "id": "publish",
+      "profile": "maintainer",
+      "github": {
+        "action": "publish",
+        "repository": "EXAMPLE/agent-graph-delivery-test",
+        "issue": "{{steps.createIssue.outputs.issue}}",
+        "branch": "{{inputs.branch}}",
+        "base": "{{inputs.base}}",
+        "target": "main",
+        "head": "{{inputs.head}}",
+        "reviewedHead": "{{inputs.reviewedHead}}",
+        "title": "Test delivery"
+      },
+      "outputs": {
+        "type": "object",
+        "properties": {
+          "pull": {
+            "type": "integer"
+          },
+          "url": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "pull",
+          "url"
+        ]
+      },
+      "approval": "Push the reviewed commit and open a test pull request?",
+      "next": [
+        {
+          "to": "updatePull"
+        }
+      ]
+    },
+    {
+      "id": "updatePull",
+      "profile": "maintainer",
+      "github": {
+        "action": "updatePull",
+        "repository": "EXAMPLE/agent-graph-delivery-test",
+        "issue": "{{steps.createIssue.outputs.issue}}",
+        "branch": "{{inputs.branch}}",
+        "base": "{{inputs.base}}",
+        "target": "main",
+        "head": "{{inputs.head}}",
+        "reviewedHead": "{{inputs.reviewedHead}}",
+        "pull": "{{steps.publish.outputs.pull}}",
+        "title": "Verify the reviewed delivery candidate"
+      },
+      "outputs": {
+        "type": "object",
+        "properties": {
+          "pull": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "pull"
+        ]
+      },
+      "next": [
+        {
+          "to": "requestReviews"
+        }
+      ]
+    },
+    {
+      "id": "requestReviews",
+      "profile": "maintainer",
+      "github": {
+        "action": "requestReviews",
+        "repository": "EXAMPLE/agent-graph-delivery-test",
+        "issue": "{{steps.createIssue.outputs.issue}}",
+        "branch": "{{inputs.branch}}",
+        "base": "{{inputs.base}}",
+        "target": "main",
+        "head": "{{inputs.head}}",
+        "reviewedHead": "{{inputs.reviewedHead}}",
+        "pull": "{{steps.publish.outputs.pull}}",
+        "reviewers": [
+          "EXAMPLE-REVIEWER"
+        ]
+      },
+      "outputs": {
+        "type": "object",
+        "properties": {
+          "reviewers": {
+            "type": "array"
+          }
+        },
+        "required": [
+          "reviewers"
+        ]
+      },
+      "next": [
+        {
+          "to": "inspectPull"
+        }
+      ]
+    },
+    {
+      "id": "inspectPull",
+      "profile": "readOnly",
+      "github": {
+        "action": "inspectPull",
+        "repository": "EXAMPLE/agent-graph-delivery-test",
+        "issue": "{{steps.createIssue.outputs.issue}}",
+        "branch": "{{inputs.branch}}",
+        "base": "{{inputs.base}}",
+        "target": "main",
+        "head": "{{inputs.head}}",
+        "reviewedHead": "{{inputs.reviewedHead}}",
+        "pull": "{{steps.publish.outputs.pull}}",
+        "timeoutSeconds": 900
+      },
+      "outputs": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string"
+          },
+          "checks": {
+            "type": "array"
+          },
+          "reviews": {
+            "type": "array"
+          }
+        },
+        "required": [
+          "status",
+          "checks",
+          "reviews"
+        ]
+      },
+      "next": [
+        {
+          "to": "merge"
+        }
+      ]
+    },
+    {
+      "id": "merge",
+      "profile": "maintainer",
+      "github": {
+        "action": "merge",
+        "repository": "EXAMPLE/agent-graph-delivery-test",
+        "issue": "{{steps.createIssue.outputs.issue}}",
+        "branch": "{{inputs.branch}}",
+        "base": "{{inputs.base}}",
+        "target": "main",
+        "head": "{{inputs.head}}",
+        "reviewedHead": "{{inputs.reviewedHead}}",
+        "pull": "{{steps.publish.outputs.pull}}"
+      },
+      "outputs": {
+        "type": "object",
+        "properties": {
+          "mergeRevision": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "mergeRevision"
+        ]
+      },
+      "approval": "Inspect the checks and reviews. Merge this test pull request?"
+    }
+  ],
+  "outputs": {
+    "type": "object",
+    "properties": {
+      "issue": {
+        "type": "integer"
+      },
+      "url": {
+        "type": "string"
+      },
+      "head": {
+        "type": "string"
+      },
+      "mergeRevision": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "issue",
+      "url",
+      "head",
+      "mergeRevision"
+    ]
+  },
+  "result": {
+    "issue": "{{steps.createIssue.outputs.issue}}",
+    "url": "{{steps.publish.outputs.url}}",
+    "head": "{{inputs.head}}",
+    "mergeRevision": "{{steps.merge.outputs.mergeRevision}}"
+  }
+}

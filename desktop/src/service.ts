@@ -116,6 +116,7 @@ export interface Step extends Visibility, Definition {
 }
 export interface Activity extends Visibility {
   data?: unknown;
+  github?: unknown;
   callPath?: {
     file: string;
     stepId: string;

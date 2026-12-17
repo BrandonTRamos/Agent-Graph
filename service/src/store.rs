@@ -17,6 +17,7 @@ impl Store {
             CREATE TABLE IF NOT EXISTS runs (id INTEGER PRIMARY KEY, state TEXT NOT NULL, due INTEGER);
             CREATE INDEX IF NOT EXISTS scheduled ON runs(due) WHERE due IS NOT NULL;
             CREATE TEMP TABLE session_input(id INTEGER PRIMARY KEY, input TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS github_writes(key TEXT PRIMARY KEY);
             CREATE TABLE IF NOT EXISTS commands(id INTEGER PRIMARY KEY, claimed INTEGER NOT NULL DEFAULT 0);
             CREATE TABLE IF NOT EXISTS events (seq INTEGER PRIMARY KEY, event TEXT NOT NULL);
         ")?;

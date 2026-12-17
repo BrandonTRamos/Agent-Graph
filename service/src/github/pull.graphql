@@ -1,0 +1,31 @@
+query Delivery($owner: String!, $name: String!, $number: Int!) {
+  repository(owner: $owner, name: $name) {
+    pullRequest(number: $number) {
+      number state isCrossRepository isDraft headRefOid headRefName baseRefOid baseRefName
+      mergeStateStatus mergeable reviewDecision mergeCommit { oid }
+      baseRef {
+        branchProtectionRule {
+          requiresApprovingReviews requiredApprovingReviewCount requiredStatusCheckContexts
+        }
+      }
+      latestOpinionatedReviews(first: 100) {
+        pageInfo { hasNextPage }
+        nodes { state author { login } authorCanPushToRepository commit { oid } url }
+      }
+      statusCheckRollup {
+        commit { oid }
+        contexts(first: 100) {
+          pageInfo { hasNextPage }
+          nodes {
+            ... on CheckRun {
+              name status conclusion detailsUrl isRequired(pullRequestNumber: $number)
+            }
+            ... on StatusContext {
+              name: context state targetUrl isRequired(pullRequestNumber: $number)
+            }
+          }
+        }
+      }
+    }
+  }
+}

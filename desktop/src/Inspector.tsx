@@ -45,6 +45,8 @@ const labels: Record<string, string> = {
   branchSucceeded: "Branch finished",
   milestoneReached: "Milestone reached",
   stepFailed: "Step failed · recovery route selected",
+  githubProgress: "GitHub requirements updated",
+  githubFinished: "GitHub operation finished",
   scriptFinished: "TypeScript finished",
   deploymentChecking: "Checking deployment status",
   deploymentVerified: "Deployment verified",
@@ -226,6 +228,7 @@ function Event({ event: e }: { event: Activity }) {
       )}
       {e.branchId && e.error && <p role="alert">{redact(e.error)}</p>}
       {e.data !== undefined && <pre>{evidence(e.data)}</pre>}
+      {e.github !== undefined && <Field label="GitHub" value={e.github} />}
       {e.operation !== undefined && (
         <Field label="Deployment operation" value={e.operation} />
       )}

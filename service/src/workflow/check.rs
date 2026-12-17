@@ -171,6 +171,12 @@ pub fn graph(
         let step = &steps[index];
         let id = step["id"].as_str().unwrap();
         let mut fields = paths[index].take().unwrap();
+        if let Some(config) = step.get("github") {
+            crate::github::validate(config, &step["profile"], |text, kind| {
+                fields.check(text, Some(&serde_json::json!({"type":kind})))
+            })
+            .with_context(|| format!("Step {id}.github"))?;
+        }
         if let Some(child) = children.get(id) {
             let label = format!("Step {id}.subworkflow");
             ensure!(
