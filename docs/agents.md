@@ -44,8 +44,8 @@ The Host looks for standalone x86-64 Linux binaries in `~/.local/bin`, `/usr/loc
 | Workflow provider | CLI | Existing sign-in | Model and effort discovery |
 | --- | --- | --- | --- |
 | `codex` | Codex 0.178.0 | ChatGPT file in `CODEX_HOME` or `~/.codex` | App server model catalog |
-| `claude` | Claude Code 2.1.351 | Claude.ai OAuth in `~/.claude/.credentials.json` | Resolved model IDs and effort lists from initialization |
-| `agy` | Antigravity 1.5.32 | Google OAuth in `~/.gemini/antigravity-cli/antigravity-oauth-token` | Only exact IDs from `agy models` with an explicit effort suffix. For example, `gemini-4-hydrogen-low` requires `low`. |
+| `claude` | Claude Code 2.1.351 or 2.1.352 | Claude.ai OAuth in `~/.claude/.credentials.json` | Resolved model IDs and effort lists from initialization |
+| `agy` | Antigravity 1.5.32 or 1.6.0 | Google OAuth in `~/.gemini/antigravity-cli/antigravity-oauth-token` | Only exact IDs from `agy models` with an explicit effort suffix. For example, `gemini-4-hydrogen-low` requires `low`. |
 
 Keychain-only sign-in, API keys, other versions and unrestricted Agent profiles are unsupported. Account readiness cannot guarantee entitlement or remaining quota.
 

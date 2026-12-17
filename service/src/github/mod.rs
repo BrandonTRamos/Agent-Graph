@@ -1,6 +1,7 @@
 mod deployment;
 mod publish;
 mod pull;
+mod release;
 use crate::{run::external::Failure, workspace::Workspace};
 use anyhow::{Context, Result, bail, ensure};
 use serde::Deserialize;
@@ -17,7 +18,11 @@ use std::{
 struct Grant {
     project: PathBuf,
     repository: String,
+    #[serde(default)]
     token: String,
+    #[serde(default)]
+    use_gh_cli: bool,
+    release: Option<release::Release>,
     #[serde(default)]
     maintainer: bool,
     #[cfg(debug_assertions)]
@@ -33,6 +38,8 @@ pub(crate) enum GithubAction {
     UpdateIssue,
     InspectPull,
     VerifyDeployment,
+    PrepareRelease,
+    VerifyRelease,
     Merge,
     Publish,
     UpdatePull,
@@ -45,7 +52,11 @@ impl GithubAction {
     pub(crate) fn read_only(self) -> bool {
         matches!(
             self,
-            Self::Readiness | Self::ReadIssue | Self::InspectPull | Self::VerifyDeployment
+            Self::Readiness
+                | Self::ReadIssue
+                | Self::InspectPull
+                | Self::VerifyDeployment
+                | Self::VerifyRelease
         )
     }
 }
@@ -132,19 +143,12 @@ pub fn validate(
     use GithubAction::*;
     let action = GithubAction::parse(args)?;
     let required: &[&str] = match action {
-        Readiness => &[],
+        Readiness | PrepareRelease => &[],
+        VerifyRelease => &["mergeRevision", "timeoutSeconds"],
         ReadIssue => &["issue"],
         CreateIssue => &["title"],
         UpdateIssue => &["issue", "title"],
-        Publish => &[
-            "issue",
-            "base",
-            "target",
-            "head",
-            "branch",
-            "reviewedHead",
-            "title",
-        ],
+        Publish => &["base", "target", "head", "branch", "reviewedHead", "title"],
         UpdatePull => &["pull", "base", "target", "head", "branch", "title"],
         RequestReviews => &["pull", "base", "target", "head", "branch", "reviewers"],
         Merge => &["pull", "base", "target", "head", "branch", "reviewedHead"],
@@ -259,6 +263,21 @@ pub(crate) fn readiness(project: &std::path::Path) -> Result<Value> {
     Ok(json!({"repositories":repositories}))
 }
 
+pub(crate) fn check_release(
+    project: &std::path::Path,
+    repository: &str,
+    revision: &str,
+) -> Result<Value> {
+    ensure!(sha(revision), "Supply a full commit SHA");
+    let gh = Github::open(
+        project,
+        &json!({"repository":repository}),
+        &json!("readOnly"),
+    )?;
+    let ready = gh.release_ready(0)?;
+    Ok(json!({"base":ready["base"],"release":gh.release_status(revision)?}))
+}
+
 fn project_grant(project: &std::path::Path, repository: &Value) -> Result<Grant> {
     grants()?
         .into_iter()
@@ -267,11 +286,29 @@ fn project_grant(project: &std::path::Path, repository: &Value) -> Result<Grant>
 }
 impl Github {
     fn open(project: &std::path::Path, args: &Value, profile: &Value) -> Result<Self> {
-        let grant = project_grant(project, &args["repository"])?;
+        let mut grant = project_grant(project, &args["repository"])?;
         ensure!(
             profile == "readOnly" || (profile == "maintainer" && grant.maintainer),
             "Maintainer access not granted"
         );
+        if grant.use_gh_cli {
+            ensure!(
+                grant.token.is_empty(),
+                "Choose one GitHub credential source"
+            );
+            #[cfg(debug_assertions)]
+            ensure!(
+                grant.test_endpoint.is_none(),
+                "No live credentials in simulation"
+            );
+            let output = std::process::Command::new("/usr/bin/gh")
+                .current_dir("/")
+                .args(["auth", "token", "--hostname", "github.com"])
+                .output()
+                .context("GitHub CLI unavailable")?;
+            ensure!(output.status.success(), "Check GitHub CLI sign-in");
+            grant.token = String::from_utf8_lossy(&output.stdout).trim().to_owned();
+        }
         ensure!(
             !grant.token.is_empty() && grant.token.bytes().all(|b| b.is_ascii_graphic()),
             "Check GitHub sign-in"
@@ -392,7 +429,8 @@ fn execute_inner(ws: &Workspace, args: &Value, profile: &Value, journal: Journal
         UpdatePull | RequestReviews => gh.change_pull(args, &journal),
         Publish => gh.publish(ws, args, &journal),
         Merge => gh.merge(args, &journal),
-        VerifyDeployment | InspectPull => gh.monitor(args, journal),
+        VerifyDeployment | VerifyRelease | InspectPull => gh.monitor(args, journal),
+        PrepareRelease => gh.prepare_release(ws, journal.id),
         Readiness => {
             let info = gh.get("")?;
             ensure!(info["full_name"] == *repo, "Unexpected repository");

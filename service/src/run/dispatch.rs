@@ -217,7 +217,7 @@ impl Store {
             let github = GithubAction::parse(&step["github"]).ok();
             let error = match &result {
                 Ok(Completion::Output(out))
-                    if github==Some(GithubAction::VerifyDeployment) && out["status"] != "succeeded" =>
+                    if matches!(github,Some(GithubAction::VerifyDeployment | GithubAction::VerifyRelease)) && out["status"] != "succeeded" =>
                 {
                     Some(match out["status"].as_str() {
                         Some("failed") => "Deployment failed. Inspect the Actions run before retrying verification.",

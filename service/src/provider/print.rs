@@ -13,7 +13,7 @@ use std::{
 #[derive(Clone, Copy)]
 pub(super) struct Cli {
     pub name: &'static str,
-    version: &'static str,
+    versions: &'static [&'static str],
     auth: &'static str,
     scripted: bool,
     history_path: &'static str,
@@ -31,7 +31,7 @@ impl Cli {
         parse: claude_event,
         claude_oauth: true,
         request: |content| json!({"type":"user","message":{"role":"user","content":content}}),
-        version: "2.1.351",
+        versions: &["2.1.352", "2.1.351"],
         auth: ".claude/.credentials.json",
         scripted: false,
     };
@@ -42,7 +42,7 @@ impl Cli {
         parse: agy_event,
         claude_oauth: false,
         request: |content| json!({"event":"user","message":{"content":content}}),
-        version: "1.5.32",
+        versions: &["1.6.0", "1.5.32"],
         auth: ".gemini/antigravity-cli/antigravity-oauth-token",
         scripted: false,
     };
@@ -163,12 +163,15 @@ impl Cli {
             };
         let (ok, version) = probe(&["--version"], None, None)?;
         ensure!(
-            ok && version.split_whitespace().next() == Some(self.version),
+            ok && version
+                .split_whitespace()
+                .next()
+                .is_some_and(|v| self.versions.contains(&v)),
             "Unsupported {} version. Install {}.",
             self.name,
-            self.version
+            self.versions.join(" or ")
         );
-        ready["version"] = json!(self.version);
+        ready["version"] = json!(version.split_whitespace().next());
         let login = format!(
             "Sign in to {} again on this Host. File sign-in missing or expired.",
             self.name
@@ -288,7 +291,8 @@ impl Provider for Cli {
         if !installed {
             ready["reason"] = json!(format!(
                 "Install standalone {} {} in ~/.local/bin",
-                self.name, self.version
+                self.name,
+                self.versions.join(" or ")
             ));
         } else if let Err(e) = self.discover(&mut ready, &|| Ok(())) {
             ready["reason"] = json!(e.to_string());

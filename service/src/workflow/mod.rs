@@ -393,7 +393,7 @@ fn path(source: &Source, create: bool) -> Result<PathBuf> {
 
 pub(crate) use crate::digest as revision;
 
-fn load(source: &Source) -> Result<Value> {
+pub(crate) fn load(source: &Source) -> Result<Value> {
     let snapshot = read(source, &mut vec![])?;
     Ok(
         json!({"definition":snapshot.definition,"revision":snapshot.revision,"files":snapshot.files}),

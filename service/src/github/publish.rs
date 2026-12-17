@@ -2,7 +2,7 @@ use super::*;
 use base64::prelude::*;
 
 impl Github {
-    fn remote_head(&self, branch: &str) -> Result<Option<String>> {
+    pub(super) fn remote_head(&self, branch: &str) -> Result<Option<String>> {
         let mut response = self.send("GET", &format!("/git/ref/heads/{branch}"), None)?;
         if response.status() == 404 {
             return Ok(None);
@@ -146,11 +146,10 @@ impl Github {
             self.pull_output(&data, &before)?;
         }
         self.push(ws, args, journal)?;
-        let body = format!(
-            "{}\n\nCloses #{}",
-            args["body"].as_str().unwrap_or_default(),
-            args["issue"]
-        );
+        let mut body = args["body"].as_str().unwrap_or_default().to_owned();
+        if let Some(issue) = args.get("issue") {
+            body.push_str(&format!("\n\nCloses #{issue}"));
+        }
         let create =
             json!({"title":args["title"],"body":body,"head":args["branch"],"base":args["target"]});
         let data = if let Some(existing) = self.find_pull(args)? {

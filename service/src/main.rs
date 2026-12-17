@@ -155,6 +155,33 @@ async fn serve(stream: UnixStream, service: Arc<Service>) -> Result<()> {
 
 #[tokio::main]
 async fn main() -> Result<()> {
+    let args: Vec<_> = std::env::args().skip(1).collect();
+    let register = match args.as_slice() {
+        [] => None,
+        [flag] if flag == "--providers" => {
+            println!("{}", provider::list());
+            return Ok(());
+        }
+        [flag, path, repo, sha] if flag == "--check-release" => {
+            println!(
+                "{}",
+                github::check_release(std::path::Path::new(path), repo, sha)?
+            );
+            return Ok(());
+        }
+        [flag, path, file] if flag == "--check-workflow" => {
+            let source = agent_graph_api::Source {
+                project: Some(path.into()),
+                file: file.clone(),
+            };
+            println!("{}", workflow::load(&source)?["revision"]);
+            return Ok(());
+        }
+        [flag, path] if flag == "--register-project" => Some(path.into()),
+        _ => anyhow::bail!(
+            "Expected --providers, --check-release PROJECT REPO SHA, --check-workflow PROJECT FILE or --register-project PROJECT"
+        ),
+    };
     let dir = state_dir()?;
     fs::DirBuilder::new()
         .recursive(true)
@@ -182,6 +209,13 @@ async fn main() -> Result<()> {
         workers_finished: Default::default(),
         changes: watch::channel(()).0,
     });
+    if let Some(path) = register {
+        println!(
+            "{}",
+            service.project_action(Operation::RegisterProject { path })?
+        );
+        return Ok(());
+    }
     tokio::spawn(service.clone().notifications());
     tokio::spawn(service.clone().triggers());
     let cleanup = service.clone();

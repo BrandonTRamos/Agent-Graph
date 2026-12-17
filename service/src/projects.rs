@@ -77,6 +77,24 @@ impl Service {
                 let mut project = inspect(&path)
                     .unwrap_or_else(|error| json!({"path":path,"error":error.to_string()}));
                 project["id"] = json!(id);
+                // A workflow grant cannot enumerate other definitions in its project.
+                if scope.is_none() && project.get("error").is_none() {
+                    let folder = path.join(".agent-graph/workflows");
+                    if folder.canonicalize().is_ok_and(|actual| actual == folder)
+                        && let Ok(entries) = std::fs::read_dir(folder)
+                    {
+                        let mut names: Vec<_> = entries
+                            .flatten()
+                            .filter(|entry| entry.file_type().is_ok_and(|t| t.is_file()))
+                            .filter_map(|entry| entry.file_name().into_string().ok())
+                            .filter(|file| file.ends_with(".workflow.json"))
+                            .collect();
+                        names.sort();
+                        if !names.is_empty() {
+                            project["workflows"] = json!(names);
+                        }
+                    }
+                }
                 project
             })
             .collect();

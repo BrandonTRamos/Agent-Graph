@@ -39,13 +39,14 @@ fn syscall_filter(children: bool, threads: bool, controller: bool, sdk: bool) ->
     emit(0x35, 0, 1, 0x40000000)?; // x32
     emit(6, 0, 0, libc::SECCOMP_RET_KILL_PROCESS)?;
     if sdk {
-        // Cargo uses an anonymous UNIX sequenced packet pair to launch rustc. Allow
-        // only that IPC primitive. socket(), bind() and connect() stay denied.
-        emit(0x15, 0, 6, libc::SYS_socketpair as u32)?;
+        // Cargo and Node spawn children with anonymous Unix packet and stream
+        // pairs respectively. socket(), bind() and connect() stay denied.
+        emit(0x15, 0, 7, libc::SYS_socketpair as u32)?;
         emit(0x20, 0, 0, 16)?;
-        emit(0x15, 0, 4, libc::AF_UNIX as u32)?;
+        emit(0x15, 0, 5, libc::AF_UNIX as u32)?;
         emit(0x20, 0, 0, 24)?;
         emit(0x54, 0, 0, 0xf)?;
+        emit(0x15, 1, 0, libc::SOCK_STREAM as u32)?;
         emit(0x15, 0, 1, libc::SOCK_SEQPACKET as u32)?;
         emit(6, 0, 0, libc::SECCOMP_RET_ALLOW)?;
         emit(0x20, 0, 0, 0)?;
@@ -405,7 +406,14 @@ pub(super) fn spawn_with_pack(
     for arg in config["argv"].as_array().unwrap() {
         cmd.arg(arg.as_str().unwrap());
     }
-    let child = launch(cmd, fds)?;
+    let sdk = mounts.as_ref().is_some_and(|(_, _, sdk)| sdk.is_some());
+    let address_space =
+        if sdk && std::env::var("AGENT_GRAPH_SDK_LARGE_BUILDS").as_deref() == Ok("1") {
+            16 << 30
+        } else {
+            2 << 30
+        };
+    let child = launch(cmd, fds, address_space)?;
     drop(mounts);
     Ok(super::Guard {
         child,
@@ -414,7 +422,11 @@ pub(super) fn spawn_with_pack(
     })
 }
 
-fn launch(mut cmd: Command, fds: Vec<i32>) -> Result<std::process::Child> {
+fn launch(
+    mut cmd: Command,
+    fds: Vec<i32>,
+    address_space: libc::rlim_t,
+) -> Result<std::process::Child> {
     // Only async-signal-safe system calls between fork and exec. Bubblewrap
     // consumes the explicitly passed descriptors and closes other inherited descriptors.
     unsafe {
@@ -429,7 +441,7 @@ fn launch(mut cmd: Command, fds: Vec<i32>) -> Result<std::process::Child> {
             }
             for (resource, limit) in [
                 (libc::RLIMIT_NOFILE, 256),
-                (libc::RLIMIT_AS, 2 << 30),
+                (libc::RLIMIT_AS, address_space),
                 (libc::RLIMIT_FSIZE, 256 << 20),
                 (libc::RLIMIT_CORE, 0),
             ] {
@@ -537,5 +549,5 @@ pub(super) fn script(
     ]);
     let mut fds = vec![lifetime.as_raw_fd()];
     fds.extend(files.iter().map(AsRawFd::as_raw_fd));
-    Ok((launch(cmd, fds)?, reaped))
+    Ok((launch(cmd, fds, 2 << 30)?, reaped))
 }

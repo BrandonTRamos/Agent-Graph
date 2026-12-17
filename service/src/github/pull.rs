@@ -33,6 +33,9 @@ impl Github {
     }
 
     pub(super) fn merge(&self, args: &Value, journal: &Journal) -> Result<Value> {
+        if self.grant.release.is_some() && !journal.attempted("merge")? {
+            self.wait_for_slot(args, journal)?;
+        }
         let mut out = self.inspect(args)?;
         if out["status"] == "passed" && journal.begin("merge")? {
             let response = journal.write(
@@ -40,7 +43,11 @@ impl Github {
                 "merge",
                 "PUT",
                 &format!("/pulls/{}/merge", args["pull"]),
-                json!({"sha":args["head"]}),
+                if self.grant.release.is_some() {
+                    json!({"sha":args["head"],"merge_method":"squash"})
+                } else {
+                    json!({"sha":args["head"]})
+                },
             )?;
             if let Some(reply) = response
                 && reply["merged"] == true
@@ -86,7 +93,13 @@ impl Github {
             .cloned()
             .unwrap_or_default();
         let reviews = &pr["latestOpinionatedReviews"];
-        let status = decision(args, pr, &checks);
+        let status = if self.grant.release.is_some()
+            && (checks.is_empty() || !pr["autoMergeRequest"].is_null())
+        {
+            "unknown"
+        } else {
+            decision(args, pr, &checks)
+        };
         for check in &mut checks {
             let conclusion = check["conclusion"]
                 .as_str()
@@ -212,9 +225,12 @@ impl Github {
     pub(super) fn monitor(&self, args: &Value, mut journal: Journal) -> Result<Value> {
         let mut delay = 2;
         let timeout = args["timeoutSeconds"].as_i64().unwrap_or_default() * 1000;
-        let deployment = args["action"] == "verifyDeployment";
+        let release = args["action"] == "verifyRelease";
+        let deployment = release || args["action"] == "verifyDeployment";
         loop {
-            let mut out = if deployment {
+            let mut out = if release {
+                self.release_status(args["mergeRevision"].as_str().unwrap())?
+            } else if deployment {
                 self.deployment(args)?
             } else {
                 self.inspect(args)?
