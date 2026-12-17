@@ -76,7 +76,9 @@ impl Run {
                 event["kind"] = json!("reattachingSession");
             }
             Kind::Read | Kind::Journal => {}
-            Kind::Command => unreachable!("Interrupted commands require inspection"),
+            Kind::Command | Kind::LocalSession => {
+                unreachable!("Interrupted commands require inspection")
+            }
         }
         event
     }
@@ -136,7 +138,10 @@ impl Store {
                 continue;
             }
             if let Some((invocation, _, _)) = run.pending_command()
-                && invocation.operation().kind != Kind::Command
+                && !matches!(
+                    invocation.operation().kind,
+                    Kind::Command | Kind::LocalSession
+                )
             {
                 let event = run.recover_operation();
                 let tx = self.0.transaction()?;
@@ -149,12 +154,10 @@ impl Store {
                 .pending_command()
                 .is_some_and(|(_, s, _)| s.get("agent").is_some())
             {
-                self.finish_command(
-                    id,
-                    Err(anyhow::anyhow!(
-                        "Session interrupted. Inspect the retained Workspace before retrying."
-                    )),
-                )?;
+                let error = Err(Failure::Unsupported).context(
+                    "Session interrupted. This Host cannot safely reattach the terminated Codex turn. Inspect the retained Workspace.",
+                );
+                self.finish_command(id, error)?;
             } else {
                 self.finish_command(id, Err(Failure::Interrupted.into()))?;
             }
@@ -188,7 +191,7 @@ impl Store {
             } else if script {
                 event["kind"] = json!("scriptFinished");
             }
-            if remote && !script && !github {
+            if remote && !script && !github && !agent {
                 event["key"] = json!(run.operation_key());
                 event["kind"] = json!(match op.action {
                     Action::Verify if result.is_ok() => "writeConfirmed",
@@ -281,7 +284,13 @@ impl Store {
                 Err(e) => {
                     if let Some(failure) = e.downcast_ref::<Failure>() {
                         a.external
-                            .get_or_insert_with(|| External::new(Kind::Command))
+                            .get_or_insert_with(|| {
+                                External::new(if agent {
+                                    Kind::LocalSession
+                                } else {
+                                    Kind::Command
+                                })
+                            })
                             .failure = Some(*failure);
                     }
                     a.error = Some(e.to_string());

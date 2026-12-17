@@ -485,3 +485,43 @@ async fn exhausted_rate_limit_still_prevents_manual_retry_before_reset() {
     let done = fixture.until("succeeded").await;
     assert_eq!(done["steps"][0]["attempts"][1]["outputs"]["id"], 8);
 }
+
+#[tokio::test]
+async fn a_bad_parent_return_cannot_invoke_a_completed_child_again() {
+    let state = TempDir::new().unwrap();
+    let _service = launch(&state);
+    let schema = json!({"type":"object","properties":{"id":{"type":"integer"}},"required":["id"]});
+    let mut child = workflow(json!([{"id":"publish","result":{"id":4},"outputs":schema}]));
+    child["outputs"] = schema.clone();
+    child["result"] = json!({"id":"{{ steps.publish.outputs.id }}"});
+    let saved = request(
+        &state,
+        json!({"op":"saveWorkflow","source":{"file":"child.workflow.json"},"definition":child}),
+    )
+    .await;
+    assert!(saved["revision"].is_string());
+    let source = json!({"file":"root.workflow.json"});
+    let mut root = workflow(
+        json!([{"id":"call","subworkflow":{"file":"child.workflow.json","scope":"global","inputs":{}},"outputs":schema}]),
+    );
+    root["outputs"] = schema;
+    root["outputs"]["properties"]["id"]["minimum"] = json!(8);
+    root["result"] = json!({"id":"{{ steps.call.outputs.id }}"});
+    let saved = request(
+        &state,
+        json!({"op":"saveWorkflow","source":source,"definition":root}),
+    )
+    .await;
+    assert!(saved["revision"].is_string());
+    let reply = request(
+        &state,
+        json!({"op":"startWorkflow","source":source,"inputs":{}}),
+    )
+    .await;
+    let gate = approve(&state, &reply["run"]).await;
+    let run = approve(&state, &gate).await;
+    assert_eq!(run["status"], "failed");
+    let retry = request(&state, json!({"op":"retry","id":1})).await;
+    assert!(retry["error"].is_string());
+    assert_eq!(frame(&state).await["runs"][0], run);
+}

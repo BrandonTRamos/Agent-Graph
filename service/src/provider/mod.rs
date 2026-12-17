@@ -2,6 +2,7 @@
 //! can dispatch a tool, publish evidence or accept a scoped intervention.
 mod codex;
 mod process;
+use crate::run::external::Failure;
 use anyhow::{Context, Result, ensure};
 use process::Peer;
 use serde_json::{Value, json};
@@ -101,10 +102,10 @@ impl Peer {
         self.send(json!({"method":"initialized"}))?;
         let account = self.call("account/read", json!({"refreshToken":false}), &mut tick)?;
         ready["signedIn"] = json!(account["account"]["type"] == "chatgpt");
-        ensure!(
-            ready["signedIn"] == true,
-            "Sign in to Codex with ChatGPT on this Host"
-        );
+        if ready["signedIn"] != true {
+            return Err(Failure::Authentication)
+                .context("Sign in to Codex with ChatGPT on this Host");
+        }
         let mut cursor = Value::Null;
         let mut models = vec![];
         for _ in 0..20 {
@@ -161,7 +162,8 @@ pub fn execute(
     let result = provider.run(host, step, prompt, resume)?;
     crate::execution::public_data(&result)?;
     crate::workflow::instance(&step["outputs"], &result).map_err(|_| {
-        anyhow::anyhow!("Invalid agent result. Request a correction matching Step outputs.")
+        anyhow::Error::new(Failure::InvalidOutput)
+            .context("Invalid agent result. Request a correction matching Step outputs.")
     })?;
     Ok(result)
 }

@@ -77,6 +77,7 @@ impl Codex {
         );
         let schema = json!({"type":"object","properties":{"action":{"type":"string","enum":["workspace_shell","question","finish"]},"text":{"type":"string"}},"required":["action","text"],"additionalProperties":false});
         let deadline = Instant::now() + Duration::from_secs(1800);
+        let mut reset_at = None;
         let mut input = prompt.to_string();
         for _ in 0..64 {
             host.check()?;
@@ -122,6 +123,19 @@ impl Codex {
                     "Native provider tool denied"
                 );
                 match frame["method"].as_str() {
+                    Some("account/rateLimits/updated") => {
+                        reset_at = ["primary", "secondary"]
+                            .into_iter()
+                            .map(|window| &p["rateLimits"][window])
+                            .filter(|window| {
+                                window["usedPercent"]
+                                    .as_i64()
+                                    .is_some_and(|used| used >= 100)
+                            })
+                            .filter_map(|window| window["resetsAt"].as_i64()?.checked_mul(1000))
+                            .filter(|at| *at > crate::now() && *at <= 8_640_000_000_000_000)
+                            .max();
+                    }
                     Some("model/rerouted") => bail!("Model substitution refused"),
                     Some("item/completed")
                         if p["threadId"] == id
@@ -153,26 +167,35 @@ impl Codex {
                         );
                         match p["turn"]["error"]["codexErrorInfo"].as_str() {
                             Some("unauthorized") => {
-                                bail!("Sign in to Codex again. Inspect Workspace before retrying.")
+                                return Err(Failure::Authentication).context(
+                                    "Sign in to Codex again. Inspect Workspace before retrying.",
+                                );
                             }
                             Some(
                                 "rateLimitExceeded"
                                 | "usageLimitExceeded"
                                 | "sessionBudgetExceeded",
-                            ) => bail!(
-                                "Provider rate limit reached. Check Codex quota and wait for reset before retrying."
-                            ),
+                            ) => {
+                                return Err(Failure::RateLimit {
+                                    reset_at: reset_at.unwrap_or_else(|| crate::now() + 60_000),
+                                }
+                                .into());
+                            }
                             _ => {}
                         }
                         ensure!(
                             p["turn"]["status"] == "completed",
                             "Provider turn failed. Inspect sign-in, rate limits and Workspace before retrying."
                         );
-                        let text = answer.context("No agent result")?;
-                        let action: Value = serde_json::from_str(&text)
-                            .map_err(|_| anyhow::anyhow!("Invalid agent result. Expected JSON."))?;
-                        crate::workflow::instance(&schema, &action)
-                            .map_err(|_| anyhow::anyhow!("Invalid provider action"))?;
+                        let text = answer.ok_or(Failure::InvalidOutput)?;
+                        let action: Value = serde_json::from_str(&text).map_err(|_| {
+                            anyhow::Error::new(Failure::InvalidOutput)
+                                .context("Invalid agent result. Expected JSON.")
+                        })?;
+                        crate::workflow::instance(&schema, &action).map_err(|_| {
+                            anyhow::Error::new(Failure::InvalidOutput)
+                                .context("Invalid provider action")
+                        })?;
                         let text = action["text"].as_str().unwrap();
                         input = match action["action"].as_str() {
                             Some("question") => wait(
@@ -204,7 +227,8 @@ impl Codex {
                             ),
                             Some("finish") => {
                                 return serde_json::from_str(text).map_err(|_| {
-                                    anyhow::anyhow!("Invalid agent result. Expected JSON.")
+                                    anyhow::Error::new(Failure::InvalidOutput)
+                                        .context("Invalid agent result. Expected JSON.")
                                 });
                             }
                             _ => bail!("Unsupported action"),

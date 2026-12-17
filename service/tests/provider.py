@@ -43,6 +43,8 @@ for line in sys.stdin:
             prompt=steer["params"]["input"][0]["text"]
             send(id=steer["id"],result={"turnId":turn})
         if prompt in ("expired","quota"):
+            if prompt=="quota":
+                send(method="account/rateLimits/updated",params={"rateLimits":{"primary":{"usedPercent":100,"resetsAt":2000000000}}})
             info="unauthorized" if prompt=="expired" else "rateLimitExceeded"
             error={"message":"private@example.org","codexErrorInfo":info}
             send(method="turn/completed",params={"threadId":thread,"turn":{"id":turn,"status":"failed","error":error}})

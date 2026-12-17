@@ -265,7 +265,11 @@ impl Run {
             return self.extend(db, at, actor, &decision, additional, &reason);
         }
         let mut invocation = &*self;
-        while let Some(child) = invocation.steps[invocation.current].iterations.last() {
+        while let Some(child) = invocation.steps[invocation.current]
+            .iterations
+            .last()
+            .filter(|c| c.status != Status::Succeeded)
+        {
             invocation = child;
         }
         let last = invocation.steps[invocation.current].attempts.last();
@@ -292,6 +296,18 @@ impl Run {
             category,
             Some("authentication" | "unknown" | "sessionUnavailable")
         );
+        if category == Some("sessionUnavailable")
+            && last.is_some_and(|a| {
+                a.external
+                    .as_ref()
+                    .is_some_and(|op| op.kind == external::Kind::LocalSession)
+            })
+            && matches!(op, Operation::Resume { .. } | Operation::Retry { .. })
+        {
+            return Err(
+                "Cannot reattach a terminated session. Inspect the Workspace and cancel this Run.",
+            );
+        }
         let uncertain = last.is_some_and(|a| {
             a.deployment.is_none()
                 && a.external.as_ref().is_some_and(|op| {

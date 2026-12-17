@@ -9,6 +9,7 @@ use serde_json::Value;
 #[serde(rename_all = "camelCase")]
 pub(crate) enum Kind {
     Command,
+    LocalSession,
     Journal,
     Read,
     Write,
@@ -75,6 +76,11 @@ impl External {
     }
 
     pub(super) fn plan(def: &Value) -> Option<Self> {
+        // The sandboxed Codex peer dies with the service. Resuming saved
+        // conversation history would start a new turn, not attach this one.
+        if def.get("agent").is_some() {
+            return Some(Self::new(Kind::LocalSession));
+        }
         if let Some(github) = def.get("github") {
             return Some(Self::new(match github["action"].as_str() {
                 Some("readIssue" | "inspectPull" | "readiness") => Kind::Read,
@@ -110,7 +116,10 @@ impl External {
             .as_ref()
             .err()
             .and_then(|e| e.downcast_ref::<Failure>());
-        if matches!(self.kind, Kind::Command | Kind::Read | Kind::Journal) {
+        if matches!(
+            self.kind,
+            Kind::Command | Kind::Read | Kind::Journal | Kind::LocalSession
+        ) {
             return Some(result);
         }
         if self.kind == Kind::Session {
