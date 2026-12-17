@@ -69,7 +69,7 @@ Choose an agent name and grant authoring and Run access separately. Copy the one
 | Authoring | Load, validate and save definitions independently of Run access. |
 | Observe | Watch permitted Runs, decisions and history. The cursor is global. |
 | Operate | Observe plus start, pause, resume, retry and cancel. |
-| Override | Operate plus any supported overrides. No additional override operations are implemented yet. |
+| Override | Operate plus extending an exhausted Loop with a recorded reason. |
 
 Only the desktop can call `access`, `setTrust` (`trust` is `onChange`, `everyRun` or `trusted`), `grant` (`label`, boolean `author`, `level` of `none`, `observe`, `operate` or `override`), `revoke` (`label`) or `reimport`. Each takes a `source`. Only `grant` returns a usable `token`. A paused Run with `authorization.pending` requires a desktop `decide` with the Run `id`, pending ID in `decision`, boolean `approve` and nonempty `reason`. Only a Full access approval can set `remember` to true. Each decision ID is single-use.
 
@@ -119,3 +119,17 @@ The final Step of each path also validates against the join's `outputs.propertie
 | `pauseAll` | Pause admission. Active waits may finish. | Resume to retry failed work and admit ready paths. |
 
 Watch exposes `steps[].parallel.branches[]` with stable IDs, status, current Step index, Attempts, reached `milestones` and outstanding `waitingFor` pairs. Branch events carry `branchId`, `branchStepId` and `branchAttempt` alongside the parent Step and Attempt. A `milestoneReached` event identifies the milestone. Recovery preserves successful Steps and their milestones, including those in a partially completed path.
+
+## Subworkflows and Loops
+
+Copy [the child](../examples/pass.workflow.json) and [the parent](../examples/repeat.workflow.json) to the Global directory. Start the parent. Review the two execution revisions separately. The check requests a sixth pass, so the Run pauses after five. Select **Iterations** on the review Step, examine an earlier Prompt, then extend by one with a reason. The selected Iteration stays visible.
+
+A reusable Workflow declares an object schema in `outputs` and maps its `result` at every normal exit. In the editor select **Workflow** to define these fields. Add **Subworkflow** for one invocation or **Loop** for a bounded series of invocations. Select Global or the parent’s own Project, enter the filename, and use **Load contract** to copy the child output schema and map its inputs. The service validates the mappings and the matching output schema before launch. The last successful invocation supplies the call Step's outputs.
+
+The service resolves all calls before execution and rejects cycles. Each call Step has a frozen entry in `snapshot.children`, keyed by Step ID and containing its own definition, files and children. A Project can use its own or Global definitions. Global definitions call other Global definitions. Trust is evaluated at invocation, including every pass through a Loop. Skipped calls request nothing. A nested approval displays the child's source, revision and inputs. The parent's approval diff includes execution changes in all dependencies.
+
+A Loop uses the same condition format as a connection. Set `loop.until` to test a call output such as `steps.review.outputs.pass` or the one-based `loop.index`. After each successful pass the service tests the condition **before** enforcing `maxIterations` (default 5). Set `onLimit` to `pause` (default), `fail`, or `fallback` with a sibling Step ID in `loop.fallback`. A fallback receives the final validated outputs and takes precedence over ordinary connections.
+
+Inside the child, `steps.check.outputs.pass` only reads the current pass. Use `{{ loop.previous.check.outputs.pass ?? 0 }}` for the immediately preceding pass. A skipped Step has no output, so use a fallback or an existence guard. The array `loop.history` contains completed passes in order, each with `index`, `steps` keyed by ID and the returned `outputs`. A standalone invocation has index 1 and empty history.
+
+Watch exposes `steps[].iterations[]` with inputs, Steps, Attempts and outputs. Nested events retain a `callPath`. Each `loopEvaluated` event reports the rule, value, limit, outcome and reason. A paused Run exposes `loopPause`. To extend, send `{"op":"extendLoop","id":42,"decision":"42-loop-3","additional":1,"reason":"Verify the repair"}` using the actual Run and pause IDs. Only the desktop or an Override grant for this Run can extend it. The service records the actor, reason and new limit and resumes this Run with the same snapshot. Resume, retry and extension cannot satisfy pending human decisions.

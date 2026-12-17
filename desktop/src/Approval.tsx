@@ -24,6 +24,8 @@ export function Approval({
   const auth = run.authorization;
   const pending = auth?.pending;
   if (!auth || !pending) return null;
+  const source = pending.source ?? run.snapshot?.source;
+  const scope = pending.call ?? auth;
   const full = pending.kind === "fullAccess";
   const start = pending.kind === "start";
   const decide = (approve: boolean) =>
@@ -46,16 +48,21 @@ export function Approval({
               ? "Authorize Full access"
               : "Human Approval Gate"}
         </h2>
-        <span>{trustNames[auth.trust]}</span>
+        <span>{trustNames[scope.trust]}</span>
       </div>
       <small>
-        {run.snapshot?.source?.project ?? "Global"} /{" "}
-        {run.snapshot?.source?.file} · {pending.stepId} ·{" "}
-        <code title={auth.revision}>{auth.revision.slice(0, 12)}</code>
+        {source?.project ?? "Global"} / {source?.file} · {pending.stepId} ·{" "}
+        <code title={scope.revision}>{scope.revision.slice(0, 12)}</code>
       </small>
+      {pending.call && (
+        <p>
+          Iteration {pending.call.iteration} · {pending.call.stepId} · Inputs{" "}
+          {evidence(pending.call.inputs)}
+        </p>
+      )}
       <p>
         {start ? (
-          auth.trust === "everyRun" ? (
+          scope.trust === "everyRun" ? (
             "Approve this Run only."
           ) : (
             "Allow this execution revision to run again without a start review."

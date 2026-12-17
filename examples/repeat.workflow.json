@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "name": "Repeat a check",
+  "inputs": { "type": "object", "properties": {} },
+  "steps": [
+    {
+      "id": "review",
+      "subworkflow": { "scope": "global", "file": "pass.workflow.json", "inputs": {} },
+      "loop": { "until": { "ref": "steps.review.outputs.pass", "equals": 6 } },
+      "outputs": {
+        "type": "object",
+        "properties": { "pass": { "type": "integer" } },
+        "required": ["pass"]
+      }
+    }
+  ]
+}

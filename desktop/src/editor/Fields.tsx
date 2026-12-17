@@ -1,5 +1,6 @@
 import { useRef, useState } from "react";
 import { Braces, Plus, Trash2 } from "lucide-react";
+import { routes } from "./definition";
 import type { Definition, Field, Schema, Step } from "./definition";
 
 const types: Field["type"][] = [
@@ -139,7 +140,7 @@ type Variable = { path: string; type: Field["type"] };
 export function variables(draft: Definition, step: Step, includeSelf = false) {
   const incoming = new Map<string, Step[]>();
   for (const s of draft.steps)
-    for (const edge of s.next ?? []) {
+    for (const edge of routes(s)) {
       const list = incoming.get(edge.to) ?? [];
       list.push(s);
       incoming.set(edge.to, list);
@@ -156,6 +157,12 @@ export function variables(draft: Definition, step: Step, includeSelf = false) {
       collect(current.outputs, "steps." + current.id + ".outputs");
     for (const prev of incoming.get(current.id) ?? []) seen.add(prev);
   }
+  result.push(
+    { path: "loop.index", type: "integer" },
+    { path: "loop.history", type: "array" },
+  );
+  for (const s of draft.steps)
+    collect(s.outputs, "loop.previous." + s.id + ".outputs");
   return result;
 }
 

@@ -1,3 +1,4 @@
+import { LoopPause } from "./Iterations";
 import { Approval } from "./Approval";
 import React, { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
@@ -104,7 +105,11 @@ function App() {
             </div>
             <Status value={run.status} />
             {actions[run.status]
-              ?.filter((op) => op !== "resume" || !run.authorization?.pending)
+              ?.filter(
+                (op) =>
+                  op !== "resume" ||
+                  (!run.authorization?.pending && !run.loopPause),
+              )
               .filter((op) => op !== "retry" || !run.workspace?.cleaned)
               .map((op) => (
                 <button
@@ -168,6 +173,14 @@ function App() {
           </p>
         )}
         {error && <p role="alert">{error}</p>}
+        {run?.loopPause && (
+          <LoopPause
+            key={run.loopPause.id}
+            run={run}
+            disabled={disabled}
+            act={act}
+          />
+        )}
         {run?.authorization?.pending && (
           <Approval
             key={run.authorization.pending.id}

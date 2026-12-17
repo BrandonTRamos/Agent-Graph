@@ -388,3 +388,20 @@ async fn cancelled_child_wait_cannot_wake_after_restart_and_retry_uses_the_froze
     assert_eq!(attempts[0]["status"], "cancelled");
     assert_eq!(attempts[1]["prompt"], "First");
 }
+
+#[tokio::test]
+async fn loop_input_mapping_and_until_use_this_pass_and_the_previous_return_value() {
+    let state = TempDir::new().unwrap();
+    let _service = launch(&state);
+    let mut root = repeat(2);
+    root["steps"][0]["subworkflow"]["inputs"]["n"] = json!("{{ loop.index }}");
+    root["steps"][0]["loop"]["until"] =
+        json!({"ref":"loop.previous.work.outputs.n","equals":2,"fallback":0});
+    write(&state, ROOT, &root);
+    write(&state, CHILD, &leaf());
+    for file in [ROOT, CHILD] {
+        trust(&state, file, "trusted").await;
+    }
+    let reply = request(&state, start()).await;
+    assert_eq!(reply["run"]["outputs"]["n"], 3, "{reply}");
+}

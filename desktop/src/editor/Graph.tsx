@@ -1,4 +1,4 @@
-import { arrange } from "./definition";
+import { arrange, routes } from "./definition";
 import {
   ReactFlow,
   Handle,
@@ -34,11 +34,15 @@ function StepCard({ data: { step, active } }: NodeProps<Card>) {
       <div>
         <b>{step.name || step.id}</b>
         <small>
-          {step.parallel
-            ? "Parallel"
-            : step.waitSeconds
-              ? step.waitSeconds + " s"
-              : "Data"}{" "}
+          {step.loop
+            ? "Loop"
+            : step.subworkflow
+              ? "Subworkflow"
+              : step.parallel
+                ? "Parallel"
+                : step.waitSeconds
+                  ? step.waitSeconds + " s"
+                  : "Data"}{" "}
           · {step.id}
         </small>
       </div>
@@ -181,7 +185,7 @@ export function Graph({ draft, selected, select, connect, edit }: Props) {
   }
   const edges = draft.steps.flatMap(
     (step) =>
-      step.next?.flatMap((edge, i) => {
+      routes(step).flatMap((edge, i) => {
         const source = proxy.get(step.id) ?? step.id,
           target = proxy.get(edge.to) ?? edge.to;
         if (source === target && proxy.has(step.id)) return [];
@@ -191,11 +195,14 @@ export function Graph({ draft, selected, select, connect, edit }: Props) {
             source,
             target,
             data: { step: step.id },
-            label: edge.when
-              ? edge.when.exists
-                ? "Exists"
-                : String(JSON.stringify(edge.when.equals)).slice(0, 24)
-              : undefined,
+            label:
+              i === (step.next?.length ?? 0)
+                ? "At limit"
+                : edge.when
+                  ? edge.when.exists
+                    ? "Exists"
+                    : String(JSON.stringify(edge.when.equals)).slice(0, 24)
+                  : undefined,
             labelStyle: { fill: "#68ddbb", fontSize: 11 },
             labelBgStyle: { fill: "#121318" },
           },

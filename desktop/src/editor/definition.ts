@@ -32,6 +32,17 @@ export interface Route {
 }
 export interface Step {
   parallel?: unknown;
+  subworkflow?: {
+    file: string;
+    scope: string;
+    inputs: Record<string, unknown>;
+  };
+  loop?: {
+    until: NonNullable<Route["when"]>;
+    maxIterations?: number;
+    onLimit?: string;
+    fallback?: string;
+  };
   id: string;
   name?: string;
   position?: Partial<XYPosition> & { editorGroup?: string };
@@ -45,6 +56,8 @@ export interface Step {
 }
 
 export interface Definition {
+  outputs?: Schema;
+  result?: Record<string, unknown>;
   layout?: { collapsedGroups?: string[] };
   version: number;
   name: string;
@@ -60,11 +73,17 @@ export interface Workflow {
 
 // Assign ranks only after all incoming paths are accounted for. Unconnected
 // or cyclic drafts still need selectable cards while they are being repaired.
+export function routes(step: Step): Route[] {
+  return [
+    ...(step.next ?? []),
+    ...(step.loop?.fallback ? [{ to: step.loop.fallback }] : []),
+  ];
+}
 export function arrange(steps: Step[]) {
   const incoming = new Map(steps.map((s) => [s.id, 0]));
   const lookup = new Map(steps.map((s) => [s.id, s]));
   for (const step of steps)
-    for (const { to } of step.next ?? [])
+    for (const { to } of routes(step))
       incoming.set(to, (incoming.get(to) ?? 0) + 1);
   const rows: Step[][] = [];
   let ready = steps.filter((s) => !incoming.get(s.id));
@@ -72,7 +91,7 @@ export function arrange(steps: Step[]) {
     rows.push(ready);
     const next: Step[] = [];
     for (const s of ready)
-      for (const { to } of s.next ?? []) {
+      for (const { to } of routes(s)) {
         const count = incoming.get(to)! - 1;
         incoming.set(to, count);
         if (!count && lookup.has(to)) next.push(lookup.get(to)!);

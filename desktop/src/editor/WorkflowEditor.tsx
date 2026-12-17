@@ -13,6 +13,7 @@ import {
   Timer,
   X,
 } from "lucide-react";
+import { Returns } from "./Composition";
 import { Inspector } from "./Inspector";
 import { Fields, inputError } from "./Fields";
 import { Graph } from "./Graph";
@@ -137,18 +138,24 @@ export default function WorkflowEditor({
       steps: draft.steps.map((s) => (s === step ? { ...s, ...patch } : s)),
     });
   }
-  function add(wait: boolean) {
+  function add(wait: boolean, call?: "Loop" | "Subworkflow") {
     let index = draft.steps.length + 1;
     while (draft.steps.some((s) => s.id === "step" + index)) index++;
     const id = "step" + index;
     const next: Step = {
       id,
-      name: wait ? "Wait" : "Data",
+      name: call ?? (wait ? "Wait" : "Data"),
       ...(wait ? { waitSeconds: 1 } : {}),
       outputs: { type: "object", properties: {} },
       result: {},
       position: { x: 0, y: draft.steps.length * 120 },
     };
+    if (call) {
+      delete (next as Partial<Step>).result;
+      next.subworkflow = { file: "", scope: "global", inputs: {} };
+      if (call === "Loop")
+        next.loop = { until: { ref: "loop.index", equals: 5 } };
+    }
     const steps = draft.steps.map((s) =>
       s === step && !s.next?.length ? { ...s, next: [{ to: id }] } : s,
     );
@@ -297,6 +304,10 @@ export default function WorkflowEditor({
               <Timer />
               Wait
             </button>
+            <button onClick={() => add(false, "Subworkflow")}>
+              Subworkflow
+            </button>
+            <button onClick={() => add(false, "Loop")}>Loop</button>
             <button onClick={() => select("")}>
               <GitBranch />
               Workflow
@@ -341,6 +352,7 @@ export default function WorkflowEditor({
           <div className="ed-inspector">
             {step ? (
               <Inspector
+                project={source.project}
                 routing={routing}
                 key={step.id + saved?.revision + routing + generation}
                 draft={draft}
@@ -366,6 +378,7 @@ export default function WorkflowEditor({
                   kind="input"
                   change={(inputs) => edit({ ...draft, inputs })}
                 />
+                <Returns draft={draft} edit={edit} />
               </>
             )}
           </div>

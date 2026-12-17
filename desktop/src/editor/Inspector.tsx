@@ -1,3 +1,4 @@
+import { CallSetup } from "./Composition";
 import { Routes } from "./Routes";
 import { useState } from "react";
 import { Braces, Timer, Trash2 } from "lucide-react";
@@ -5,6 +6,7 @@ import type { Definition, Step } from "./definition";
 import { Expression, Fields, Mapping, variables } from "./Fields";
 
 export function Inspector({
+  project,
   draft,
   step,
   update,
@@ -13,6 +15,7 @@ export function Inspector({
   remove,
   routing,
 }: {
+  project?: string;
   draft: Definition;
   step: Step;
   update: (patch: Partial<Step>) => void;
@@ -32,7 +35,15 @@ export function Inspector({
         </span>
         <div>
           <b>
-            {step.parallel ? "Parallel" : step.waitSeconds ? "Wait" : "Data"}{" "}
+            {step.loop
+              ? "Loop"
+              : step.subworkflow
+                ? "Subworkflow"
+                : step.parallel
+                  ? "Parallel"
+                  : step.waitSeconds
+                    ? "Wait"
+                    : "Data"}{" "}
             Step
           </b>
           <small>{step.id}</small>
@@ -88,7 +99,9 @@ export function Inspector({
                 <option key={name} value={name} />
               ))}
           </datalist>
-          {!step.result ? (
+          {step.subworkflow ? (
+            <CallSetup {...{ draft, step, update, project }} />
+          ) : !step.result ? (
             <pre>{JSON.stringify(step.parallel, null, 2)}</pre>
           ) : (
             <>

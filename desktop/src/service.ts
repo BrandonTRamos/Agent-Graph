@@ -40,11 +40,29 @@ export interface DecisionAction {
   reason: string;
   remember: boolean;
 }
+export interface Extension {
+  op: "extendLoop";
+  id: number;
+  decision: string;
+  additional: number;
+  reason: string;
+}
 export interface Run extends Visibility {
+  loopPause?: { id: string; stepId: string; limit: number; until: unknown };
+  inputs?: unknown;
+  outputs?: unknown;
   authorization?: {
     revision: string;
     trust: "onChange" | "everyRun" | "trusted";
     pending?: Visibility & {
+      source?: { project?: string; file: string };
+      call?: {
+        stepId: string;
+        iteration: number;
+        inputs: unknown;
+        trust: "onChange" | "everyRun" | "trusted";
+        revision: string;
+      };
       stepId: string;
       id: string;
       kind: "start" | "gate" | "fullAccess";
@@ -62,6 +80,7 @@ export interface Run extends Visibility {
   snapshot?: {
     source?: { project?: string; file?: string };
     inputs?: unknown;
+    children?: Record<string, Run["snapshot"]>;
     definition: { name: string; steps?: Definition[] };
   };
   status: Status;
@@ -72,12 +91,16 @@ export interface Run extends Visibility {
   steps: Step[];
 }
 export interface Definition {
+  loop?: import("./editor/definition").Step["loop"];
+  subworkflow?: import("./editor/definition").Step["subworkflow"];
   id: string;
   name?: string;
   position?: { x: number; y: number };
   next?: { to: string }[];
 }
 export interface Step extends Visibility, Definition {
+  iterations?: Run[];
+  limit?: number;
   parallel?: import("./ParallelBranches").Batch;
   reason?: string;
   status?: Status;
@@ -85,6 +108,13 @@ export interface Step extends Visibility, Definition {
   attempts: Attempt[];
 }
 export interface Activity extends Visibility {
+  callPath?: {
+    file: string;
+    stepId: string;
+    iteration: number;
+    attempt: number;
+  }[];
+  value?: unknown;
   actor?: string;
   reason?: string;
   scope?: string;
@@ -119,6 +149,7 @@ interface Snapshot {
 }
 export type Action = "pause" | "resume" | "cancel" | "retry";
 type Operation =
+  | Extension
   | DecisionAction
   | { op: "start"; seconds: number }
   | { op: Action; id: number };

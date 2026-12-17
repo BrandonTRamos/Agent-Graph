@@ -27,6 +27,7 @@ export function skipReason(run: Run, step: Step, events: Activity[]) {
     .filter(
       (e) =>
         e.kind === "routed" &&
+        !e.callPath &&
         !restricted(e) &&
         upstream.some((source) => source.id === e.stepId),
     )
@@ -36,6 +37,7 @@ export function skipReason(run: Run, step: Step, events: Activity[]) {
   if (run.status === "cancelled")
     return "Run cancelled before this Step started.";
   if (run.authorization?.pending) return "Waiting for human approval.";
+  if (run.loopPause) return "Loop limit reached.";
   if (run.status === "paused")
     return "Paused. Resume to allow the next Step to start.";
   if (run.status === "failed") return "Run failed before this Step started.";
@@ -98,7 +100,7 @@ export function RunGraph({
   const graph = definitions(run).filter((def) => steps.has(def.id));
   const routes = new Map(
     events
-      .filter((e) => e.kind === "routed" && !restricted(e))
+      .filter((e) => e.kind === "routed" && !e.callPath && !restricted(e))
       .map((e) => [e.stepId, e.to]),
   );
   const edges: Edge[] = [];
@@ -108,7 +110,10 @@ export function RunGraph({
     const targets =
       implicit && graph[i + 1]
         ? [{ to: graph[i + 1].id }]
-        : (source.next ?? []);
+        : [
+            ...(source.next ?? []),
+            ...(source.loop?.fallback ? [{ to: source.loop.fallback }] : []),
+          ];
     for (const { to } of targets) {
       const target = steps.get(to);
       if (!target) continue;

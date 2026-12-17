@@ -61,11 +61,35 @@ impl Call<'_> {
                 *self.status = Status::Paused;
                 return Ok(None);
             }
-            if step
+            let fresh = step
                 .iterations
                 .last()
-                .is_none_or(|c| c.status == Status::Succeeded)
-            {
+                .is_none_or(|c| c.status == Status::Succeeded);
+            let index = step.iterations.len() + usize::from(fresh);
+            let history: Vec<_> = step.iterations[..index - 1]
+                .iter()
+                .enumerate()
+                .map(|(i, run)| {
+                    let mut row = json!({"index":i+1,"steps":{},"outputs":run.outputs});
+                    for s in &run.steps {
+                        if let Some(outputs) = s.attempts.last().and_then(|a| a.outputs.as_ref()) {
+                            row["steps"][&s.id] = json!({"outputs":outputs});
+                        }
+                    }
+                    row
+                })
+                .collect();
+            let iteration = json!({"index":index,"previous":history.last().map(|r|&r["steps"]),"history":history});
+            // Inside the body, previous refers to individual Steps. At the
+            // call boundary only the declared return value is in scope.
+            let mut view = context.clone();
+            if def.get("loop").is_some() {
+                view["loop"] = json!({"index":index,"history":history,"previous":{}});
+                if let Some(previous) = history.last() {
+                    view["loop"]["previous"][&step.id] = json!({"outputs":previous["outputs"]});
+                }
+            }
+            if fresh {
                 if *self.status == Status::Paused {
                     return Ok(None);
                 }
@@ -73,7 +97,7 @@ impl Call<'_> {
                     &def["subworkflow"]["inputs"],
                     &snapshot.definition["inputs"],
                     "inputs",
-                    &|text, _| Ok(graph::resolve(context, text)),
+                    &|text, _| Ok(graph::resolve(&view, text)),
                 )?;
                 crate::workflow::instance(&snapshot.definition["inputs"], &inputs)?;
                 let policy = Policy::load(self.db, &snapshot.key())?;
@@ -89,21 +113,6 @@ impl Call<'_> {
                 run.inputs = Some(inputs);
                 step.iterations.push(run);
             }
-            let index = step.iterations.len();
-            let history: Vec<_> = step.iterations[..index - 1]
-                .iter()
-                .enumerate()
-                .map(|(i, run)| {
-                    let mut row = json!({"index":i+1,"steps":{},"outputs":run.outputs});
-                    for s in &run.steps {
-                        if let Some(outputs) = s.attempts.last().and_then(|a| a.outputs.as_ref()) {
-                            row["steps"][&s.id] = json!({"outputs":outputs});
-                        }
-                    }
-                    row
-                })
-                .collect();
-            let iteration = json!({"index":index,"previous":history.last().map(|r|&r["steps"]),"history":history});
             let child = step.iterations.last_mut().unwrap();
             // Store one snapshot per call site, shared by all its Iterations.
             let frozen = child.snapshot.get_or_insert_with(|| snapshot.clone());
@@ -117,7 +126,7 @@ impl Call<'_> {
             };
             child.request_approval(self.at, self.events);
             if child.authorization.as_ref().unwrap().pending.is_none() {
-                child.advance_graph(self.db, Some(iteration.clone()), self.at, self.events);
+                child.advance_graph(self.db, Some(iteration), self.at, self.events);
             }
             child.snapshot = None;
             for event in &mut self.events[start..] {
@@ -161,9 +170,7 @@ impl Call<'_> {
                 return Ok(Some((outputs, false)));
             };
             crate::workflow::instance(&def["outputs"], &outputs)?;
-            let mut view = context.clone();
             view["steps"][&step.id] = json!({"outputs":outputs});
-            view["loop"] = iteration;
             let rule = &config["until"];
             let actual = graph::lookup(&view, rule["ref"].as_str().unwrap());
             let value = actual.or_else(|| rule.get("fallback"));

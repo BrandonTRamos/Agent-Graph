@@ -1,3 +1,4 @@
+import { Iterations } from "./Iterations";
 import React, { useState, useEffect, useLayoutEffect, useRef } from "react";
 import {
   Time,
@@ -12,6 +13,9 @@ import { evidence, redact, restricted } from "./evidence";
 import type { Run, Activity, Step, Attempt } from "./service";
 
 const labels: Record<string, string> = {
+  callSucceeded: "Subworkflow finished",
+  loopEvaluated: "Loop evaluated",
+  loopExtended: "Loop extended",
   approvalRequested: "Approval requested",
   approved: "Approved",
   rejected: "Rejected",
@@ -82,6 +86,7 @@ export default function Inspector({
         ))}
       {run.status === "paused" &&
         !run.authorization?.pending &&
+        !run.loopPause &&
         (run.snapshot || !!run.seconds) && (
           <p className="notice">
             {run.steps.some((s) =>
@@ -165,6 +170,17 @@ function Event({ event: e }: { event: Activity }) {
   return (
     <article>
       <Time at={e.at} /> {redact(e.message ?? labels[e.kind] ?? e.kind)}
+      {e.callPath?.map((call, i) => (
+        <p key={i}>
+          {call.file} · Iteration {call.iteration} · {call.stepId} · Attempt{" "}
+          {call.attempt}
+        </p>
+      ))}
+      {e.kind === "loopEvaluated" && (
+        <p>
+          Iteration {e.iteration} · {redact(e.reason ?? "")}
+        </p>
+      )}
       {e.scope && <small> · Attempt {e.attempt}</small>}
       {e.actor && (
         <p>
@@ -224,7 +240,7 @@ function Panel({
         (!selected &&
           e.attempt > step.attempts.length &&
           ["approvalRequested", "rejected", "approved"].includes(e.kind))) &&
-      (e.iteration ?? 1) === (attempt?.iteration ?? 1),
+      (step.iterations || (e.iteration ?? 1) === (attempt?.iteration ?? 1)),
   );
   const timeline = useRef<HTMLDivElement>(null);
   const id = attempt && attemptId(attempt);
@@ -262,6 +278,7 @@ function Panel({
               </>
             ) : (
               !step.parallel &&
+              !step.iterations &&
               attempt.dueAt && (
                 <>
                   Due <Time at={attempt.dueAt} />
@@ -275,7 +292,7 @@ function Panel({
           (!attempt && skipReason(run, step, events))}
       </div>
       <div className="tabs row">
-        {tabs.map((name) => (
+        {(step.iterations ? [...tabs, "Iterations"] : tabs).map((name) => (
           <button
             aria-pressed={tab === name}
             key={name}
@@ -313,6 +330,15 @@ function Panel({
       </div>
       {tab !== "Activity" && (
         <div key={tab} className="content">
+          {tab === "Iterations" && (
+            <Iterations
+              step={step}
+              events={events.filter(
+                (e) => e.stepId === step.id && !restricted(e),
+              )}
+              snapshot={run.snapshot}
+            />
+          )}
           {tab === "Data" && (
             <>
               <Field
