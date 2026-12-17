@@ -1,3 +1,4 @@
+mod command;
 mod graph;
 mod parallel;
 use crate::workflow::Snapshot;
@@ -103,6 +104,9 @@ impl Run {
     }
 
     pub fn due(&self) -> Option<i64> {
+        if self.command_pending() {
+            return None;
+        }
         let step = &self.steps[self.current];
         let attempt = step.attempts.last()?;
         if let Some(batch) = &step.parallel {
@@ -144,6 +148,7 @@ impl Run {
 
     pub(crate) fn advance(&mut self, at: i64, events: &mut Vec<Value>) {
         if self.status != Status::Running
+            || self.command_pending()
             || (self.steps[self.current].parallel.is_none() && self.due().is_some())
         {
             return;

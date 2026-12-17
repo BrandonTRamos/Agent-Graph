@@ -1,5 +1,6 @@
 mod approval;
 mod authority;
+mod execution;
 mod projects;
 mod run;
 mod store;
@@ -49,9 +50,10 @@ struct Service {
 }
 
 impl Service {
-    async fn schedule(&self) -> Result<()> {
+    async fn schedule(self: &Arc<Self>) -> Result<()> {
         loop {
             let (due, changed) = self.store.lock().unwrap().tick()?;
+            self.dispatch_commands()?;
             if changed {
                 self.changes.send_replace(());
             }
@@ -156,6 +158,7 @@ async fn main() -> Result<()> {
         fs::remove_file(&socket)?;
     }
     let mut store = Store::open(&dir.join("state.sqlite"))?;
+    store.recover_commands()?;
     store.tick()?;
     let service = Arc::new(Service {
         desktop: authority::Desktop::installed(),

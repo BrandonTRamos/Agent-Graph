@@ -109,13 +109,45 @@
         }
       }
     },
+    "profile": {
+      "oneOf": [
+        { "enum": ["readOnly", "developer", "maintainer", "deployment", "fullAccess"] },
+        {
+          "type": "object", "additionalProperties": false,
+          "required": ["workspace", "tools", "subprocesses", "network", "credentials"],
+          "properties": {
+            "workspace": { "enum": ["readOnly", "write"] },
+            "tools": { "type": "array", "minItems": 1, "uniqueItems": true, "items": { "type": "string" } },
+            "subprocesses": { "type": "boolean" },
+            "network": { "type": "boolean" },
+            "credentials": { "type": "array", "items": { "type": "string" } }
+          }
+        }
+      ]
+    },
+    "command": {
+      "type": "object", "additionalProperties": false, "required": ["argv"],
+      "properties": {
+        "argv": { "type": "array", "minItems": 1, "items": { "type": "string" } },
+        "cwd": { "type": "string", "minLength": 1, "default": "." },
+        "timeoutSeconds": { "type": "integer", "minimum": 1, "maximum": 86400, "default": 300 },
+        "environment": {
+          "type": "object", "propertyNames": { "pattern": "^[A-Z_][A-Z0-9_]*$" },
+          "additionalProperties": { "type": "string" }
+        }
+      }
+    },
     "step": {
       "type": "object",
       "required": ["id", "outputs"],
       "oneOf": [
-        { "required": ["result"], "not": { "required": ["parallel"] } },
+        { "required": ["command", "profile"], "not": { "anyOf": [
+          { "required": ["result"] }, { "required": ["parallel"] }, { "required": ["waitSeconds"] },
+          { "required": ["prompt"] }, { "required": ["promptFile"] }, { "required": ["scriptFile"] }
+        ] } },
+        { "required": ["result"], "not": { "anyOf": [{ "required": ["parallel"] }, { "required": ["command"] }] } },
         { "required": ["parallel"], "not": { "anyOf": [
-          { "required": ["waitSeconds"] }, { "required": ["prompt"] },
+          { "required": ["command"] }, { "required": ["waitSeconds"] }, { "required": ["prompt"] },
           { "required": ["promptFile"] }, { "required": ["scriptFile"] }
         ] } }
       ],
@@ -127,7 +159,8 @@
         "position": { "type": "object" },
         "metadata": { "type": "object" },
         "approval": { "type": "string", "pattern": "\\S" },
-        "profile": { "const": "fullAccess" },
+        "profile": { "$ref": "#/$defs/profile" },
+        "command": { "$ref": "#/$defs/command" },
         "waitSeconds": { "type": "integer", "minimum": 1, "maximum": 86400 },
         "prompt": { "type": "string" },
         "promptFile": { "type": "string" },

@@ -90,12 +90,21 @@ impl Run {
                     error: None,
                     prompt,
                 });
-                if due_at > at {
+                if def.get("command").is_some() || due_at > at {
                     events.push(self.event("stepStarted", at));
                     return;
                 }
             }
-            let outputs = if def.get("parallel").is_some() {
+            let outputs = if def.get("command").is_some() {
+                let attempt = step.attempts.last().unwrap();
+                if let Some(error) = &attempt.error {
+                    Err(anyhow::anyhow!("{error}"))
+                } else if let Some(out) = &attempt.outputs {
+                    Ok(out.clone())
+                } else {
+                    return;
+                }
+            } else if def.get("parallel").is_some() {
                 let event = json!({"runId":self.id,"stepId":step.id,"attempt":step.attempts.len(),"at":at,"project":self.workspace.as_ref().map(|ws|ws.project)});
                 match super::parallel::advance(
                     step,
@@ -121,7 +130,9 @@ impl Run {
             }) {
                 Ok(v) => v,
                 Err(error) => {
-                    let reason = if def.get("parallel").is_some() {
+                    let reason = if def.get("command").is_some() {
+                        format!("Step {}.command: {error:#}", step.id)
+                    } else if def.get("parallel").is_some() {
                         format!("Step {}.parallel: {error:#}", step.id)
                     } else {
                         format!("Step {}.outputs{error}", step.id)

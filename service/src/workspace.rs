@@ -149,6 +149,19 @@ impl Store {
 }
 
 impl Workspace {
+    pub(crate) fn open_private(&self) -> Result<fs::File> {
+        use std::os::unix::fs::OpenOptionsExt;
+        ensure!(
+            self.mode != WorkspaceMode::Current,
+            "Command requires a private Workspace"
+        );
+        let dir = fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW)
+            .open(&self.path)?;
+        ensure!(dir.metadata()?.ino() == self.inode, "Workspace replaced");
+        Ok(dir)
+    }
     fn retain_until(&self, run: &Run) -> Option<i64> {
         if matches!(run.status, Status::Cancelled | Status::Failed)
             && self.mode == WorkspaceMode::Isolated

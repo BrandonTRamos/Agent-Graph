@@ -129,6 +129,12 @@ pub fn schema() -> Value {
 type Files = std::collections::BTreeMap<String, String>;
 
 fn validate(definition: &Value, file: &std::path::Path) -> Result<Files> {
+    let commands = definition["steps"]
+        .as_array()
+        .is_some_and(|steps| steps.iter().any(|s| s.get("command").is_some()));
+    if commands {
+        crate::execution::public_data(definition)?;
+    }
     static VALIDATOR: LazyLock<jsonschema::Validator> =
         LazyLock::new(|| jsonschema::validator_for(&schema()).unwrap());
     if let Err(e) = VALIDATOR.validate(definition) {
@@ -164,6 +170,9 @@ fn validate(definition: &Value, file: &std::path::Path) -> Result<Files> {
                 }
             }
         }
+    }
+    if commands {
+        crate::execution::public_data(&json!(files))?;
     }
     check::graph(definition, &files)?;
     Ok(files)
@@ -264,6 +273,14 @@ fn capture(source: Source, inputs: Value, expected: Option<String>) -> Result<Sn
         "Workflow revision changed. Reload before starting."
     );
     let definition = loaded["definition"].take();
+    if definition["steps"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|s| s.get("command").is_some())
+    {
+        crate::execution::public_data(&inputs)?;
+    }
     check::instance(&definition["inputs"], &inputs).context("inputs")?;
     parallel::check_inputs(&definition, &inputs)?;
     let files = serde_json::from_value(loaded["files"].take())?;
