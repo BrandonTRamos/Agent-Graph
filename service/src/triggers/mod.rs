@@ -249,7 +249,7 @@ impl Service {
                         let reply = store.intervene(
                             run_id,
                             Operation::Cancel { id: run_id },
-                            &request.actor,
+                            &crate::authority::Actor::Trigger(request.actor.clone()),
                         )?;
                         ensure!(
                             reply.get("run").is_some(),

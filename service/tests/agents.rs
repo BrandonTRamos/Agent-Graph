@@ -504,6 +504,11 @@ async fn interrupt_and_service_restart_retain_identity_without_replaying_the_tur
                 );
                 let attempt = request(&f.state, json!({"op":"resume","id":run["id"]})).await;
                 assert!(attempt["error"].as_str().unwrap().contains("reattach"));
+                let retried = request(&f.state, json!({"op":"retry","id":run["id"]})).await;
+                assert_eq!(
+                    retried["run"]["steps"][0]["attempts"][1]["status"], "running",
+                    "{retried}"
+                );
                 run.clone()
             } else {
                 f.done().await

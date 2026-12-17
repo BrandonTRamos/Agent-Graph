@@ -69,14 +69,17 @@ impl Run {
             attempt.finished_at = None;
             self.status = Status::Paused;
             event["kind"] = json!("interventionRequired");
-            recovery["nextAction"] =
-                if category == "sessionUnavailable" && def.get("agent").is_some() {
-                    json!("The provider process stopped. Inspect the Workspace and cancel this Run")
-                } else if category == "sessionUnavailable" {
-                    json!("Inspect the session. Resume to try reattaching or cancel")
-                } else {
-                    json!("Inspect the remote outcome. Resume to verify again or cancel")
-                };
+            recovery["nextAction"] = if category == "sessionUnavailable"
+                && def.get("agent").is_some()
+            {
+                json!(
+                    "The provider process stopped. Inspect the Workspace and retry in a fresh session or cancel"
+                )
+            } else if category == "sessionUnavailable" {
+                json!("Inspect the session. Resume to try reattaching or cancel")
+            } else {
+                json!("Inspect the remote outcome. Resume to verify again or cancel")
+            };
         } else if category == "authentication" {
             self.status = Status::Paused;
             event["kind"] = json!("interventionRequired");

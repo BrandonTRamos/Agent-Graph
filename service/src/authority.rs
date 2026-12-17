@@ -51,7 +51,27 @@ pub struct Grant {
     generation: u64,
 }
 
+pub enum Actor {
+    Human,
+    Agent(String),
+    Trigger(String),
+}
+impl Actor {
+    pub fn label(&self) -> &str {
+        match self {
+            Self::Human => "local user",
+            Self::Agent(s) | Self::Trigger(s) => s,
+        }
+    }
+}
 impl Grant {
+    fn require_override(&self, store: &Store, id: i64) -> Result<()> {
+        ensure!(
+            self.level >= Level::Override && self.permits(&store.load_run(id)?),
+            "Override grant required for this Run"
+        );
+        Ok(())
+    }
     pub(crate) fn can_operate(&self) -> bool {
         self.level >= Level::Operate
     }
@@ -209,7 +229,7 @@ impl Service {
             .transpose()?;
         let actor = grant
             .as_ref()
-            .map_or_else(|| "local user".to_owned(), |g| format!("agent:{}", g.label));
+            .map_or(Actor::Human, |g| Actor::Agent(format!("agent:{}", g.label)));
         match op {
             Operation::Capabilities => {
                 let grant = grant.context("Supply a Workflow grant")?;
@@ -229,11 +249,7 @@ impl Service {
             Operation::ExtendLoop { id, .. } => {
                 let mut store = self.store.lock().unwrap();
                 if let Some(g) = grant {
-                    ensure!(
-                        g.level >= Level::Override
-                            && store.load_run(id).is_ok_and(|run| g.permits(&run)),
-                        "Override grant required for this Run"
-                    );
+                    g.require_override(&store, id)?;
                 }
                 store.intervene(id, op, &actor)
             }
@@ -271,24 +287,16 @@ impl Service {
             Operation::SessionAction { id, .. } => {
                 let mut store = self.store.lock().unwrap();
                 if let Some(g) = grant {
-                    ensure!(
-                        g.level >= Level::Override
-                            && store.load_run(id).is_ok_and(|run| g.permits(&run)),
-                        "Override grant required for this Run"
-                    );
+                    g.require_override(&store, id)?;
                 }
-                store.session_action(op, &actor)
+                store.session_action(op, actor.label())
             }
             Operation::OverrideStep { id, .. } => {
                 let mut store = self.store.lock().unwrap();
                 if let Some(g) = grant {
-                    ensure!(
-                        g.level >= Level::Override
-                            && store.load_run(id).is_ok_and(|run| g.permits(&run)),
-                        "Override grant required for this Run"
-                    );
+                    g.require_override(&store, id)?;
                 }
-                store.override_step(id, op, &actor)
+                store.override_step(id, op, actor.label())
             }
             _ if grant.is_some() => bail!("This operation requires a person using the desktop"),
             Operation::Decide { .. } => self.store.lock().unwrap().decide(op),

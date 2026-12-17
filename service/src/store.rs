@@ -55,11 +55,11 @@ impl Store {
         Ok(())
     }
 
-    fn occupied(db: &Connection, ws: &crate::workspace::Workspace) -> Result<bool> {
+    fn occupied(db: &Connection, except: i64, ws: &crate::workspace::Workspace) -> Result<bool> {
         Ok(db.query_row(
-            "SELECT EXISTS(SELECT 1 FROM runs WHERE json_extract(state,'$.workspace.path')=?
+            "SELECT EXISTS(SELECT 1 FROM runs WHERE id<>? AND json_extract(state,'$.workspace.path')=?
                 AND json_extract(state,'$.status') IN ('running','paused'))",
-            [ws.path.to_str()],
+            (except,ws.path.to_str()),
             |r| r.get(0),
         )?)
     }
@@ -73,7 +73,7 @@ impl Store {
             return Ok(json!({"error":"Wait must be 1 to 86400 whole seconds"}));
         }
         if let Some(ws) = &workspace
-            && Self::occupied(&self.0, ws)?
+            && Self::occupied(&self.0, 0, ws)?
         {
             return Ok(
                 json!({"error":"Checkout in use by another Run. Choose an isolated Workspace."}),
@@ -132,7 +132,12 @@ impl Store {
         Ok(json!({"run":run}))
     }
 
-    pub fn intervene(&mut self, id: i64, op: Operation, actor: &str) -> Result<Value> {
+    pub fn intervene(
+        &mut self,
+        id: i64,
+        op: Operation,
+        actor: &crate::authority::Actor,
+    ) -> Result<Value> {
         let tx = self.0.transaction()?;
         let data: Option<String> = tx
             .query_row("SELECT state FROM runs WHERE id=?", [id], |r| r.get(0))
@@ -147,7 +152,7 @@ impl Store {
             if let Err(error) = ws.verify() {
                 return Ok(json!({"error":error.to_string()}));
             }
-            if Self::occupied(&tx, ws)? {
+            if Self::occupied(&tx, id, ws)? {
                 return Ok(json!({"error":"Checkout in use by another Run"}));
             }
         }

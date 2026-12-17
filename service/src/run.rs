@@ -276,7 +276,7 @@ impl Run {
         db: &rusqlite::Connection,
         op: super::Operation,
         at: i64,
-        actor: &str,
+        actor: &crate::authority::Actor,
     ) -> Result<Vec<Value>, &'static str> {
         use super::Operation;
         if let Operation::ExtendLoop {
@@ -286,7 +286,7 @@ impl Run {
             ..
         } = op
         {
-            return self.extend(db, at, actor, &decision, additional, &reason);
+            return self.extend(db, at, actor.label(), &decision, additional, &reason);
         }
         let mut invocation = &*self;
         while let Some(child) = invocation.steps[invocation.current]
@@ -320,16 +320,15 @@ impl Run {
             category,
             Some("authentication" | "unknown" | "sessionUnavailable")
         );
-        if category == Some("sessionUnavailable")
+        let terminated = category == Some("sessionUnavailable")
             && last.is_some_and(|a| {
                 a.external
                     .as_ref()
                     .is_some_and(|op| op.kind == external::Kind::LocalSession)
-            })
-            && matches!(op, Operation::Resume { .. } | Operation::Retry { .. })
-        {
+            });
+        if terminated && matches!(op, Operation::Resume { .. }) {
             return Err(
-                "Cannot reattach a terminated session. Inspect the Workspace and cancel this Run.",
+                "Cannot reattach a terminated session. Inspect the Workspace and retry in a fresh session.",
             );
         }
         let uncertain = last.is_some_and(Attempt::unresolved_external);
@@ -338,7 +337,7 @@ impl Run {
         }
         if blocked
             && matches!(op, Operation::Resume { .. } | Operation::Retry { .. })
-            && actor != "local user"
+            && !matches!(actor, crate::authority::Actor::Human)
         {
             return Err("Human intervention required");
         }
@@ -418,7 +417,8 @@ impl Run {
                 "cancelled"
             }
             Operation::Retry { .. }
-                if matches!(self.status, Status::Failed | Status::Cancelled) =>
+                if matches!(self.status, Status::Failed | Status::Cancelled)
+                    || (terminated && self.status == Status::Paused) =>
             {
                 if self
                     .active_attempt_mut()
@@ -435,6 +435,10 @@ impl Run {
                     );
                 }
                 self.status = Status::Running;
+                if terminated && let Some(attempt) = self.active_attempt_mut() {
+                    attempt.status = Status::Failed;
+                    attempt.finished_at = Some(at);
+                }
                 self.remaining_effects = None;
                 self.finished_at = None;
                 let attempts = &mut self.steps[self.current].attempts;
@@ -481,7 +485,7 @@ impl Run {
             }
         }
         let mut event = self.event(kind, at);
-        event["actor"] = json!(actor);
+        event["actor"] = json!(actor.label());
         if blocked {
             event["reason"] = json!(reason);
         }

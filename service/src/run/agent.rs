@@ -136,7 +136,14 @@ impl Service {
             .attempts
             .last()
             .unwrap();
-        let resume = match step["agent"]["resume"].as_str() {
+        let attempts = &invocation.steps[invocation.current].attempts;
+        let fresh = attempts
+            .iter()
+            .rev()
+            .nth(1)
+            .and_then(|a| a.recovery.as_ref())
+            .is_some_and(|r| r["category"] == "sessionUnavailable");
+        let resume = match step["agent"]["resume"].as_str().filter(|_| !fresh) {
             // Only the immediate caller owns this Loop. Never search a parent
             // Loop, a skipped pass, another Step, or a failed Attempt for history.
             Some("loop.previous") => {

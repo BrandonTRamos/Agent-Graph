@@ -37,6 +37,12 @@ const actions: Partial<Record<Run["status"], Action[]>> = {
   failed: ["retry"],
 };
 
+function interrupted(run: Run): boolean {
+  const step = run.steps[(run as Run & { current?: number }).current ?? 0];
+  const child = step?.iterations?.at(-1);
+  return child ? interrupted(child) : step?.attempts.at(-1)?.recovery?.category === "sessionUnavailable";
+}
+
 function App() {
   const { runs, events, connected, disabled, error, act } = useService();
   const [selected, select] = useState<{
@@ -147,7 +153,7 @@ function App() {
             </div>
             <Status value={run.status} />
             {!replaying &&
-              actions[run.status]
+              (run.status === "paused" && interrupted(run) ? (["retry","cancel"] as Action[]) : actions[run.status])
                 ?.filter(
                   (op) =>
                     op !== "resume" ||
