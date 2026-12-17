@@ -2,6 +2,7 @@ mod approval;
 mod authority;
 mod execution;
 mod projects;
+mod provider;
 mod run;
 mod store;
 mod workflow;

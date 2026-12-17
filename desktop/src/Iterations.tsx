@@ -1,3 +1,4 @@
+import { SessionControls } from "./Session";
 import { useState } from "react";
 import { Status } from "./presentation";
 import { evidence, restricted, redact } from "./evidence";
@@ -146,6 +147,13 @@ export function Iterations({
                         Attempt {a.number} · {a.status}
                       </summary>
                       <pre>{evidence(a)}</pre>
+                      {a.status === "running" && a.session && (
+                        <SessionControls
+                          key={a.session.turn}
+                          id={child.id}
+                          session={a.session}
+                        />
+                      )}
                     </details>
                   ))}
                 {s.parallel && <pre>{evidence(s.parallel)}</pre>}

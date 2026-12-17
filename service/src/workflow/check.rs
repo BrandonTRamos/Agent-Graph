@@ -29,6 +29,7 @@ fn compatible(from: &Value, to: &Value) -> bool {
 struct Availability<'a> {
     possible: HashMap<String, &'a Value>,
     certain: HashSet<String>,
+    sessions: HashSet<String>,
 }
 
 impl<'a> Availability<'a> {
@@ -44,6 +45,7 @@ impl<'a> Availability<'a> {
 
     fn merge(&mut self, other: Self) {
         self.possible.extend(other.possible);
+        self.sessions.retain(|key| other.sessions.contains(key));
         self.certain.retain(|key| other.certain.contains(key));
     }
 
@@ -241,6 +243,25 @@ pub fn graph(
                 Ok(Value::Null)
             },
         )?;
+        if let Some(agent) = step.get("agent") {
+            ensure!(
+                super::prompt(step, files).is_some_and(|p| !p.trim().is_empty()),
+                "Step {id}.prompt: supply instructions"
+            );
+            if let Some(previous) = agent["resume"].as_str() {
+                ensure!(
+                    fields.sessions.contains(previous),
+                    "Step {id}.agent.resume: select a guaranteed earlier Agent Step"
+                );
+                let prior = &steps[ids[previous]];
+                ensure!(
+                    prior["agent"]["provider"] == agent["provider"]
+                        && prior["profile"] == step["profile"],
+                    "Step {id}.agent.resume: provider and profile must match"
+                );
+            }
+            fields.sessions.insert(id.into());
+        }
         if let Some(text) = super::prompt(step, files) {
             super::interpolate(text, |reference| {
                 fields.check(reference, None)?;

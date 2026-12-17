@@ -1,0 +1,74 @@
+"""Disposable Codex stdio peer. No real account, network or workspace."""
+import json
+import os
+
+# Exercise controller restrictions using disposable, credential-free data.
+try:
+    if os.fork() == 0:
+        os._exit(1)
+    raise RuntimeError("controller could fork")
+except PermissionError:
+    pass
+assert not os.path.exists("/workspace")
+assert not os.path.exists("/home/auth.json")
+
+import sys
+
+def send(**frame):
+    print(json.dumps(frame), flush=True)
+
+for line in sys.stdin:
+    req = json.loads(line)
+    method = req.get("method")
+    p = req.get("params")
+    if method == "initialize":
+        result = {"userAgent":"agent_graph/0.178.0"}
+    elif method == "account/read":
+        result = {"account":{"type":"chatgpt","email":"private@example.org"}}
+    elif method == "model/list":
+        result = {"data":[{"model":"fixture","supportedReasoningEfforts":[{"reasoningEffort":"high"}]}]}
+    elif method in ("thread/start","thread/resume"):
+        import uuid
+        thread=p.get("threadId") or str(uuid.uuid4())
+        result={"thread":{"id":thread},"model":p["model"],"reasoningEffort":p["config"]["model_reasoning_effort"],"sandbox":{"type":"readOnly"},"approvalPolicy":"never"}
+    elif method == "turn/start":
+        turn=str(uuid.uuid4())
+        prompt=p["input"][0]["text"]
+        send(id=req["id"],result={"turn":{"id":turn}})
+        scope={"threadId":thread,"turnId":turn}
+        send(method="item/completed",params=dict(scope,item={"type":"agentMessage","phase":"commentary","text":"Checking the request."}))
+        if prompt=="hold":
+            steer=json.loads(next(sys.stdin))
+            assert steer["method"]=="turn/steer" and steer["params"]["expectedTurnId"]==turn
+            prompt=steer["params"]["input"][0]["text"]
+            send(id=steer["id"],result={"turnId":turn})
+        if prompt in ("expired","quota"):
+            info="unauthorized" if prompt=="expired" else "rateLimitExceeded"
+            error={"message":"private@example.org","codexErrorInfo":info}
+            send(method="turn/completed",params={"threadId":thread,"turn":{"id":turn,"status":"failed","error":error}})
+            continue
+        if prompt=="reroute":
+            send(method="model/rerouted",params=scope)
+        if prompt=="sensitive":
+            action={"action":"finish","text":json.dumps({"answer":"value","password":"planted-canary"})}
+        elif prompt=="bad":
+            action={"action":"finish","text":"{}"}
+        elif prompt=="question":
+            action={"action":"question","text":"Proceed?"}
+        elif prompt=="try write":
+            action={"action":"workspace_shell","text":"echo bad > forbidden"}
+        elif prompt.startswith("Workspace tool result") and '"exitCode":0' not in prompt:
+            action={"action":"finish","text":json.dumps({"answer":"blocked"})}
+        elif prompt=="write":
+            action={"action":"workspace_shell","text":"env; test ! -e /home/auth.json; echo 42 > answer"}
+        else:
+            if prompt.startswith("Workspace tool result"):
+                assert '"exitCode":0' in prompt
+                prompt="write"
+            action={"action":"finish","text":json.dumps({"answer":prompt})}
+        send(method="item/completed",params=dict(scope,item={"type":"agentMessage","text":json.dumps(action)}))
+        send(method="turn/completed",params={"threadId":thread,"turn":{"id":turn,"status":"completed"}})
+        continue
+    else:
+        continue
+    send(id=req["id"],result=result)

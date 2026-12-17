@@ -11,8 +11,9 @@ use std::{
 };
 
 // Classic BPF for seccomp_data. Reject alternate ABIs before matching syscall
-// numbers. No sockets (including Unix), async syscall submission or host tracing.
-fn filter(children: bool) -> Result<File> {
+// numbers. Workspace payloads have no sockets (including Unix). Only the
+// authenticated controller needs sockets. Neither can trace other processes.
+pub(crate) fn filter(children: bool, controller: bool) -> Result<File> {
     ensure!(
         cfg!(target_arch = "x86_64"),
         "Unsupported sandbox architecture"
@@ -47,10 +48,26 @@ fn filter(children: bool) -> Result<File> {
         libc::SYS_mount,
         libc::SYS_open_by_handle_at,
     ] {
+        if controller && matches!(nr, libc::SYS_socket | libc::SYS_socketpair) {
+            continue;
+        }
         emit(0x15, 0, 1, nr as u32)?;
         emit(6, 0, 0, libc::SECCOMP_RET_ERRNO | libc::EPERM as u32)?;
     }
-    if !children {
+    if controller {
+        // Only the trusted provider client can reach its API. Permit Rust worker
+        // threads, but no subprocess (including via posix_spawn or clone3).
+        emit(0x15, 0, 1, libc::SYS_clone3 as u32)?;
+        emit(6, 0, 0, libc::SECCOMP_RET_ERRNO | libc::ENOSYS as u32)?;
+        for nr in [libc::SYS_fork, libc::SYS_vfork] {
+            emit(0x15, 0, 1, nr as u32)?;
+            emit(6, 0, 0, libc::SECCOMP_RET_ERRNO | libc::EPERM as u32)?;
+        }
+        emit(0x15, 0, 3, libc::SYS_clone as u32)?;
+        emit(0x20, 0, 0, 16)?; // args[0]
+        emit(0x45, 1, 0, libc::CLONE_THREAD as u32)?;
+        emit(6, 0, 0, libc::SECCOMP_RET_ERRNO | libc::EPERM as u32)?;
+    } else if !children {
         for nr in [
             libc::SYS_clone,
             libc::SYS_clone3,
@@ -164,7 +181,7 @@ pub(super) fn spawn(
                 "Custom profile allows only AG_*, CI and MODE environment keys"
             );
         }
-        let filter = filter(policy["subprocesses"] == true)?;
+        let filter = filter(policy["subprocesses"] == true, false)?;
         fds.extend([workspace.as_raw_fd(), filter.as_raw_fd()]);
         cmd.args([
             "--unshare-all",

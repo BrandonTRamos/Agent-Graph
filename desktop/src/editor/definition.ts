@@ -44,6 +44,13 @@ export interface Step {
     onLimit?: string;
     fallback?: string;
   };
+  agent?: {
+    provider: string;
+    model: string;
+    effort: string;
+    resume?: string;
+    confirmTools?: boolean;
+  };
   command?: Command;
   profile?: Profile;
   id: string;

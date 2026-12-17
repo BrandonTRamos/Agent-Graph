@@ -1,13 +1,15 @@
+import { AgentFields, SharedPrompt } from "./Agent";
 import { CallSetup } from "./Composition";
 import { CommandFields } from "./Command";
 import { Routes } from "./Routes";
 import { useState } from "react";
-import { Terminal, Braces, Timer, Trash2 } from "lucide-react";
+import { Bot, Terminal, Braces, Timer, Trash2 } from "lucide-react";
 import type { Definition, Step } from "./definition";
 import { Expression, Fields, Mapping, variables } from "./Fields";
 
 export function Inspector({
-  project,
+  source,
+  promptSaved,
   draft,
   step,
   update,
@@ -16,7 +18,8 @@ export function Inspector({
   remove,
   routing,
 }: {
-  project?: string;
+  source: import("./definition").Source;
+  promptSaved: (text: string) => void;
   draft: Definition;
   step: Step;
   update: (patch: Partial<Step>) => void;
@@ -32,7 +35,9 @@ export function Inspector({
     <>
       <div className="ed-row">
         <span className="ed-symbol">
-          {step.command ? (
+          {step.agent ? (
+            <Bot />
+          ) : step.command ? (
             <Terminal />
           ) : step.waitSeconds ? (
             <Timer />
@@ -46,13 +51,15 @@ export function Inspector({
               ? "Loop"
               : step.subworkflow
                 ? "Subworkflow"
-                : step.command
-                  ? "Command"
-                  : step.parallel
-                    ? "Parallel"
-                    : step.waitSeconds
-                      ? "Wait"
-                      : "Data"}{" "}
+                : step.agent
+                  ? "Agent"
+                  : step.command
+                    ? "Command"
+                    : step.parallel
+                      ? "Parallel"
+                      : step.waitSeconds
+                        ? "Wait"
+                        : "Data"}{" "}
             Step
           </b>
           <small>{step.id}</small>
@@ -64,7 +71,9 @@ export function Inspector({
       <div className="ed-tabs">
         {(step.result
           ? ["Setup", "Inputs", "Outputs", "Routes"]
-          : ["Setup", "Routes"]
+          : step.agent
+            ? ["Setup", "Outputs", "Routes"]
+            : ["Setup", "Routes"]
         ).map((t) => (
           <button key={t} aria-pressed={tab === t} onClick={() => setTab(t)}>
             {t}
@@ -109,30 +118,34 @@ export function Inspector({
               ))}
           </datalist>
           {step.subworkflow ? (
-            <CallSetup {...{ draft, step, update, project }} />
+            <CallSetup {...{ draft, step, update, project: source.project }} />
           ) : step.command ? (
             <CommandFields step={step} update={update} />
-          ) : !step.result ? (
+          ) : !step.result && !step.agent ? (
             <pre>{JSON.stringify(step.parallel, null, 2)}</pre>
           ) : (
             <>
-              <label>
-                Wait (seconds)
-                <input
-                  type="number"
-                  min={1}
-                  max={86400}
-                  placeholder="No delay"
-                  value={step.waitSeconds ?? ""}
-                  onChange={(e) =>
-                    update({
-                      waitSeconds: e.target.value
-                        ? Number(e.target.value)
-                        : undefined,
-                    })
-                  }
-                />
-              </label>
+              {step.agent ? (
+                <AgentFields {...{ draft, step, update }} />
+              ) : (
+                <label>
+                  Wait (seconds)
+                  <input
+                    type="number"
+                    min={1}
+                    max={86400}
+                    placeholder="No delay"
+                    value={step.waitSeconds ?? ""}
+                    onChange={(e) =>
+                      update({
+                        waitSeconds: e.target.value
+                          ? Number(e.target.value)
+                          : undefined,
+                      })
+                    }
+                  />
+                </label>
+              )}
               <label>
                 Prompt
                 <select
@@ -165,6 +178,14 @@ export function Inspector({
                     />
                     {promptError && <span role="alert">{promptError}</span>}
                   </label>
+                  {step.promptFile && (
+                    <SharedPrompt
+                      key={step.promptFile}
+                      file={step.promptFile}
+                      source={source}
+                      saved={promptSaved}
+                    />
+                  )}
                   {Object.hasOwn(files, step.promptFile) && (
                     <pre>{files[step.promptFile]}</pre>
                   )}
@@ -206,6 +227,7 @@ export function Inspector({
           schema={step.outputs}
           kind="output"
           change={(outputs, removed) => {
+            if (step.agent) return update({ outputs });
             const result = { ...step.result };
             if (removed) delete result[removed];
             update({ outputs, result });

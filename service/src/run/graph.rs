@@ -114,14 +114,16 @@ impl Run {
                     output: None,
                     outputs: None,
                     intervention: None,
+                    session: None,
                     error: None,
                     prompt,
                     profile: def.get("profile").cloned(),
                     resources: def
                         .get("command")
+                        .or(def.get("agent"))
                         .and_then(|_| crate::execution::resources(&def["profile"]).ok()),
                 });
-                if def.get("command").is_some() || due_at > at {
+                if def.get("command").or(def.get("agent")).is_some() || due_at > at {
                     events.push(self.event("stepStarted", at));
                     return;
                 }
@@ -149,7 +151,7 @@ impl Run {
                     Ok(None) => return,
                     Err(error) => Err(error),
                 }
-            } else if def.get("command").is_some() {
+            } else if def.get("command").or(def.get("agent")).is_some() {
                 let attempt = step.attempts.last().unwrap();
                 if let Some(error) = &attempt.error {
                     Err(anyhow::anyhow!("{error}"))
@@ -192,7 +194,9 @@ impl Run {
             }) {
                 Ok(v) => v,
                 Err(error) => {
-                    let reason = if def.get("command").is_some() {
+                    let reason = if def.get("agent").is_some() {
+                        format!("Step {}.agent: {error:#}", step.id)
+                    } else if def.get("command").is_some() {
                         format!("Step {}.command: {error:#}", step.id)
                     } else if def.get("parallel").is_some() {
                         format!("Step {}.parallel: {error:#}", step.id)

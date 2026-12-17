@@ -1,3 +1,4 @@
+mod agent;
 mod calls;
 mod command;
 mod graph;
@@ -60,6 +61,8 @@ struct Step {
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Attempt {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    session: Option<Value>,
     number: usize,
     started_at: i64,
     due_at: i64,
@@ -113,6 +116,7 @@ impl Run {
                         output: None,
                         outputs: None,
                         intervention: None,
+                        session: None,
                         error: None,
                         prompt: None,
                         profile: None,
@@ -208,6 +212,7 @@ impl Run {
             output: Some("Wait complete".into()),
             outputs: None,
             intervention: None,
+            session: None,
             error: None,
             prompt: None,
             profile: None,
@@ -292,6 +297,7 @@ impl Run {
                         output: None,
                         outputs: None,
                         intervention: None,
+                        session: None,
                         error: None,
                         prompt: None,
                         profile: None,
@@ -334,6 +340,9 @@ impl Run {
                     .last_mut()
                     .filter(|a| a.status == Status::Running)
                 {
+                    if let Some(session) = attempt.session.as_mut() {
+                        session["actions"] = json!([]);
+                    }
                     attempt.status = Status::Cancelled;
                     attempt.finished_at = Some(at);
                 }

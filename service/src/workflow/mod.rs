@@ -1,5 +1,6 @@
 mod check;
 pub mod parallel;
+mod prompts;
 use agent_graph_api::{Operation, Source};
 use anyhow::{Context, Result, ensure};
 pub use check::instance;
@@ -20,6 +21,7 @@ impl super::Service {
             | Operation::Access { source }
             | Operation::SetTrust { source, .. }
             | Operation::Reimport { source }
+            | Operation::Prompt { source, .. }
             | Operation::LoadWorkflow { source }
             | Operation::ValidateWorkflow { source, .. }
             | Operation::SaveWorkflow { source, .. }
@@ -47,6 +49,34 @@ impl super::Service {
             _ => {}
         }
         match op {
+            Operation::Prompt {
+                source,
+                file,
+                text,
+                revision,
+            } => {
+                if grant.is_some()
+                    && text.is_some()
+                    && revision.is_some()
+                    && crate::approval::Policy::load(&self.store.lock().unwrap().0, &key)?.trust
+                        == agent_graph_api::Trust::Trusted
+                {
+                    ensure!(
+                        !read(&source, &mut vec![])?.has_gate(),
+                        "Trusted Workflow with gates requires owner review before editing Prompts"
+                    );
+                }
+                let projects = if source.project.is_none() {
+                    let store = self.store.lock().unwrap();
+                    let mut query = store.0.prepare("SELECT path FROM projects")?;
+                    query
+                        .query_map([], |r| r.get::<_, String>(0))?
+                        .collect::<Result<Vec<_>, _>>()?
+                } else {
+                    vec![]
+                };
+                prompts::edit(&source, &file, text, revision, grant.is_some(), projects)
+            }
             Operation::LoadWorkflow { source } => load(&source),
             Operation::ValidateWorkflow { source, definition } => {
                 let files = validate(&definition, &path(&source, false)?)?;
@@ -135,9 +165,11 @@ pub fn schema() -> Value {
 type Files = std::collections::BTreeMap<String, String>;
 
 fn validate(definition: &Value, file: &std::path::Path) -> Result<Files> {
-    let commands = definition["steps"]
-        .as_array()
-        .is_some_and(|steps| steps.iter().any(|s| s.get("command").is_some()));
+    let commands = definition["steps"].as_array().is_some_and(|steps| {
+        steps
+            .iter()
+            .any(|s| s.get("command").or(s.get("agent")).is_some())
+    });
     if commands {
         crate::execution::public_data(definition)?;
     }
@@ -333,7 +365,7 @@ impl Snapshot {
             .as_array()
             .unwrap()
             .iter()
-            .any(|step| step.get("command").is_some() && predicate(step))
+            .any(|step| step.get("command").or(step.get("agent")).is_some() && predicate(step))
             || self
                 .children
                 .values()

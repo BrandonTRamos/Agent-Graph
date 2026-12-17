@@ -1,0 +1,208 @@
+//! Private stdio transport. The authenticated controller cannot spawn tools.
+//! No Workspace, shell, inherited config, agent sockets or host home.
+use anyhow::{Context, Result, ensure};
+use serde_json::{Value, json};
+use std::{
+    io::{BufRead, BufReader, Read, Write},
+    os::{fd::AsRawFd, unix::process::CommandExt},
+    path::{Path, PathBuf},
+    process::{Child, Command, Stdio},
+    sync::mpsc::{self, Receiver, RecvTimeoutError},
+    time::Duration,
+};
+
+pub fn binary() -> Option<PathBuf> {
+    let home = PathBuf::from(std::env::var_os("HOME")?);
+    [
+        home.join(".local/bin/codex"),
+        PathBuf::from("/usr/local/bin/codex"),
+        PathBuf::from("/usr/bin/codex"),
+    ]
+    .into_iter()
+    .find(|p| p.is_absolute() && p.is_file())
+}
+
+pub struct Peer {
+    child: Child,
+    frames: Receiver<Value>,
+    requests: mpsc::SyncSender<Value>,
+    next: u64,
+}
+impl Drop for Peer {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+impl Peer {
+    pub fn launch(scripted: bool, history: Option<&Path>) -> Result<Self> {
+        let mut cmd = Command::new("/usr/bin/bwrap");
+        let filter = crate::execution::filter(false, true)?;
+        let fd = filter.as_raw_fd();
+        cmd.env_clear().args([
+            "--unshare-all",
+            "--unshare-user",
+            "--disable-userns",
+            "--assert-userns-disabled",
+            "--new-session",
+            "--die-with-parent",
+            "--cap-drop",
+            "ALL",
+            "--proc",
+            "/proc",
+            "--dev",
+            "/dev",
+            "--tmpfs",
+            "/tmp",
+            "--tmpfs",
+            "/home",
+            "--setenv",
+            "HOME",
+            "/home",
+            "--setenv",
+            "CODEX_HOME",
+            "/home",
+            "--chdir",
+            "/tmp",
+            "--seccomp",
+            &fd.to_string(),
+        ]);
+        if scripted {
+            ensure!(super::scripted_enabled(), "Test provider disabled");
+            cmd.args([
+                "--ro-bind",
+                "/usr",
+                "/usr",
+                "--symlink",
+                "usr/lib",
+                "/lib",
+                "--symlink",
+                "usr/lib64",
+                "/lib64",
+                "--",
+                "/usr/bin/python3",
+                "-I",
+                "-c",
+                include_str!("../../tests/provider.py"),
+            ]);
+        } else {
+            let cli = binary().context("Install Codex in ~/.local/bin")?;
+            let home = std::env::var_os("CODEX_HOME")
+                .map(PathBuf::from)
+                .unwrap_or_else(|| PathBuf::from(std::env::var_os("HOME").unwrap()).join(".codex"));
+            let auth = home.join("auth.json");
+            if auth.is_absolute() && auth.is_file() && !auth.is_symlink() {
+                cmd.arg("--ro-bind").arg(auth).arg("/home/auth.json");
+            }
+            if let Some(dir) = history {
+                cmd.arg("--bind").arg(dir).arg("/home/sessions");
+            }
+            cmd.args(["--share-net", "--ro-bind"])
+                .arg(cli)
+                .arg("/codex");
+            for path in ["/etc/resolv.conf", "/etc/ssl/certs/ca-certificates.crt"] {
+                cmd.args(["--ro-bind", path, path]);
+            }
+            cmd.args([
+                "--remount-ro",
+                "/",
+                "--",
+                "/codex",
+                "app-server",
+                "--stdio",
+                "--disable",
+                "code_mode_host",
+                "--disable",
+                "shell_tool",
+                "--disable",
+                "multi_agent",
+                "--disable",
+                "plugins",
+                "--disable",
+                "shell_snapshot",
+                "-c",
+                "web_search=\"disabled\"",
+            ]);
+        }
+        unsafe {
+            cmd.pre_exec(move || {
+                if libc::fcntl(fd, libc::F_SETFD, 0) < 0
+                    || libc::prctl(libc::PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) < 0
+                    || libc::setrlimit(
+                        libc::RLIMIT_CORE,
+                        &libc::rlimit {
+                            rlim_cur: 0,
+                            rlim_max: 0,
+                        },
+                    ) < 0
+                {
+                    return Err(std::io::Error::last_os_error());
+                }
+                Ok(())
+            });
+        }
+        let mut child = cmd
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .context("Cannot start isolated provider")?;
+        // Never block cancellation on a provider that has stopped reading stdin.
+        let (requests, pending) = mpsc::sync_channel::<Value>(4);
+        let mut writer = child.stdin.take().unwrap();
+        std::thread::spawn(move || {
+            for frame in pending {
+                if writeln!(writer, "{frame}").is_err() {
+                    break;
+                }
+            }
+        });
+        let mut reader = BufReader::new(child.stdout.take().unwrap());
+        let (tx, frames) = mpsc::sync_channel(32);
+        std::thread::spawn(move || {
+            loop {
+                let mut line = Vec::new();
+                if reader
+                    .by_ref()
+                    .take(4 * 1024 * 1024)
+                    .read_until(b'\n', &mut line)
+                    .is_err()
+                    || !line.ends_with(b"\n")
+                {
+                    break;
+                }
+                let Ok(frame) = serde_json::from_slice(&line) else {
+                    break;
+                };
+                if tx.send(frame).is_err() {
+                    break;
+                }
+            }
+        });
+        Ok(Self {
+            child,
+            requests,
+            frames,
+            next: 0,
+        })
+    }
+    pub fn send(&mut self, frame: Value) -> Result<()> {
+        self.requests
+            .try_send(frame)
+            .map_err(|_| anyhow::anyhow!("Provider disconnected or stalled"))
+    }
+    pub fn request(&mut self, method: &str, params: Value) -> Result<u64> {
+        self.next += 1;
+        self.send(json!({"id":self.next,"method":method,"params":params}))?;
+        Ok(self.next)
+    }
+    pub fn read(&self) -> Result<Option<Value>> {
+        match self.frames.recv_timeout(Duration::from_millis(60)) {
+            Ok(frame) => Ok(Some(frame)),
+            Err(RecvTimeoutError::Timeout) => Ok(None),
+            Err(_) => {
+                anyhow::bail!("Provider disconnected. Check CLI version and isolation support.")
+            }
+        }
+    }
+}

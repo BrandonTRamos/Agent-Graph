@@ -24,7 +24,7 @@ impl Run {
                 run = child;
             } else {
                 let def = &snapshot.definition["steps"][run.current];
-                return def.get("command").map(|_| (run, def));
+                return def.get("command").or(def.get("agent")).map(|_| (run, def));
             }
         }
     }
@@ -33,7 +33,7 @@ impl Run {
         self.pending_command().is_some()
     }
 
-    fn command_event(&self, kind: &str, at: i64) -> Value {
+    pub(super) fn command_event(&self, kind: &str, at: i64) -> Value {
         let mut event = self.event(kind, at);
         let mut step = &self.steps[self.current];
         let mut snapshot = self.snapshot.as_ref().unwrap();
@@ -69,10 +69,19 @@ impl Store {
             .query_map([], |r| r.get(0))?
             .collect::<Result<Vec<i64>, _>>()?;
         for id in ids {
+            let run = self.load_run(id)?;
+            let kind = if run
+                .pending_command()
+                .is_some_and(|(_, s)| s.get("agent").is_some())
+            {
+                "Session"
+            } else {
+                "Command"
+            };
             self.finish_command(
                 id,
                 Err(anyhow::anyhow!(
-                    "Command interrupted. Inspect the retained Workspace before retrying."
+                    "{kind} interrupted. Inspect the retained Workspace before retrying."
                 )),
             )?;
         }
@@ -83,22 +92,40 @@ impl Store {
         let mut run = self.load_run(id)?;
         let tx = self.0.transaction()?;
         tx.execute("DELETE FROM commands WHERE id=?", [id])?;
+        tx.execute("DELETE FROM session_input WHERE id=?", [id])?;
         if let Some((_, step)) = run.pending_command() {
             let at = now();
-            let mut event = run.command_event("commandFinished", at);
+            let agent = step.get("agent").is_some();
+            let mut event = run.command_event(
+                if agent {
+                    "sessionFinished"
+                } else {
+                    "commandFinished"
+                },
+                at,
+            );
             let error = result
                 .as_ref()
                 .ok()
+                .filter(|_| !agent)
                 .and_then(|out| command_failure(step, out));
             let mut active = &mut run.steps[run.current];
             while let Some(child) = active.iterations.last_mut() {
                 active = &mut child.steps[child.current];
             }
             let a = active.attempts.last_mut().unwrap();
+            if let Some(session) = a.session.as_mut() {
+                session["actions"] = json!([]);
+            }
             match result {
                 Ok(out) => {
-                    for field in ["exitCode", "timedOut", "durationMs"] {
-                        event[field] = out[field].clone();
+                    if agent {
+                        event["kind"] = json!("agentResult");
+                        event["result"] = out.clone();
+                    } else {
+                        for field in ["exitCode", "timedOut", "durationMs"] {
+                            event[field] = out[field].clone();
+                        }
                     }
                     a.error = error;
                     a.outputs = Some(out);
@@ -152,12 +179,16 @@ impl Service {
 
     fn execute(&self, id: i64) -> Result<Value> {
         let run = self.store.lock().unwrap().load_run(id)?;
-        let ws = run.workspace.as_ref().context(
-            "Register the repository and start a Project Workflow to use a Command Step",
-        )?;
+        let ws = run
+            .workspace
+            .as_ref()
+            .context("Register the repository and start a Project Workflow to execute this Step")?;
         let (invocation, step) = run.pending_command().context("Command unavailable")?;
         execution::resources(&step["profile"])?;
         ws.verify()?;
+        if step.get("agent").is_some() {
+            return self.agent(&run, invocation, step);
+        }
         execution::run(
             ws,
             &step["profile"],

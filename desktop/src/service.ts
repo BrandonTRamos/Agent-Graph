@@ -11,6 +11,7 @@ type Status =
   | "waiting"
   | "skipped";
 export interface Attempt extends Visibility {
+  session?: import("./Session").Session;
   workspace?: string;
   profile?: import("./editor/Command").Profile;
   resources?: Record<string, unknown>;
@@ -110,6 +111,7 @@ export interface Step extends Visibility, Definition {
   attempts: Attempt[];
 }
 export interface Activity extends Visibility {
+  data?: unknown;
   callPath?: {
     file: string;
     stepId: string;
