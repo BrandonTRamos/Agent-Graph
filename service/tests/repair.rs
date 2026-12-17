@@ -5,6 +5,7 @@ use serde_json::{Value, json};
 use std::{fs, path::Path};
 use tempfile::TempDir;
 
+const UNREVIEWED: &str = "0000000000000000000000000000000000000000";
 const ASSERTION: &str = "FAIL  tests/export.test.ts:42\nExpected jobs.length to be 1\nReceived 2\n";
 
 // Two requests observe the same initial state before either can insert.
@@ -64,12 +65,22 @@ fn round(pass: &Value) -> &Value {
 // stands in for the first publishing action and checks the returned head.
 fn caller() -> Value {
     let child = example("repair-loop.workflow.json");
+    let inputs: serde_json::Map<_, _> = child["inputs"]["required"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|name| {
+            (
+                name.as_str().unwrap().to_owned(),
+                json!(format!("{{{{ inputs.{} }}}}", name.as_str().unwrap())),
+            )
+        })
+        .collect();
     json!({
         "version":1, "name":"Local delivery", "inputs":child["inputs"],
         "steps":[{
             "id":"repair",
-            "subworkflow":{"scope":"project","file":"repair-loop.workflow.json",
-                "inputs":child["steps"][0]["subworkflow"]["inputs"]},
+            "subworkflow":{"scope":"project","file":"repair-loop.workflow.json","inputs":inputs},
             "outputs":child["outputs"],
             "next":[{"to":"deliver","when":{"ref":"steps.repair.outputs.approved","equals":true}}]
         },{
@@ -97,7 +108,6 @@ impl Fixture {
         let root = "local-delivery.workflow.json";
         for file in [
             "multi-agent-review.workflow.json",
-            "repair-pass.workflow.json",
             "repair-loop.workflow.json",
             root,
         ] {
@@ -106,8 +116,8 @@ impl Fixture {
             } else {
                 example(file)
             };
-            if file == "repair-pass.workflow.json" {
-                let steps = def["steps"].as_array_mut().unwrap();
+            if file == "repair-loop.workflow.json" {
+                let steps = def["steps"][0]["loop"]["steps"].as_array_mut().unwrap();
                 let agent = &mut steps[0]["agent"];
                 assert_eq!(agent["provider"], "codex");
                 agent["provider"] = json!("scripted");
@@ -132,6 +142,11 @@ impl Fixture {
                 if on_limit == "fallback" {
                     def["steps"][0]["loop"]["fallback"] = json!("stop");
                     def["steps"].as_array_mut().unwrap().push(json!({"id":"stop","result":{},"outputs":{"type":"object","properties":{}}}));
+                    // The fallback receives a pass that never reached an approval.
+                    def["result"] = json!({
+                        "approved":"{{ steps.review.outputs.approved ?? false }}",
+                        "reviewedHead":format!("{{{{ steps.review.outputs.reviewedHead ?? \"{UNREVIEWED}\" }}}}")
+                    });
                 }
             }
             let source = json!({"file":file,"project":p});
@@ -300,7 +315,7 @@ async fn duplicate_exports_require_a_passing_rebuild_and_two_new_approvals() {
     }
     let routes: Vec<_> = events
         .iter()
-        .filter(|e| e["kind"] == "routed" && e["to"] == "repair")
+        .filter(|e| e["kind"] == "routed" && e["to"] == "repairLoop")
         .collect();
     assert_eq!(routes.len(), 2);
     assert_eq!(routes[0]["callPath"][1]["stepId"], "test");
@@ -400,7 +415,7 @@ async fn overrun_never_exports_an_unapproved_head_even_when_the_fallback_succeed
         assert!(last(step(&blocked, "deliver")).is_null());
         if policy == "fallback" {
             assert_eq!(last(step(repair(&blocked), "stop"))["status"], "succeeded");
-            assert_eq!(blocked["outputs"]["reviewedHead"], "");
+            assert_eq!(blocked["outputs"]["reviewedHead"], UNREVIEWED);
             assert_eq!(blocked["outputs"]["approved"], false);
         } else {
             assert!(blocked["outputs"].is_null());

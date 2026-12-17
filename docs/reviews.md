@@ -51,7 +51,7 @@ Open the calling Step’s **Reviews** tab to see both current actions and the ou
 
 ## Repair until approved
 
-Copy [Repair until approved](../examples/repair-loop.workflow.json), [Implement, test and review](../examples/repair-pass.workflow.json) and [Multi-Agent Review](../examples/multi-agent-review.workflow.json) into the same registered Project’s `.agent-graph/workflows` directory. Open the first Workflow directly or call it as a Project Subworkflow. Use **Load contract** in the caller to copy the output schema.
+Copy [Repair until approved](../examples/repair-loop.workflow.json) and [Multi-Agent Review](../examples/multi-agent-review.workflow.json) into the same registered Project’s `.agent-graph/workflows` directory. The repair Loop holds its implement, build, test and review Steps inline in the same file. Open it directly or call it as a Project Subworkflow. Use **Load contract** in the caller to copy the output schema.
 
 Supply five required strings.
 
@@ -69,8 +69,8 @@ Choose trusted build and test commands. Both run as shell code under the offline
 
 Each pass starts with `implement`. Its Prompt includes the previous build and test commands, exit codes and both filtered streams, plus any attributed findings and rationale. A failed build skips tests and review. A failed test skips review. A valid split verdict sends both reports into history and the findings into the next Prompt. An invalid report stays in the same Iteration for recovery. The next candidate must be a new commit and must pass a fresh build, test and unanimous Review Round.
 
-Open **Iterations** to select a pass, inspect an Attempt and check its route and remaining budget. **Reviews** shows each pinned diff and report. The Loop tests for approval before enforcing the five-pass limit. A requested sixth pass pauses for an extension by default. A configured fallback can finish without an approval.
+Open **Iterations** to select a pass, inspect an Attempt and check its route and remaining budget. **Reviews** shows each pinned diff and report. A failed build or test, or a review that requests changes, routes back to the Loop for another pass. An approving review ends the pass without routing back, so the Loop exits and `ready` reads the approved `steps.review.outputs.reviewedHead`. A requested sixth pass pauses for an extension by default.
 
-For a call named `repair`, connect delivery only on `steps.repair.outputs.approved == true`. Use `{{ steps.repair.outputs.reviewedHead }}` as the approved revision and preserve the GitHub Step’s current-head check. An unapproved fallback returns `approved: false` and an empty `reviewedHead`. The example stops before any remote action.
+For a call named `repair`, connect delivery only on `steps.repair.outputs.approved == true`. Use `{{ steps.repair.outputs.reviewedHead }}` as the approved revision and preserve the GitHub Step’s current-head check. A configured `onLimit` fallback receives a final pass that never reached an approving review, so give the Workflow result fallbacks such as `{{ steps.review.outputs.approved ?? false }}` before adding one. The example stops before any remote action.
 
 Run `cargo test --locked --test repair` for the offline duplicate-export scenario. A C test synchronizes two requests at the initial lookup and reproduces the inspector’s assertion. Scripted Codex and Claude Code processes use the real isolated tools. A local delivery marker stands in for publication.

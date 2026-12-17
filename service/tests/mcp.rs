@@ -744,3 +744,56 @@ async fn observe_lists_only_the_granted_project_and_inspects_only_its_runs() {
     assert!(agent.call("cleanWorkspace", args).await["error"].is_string());
     assert!(agent.call("inspectWorkspace", json!({"id":999})).await["error"].is_string());
 }
+
+#[tokio::test]
+async fn an_inline_loop_round_trips_through_load_validate_and_save() {
+    let state = tempfile::tempdir().unwrap();
+    let project = tempfile::tempdir().unwrap();
+    let _service = launch(&state);
+    let folder = project.path().join(".agent-graph/workflows");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(
+        folder.join("multi-agent-review.workflow.json"),
+        include_str!("../../examples/multi-agent-review.workflow.json"),
+    )
+    .unwrap();
+    let def: Value =
+        serde_json::from_str(include_str!("../../examples/repair-loop.workflow.json")).unwrap();
+    let source = json!({"file":"repair-loop.workflow.json","project":project.path()});
+    let creator = Client::connect(&state, &source, true, "none").await;
+    let created = creator
+        .call("saveWorkflow", json!({"source":source,"definition":def}))
+        .await;
+    assert_eq!(created["definition"], def, "{created}");
+    let author = Client::connect(&state, &source, true, "none").await;
+    let loaded = author.call("loadWorkflow", json!({"source":source})).await;
+    assert_eq!(loaded["definition"], def);
+    assert_eq!(
+        loaded["definition"]["steps"][0]["loop"]["steps"][5]["id"],
+        "review"
+    );
+    let args = json!({"source":source,"definition":loaded["definition"]});
+    assert_eq!(author.call("validateWorkflow", args).await["valid"], true);
+    let saved = author
+        .call(
+            "saveWorkflow",
+            json!({"source":source,"revision":loaded["revision"],"definition":loaded["definition"]}),
+        )
+        .await;
+    assert_eq!(saved["definition"], def);
+    assert_eq!(saved["revision"], loaded["revision"]);
+    let mut crossing = def.clone();
+    crossing["steps"][0]["loop"]["steps"][0]["next"][0]["to"] = json!("ready");
+    let bad = author
+        .call(
+            "validateWorkflow",
+            json!({"source":source,"definition":crossing}),
+        )
+        .await;
+    assert!(
+        bad["error"].as_str().is_some_and(
+            |e| e.contains("Step implement.next[0].to: ready is outside Loop repairLoop")
+        ),
+        "{bad}"
+    );
+}

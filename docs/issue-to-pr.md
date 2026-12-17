@@ -44,15 +44,15 @@ The GitHub suite runs the example against a local HTTP simulator and a temporary
    | [Issue to PR](../examples/issue-to-pr.workflow.json) | Inputs, readiness, issue lookup, base check, delivery Loop, merge and verification |
    | [Delivery pass](../examples/delivery-pass.workflow.json) | Repair, gated publication, review request and CI inspection |
    | [Published pull](../examples/published-pull.ts) | Isolated selection of the one PR number returned by the open or update route |
-   | [Repair Loop](../examples/repair-loop.workflow.json) and [repair pass](../examples/repair-pass.workflow.json) | Implementation, build, test and repair. Choose Codex, Claude Code or Antigravity CLI on `implement` with a supported model and effort. |
-   | [Multi-Agent Review](../examples/multi-agent-review.workflow.json) | Independent read-only sessions. The repair pass assigns Codex to data isolation and Claude Code to concurrency. |
+   | [Repair Loop](../examples/repair-loop.workflow.json) | Implementation, build, test, review and repair in one inline Loop. Choose Codex, Claude Code or Antigravity CLI on `implement` with a supported model and effort. |
+   | [Multi-Agent Review](../examples/multi-agent-review.workflow.json) | Independent read-only sessions. The repair Loop's `review` Step assigns Codex to data isolation and Claude Code to concurrency. |
 
 ## Single-owner live exercise
 
 On 17 December 2026 the private [test issue](https://github.com/BrandonTRamos/Agent-Graph-Test/issues/1) led to [PR #2](https://github.com/BrandonTRamos/Agent-Graph-Test/pull/2) and a [successful deployment](https://github.com/BrandonTRamos/Agent-Graph-Test/actions/runs/50054489157) to `ag-test`. See the [Run record](acceptance.md#live-github-delivery) for exact revisions, gate decisions, provider versions and limits. The saved copies differed from the example as follows.
 
 - The owner was the only collaborator and the plan did not support private branch protection. In the delivery pass, remove `request`, route `pull` directly to `inspect`, omit `waitForReview` and use a 240-second inspection timeout. Set deployment verification to 300 seconds. Keep both publication and merge gates. Never remove repository rules to run this variant.
-- Keep `gpt-6.3-astra` at high effort. Limit implementation to eight turns and 360 seconds. Constrain the Prompt to inspect the fixture, change only `sum.c`, test, commit and report HEAD. In the repair pass, use two specialized `claude-fable-5-2` reviewers at high effort. Assign functional correctness to one and C safety, portability and test integrity to the other.
+- Keep `gpt-6.3-astra` at high effort. Limit implementation to eight turns and 360 seconds. Constrain the Prompt to inspect the fixture, change only `sum.c`, test, commit and report HEAD. In the repair Loop's `review` Step, use two specialized `claude-fable-5-2` reviewers at high effort. Assign functional correctness to one and C safety, portability and test integrity to the other.
 - Ignore `.agent-graph/` and `sum-test`. Use `gcc -std=c11 -Wall -Wextra -Werror sum.c test.c -o sum-test` and `./sum-test` locally and in the read-only PR job on the exact head. Verify that `ci` completed successfully for that head before releasing the merge gate. There were no required GitHub reviews. The two internal reports remained mandatory.
 
 ## Run and retain evidence
