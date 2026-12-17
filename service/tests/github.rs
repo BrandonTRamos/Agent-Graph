@@ -1035,3 +1035,52 @@ async fn owner_checks_project_readiness_before_starting_a_run() {
     assert_eq!(ready["repositories"][0]["canPush"], true, "{ready}");
     assert!(!ready.to_string().contains(SECRET));
 }
+
+#[tokio::test]
+async fn parallel_dependency_waits_for_broker_verified_deployment_after_merge() {
+    let f = Fixture::new(move |path, _| match path {
+        "POST /graphql" => graphql(&evidence()),
+        "PUT /repos/test/demo/pulls/7/merge" => ok(json!({"merged":true,"sha":MERGED})),
+        p if p.starts_with("GET /repos/test/demo/deployments?") => deployments(MERGED),
+        "GET /repos/test/demo/deployments/88/statuses?per_page=1" => deployed("success"),
+        "GET /repos/test/demo/actions/runs/42" => actions_run(MERGED),
+        _ => panic!("unexpected {path}"),
+    })
+    .await;
+    let empty = json!({"type":"object","properties":{}});
+    let mut calls = vec![];
+    for (name, mut operation) in [("merged", pull("merge")), ("deployed", deployment(10))] {
+        let file = format!("{name}.workflow.json");
+        let source = json!({"project":f.repo.path(),"file":file});
+        operation["approval"] = json!(name);
+        let def = json!({"version":1,"name":name,"inputs":empty,"steps":[operation],"outputs":empty,"result":{}});
+        let saved = request(
+            &f.state,
+            json!({"op":"saveWorkflow","source":source,"definition":def}),
+        )
+        .await;
+        assert!(saved["revision"].is_string(), "{saved}");
+        request(
+            &f.state,
+            json!({"op":"setTrust","source":source,"trust":"trusted"}),
+        )
+        .await;
+        calls.push(json!({"id":name,"subworkflow":{"scope":"project","file":file,"inputs":{}},"outputs":empty,"milestone":name}));
+    }
+    let batch = json!({"id":"batch","parallel":{"concurrency":2,"branches":[{"id":"release","steps":calls},{"id":"consumer","dependsOn":[{"branchId":"release","milestone":"deployed"}],"steps":[{"id":"after","result":{},"outputs":empty}]}]},"outputs":{"type":"object","properties":{"results":{"type":"array","items":{"type":"object","properties":{"id":{"type":"string"},"outputs":{"type":"object"}}}}},"required":["results"]}});
+    f.start(vec![batch]).await;
+    for expected in [json!([]), json!(["merged"])] {
+        let run = f.done().await;
+        assert_eq!(run["status"], "paused", "{run}");
+        let branches = &run["steps"][0]["parallel"]["branches"];
+        assert_eq!(branches[0]["milestones"], expected);
+        assert_eq!(branches[1]["status"], "blocked");
+        let approved = approve(&f.state, &run).await;
+        assert_eq!(approved["status"], "running", "{approved}");
+    }
+    let run = f.done().await;
+    assert_eq!(run["status"], "succeeded", "{run}");
+    let branches = &run["steps"][0]["parallel"]["branches"];
+    assert_eq!(branches[0]["milestones"], json!(["merged", "deployed"]));
+    assert_eq!(branches[1]["status"], "succeeded");
+}

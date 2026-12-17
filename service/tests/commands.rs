@@ -896,3 +896,25 @@ async fn configured_timeout_routes_to_fallback_without_claiming_success() {
         "{run}"
     );
 }
+
+#[tokio::test]
+async fn mixed_override_cannot_redirect_around_a_gate_or_hide_a_failed_test() {
+    let f = Fixture::new().await;
+    let mut check = step("sleep 1; exit 1");
+    check["next"] = json!([{"to":"display","when":{"ref":"steps.check.outputs.exitCode","equals":0}},{"to":"gate"}]);
+    let empty = json!({"type":"object","properties":{}});
+    f.run(json!([check,{"id":"display","result":{},"outputs":empty},{"id":"gate","approval":"Stop here","result":{},"outputs":empty}])).await;
+    request(&f.state, json!({"op":"pause","id":1})).await;
+    let reply=request(&f.state,json!({"op":"overrideStep","id":1,"stepId":"check","attempt":1,"reason":"skip","branch":"display","outputs":{"stdout":"","stderr":"","exitCode":0,"durationMs":1,"timedOut":false}})).await;
+    assert!(
+        reply["error"]
+            .as_str()
+            .is_some_and(|s| s.contains("protected")),
+        "{reply}"
+    );
+    request(&f.state, json!({"op":"resume","id":1})).await;
+    let run = f.done().await;
+    assert_eq!(run["status"], "failed", "{run}");
+    assert_eq!(run["steps"][0]["attempts"][0]["outputs"]["exitCode"], 1);
+    assert_eq!(run["steps"][1]["attempts"], json!([]));
+}
