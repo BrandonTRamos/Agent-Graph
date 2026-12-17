@@ -1,0 +1,196 @@
+.modes,
+.scrubber {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  padding: 3px;
+  font-size: 12px;
+  color: var(--sub);
+}
+.modes button {
+  padding: 6px 10px;
+  border-radius: 6px;
+}
+.modes button[aria-pressed="true"] {
+  background: var(--raised);
+  color: var(--ink);
+}
+.modes i {
+  height: 7px;
+  width: 7px;
+  background: var(--quiet);
+  border-radius: 50%;
+}
+.modes [aria-pressed="true"] i {
+  background: var(--mint);
+}
+.scrubber {
+  border-radius: 0;
+  background: var(--surface);
+  padding: 9px 18px;
+  gap: 14px;
+  font-size: 11px;
+}
+.scrubber button {
+  color: var(--violet);
+}
+.scrubber input {
+  flex: 1;
+  padding: 0;
+  accent-color: var(--violet);
+}
+.tools,
+.run-tabs {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.tools {
+  margin-left: auto;
+}
+.tools button {
+  padding: 4px;
+  border-radius: 4px;
+  flex: none;
+}
+.tools :is([aria-pressed="true"], [aria-current="true"]) {
+  color: var(--violet);
+  background: var(--raised);
+}
+.run-tabs {
+  overflow: auto;
+  scrollbar-width: thin;
+}
+.run-tabs .row {
+  flex-wrap: nowrap;
+  gap: 0;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+.run-tabs svg {
+  width: 11px;
+  height: 11px;
+}
+footer {
+  padding-block: 5px;
+}
+.grip {
+  flex: none;
+  width: 7px;
+  margin-inline: -3.5px;
+  touch-action: none;
+  cursor: col-resize;
+  z-index: 2;
+}
+.grip.horizontal {
+  width: 100%;
+  height: 7px;
+  margin: -3.5px 0;
+  cursor: row-resize;
+}
+.grip:hover,
+.grip:focus-visible {
+  background: var(--violet);
+  opacity: 0.5;
+}
+.bottom {
+  border-top: 1px solid var(--line);
+  display: flex;
+  flex-direction: column;
+  flex: none;
+  max-height: 38vh;
+  min-height: 0;
+}
+.output {
+  white-space: pre-wrap;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  font: 12px/1.6 monospace;
+  padding: 10px 18px;
+}
+.output > div + div {
+  margin-top: 8px;
+}
+.no-details .split {
+  grid-template-columns: minmax(0, 1fr) !important;
+}
+.no-details .split > aside,
+.no-details .split > .divider {
+  display: none;
+}
+:root.light {
+  color-scheme: light;
+  --bg: #fafbfe;
+  --nav: #f3f4fa;
+  --surface: white;
+  --raised: #eceef6;
+  --line: #d6d9e7;
+  --ink: #20212e;
+  --sub: #52576d;
+  --quiet: #626882;
+  --violet: #6244b0;
+  --mint: #0a7561;
+  --gold: #8d5406;
+  --orange: #a44b19;
+  --red: #ba302a;
+}
+.light
+  :is(
+    .step,
+    .ed-card,
+    .expanded,
+    .ed-tools,
+    .ed-switch,
+    .ed-source,
+    .ed-expression,
+    .editor .ed-inspector input,
+    .editor .ed-inspector select,
+    .editor .ed-inspector textarea,
+    pre,
+    .ed-stage .react-flow__controls,
+    input,
+    select,
+    .btn:not(.primary)
+  ) {
+  color: var(--ink);
+  background: var(--surface);
+  border-color: var(--line);
+}
+.light :is(.step, .ed-card)[aria-current="true"],
+.light nav button[aria-current="true"],
+.light .btn[aria-pressed="true"],
+.light .ed-switch button[aria-pressed="true"],
+.light .symbol {
+  background: #ece7fc;
+  color: var(--violet);
+  border-color: var(--violet);
+}
+.light :is(.canvas, .ed-stage) {
+  background: var(--bg) radial-gradient(#daddf0 1px, transparent 1px)
+    center/16px 16px;
+}
+.light .lane {
+  border-color: var(--line);
+}
+.light section:first-child .count {
+  background: #faebd6;
+}
+.light button:hover:enabled:not(.primary) {
+  background: #7665bf19;
+}
+.light .editor [role="alert"],
+.light .workflow [role="alert"] {
+  color: var(--red);
+}
+@media (max-width: 999px) {
+  nav {
+    width: 56px !important;
+  }
+  nav + .grip {
+    display: none;
+  }
+}

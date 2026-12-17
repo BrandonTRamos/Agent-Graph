@@ -42,10 +42,12 @@ export default function Inspector({
   run,
   events,
   initial,
+  cursor,
 }: {
   run: Run;
   events: Activity[];
   initial?: string;
+  cursor?: Activity;
 }) {
   const [selected, select] = useState(
     () =>
@@ -55,6 +57,11 @@ export default function Inspector({
       run.steps.find((s) => latest(s)?.status === "running")?.id ??
       run.steps[0]?.id,
   );
+  const [lastCursor, remember] = useState(cursor?.seq);
+  if (cursor?.seq !== lastCursor) {
+    remember(cursor?.seq);
+    if (cursor) select(cursor.stepId);
+  }
   const step = run.steps.find((s) => s.id === selected);
   const [width, resize] = useState(
     () => Number(localStorage.getItem("execution-width")) || 44,
@@ -84,7 +91,8 @@ export default function Inspector({
             {d.title}
           </p>
         ))}
-      {run.status === "paused" &&
+      {!cursor &&
+        run.status === "paused" &&
         !run.authorization?.pending &&
         !run.loopPause &&
         (run.snapshot || !!run.seconds) && (
@@ -149,7 +157,13 @@ export default function Inspector({
             if (event.key === "ArrowLeft") resize(Math.max(30, width - 2));
           }}
         />
-        <Panel key={step.id} run={run} step={step} events={events} />
+        <Panel
+          key={JSON.stringify([step.id, cursor?.seq])}
+          focus={cursor}
+          run={run}
+          step={step}
+          events={events}
+        />
       </div>
     </>
   );
@@ -222,13 +236,19 @@ function Panel({
   run,
   step,
   events,
+  focus,
 }: {
   run: Run;
   step: Step;
+  focus?: Activity;
   events: Activity[];
 }) {
   const [tab, show] = useState("Activity");
-  const [selected, choose] = useState<string>();
+  const [selected, choose] = useState<string | undefined>(
+    focus?.stepId === step.id
+      ? [focus.iteration ?? 1, focus.attempt].join("/")
+      : undefined,
+  );
   const [following, follow] = useState(true);
   const attempts = step.attempts.filter((a) => !restricted(a));
   const attempt =

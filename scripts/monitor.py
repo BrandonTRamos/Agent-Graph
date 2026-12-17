@@ -1,6 +1,7 @@
 """Drive the installed desktop against representative Watch frames on a private socket."""
 import asyncio
 import json
+from replay import exercise_replay
 
 from websockets import unix_serve
 
@@ -183,4 +184,6 @@ async def monitor(app, socket_path):
         app.expect("1 / 1 active", "Waiting for base · deploymentVerified",
                    "Waiting for capacity", "pullRequestMerged", "verify")
         assert secret not in app.evaluate("return document.body.innerHTML")
+        app.click("Dashboard")
+        await exercise_replay(app, ws, runs, connect)
         app.close()

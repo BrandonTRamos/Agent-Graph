@@ -23,6 +23,10 @@ import {
 } from "./presentation";
 import { Dashboard, type View } from "./Dashboard";
 import "./style.css";
+import { atEvent, Modes, Scrubber } from "./Replay";
+import { restricted, visibleActivity } from "./evidence";
+import "./shell.css";
+import { Bottom, Tools, useLayout, Resize } from "./Layout";
 
 const Inspector = React.lazy(() => import("./Inspector"));
 const actions: Partial<Record<Run["status"], Action[]>> = {
@@ -39,61 +43,90 @@ function App() {
   const [view, navigate] = useState<View>("Dashboard");
   const projects = [...new Set(runs.map(projectOf))].sort();
   const visible = runs.filter((r) => !project || projectOf(r) === project);
-  const run = runs.find((r) => r.id === selected?.id);
+  const live = runs.find((r) => r.id === selected?.id);
+  const [cursor, setCursor] = useState<number>();
+  const stream = live ? visibleActivity(live, events) : [];
+  const history = stream.filter((e) => !restricted(e));
+  const index =
+    cursor === undefined ? -1 : history.findIndex((e) => e.seq === cursor);
+  const current = history[index];
+  const replaying = cursor !== undefined && !!live;
+  const visibleEvents = replaying ? history.slice(0, index + 1) : stream;
+  const run = live && replaying ? atEvent(live, visibleEvents) : live;
+  function seek(i?: number) {
+    setCursor(i === undefined ? undefined : history[i]?.seq);
+  }
+  function backToList() {
+    select(undefined);
+    setCursor(undefined);
+  }
   useEffect(() => {
     function back(event: KeyboardEvent) {
-      if (event.key === "Escape" && !event.defaultPrevented) select(undefined);
+      if (
+        event.key === "Escape" &&
+        !event.defaultPrevented &&
+        !document.querySelector("dialog[open]")
+      )
+        backToList();
     }
     window.addEventListener("keydown", back);
     return () => window.removeEventListener("keydown", back);
   }, []);
-  const open = (id: number, step?: string) => select({ id, step });
+  const open = (id: number, step?: string) => {
+    setCursor(undefined);
+    select({ id, step });
+  };
+  const settings = useLayout(live?.id);
+  const { layout } = settings;
   const pages = { Dashboard: LayoutDashboard, Inbox, Runs: Activity };
   return (
     <>
-      {!run && (
-        <nav>
-          <div className="brand">
-            <GitBranch />
-            <span>Agent Graph</span>
-          </div>
-          {(Object.keys(pages) as View[]).map((page) => {
-            const Icon = pages[page];
-            return (
-              <button
-                key={page}
-                aria-current={view === page}
-                title={page}
-                onClick={() => navigate(page)}
-              >
-                <Icon />
-                <span>{page}</span>
-              </button>
-            );
-          })}
-          <div className="project-list">
-            <h3>Projects</h3>
-            {["", ...projects].map((name) => (
-              <button
-                key={name}
-                title={name || "All projects"}
-                aria-current={name === project}
-                onClick={() => filter(name)}
-              >
-                <i />
-                {name || "All projects"}
-              </button>
-            ))}
-          </div>
-        </nav>
+      {!run && layout.sidebar && (
+        <>
+          <nav style={{ width: layout.width }}>
+            <div className="brand">
+              <GitBranch />
+              <span>Agent Graph</span>
+            </div>
+            {(Object.keys(pages) as View[]).map((page) => {
+              const Icon = pages[page];
+              return (
+                <button
+                  key={page}
+                  aria-current={view === page}
+                  title={page}
+                  onClick={() => navigate(page)}
+                >
+                  <Icon />
+                  <span>{page}</span>
+                </button>
+              );
+            })}
+            <div className="project-list">
+              <h3>Projects</h3>
+              {["", ...projects].map((name) => (
+                <button
+                  key={name}
+                  title={name || "All projects"}
+                  aria-current={name === project}
+                  onClick={() => filter(name)}
+                >
+                  <i />
+                  {name || "All projects"}
+                </button>
+              ))}
+            </div>
+          </nav>
+          <Resize {...settings} />
+        </>
       )}
-      <main>
+      <main className={!layout.details ? "no-details" : ""}>
         {run && (
           <header>
             <button
               aria-label={view}
               title={view + " (Esc)"}
-              onClick={() => select(undefined)}
+              onClick={backToList}
             >
               <ArrowLeft />
             </button>
@@ -104,26 +137,40 @@ function App() {
               <h1>{title(run)}</h1>
             </div>
             <Status value={run.status} />
-            {actions[run.status]
-              ?.filter(
-                (op) =>
-                  op !== "resume" ||
-                  (!run.authorization?.pending && !run.loopPause),
-              )
-              .filter((op) => op !== "retry" || !run.workspace?.cleaned)
-              .map((op) => (
-                <button
-                  className={"btn " + op}
-                  key={op}
-                  disabled={disabled}
-                  onClick={() => act({ op, id: run.id })}
-                >
-                  {capitalize(op)}
-                </button>
-              ))}
+            {!replaying &&
+              actions[run.status]
+                ?.filter(
+                  (op) =>
+                    op !== "resume" ||
+                    (!run.authorization?.pending && !run.loopPause),
+                )
+                .filter((op) => op !== "retry" || !run.workspace?.cleaned)
+                .map((op) => (
+                  <button
+                    className={"btn " + op}
+                    key={op}
+                    disabled={disabled}
+                    onClick={() => act({ op, id: run.id })}
+                  >
+                    {capitalize(op)}
+                  </button>
+                ))}
+            <Modes
+              replaying={replaying}
+              available={history.length}
+              seek={seek}
+            />
           </header>
         )}
-        <header hidden={!!run}>
+        {current && (
+          <Scrubber
+            event={current}
+            index={index}
+            count={history.length}
+            seek={seek}
+          />
+        )}
+        <header hidden={!!run} inert={!!run}>
           <h1>{view}</h1>
           <select
             aria-label="Project"
@@ -135,7 +182,7 @@ function App() {
               <option key={name}>{name}</option>
             ))}
           </select>
-          <WorkflowForm disabled={disabled} onStart={open} />
+          <WorkflowForm disabled={disabled || replaying} onStart={open} />
           <form
             onSubmit={async (e) => {
               e.preventDefault();
@@ -158,21 +205,23 @@ function App() {
               />{" "}
               s
             </label>
-            <button className="btn primary" disabled={disabled}>
+            <button className="btn primary" disabled={disabled || replaying}>
               <Play />
               Start Run
             </button>
           </form>
         </header>
         {!run && <Projects connected={connected} select={open} />}
-        {run && <WorkspacePanel key={run.id} run={run} connected={connected} />}
+        {run && !replaying && (
+          <WorkspacePanel key={run.id} run={run} connected={connected} />
+        )}
         {!connected && (
           <p role="alert">
             Reconnecting to the local service. Check agent-graph.service if this
             continues.
           </p>
         )}
-        {error && <p role="alert">{error}</p>}
+        {!replaying && error && <p role="alert">{error}</p>}
         {run?.loopPause && (
           <LoopPause
             key={run.loopPause.id}
@@ -195,11 +244,15 @@ function App() {
               initial={selected?.step}
               key={run.id}
               run={run}
-              events={events.filter((e) => e.runId === run.id)}
+              events={visibleEvents}
+              cursor={current}
             />
           </React.Suspense>
         ) : (
           <Dashboard view={view} runs={visible} open={open} />
+        )}
+        {layout.bottom && run && (
+          <Bottom {...settings} events={visibleEvents} />
         )}
         <footer>
           <Status value={connected ? "connected" : "offline"} />
@@ -214,6 +267,13 @@ function App() {
               )}
             </>
           )}
+          <Tools
+            {...settings}
+            active={run?.id}
+            runs={runs}
+            open={open}
+            back={backToList}
+          />
         </footer>
       </main>
     </>
