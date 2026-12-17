@@ -11,6 +11,7 @@ interface Attempt {
   output: string | null;
 }
 export interface Run {
+  workspace?: import("./Projects").Workspace;
   id: number;
   seconds: number;
   status: Status;

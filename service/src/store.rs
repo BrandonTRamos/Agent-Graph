@@ -5,12 +5,13 @@ use rusqlite::{Connection, Transaction};
 use serde_json::{Value, json};
 use std::path::Path;
 
-pub struct Store(Connection);
+pub struct Store(pub(crate) Connection);
 
 impl Store {
     pub fn open(path: &Path) -> Result<Self> {
         let db = Connection::open(path)?;
         db.execute_batch("
+            CREATE TABLE IF NOT EXISTS projects(id INTEGER PRIMARY KEY, path TEXT UNIQUE NOT NULL);
             CREATE TABLE IF NOT EXISTS runs (id INTEGER PRIMARY KEY, state TEXT NOT NULL, due INTEGER);
             CREATE INDEX IF NOT EXISTS scheduled ON runs(due) WHERE due IS NOT NULL;
             CREATE TABLE IF NOT EXISTS events (seq INTEGER PRIMARY KEY, event TEXT NOT NULL);
@@ -19,7 +20,7 @@ impl Store {
     }
 
     // A cursor can never acknowledge a change without its corresponding Run state.
-    fn save(tx: &Transaction, run: &Run, events: Vec<Value>) -> Result<()> {
+    pub(crate) fn save(tx: &Transaction, run: &Run, events: Vec<Value>) -> Result<()> {
         tx.execute(
             "UPDATE runs SET state=?, due=? WHERE id=?",
             (serde_json::to_string(run)?, run.due(), run.id),
@@ -30,19 +31,40 @@ impl Store {
         Ok(())
     }
 
-    pub fn start(&mut self, seconds: u32) -> Result<Value> {
+    fn occupied(db: &Connection, ws: &crate::workspace::Workspace) -> Result<bool> {
+        Ok(db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM runs WHERE json_extract(state,'$.workspace.path')=?
+                AND json_extract(state,'$.status') IN ('running','paused'))",
+            [ws.path.to_str()],
+            |r| r.get(0),
+        )?)
+    }
+
+    pub fn start(
+        &mut self,
+        seconds: u32,
+        workspace: Option<crate::workspace::Workspace>,
+    ) -> Result<Value> {
         if !(1..=86400).contains(&seconds) {
             return Ok(json!({"error":"Wait must be 1 to 86400 whole seconds"}));
+        }
+        if let Some(ws) = &workspace
+            && Self::occupied(&self.0, ws)?
+        {
+            return Ok(
+                json!({"error":"Checkout in use by another Run. Choose an isolated Workspace."}),
+            );
         }
         let tx = self.0.transaction()?;
         tx.execute("INSERT INTO runs(state) VALUES ('{}')", [])?;
         let at = now();
-        let run = Run::start(
+        let mut run = Run::start(
             tx.last_insert_rowid(),
             hostname::get()?.to_string_lossy().into(),
             at,
             seconds,
         );
+        run.workspace = workspace;
         Self::save(&tx, &run, vec![run.event("started", at)])?;
         tx.commit()?;
         Ok(json!({"run":run}))
@@ -57,6 +79,16 @@ impl Store {
             return Ok(json!({"error":"Unknown Run"}));
         };
         let mut run: Run = serde_json::from_str(&data)?;
+        if matches!(op, Operation::Retry { .. })
+            && let Some(ws) = &run.workspace
+        {
+            if let Err(error) = ws.verify() {
+                return Ok(json!({"error":error.to_string()}));
+            }
+            if Self::occupied(&tx, ws)? {
+                return Ok(json!({"error":"Checkout in use by another Run"}));
+            }
+        }
         let events = match run.intervene(op, now()) {
             Ok(events) => events,
             Err(error) => return Ok(json!({"error":error})),

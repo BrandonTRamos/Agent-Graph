@@ -1,3 +1,4 @@
+import { Projects, WorkspacePanel } from "./Projects";
 import React, { useState } from "react";
 import { createRoot } from "react-dom/client";
 import {
@@ -14,6 +15,8 @@ import { useService, type Run, type Activity, type Action } from "./service";
 import "./style.css";
 
 const labels: Record<string, string> = {
+  workspaceCleaned: "Workspace cleaned",
+  workspaceRecovered: "Workspace recovered",
   paused: "Run paused",
   resumed: "Run resumed",
   cancelled: "Run cancelled",
@@ -191,6 +194,7 @@ function Dashboard() {
             </button>
           </form>
         </header>
+        <Projects connected={connected} select={select} />
         {!connected && (
           <p role="alert">
             Reconnecting to the local service. Check agent-graph.service if this
@@ -204,16 +208,18 @@ function Dashboard() {
               <h1>Run #{run.id}</h1>
               <Status value={run.status} />
               <div className="end row">
-                {actions[run.status].map((op) => (
-                  <button
-                    key={op}
-                    className={op}
-                    disabled={disabled}
-                    onClick={() => act({ op, id: run.id })}
-                  >
-                    {capitalize(op)}
-                  </button>
-                ))}
+                {actions[run.status]
+                  .filter((op) => op !== "retry" || !run.workspace?.cleaned)
+                  .map((op) => (
+                    <button
+                      key={op}
+                      className={op}
+                      disabled={disabled}
+                      onClick={() => act({ op, id: run.id })}
+                    >
+                      {capitalize(op)}
+                    </button>
+                  ))}
               </div>
             </div>
             {run.status === "paused" && (
@@ -240,6 +246,7 @@ function Dashboard() {
                 </span>
               )}
             </div>
+            <WorkspacePanel run={run} connected={connected} />
             <Steps run={run} />
             <Timeline events={events.filter((e) => e.runId === run.id)} />
           </div>

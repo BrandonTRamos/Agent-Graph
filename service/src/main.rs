@@ -1,5 +1,7 @@
+mod projects;
 mod run;
 mod store;
+mod workspace;
 
 use agent_graph_api::{Operation, state_dir};
 use anyhow::{Context, Result};
@@ -20,6 +22,12 @@ use tokio::{
 use tokio_tungstenite::{accept_async, tungstenite::Message};
 
 fn now() -> i64 {
+    #[cfg(debug_assertions)]
+    if let Ok(value) = std::env::var("AGENT_GRAPH_TEST_NOW_MS")
+        && let Ok(at) = value.parse()
+    {
+        return at;
+    }
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap()
@@ -85,15 +93,17 @@ async fn serve(stream: UnixStream, service: Arc<Service>) -> Result<()> {
             }
         }
     } else {
-        let reply = {
-            let mut store = service.store.lock().unwrap();
-            match op {
-                Operation::Start { seconds } => store.start(seconds)?,
-                Operation::Pause { id }
-                | Operation::Cancel { id }
-                | Operation::Retry { id }
-                | Operation::Resume { id } => store.intervene(id, op)?,
-                Operation::Watch { .. } => unreachable!(),
+        let reply = match op {
+            Operation::Start { seconds } => service.store.lock().unwrap().start(seconds, None)?,
+            Operation::Pause { id }
+            | Operation::Cancel { id }
+            | Operation::Retry { id }
+            | Operation::Resume { id } => service.store.lock().unwrap().intervene(id, op)?,
+            _ => {
+                let owner = service.clone();
+                tokio::task::spawn_blocking(move || owner.project_action(op))
+                    .await?
+                    .unwrap_or_else(|error| json!({"error":error.to_string()}))
             }
         };
         if reply.get("run").is_some() {
@@ -127,6 +137,14 @@ async fn main() -> Result<()> {
         store: Mutex::new(store),
         reschedule: Notify::new(),
         changes: watch::channel(()).0,
+    });
+    let cleanup = service.clone();
+    tokio::spawn(async move {
+        loop {
+            let owner = cleanup.clone();
+            let _ = tokio::task::spawn_blocking(move || owner.sweep_workspaces()).await;
+            tokio::time::sleep(Duration::from_secs(60)).await;
+        }
     });
     let listener = UnixListener::bind(&socket)?;
     println!("Ready {}", socket.display());

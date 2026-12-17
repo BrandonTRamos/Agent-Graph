@@ -1,4 +1,5 @@
 """Exercise installed binaries with real WebKitGTK and a disposable user home."""
+from smoke_projects import check_projects
 import json
 import os
 from pathlib import Path
@@ -124,6 +125,7 @@ def smoke(home):
             app.expect("Cancelled", "No remaining effects")
             app.click("Retry")
             app.expect("Running", "Attempt 1", "Attempt 2", "Run retried")
+            check_projects(app, home)
             app.close()
         finally:
             driver.terminate()

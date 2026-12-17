@@ -1,0 +1,147 @@
+use super::{Operation, Service};
+use anyhow::{Context, Result, ensure};
+use serde_json::{Value, json};
+use std::{
+    path::{Path, PathBuf},
+    process::Command,
+};
+
+pub(super) fn git(path: &Path, args: &[&str]) -> Result<String> {
+    let output = Command::new("/usr/bin/git")
+        .current_dir(path)
+        .env_clear()
+        .env("PATH", "/usr/bin:/bin")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_ALLOW_PROTOCOL", "file")
+        .env("GIT_NO_REPLACE_OBJECTS", "1")
+        .args([
+            "--no-optional-locks",
+            "-c",
+            "core.hooksPath=/dev/null",
+            "-c",
+            "core.fsmonitor=false",
+        ])
+        .args(args)
+        .output()
+        .context("Install Git and check the repository path")?;
+    ensure!(
+        output.status.success(),
+        "Git could not read this repository. Check permissions and repository state."
+    );
+    Ok(String::from_utf8(output.stdout)
+        .context("Expected UTF-8 Git names")?
+        .trim_end_matches('\n')
+        .to_owned())
+}
+
+pub(super) fn inspect(path: &Path) -> Result<Value> {
+    ensure!(
+        Path::new(&git(path, &["rev-parse", "--show-toplevel"])?) == path,
+        "Select the root of a Git checkout"
+    );
+    let head = git(path, &["rev-parse", "--verify", "HEAD^{commit}"])
+        .context("Git checkout needs an initial commit")?;
+    let branches = git(
+        path,
+        &["for-each-ref", "--format=%(refname:strip=2)", "refs/heads/"],
+    )?;
+    let branch = git(path, &["symbolic-ref", "--short", "HEAD"]).ok();
+    let dirty = !git(path, &["status", "--porcelain", "--ignore-submodules=all"])?.is_empty();
+    Ok(
+        json!({"path":path,"branch":branch,"head":head,"dirty":dirty,"branches":branches.lines().collect::<Vec<_>>()}),
+    )
+}
+
+impl Service {
+    pub fn project_action(&self, op: Operation) -> Result<Value> {
+        match op {
+            Operation::RegisterProject { path } => {
+                ensure!(
+                    path.is_absolute(),
+                    "Enter an absolute path to a Git checkout"
+                );
+                let path = path
+                    .canonicalize()
+                    .context("Git checkout not found. Check the path and permissions.")?;
+                let state = agent_graph_api::state_dir()?.canonicalize()?;
+                ensure!(
+                    !path.starts_with(&state) && !state.starts_with(&path),
+                    "Choose a Git checkout separate from Agent Graph state and managed Workspaces"
+                );
+                let mut project = inspect(&path)?;
+                let store = self.store.lock().unwrap();
+                let id: i64 = store.0.query_row(
+                    "INSERT INTO projects(path) VALUES (?)
+                     ON CONFLICT(path) DO UPDATE SET path=excluded.path RETURNING id",
+                    [path.to_str().context("Expected UTF-8 path")?],
+                    |r| r.get(0),
+                )?;
+                project["id"] = json!(id);
+                Ok(json!({"project":project}))
+            }
+            Operation::Projects => {
+                let paths = {
+                    let store = self.store.lock().unwrap();
+                    let mut query = store
+                        .0
+                        .prepare("SELECT id,path FROM projects ORDER BY id")?;
+                    query
+                        .query_map([], |r| {
+                            Ok((r.get::<_, i64>(0)?, PathBuf::from(r.get::<_, String>(1)?)))
+                        })?
+                        .collect::<Result<Vec<_>, _>>()?
+                };
+                let projects: Vec<_> = paths
+                    .into_iter()
+                    .map(|(id, path)| {
+                        let mut project = inspect(&path)
+                            .unwrap_or_else(|error| json!({"path":path,"error":error.to_string()}));
+                        project["id"] = json!(id);
+                        project
+                    })
+                    .collect();
+                Ok(json!({"projects":projects}))
+            }
+            Operation::StartProject {
+                project,
+                seconds,
+                mode,
+                branch,
+                retention_days,
+            } => {
+                ensure!(
+                    (1..=86400).contains(&seconds),
+                    "Wait must be 1 to 86400 whole seconds"
+                );
+                let path: String = self
+                    .store
+                    .lock()
+                    .unwrap()
+                    .0
+                    .query_row("SELECT path FROM projects WHERE id=?", [project], |row| {
+                        row.get(0)
+                    })
+                    .context("Unknown project")?;
+                let (workspace, dir) = crate::workspace::prepare(
+                    project,
+                    PathBuf::from(path),
+                    mode,
+                    branch,
+                    retention_days.unwrap_or(7),
+                )?;
+                let reply = self.store.lock().unwrap().start(seconds, Some(workspace))?;
+                if reply.get("run").is_some()
+                    && let Some(dir) = dir
+                {
+                    let _ = dir.keep();
+                }
+                Ok(reply)
+            }
+            Operation::InspectWorkspace { id }
+            | Operation::RecoverWorkspace { id }
+            | Operation::CleanWorkspace { id } => self.workspace_action(id, op),
+            _ => unreachable!(),
+        }
+    }
+}
