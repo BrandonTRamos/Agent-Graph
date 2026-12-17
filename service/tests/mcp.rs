@@ -1,0 +1,454 @@
+mod common;
+use common::{launch, request};
+use rmcp::{
+    RoleClient, ServiceExt, model::CallToolRequestParams, service::RunningService,
+    transport::TokioChildProcess,
+};
+use serde_json::{Value, json};
+use tempfile::TempDir;
+
+struct Client(RunningService<RoleClient, ()>);
+
+impl Client {
+    async fn connect(state: &TempDir, source: &Value, author: bool, level: &str) -> Self {
+        let grant = request(
+            state,
+            json!({"op":"grant","source":source,"label":level,"author":author,"level":level}),
+        )
+        .await;
+        let mut cmd = tokio::process::Command::new(env!("CARGO_BIN_EXE_agent-graph-mcp"));
+        cmd.env("XDG_STATE_HOME", state.path())
+            .env("AGENT_GRAPH_TOKEN", grant["token"].as_str().unwrap());
+        Self(
+            ().serve(TokioChildProcess::new(cmd).unwrap())
+                .await
+                .unwrap(),
+        )
+    }
+
+    async fn call(&self, name: &'static str, arguments: Value) -> Value {
+        let result = self
+            .0
+            .call_tool(
+                CallToolRequestParams::new(name)
+                    .with_arguments(arguments.as_object().unwrap().clone()),
+            )
+            .await
+            .unwrap();
+        let value = result.structured_content.unwrap();
+        assert_eq!(
+            result.is_error.unwrap_or(false),
+            value.get("error").is_some(),
+            "{value}"
+        );
+        value
+    }
+}
+
+#[tokio::test]
+async fn discovery_is_scoped_and_revocation_applies_to_connected_clients() {
+    let state = tempfile::tempdir().unwrap();
+    let _service = launch(&state);
+    let source = json!({"file":"review.workflow.json"});
+    let client = Client::connect(&state, &source, false, "observe").await;
+    let tools = client.0.list_all_tools().await.unwrap();
+    assert!(tools.iter().any(|t| t.name == "capabilities"));
+    let caps = client.call("capabilities", json!({})).await;
+    assert_eq!(caps["source"]["file"], source["file"]);
+    assert_eq!(caps["level"], "observe");
+    assert_eq!(caps["author"], false);
+    assert!(!caps.to_string().contains("token"));
+    request(
+        &state,
+        json!({"op":"revoke","label":"observe","source":source}),
+    )
+    .await;
+    assert!(
+        client.call("capabilities", json!({})).await["error"]
+            .as_str()
+            .unwrap()
+            .contains("revoked")
+    );
+    assert!(client.0.list_all_tools().await.is_err());
+}
+
+fn review() -> Value {
+    serde_json::from_str(include_str!("../../examples/review.workflow.json")).unwrap()
+}
+
+#[tokio::test]
+async fn author_round_trips_shared_prompts_layout_conditions_and_conflicts_in_both_scopes() {
+    let state = tempfile::tempdir().unwrap();
+    let project = tempfile::tempdir().unwrap();
+    assert!(
+        std::process::Command::new("git")
+            .args(["init", "-q"])
+            .arg(project.path())
+            .status()
+            .unwrap()
+            .success()
+    );
+    let _service = launch(&state);
+    for (source, folder) in [
+        (
+            json!({"file":"review.workflow.json"}),
+            state.path().join("agent-graph/workflows"),
+        ),
+        (
+            json!({"file":"review.workflow.json","project":project.path()}),
+            project.path().join(".agent-graph/workflows"),
+        ),
+    ] {
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("fix.md"), "Fix {{ inputs.issue }}").unwrap();
+        let mut def = review();
+        def["layout"] = json!({"zoom":0.7});
+        def["steps"][2].as_object_mut().unwrap().remove("prompt");
+        def["steps"][2]["promptFile"] = json!("fix.md");
+        let creator = Client::connect(&state, &source, true, "none").await;
+        let created = creator
+            .call("saveWorkflow", json!({"source":source,"definition":def}))
+            .await;
+        assert_eq!(created["definition"], def, "{created}");
+        // New imports retire prior credentials. The owner grants access to the new file.
+        let author = Client::connect(&state, &source, true, "none").await;
+        assert_eq!(
+            author.call("workflowSchema", json!({})).await["title"],
+            "Agent Graph Workflow"
+        );
+        let loaded = request(&state, json!({"op":"loadWorkflow","source":source})).await;
+        assert_eq!(loaded, created);
+        def["steps"][0]["position"] = json!({"x":82,"y":95});
+        let moved = request(&state,json!({"op":"saveWorkflow","source":source,"revision":loaded["revision"],"definition":def})).await;
+        let path = folder.join("review.workflow.json");
+        def["name"] = json!("From disk");
+        std::fs::write(&path, def.to_string()).unwrap();
+        let stale = author
+            .call(
+                "saveWorkflow",
+                json!({"source":source,"revision":moved["revision"],"definition":review()}),
+            )
+            .await;
+        assert!(stale["error"].as_str().unwrap().contains("Reload"));
+        let current = author.call("loadWorkflow", json!({"source":source})).await;
+        assert_eq!(current["definition"], def);
+        assert_eq!(current["files"]["fix.md"], "Fix {{ inputs.issue }}");
+        def["steps"][0]["prompt"] = json!("Check this issue");
+        let saved = author
+            .call(
+                "saveWorkflow",
+                json!({"source":source,"revision":current["revision"],"definition":def}),
+            )
+            .await;
+        assert_eq!(saved["definition"], def);
+        assert_eq!(
+            serde_json::from_slice::<Value>(&std::fs::read(&path).unwrap()).unwrap(),
+            def
+        );
+        assert_eq!(
+            request(&state, json!({"op":"loadWorkflow","source":source})).await,
+            saved
+        );
+    }
+}
+
+async fn prepare(state: &TempDir, def: Value) -> Value {
+    let source = json!({"file":"review.workflow.json"});
+    let saved = request(
+        state,
+        json!({"op":"saveWorkflow","source":source,"definition":def}),
+    )
+    .await;
+    assert!(saved["revision"].is_string(), "{saved}");
+    source
+}
+
+fn start(source: &Value) -> Value {
+    json!({"source":source,"inputs":{"issue":14,"approved":false}})
+}
+
+#[tokio::test]
+async fn operate_and_observe_share_desktop_history_without_crossing_grants() {
+    let state = tempfile::tempdir().unwrap();
+    let _service = launch(&state);
+    let mut def = review();
+    def["steps"][0]["waitSeconds"] = json!(120);
+    let source = prepare(&state, def).await;
+    let author = Client::connect(&state, &source, true, "none").await;
+    let observer = Client::connect(&state, &source, false, "observe").await;
+    let operator = Client::connect(&state, &source, false, "operate").await;
+    let watch = json!({"after":0});
+    for client in [&author, &observer] {
+        assert!(
+            client.call("startWorkflow", start(&source)).await["error"]
+                .as_str()
+                .unwrap()
+                .contains("Operate")
+        );
+        assert!(
+            !client
+                .0
+                .list_all_tools()
+                .await
+                .unwrap()
+                .iter()
+                .any(|t| t.name == "startWorkflow")
+        );
+    }
+    assert!(
+        author.call("watch", watch.clone()).await["error"]
+            .as_str()
+            .unwrap()
+            .contains("Observe")
+    );
+    assert!(
+        operator
+            .call("loadWorkflow", json!({"source":source}))
+            .await["error"]
+            .as_str()
+            .unwrap()
+            .contains("Authoring")
+    );
+    assert!(
+        operator
+            .call(
+                "startWorkflow",
+                start(&json!({"file":"other.workflow.json"}))
+            )
+            .await["error"]
+            .as_str()
+            .unwrap()
+            .contains("No grant")
+    );
+    assert!(
+        operator
+            .call("startWorkflow", json!({"source":source,"inputs":{}}))
+            .await["error"]
+            .as_str()
+            .unwrap()
+            .contains("issue")
+    );
+    let started = operator.call("startWorkflow", start(&source)).await;
+    let id = started["run"]["id"].as_i64().unwrap();
+    let decision = &started["run"]["authorization"]["pending"];
+    assert_eq!(decision["kind"], "start");
+    let first = observer.call("watch", watch.clone()).await;
+    assert_eq!(first["runs"][0], started["run"]);
+    assert_eq!(first["events"][0]["actor"], "agent:operate");
+    let args = json!({"id":id});
+    assert!(
+        observer.call("cancel", args.clone()).await["error"]
+            .as_str()
+            .unwrap()
+            .contains("Operate")
+    );
+    request(&state,json!({"op":"decide","id":id,"decision":decision["id"],"approve":true,"reason":"Check history"})).await;
+    for (action, status) in [
+        ("pause", "paused"),
+        ("resume", "running"),
+        ("cancel", "cancelled"),
+        ("retry", "running"),
+    ] {
+        let result = operator.call(action, args.clone()).await;
+        assert_eq!(result["run"]["status"], status, "{result}");
+    }
+    drop(operator);
+    let desktop = request(&state, json!({"op":"watch","after":0})).await;
+    assert_eq!(observer.call("watch", watch).await, desktop);
+    assert_eq!(desktop["runs"][0]["steps"][0]["attempts"][1]["number"], 2);
+    let delta = observer
+        .call("watch", json!({"after":first["cursor"]}))
+        .await;
+    assert_eq!(delta["events"][0]["kind"], "approved");
+    let unrelated = request(&state, json!({"op":"start","seconds":60})).await;
+    let operator = Client::connect(&state, &source, false, "operate").await;
+    assert!(
+        operator
+            .call("cancel", json!({"id":unrelated["run"]["id"]}))
+            .await["error"]
+            .is_string()
+    );
+    let scoped = observer
+        .call("watch", json!({"after":delta["cursor"]}))
+        .await;
+    assert_eq!(scoped["runs"], desktop["runs"]);
+    assert_eq!(scoped["events"], json!([]));
+}
+
+fn change(id: &Value) -> Value {
+    json!({"id":id,"stepId":"review","attempt":1,"reason":"Independent evidence",
+        "instructions":"Record the exception","outputs":{"ok":true},"branch":"fix"})
+}
+
+#[tokio::test]
+async fn only_override_can_adjust_a_paused_attempt_within_the_frozen_graph() {
+    let state = tempfile::tempdir().unwrap();
+    let service = common::launch_at(&state, Some(1000));
+    let source = prepare(&state, review()).await;
+    request(
+        &state,
+        json!({"op":"setTrust","source":source,"trust":"trusted"}),
+    )
+    .await;
+    let operator = Client::connect(&state, &source, false, "operate").await;
+    let supervisor = Client::connect(&state, &source, false, "override").await;
+    let started = operator.call("startWorkflow", start(&source)).await;
+    let id = &started["run"]["id"];
+    let args = json!({"id":id});
+    let adjustment = change(id);
+    assert!(
+        supervisor.call("overrideStep", adjustment.clone()).await["error"]
+            .as_str()
+            .unwrap()
+            .contains("Pause")
+    );
+    operator.call("pause", args.clone()).await;
+    assert!(
+        operator.call("overrideStep", adjustment.clone()).await["error"]
+            .as_str()
+            .unwrap()
+            .contains("Override")
+    );
+    for (field, value) in [
+        ("outputs", json!({"ok":2})),
+        ("stepId", json!("fix")),
+        ("branch", json!("review")),
+        ("reason", json!(" ")),
+        ("attempt", json!(2)),
+    ] {
+        let mut invalid = adjustment.clone();
+        invalid[field] = value;
+        assert!(
+            supervisor.call("overrideStep", invalid).await["error"].is_string(),
+            "{field}"
+        );
+    }
+    let adjusted = supervisor.call("overrideStep", adjustment).await;
+    assert_eq!(adjusted["run"]["status"], "paused", "{adjusted}");
+    assert_eq!(adjusted["run"]["snapshot"], started["run"]["snapshot"]);
+    drop(service);
+    let _service = common::launch_at(&state, Some(4000));
+    let finished = operator.call("resume", args).await;
+    let run = &finished["run"];
+    assert_eq!(run["status"], "succeeded", "{finished}");
+    assert_eq!(run["steps"][0]["attempts"][0]["outputs"]["ok"], true);
+    assert_eq!(
+        run["steps"][0]["attempts"][0]["prompt"],
+        "Record the exception"
+    );
+    assert_eq!(run["steps"][1]["attempts"], json!([]));
+    assert_eq!(
+        run["steps"][2]["attempts"][0]["outputs"]["message"],
+        "Changes requested"
+    );
+    let frame = request(&state, json!({"op":"watch","after":0})).await;
+    assert!(
+        frame["events"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|e| e["kind"] == "overridden"
+                && e["actor"] == "agent:override"
+                && e["reason"] == "Independent evidence")
+    );
+}
+
+#[tokio::test]
+async fn combined_grants_cannot_remove_skip_or_satisfy_human_decisions() {
+    let state = tempfile::tempdir().unwrap();
+    let service = common::launch_at(&state, Some(1000));
+    let mut def = review();
+    def["steps"][2]["approval"] = json!("Review findings");
+    def["steps"][2]["profile"] = json!("fullAccess");
+    let source = prepare(&state, def).await;
+    request(
+        &state,
+        json!({"op":"setTrust","source":source,"trust":"trusted"}),
+    )
+    .await;
+    let agent = Client::connect(&state, &source, true, "override").await;
+    let tools = agent.0.list_all_tools().await.unwrap();
+    for name in [
+        "grant",
+        "access",
+        "revoke",
+        "setTrust",
+        "reimport",
+        "decide",
+        "registerProject",
+        "start",
+        "startProject",
+    ] {
+        assert!(!tools.iter().any(|t| t.name == name));
+        assert!(
+            agent.call(name, json!({"source":source})).await["error"]
+                .as_str()
+                .unwrap()
+                .contains("human")
+        );
+    }
+    let loaded = agent.call("loadWorkflow", json!({"source":source})).await;
+    let edit = json!({"source":source,"revision":loaded["revision"],"definition":review()});
+    assert!(
+        agent.call("saveWorkflow", edit.clone()).await["error"]
+            .as_str()
+            .unwrap()
+            .contains("Gate")
+    );
+    let started = agent.call("startWorkflow", start(&source)).await;
+    let id = &started["run"]["id"];
+    let args = json!({"id":id});
+    agent.call("pause", args.clone()).await;
+    assert!(
+        agent.call("overrideStep", change(id)).await["error"]
+            .as_str()
+            .unwrap()
+            .contains("protected")
+    );
+    agent.call("resume", args.clone()).await;
+    drop(service);
+    let _service = common::launch_at(&state, Some(4000));
+    let frame = agent.call("watch", json!({"after":0})).await;
+    let pending = &frame["runs"][0]["authorization"]["pending"];
+    assert_eq!(pending["kind"], "gate");
+    let approve =
+        json!({"op":"decide","id":id,"decision":pending["id"],"approve":true,"reason":"Spoof"});
+    for tool in ["decide", "resume", "overrideStep", "capabilities"] {
+        assert!(agent.call(tool, approve.clone()).await["error"].is_string());
+    }
+    assert!(
+        agent.call("resume", args.clone()).await["error"]
+            .as_str()
+            .unwrap()
+            .contains("Human")
+    );
+    agent.call("cancel", args.clone()).await;
+    let retried = agent.call("retry", args.clone()).await;
+    let gate = &retried["run"]["authorization"]["pending"];
+    assert_eq!(gate["kind"], "gate");
+    assert_ne!(gate["id"], pending["id"]);
+    let approved = request(
+        &state,
+        json!({"op":"decide","id":id,"decision":gate["id"],"approve":true,"reason":"Reviewed"}),
+    )
+    .await;
+    assert_eq!(
+        approved["run"]["authorization"]["pending"]["kind"],
+        "fullAccess"
+    );
+    assert!(
+        agent.call("overrideStep", change(id)).await["error"]
+            .as_str()
+            .unwrap()
+            .contains("Human")
+    );
+    assert!(agent.call("resume", args).await["error"].is_string());
+    request(
+        &state,
+        json!({"op":"setTrust","source":source,"trust":"onChange"}),
+    )
+    .await;
+    assert!(agent.call("saveWorkflow", edit).await["revision"].is_string());
+    let changed = agent.call("startWorkflow", start(&source)).await;
+    assert_eq!(changed["run"]["authorization"]["pending"]["kind"], "start");
+}

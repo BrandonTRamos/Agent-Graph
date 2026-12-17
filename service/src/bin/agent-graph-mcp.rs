@@ -1,0 +1,171 @@
+//! Local MCP adapter. Only the service can resolve a credential or authorize an operation.
+use agent_graph_api::{Level, Operation, Replies};
+use rmcp::{
+    ErrorData, RoleServer, ServerHandler, ServiceExt, model::*, service::RequestContext,
+    transport::stdio_pipes,
+};
+use serde_json::{Value, json};
+
+struct Bridge(String);
+
+impl Bridge {
+    async fn request(&self, op: Operation) -> anyhow::Result<Value> {
+        let mut replies = Replies::connect(op, Some(&self.0)).await.map_err(|_| {
+            anyhow::anyhow!("Cannot reach Agent Graph. Check the service and XDG_STATE_HOME.")
+        })?;
+        replies.receive().await
+    }
+}
+
+fn tool(
+    name: &'static str,
+    description: &'static str,
+    properties: Value,
+    required: &[&str],
+) -> Tool {
+    let schema = json!({"type":"object","properties":properties,"required":required,"additionalProperties":false});
+    Tool::new(name, description, schema.as_object().unwrap().clone())
+}
+
+// Discovery reflects the grant. Calling a known tool always goes through the
+// service, including calls made from a stale tool list.
+fn tools(author: bool, level: Level) -> Vec<Tool> {
+    let mut tools = vec![
+        tool(
+            "capabilities",
+            "Discover your Workflow source, grants and supported operations.",
+            json!({}),
+            &[],
+        ),
+        tool(
+            "workflowSchema",
+            "Get the JSON Schema for a Workflow definition.",
+            json!({}),
+            &[],
+        ),
+    ];
+    let source = json!({"type":"object","properties":{
+        "file":{"type":"string","pattern":r"^[^/]*\.workflow\.json$"},
+        "project":{"type":["string","null"],"description":"Absolute repository path. Omit for Global."}
+    },"required":["file"],"additionalProperties":false});
+    let revision = json!({"type":"string","description":"Revision from loadWorkflow."});
+    if author {
+        tools.push(tool(
+            "loadWorkflow",
+            "Read the definition, referenced files and revision.",
+            json!({"source":source}),
+            &["source"],
+        ));
+        tools.push(tool("saveWorkflow","Save a complete definition. Omit revision only to create a new import, which resets grants.",json!({"source":source,"definition":{"type":"object"},"revision":revision}),&["source","definition"]));
+    }
+    if level >= Level::Observe {
+        tools.push(tool("watch","Read current Runs, Step Attempts, pending decisions and activity after an exclusive event cursor (0 for all). Poll with the returned cursor.",json!({"after":{"type":"integer","minimum":0}}),&["after"]));
+    }
+    let id = json!({"type":"integer","minimum":1});
+    if level >= Level::Operate {
+        tools.push(tool("startWorkflow","Start a new Run with typed Workflow inputs. Pass revision to reject stale definitions.",json!({"source":source,"revision":revision,"inputs":{"type":"object"}}),&["source","inputs"]));
+        for (name, description) in [
+            (
+                "pause",
+                "Pause new work in this Run. Active work can finish.",
+            ),
+            ("resume", "Resume a paused Run without granting approval."),
+            ("cancel", "Cancel a Run and report retained effects."),
+            (
+                "retry",
+                "Retry a failed or cancelled Run from its frozen snapshot.",
+            ),
+        ] {
+            tools.push(tool(name, description, json!({"id":id}), &["id"]));
+        }
+    }
+    if level >= Level::Override {
+        tools.push(tool("overrideStep","Adjust a paused active wait in an unprotected data Workflow. Provide instructions, replacement outputs or a declared outgoing Step ID as branch.",json!({
+            "id":id,"stepId":{"type":"string"},"attempt":id,"reason":{"type":"string"},
+            "instructions":{"type":"string"},"outputs":{"type":"object"},"branch":{"type":"string"}
+        }),&["id","stepId","attempt","reason"]));
+    }
+    tools
+}
+
+fn discovered(caps: &Value) -> Vec<Tool> {
+    tools(
+        caps["author"] == true,
+        serde_json::from_value(caps["level"].clone()).unwrap_or(Level::None),
+    )
+}
+
+impl Bridge {
+    async fn call(&self, request: CallToolRequestParams) -> anyhow::Result<Value> {
+        let tool = tools(true, Level::Override)
+            .into_iter()
+            .find(|t| t.name == request.name)
+            .ok_or_else(|| anyhow::anyhow!("Unknown or human-only operation. Use tools/list."))?;
+        let mut args = request.arguments.unwrap_or_default();
+        let schema = Value::Object((*tool.input_schema).clone());
+        if let Err(error) = jsonschema::validate(&schema, &Value::Object(args.clone())) {
+            anyhow::bail!(
+                "Invalid {} arguments at {}. Check the input schema in tools/list.",
+                tool.name,
+                error.instance_path()
+            );
+        }
+        args.insert("op".into(), json!(tool.name));
+        let op = serde_json::from_value(Value::Object(args))
+            .map_err(|_| anyhow::anyhow!("Invalid {} arguments. Check tools/list.", tool.name))?;
+        let mut value = self.request(op).await?;
+        if tool.name == "capabilities" {
+            value["operations"] = json!(
+                discovered(&value)
+                    .iter()
+                    .map(|t| &t.name)
+                    .collect::<Vec<_>>()
+            );
+        }
+        Ok(value)
+    }
+}
+
+impl ServerHandler for Bridge {
+    fn get_info(&self) -> ServerConfig {
+        ServerConfig::new(ServerCapabilities::builder().enable_tools().build()).with_server_info(
+            Implementation::new("agent-graph", env!("CARGO_PKG_VERSION")),
+        )
+    }
+
+    async fn list_tools(
+        &self,
+        _: Option<PaginatedRequestParams>,
+        _: RequestContext<RoleServer>,
+    ) -> Result<ListToolsResult, ErrorData> {
+        let caps = self
+            .request(Operation::Capabilities)
+            .await
+            .map_err(|e| ErrorData::internal_error(e.to_string(), None))?;
+        let mut list = ListToolsResult::default();
+        list.tools = discovered(&caps);
+        Ok(list)
+    }
+
+    async fn call_tool(
+        &self,
+        request: CallToolRequestParams,
+        _: RequestContext<RoleServer>,
+    ) -> Result<CallToolResponse, ErrorData> {
+        Ok(match self.call(request).await {
+            Ok(value) => CallToolResult::structured(value),
+            Err(e) => CallToolResult::structured_error(json!({"error":e.to_string()})),
+        }
+        .into())
+    }
+}
+
+#[tokio::main(flavor = "current_thread")]
+async fn main() -> anyhow::Result<()> {
+    let token = std::env::var("AGENT_GRAPH_TOKEN")
+        .ok()
+        .filter(|s| s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit()))
+        .ok_or_else(|| anyhow::anyhow!("Supply a Workflow credential in AGENT_GRAPH_TOKEN"))?;
+    Bridge(token).serve(stdio_pipes()).await?.waiting().await?;
+    Ok(())
+}

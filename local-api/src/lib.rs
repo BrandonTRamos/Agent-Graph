@@ -95,6 +95,17 @@ pub enum Operation {
         #[serde(rename = "retentionDays")]
         retention_days: Option<u16>,
     },
+    OverrideStep {
+        id: i64,
+        #[serde(rename = "stepId")]
+        step_id: String,
+        attempt: usize,
+        reason: String,
+        instructions: Option<String>,
+        outputs: Option<Value>,
+        branch: Option<String>,
+    },
+    Capabilities,
     WorkflowSchema,
     StartWorkflow {
         source: Source,
@@ -144,8 +155,19 @@ pub struct Replies(WebSocketStream<UnixStream>);
 impl Replies {
     /// One reply for an action, or an initial snapshot followed by live updates for Watch.
     pub async fn open(op: Operation) -> Result<Self> {
+        Self::connect(op, None).await
+    }
+
+    pub async fn connect(op: Operation, token: Option<&str>) -> Result<Self> {
+        use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+        let mut request = "ws://localhost/".into_client_request()?;
+        if let Some(token) = token {
+            request
+                .headers_mut()
+                .insert("Authorization", format!("Bearer {token}").parse()?);
+        }
         let socket = UnixStream::connect(state_dir()?.join("control.sock")).await?;
-        let (mut ws, _) = client_async("ws://localhost/", socket).await?;
+        let (mut ws, _) = client_async(request, socket).await?;
         ws.send(Message::text(serde_json::to_string(&op)?)).await?;
         Ok(Self(ws))
     }
