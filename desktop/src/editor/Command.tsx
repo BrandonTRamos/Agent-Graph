@@ -264,7 +264,7 @@ export function CommandFields({
         Add variable
       </button>
       <h3>Outputs</h3>
-      <small>{Object.keys(step.outputs.properties).join(", ")}</small>
+      <small>{Object.keys(step.outputs?.properties ?? {}).join(", ")}</small>
     </>
   );
 }

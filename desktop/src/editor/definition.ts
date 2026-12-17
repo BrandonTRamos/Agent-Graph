@@ -53,8 +53,10 @@ export interface Step {
     scope: string;
     inputs: Record<string, unknown>;
   };
+  // A Subworkflow Loop stops on until. An inline Loop holds its body in steps.
   loop?: {
-    until: NonNullable<Route["when"]>;
+    until?: NonNullable<Route["when"]>;
+    steps?: Step[];
     maxIterations?: number;
     onLimit?: string;
     fallback?: string;
@@ -84,7 +86,8 @@ export interface Step {
     timeoutSeconds?: number;
   };
   result?: Record<string, unknown>;
-  outputs: Schema;
+  // Absent only on an inline Loop, whose body Steps carry the outputs.
+  outputs?: Schema;
   next?: Route[];
 }
 
@@ -131,6 +134,11 @@ const kindLabels = {
   wait: "Wait",
   data: "Data",
 } as const;
+
+// Every Step, followed by the Steps of its inline Loop body.
+export function allSteps(steps: Step[]): Step[] {
+  return steps.flatMap((s) => [s, ...allSteps(s.loop?.steps ?? [])]);
+}
 
 export function stepKindLabel(step: Step) {
   return kindLabels[classifyStepKind(step)];

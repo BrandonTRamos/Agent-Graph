@@ -38,6 +38,7 @@ impl Run {
             retry_at: None,
             inputs: None,
             outputs: None,
+            repeat: false,
             id,
             workspace,
             coordinator: host,
@@ -53,10 +54,12 @@ impl Run {
         }
     }
 
+    // A nested invocation receives its starting scope from the caller: a
+    // Subworkflow sees only its mapped inputs, a Loop pass everything before it.
     pub(super) fn advance_graph(
         &mut self,
         db: &rusqlite::Connection,
-        iteration: Option<Value>,
+        scope: Option<Value>,
         at: i64,
         events: &mut Vec<Value>,
     ) {
@@ -69,9 +72,18 @@ impl Run {
         self.retry_at = None;
         let snapshot = self.snapshot.as_ref().unwrap();
 
-        let mut context = json!({"inputs":snapshot.inputs,"steps":{},"loop":iteration.unwrap_or_else(||json!({"index":1,"history":[]}))});
-        context["steps"] = self.step_outputs();
+        let mut context = scope.unwrap_or_else(
+            || json!({"inputs":snapshot.inputs,"steps":{},"loop":{"index":1,"history":[]}}),
+        );
+        let own = self.step_outputs(&snapshot.definition["steps"]);
+        context["steps"]
+            .as_object_mut()
+            .unwrap()
+            .extend(own.as_object().unwrap().clone());
         loop {
+            if self.repeat {
+                break;
+            }
             let snapshot = self.snapshot.as_ref().unwrap();
             let def = &snapshot.definition["steps"][self.current];
             let kind = crate::workflow::StepKind::of(def);
@@ -247,8 +259,11 @@ impl Run {
             };
             let attempt = step.attempts.last_mut().unwrap();
             attempt.finished_at = Some(at);
+            let body = crate::workflow::body(def);
             let outputs = match outputs.and_then(|v| {
-                crate::workflow::instance(&def["outputs"], &v)?;
+                if body.is_none() {
+                    crate::workflow::instance(&def["outputs"], &v)?;
+                }
                 Ok(v)
             }) {
                 Ok(v) => v,
@@ -291,7 +306,14 @@ impl Run {
                 .as_ref()
                 .and_then(|i| i.outputs.as_ref())
                 .unwrap_or(&outputs);
-            context["steps"][&step.id] = json!({"outputs":effective});
+            if let Some(body) = body {
+                let pass = step.iterations.last().unwrap().step_outputs(body);
+                for (id, outputs) in pass.as_object().unwrap() {
+                    context["steps"][id] = outputs.clone();
+                }
+            } else {
+                context["steps"][&step.id] = json!({"outputs":effective});
+            }
             let repair = kind == crate::workflow::StepKind::Command && outputs["exitCode"] != 0;
             let repair_reason =
                 repair.then(|| format!("Command exited with status {}", outputs["exitCode"]));
@@ -376,7 +398,11 @@ impl Run {
                 events.push(route);
             }
             let Some(to) = destination else { break };
-            self.current = self.steps.iter().position(|s| s.id == to).unwrap();
+            match self.steps.iter().position(|s| s.id == to) {
+                Some(index) => self.current = index,
+                // Only a Loop pass routes outside its own Steps: to its Loop.
+                None => self.repeat = true,
+            }
         }
         let definition = &self.snapshot.as_ref().unwrap().definition;
         if definition.get("outputs").is_some() {
@@ -420,11 +446,23 @@ pub(super) fn resolve(context: &Value, text: &str) -> Value {
 }
 
 impl Run {
-    pub(super) fn step_outputs(&self) -> Value {
+    // Outputs by Step ID. A finished inline Loop contributes the Steps of its
+    // final pass in place of its own entry.
+    pub(super) fn step_outputs(&self, defs: &Value) -> Value {
         let mut values = json!({});
-        for step in &self.steps {
-            if let Some(outputs) = step.attempts.last().and_then(Attempt::effective_outputs) {
-                values[&step.id] = json!({"outputs":outputs});
+        for (step, def) in self.steps.iter().zip(defs.as_array().unwrap()) {
+            let Some(outputs) = step.attempts.last().and_then(Attempt::effective_outputs) else {
+                continue;
+            };
+            match (crate::workflow::body(def), step.iterations.last()) {
+                (Some(body), Some(pass)) => {
+                    let pass = pass.step_outputs(body);
+                    values
+                        .as_object_mut()
+                        .unwrap()
+                        .extend(pass.as_object().unwrap().clone());
+                }
+                _ => values[&step.id] = json!({"outputs":outputs}),
             }
         }
         values

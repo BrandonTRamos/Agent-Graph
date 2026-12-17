@@ -24,6 +24,9 @@ pub struct Run {
     inputs: Option<Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) outputs: Option<Value>,
+    // A Loop pass that ended by routing back to its Loop, asking for another.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    repeat: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub workspace: Option<crate::workspace::Workspace>,
     coordinator: String,
@@ -250,6 +253,7 @@ impl Run {
             retry_at: None,
             inputs: None,
             outputs: None,
+            repeat: false,
             workspace: None,
             remaining_effects: None,
             coordinator: host.clone(),

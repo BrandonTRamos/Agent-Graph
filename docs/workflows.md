@@ -162,13 +162,49 @@ Copy [the child](../examples/pass.workflow.json) and [the parent](../examples/re
 
 A reusable Workflow declares an object schema in `outputs` and maps its `result` at every normal exit. In the editor select **Workflow** to define these fields. Add **Subworkflow** for one invocation or **Loop** for a bounded series of invocations. Select Global or the parent’s own Project, enter the filename, and use **Load contract** to copy the child output schema and map its inputs. The service validates the mappings and the matching output schema before launch. The last successful invocation supplies the call Step's outputs.
 
-The service resolves all calls before execution and rejects cycles. The current nesting limit is 16 Workflows including the root. Each call Step has a frozen entry in `snapshot.children`, keyed by Step ID and containing its own definition, files and children. A Project can use its own or Global definitions. Global definitions call other Global definitions. Trust is evaluated at invocation, including every pass through a Loop. Skipped calls request nothing. A nested approval displays the child's source, revision and inputs. The parent's approval diff includes execution changes in all dependencies.
+The service resolves all calls before execution and rejects cycles. The nesting limit is 16 levels along any path, counting the root file and each Subworkflow call and inline Loop body. Load, validation and save reject a deeper definition and name the Step. Each call Step has a frozen entry in `snapshot.children`, keyed by Step ID and containing its own definition, files and children. A Project can use its own or Global definitions. Global definitions call other Global definitions. Trust is evaluated at invocation, including every pass through a Loop. Skipped calls request nothing. A nested approval displays the child's source, revision and inputs. The parent's approval diff includes execution changes in all dependencies.
 
 A Loop uses the same condition format as a connection. Set `loop.until` to test a call output such as `steps.review.outputs.pass` or the one-based `loop.index`. In a Loop input mapping or stop condition, use `loop.previous.review.outputs.pass` to read the last invocation’s return value with a fallback for the first pass. After each successful pass the service tests the condition **before** enforcing `maxIterations` (default 5). Set `onLimit` to `pause` (default), `fail`, or `fallback` with a sibling Step ID in `loop.fallback`. A fallback receives the final validated outputs and takes precedence over ordinary connections.
 
 Inside the child, `steps.check.outputs.pass` only reads the current pass. Use `{{ loop.previous.check.outputs.pass ?? 0 }}` for the immediately preceding pass. A skipped Step has no output, so use a fallback or an existence guard. The array `loop.history` contains completed passes in order, each with `index`, `steps` keyed by ID and the returned `outputs`. A standalone invocation has index 1 and empty history.
 
 Watch exposes `steps[].iterations[]` with inputs, Steps, Attempts and outputs. Nested events retain a `callPath`. Each `loopEvaluated` event reports the rule, value, limit, outcome and reason. A paused Run exposes `loopPause`. To extend, send `{"op":"extendLoop","id":42,"decision":"42-loop-3","additional":1,"reason":"Verify the repair"}` using the actual Run and pause IDs. Only the desktop or an Override grant for this Run can extend it. The service records the actor, reason and new limit and resumes this Run with the same snapshot. Resume, retry and extension cannot satisfy pending human decisions.
+
+### Inline Loops
+
+A Loop Step can hold its body in `loop.steps` instead of calling another file. [Repair until approved](../examples/repair-loop.workflow.json) is one file this way.
+
+```json
+{
+  "id": "fix",
+  "loop": {
+    "maxIterations": 5,
+    "onLimit": "pause",
+    "steps": [
+      { "id": "implement", "…": "…", "next": [{ "to": "test" }] },
+      { "id": "test", "…": "…", "recovery": { "testFailure": { "fallback": "fix" } }, "next": [{ "to": "review" }] },
+      { "id": "review", "…": "…", "next": [{ "to": "fix", "when": { "ref": "steps.review.outputs.approved", "equals": false } }] }
+    ]
+  },
+  "next": [{ "to": "pr" }]
+}
+```
+
+A pass starts at the first body Step and follows routes among body Steps. A route or recovery fallback to the Loop's own ID ends the pass and requests another. A pass that ends any other way exits the Loop. There is no `until`. A counted Loop routes back while `loop.index` is below its count. A requested pass beyond `maxIterations` applies `onLimit` as above, and `extendLoop` works the same way. The `loop.fallback` route receives a final pass that asked for another. Validation follows only exits a Loop can take: when every pass routes back, Steps after the Loop are reached only through `loop.fallback`, and when no pass routes back, `loop.fallback` is never taken.
+
+Body Steps read `inputs`, outputs of Steps before the Loop, earlier body Steps of the same pass, `loop.index`, `loop.previous.<bodyStepId>.outputs` and `loop.history`. There is no input mapping. Steps after the Loop read body Steps directly, such as `steps.review.outputs.reviewedHead`, and receive the final pass's values. A body Step skipped in the final pass has no outputs, so a later reference needs a guard or fallback unless every exit passes through it. Besides `loop`, the Loop Step holds only `id`, `name`, `position`, `metadata`, `approval` and `next`. Any other field, such as `outputs`, `result`, `subworkflow`, `recovery` or another kind of work like `command` or `agent`, is rejected with the Step named.
+
+Step IDs are unique across the whole file, bodies included. Loops may nest, and `loop.*` always refers to the innermost Loop. Each body counts as one level toward the nesting limit above. A body Step routes only to Steps of the same body or to its Loop's ID. A Step outside a body routes to the Loop, never into it. Validation names the Step for each of these rules.
+
+The file has one execution revision and one start review. Its approval diff includes body Steps, and presentation fields in a body need no review. A Human Approval Gate or Full access request on a body Step asks on every pass that reaches it. A remembered Full access decision still applies.
+
+The service runs each pass as an anonymous child keyed by the Loop Step's ID, so `snapshot.children.<loopId>` holds the body and `steps[].iterations[]` holds the passes with their Steps and Attempts. Compared with a Subworkflow Loop:
+
+- A pass has no `inputs` or `outputs`. A pass that requested another has `"repeat": true`. Rows in `loop.history` have `outputs: null`.
+- The Loop Step's own Attempt returns `{}`.
+- `loopEvaluated` has no `rule` or `value`. Its `reason` is "Pass routed back for another" or "Pass ended without routing back", or the usual limit reason.
+- `loopPause.until` is `null`.
+- `callPath` frames name the same file. The `routed` event that ends a pass has `to` set to the Loop's ID.
 
 ### Parallel calls
 

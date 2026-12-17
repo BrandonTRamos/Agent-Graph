@@ -128,7 +128,10 @@ impl Run {
             route["to"] = json!(to);
             route["reason"] = json!(category);
             events.push(route);
-            self.current = self.steps.iter().position(|s| s.id == to).unwrap();
+            match self.steps.iter().position(|s| s.id == to) {
+                Some(index) => self.current = index,
+                None => self.repeat = true,
+            }
             return true;
         }
         false

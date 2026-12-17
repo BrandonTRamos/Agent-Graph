@@ -256,6 +256,9 @@ impl Entry {
 // Count only top-level steps in the outline, but resolve calls at every depth.
 fn collect_calls(step: &Value, calls: &mut Vec<Call>) {
     calls.extend(Call::from_step(step));
+    for nested in step["loop"]["steps"].as_array().into_iter().flatten() {
+        collect_calls(nested, calls);
+    }
     if let Some(parallel) = step.get("parallel") {
         for branch in
             std::iter::once(parallel).chain(parallel["branches"].as_array().into_iter().flatten())

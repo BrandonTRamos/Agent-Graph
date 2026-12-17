@@ -147,8 +147,6 @@ async fn example(mut f: Fixture, bare: &TempDir) -> Fixture {
     });
     let root = "issue-to-pr.workflow.json";
     for file in [
-        "multi-agent-review.workflow.json",
-        "repair-pass.workflow.json",
         "repair-loop.workflow.json",
         "delivery-pass.workflow.json",
         root,
@@ -159,29 +157,7 @@ async fn example(mut f: Fixture, bare: &TempDir) -> Fixture {
                 .replace("EXAMPLE-REVIEWER", "qa"),
         )
         .unwrap();
-        for step in def["steps"].as_array_mut().unwrap() {
-            if let Some(script) = step["scriptFile"].as_str() {
-                fs::copy(assets.join(script), dir.join(script)).unwrap();
-            }
-            if step["id"] == "implement" {
-                step["agent"]["provider"] = json!("scripted");
-                step["agent"]["model"] = json!("fixture");
-            }
-            if step["id"] == "review" {
-                for row in step["subworkflow"]["inputs"]["reviewers"]
-                    .as_array_mut()
-                    .unwrap()
-                {
-                    row["provider"] = match row["provider"].as_str().unwrap() {
-                        "codex" => json!("scripted"),
-                        "claude" => json!("scripted-claude"),
-                        _ => panic!(),
-                    };
-                    row["model"] = json!("fixture");
-                    row["effort"] = json!("high");
-                }
-            }
-        }
+        scripted(&mut def["steps"], &assets, &dir);
         let source = json!({"project":project,"file":file});
         let saved = request(
             &f.state,
@@ -327,8 +303,7 @@ async fn issue_to_pr_retests_and_reviews_a_ci_fix_then_verifies_only_the_merge()
         else {
             continue;
         };
-        let round = &step(local, "review")["iterations"][0]["steps"][0]["attempts"][0]["resources"]
-            ["round"];
+        let round = &step(local, "review")["attempts"][0]["resources"]["round"];
         let reviewers = &round["reviewers"];
         if !(0..2).all(|i| reviewers[i]["session"]["request"] == "Verdict?") {
             continue;
@@ -360,5 +335,32 @@ async fn issue_to_pr_retests_and_reviews_a_ci_fix_then_verifies_only_the_merge()
             assert!(r["run"].is_object(), "{r}");
         }
         replies += 1;
+    }
+}
+
+// Copy scripts and replace providers in every Step, including Loop bodies.
+fn scripted(steps: &mut Value, assets: &Path, dir: &Path) {
+    for step in steps.as_array_mut().unwrap() {
+        if let Some(body) = step.pointer_mut("/loop/steps") {
+            scripted(body, assets, dir);
+        }
+        if let Some(script) = step["scriptFile"].as_str() {
+            fs::copy(assets.join(script), dir.join(script)).unwrap();
+        }
+        if step["id"] == "implement" {
+            step["agent"]["provider"] = json!("scripted");
+            step["agent"]["model"] = json!("fixture");
+        }
+        if step["id"] == "review" {
+            for row in step["review"]["reviewers"].as_array_mut().unwrap() {
+                row["provider"] = match row["provider"].as_str().unwrap() {
+                    "codex" => json!("scripted"),
+                    "claude" => json!("scripted-claude"),
+                    _ => panic!(),
+                };
+                row["model"] = json!("fixture");
+                row["effort"] = json!("high");
+            }
+        }
     }
 }

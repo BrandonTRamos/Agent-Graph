@@ -92,7 +92,7 @@ pub fn dependencies(config: &Value, items: &[Value]) -> Result<Vec<Vec<Dependenc
 }
 
 pub(super) fn check_inputs(definition: &Value, inputs: &Value) -> Result<()> {
-    for step in definition["steps"].as_array().unwrap() {
+    for step in super::all_steps(&definition["steps"]) {
         let config = &step["parallel"];
         if let Some(text) = config["collection"].as_str() {
             let reference = super::Reference::parse(text)?;

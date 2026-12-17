@@ -1,6 +1,6 @@
 import { useRef, useState } from "react";
 import { Braces, Plus, Trash2 } from "lucide-react";
-import { routes } from "./definition";
+import { allSteps, routes } from "./definition";
 import type { Definition, Field, Schema, Step } from "./definition";
 
 const types: Field["type"][] = [
@@ -147,14 +147,17 @@ export function variables(draft: Definition, step: Step, includeSelf = false) {
     }
   const seen = new Set([step]);
   const result: Variable[] = [];
-  function collect(schema: Schema, prefix: string) {
-    for (const [key, field] of Object.entries(schema.properties))
+  function collect(schema: Schema | undefined, prefix: string) {
+    for (const [key, field] of Object.entries(schema?.properties ?? {}))
       result.push({ path: prefix + "." + key, type: field.type });
   }
   collect(draft.inputs, "inputs");
   for (const current of seen) {
     if (current !== step || includeSelf)
       collect(current.outputs, "steps." + current.id + ".outputs");
+    // Steps after an inline Loop read its body Steps directly.
+    for (const inner of allSteps(current.loop?.steps ?? []))
+      collect(inner.outputs, "steps." + inner.id + ".outputs");
     for (const prev of incoming.get(current.id) ?? []) seen.add(prev);
   }
   result.push(
@@ -275,7 +278,7 @@ function valueError(value: unknown, field: Field, required: boolean) {
 }
 
 export function inputError(step: Step) {
-  if (!step.result) return;
+  if (!step.result || !step.outputs) return;
   for (const [key, field] of Object.entries(step.outputs.properties)) {
     const error = valueError(
       Object.hasOwn(step.result, key) ? step.result[key] : undefined,
@@ -310,7 +313,7 @@ export function Mapping({
   const [raw, setRaw] = useState(() =>
     typeof value === "string" ? value : (JSON.stringify(value) ?? ""),
   );
-  const required = step.outputs.required?.includes(name) ?? false;
+  const required = step.outputs?.required?.includes(name) ?? false;
   return (
     <div className="ed-field">
       <b>

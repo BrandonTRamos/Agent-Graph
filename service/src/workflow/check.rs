@@ -30,11 +30,14 @@ struct Availability<'a> {
     possible: HashMap<String, &'a Value>,
     certain: HashSet<String>,
     sessions: HashSet<String>,
+    // A path that cannot run, such as the exit of a Loop that always repeats.
+    // Its Steps are still checked, but it never weakens a path that can.
+    unreachable: bool,
 }
 
 impl<'a> Availability<'a> {
     fn declare(&mut self, prefix: &str, schema: &'a Value) {
-        for (key, field) in schema["properties"].as_object().unwrap() {
+        for (key, field) in schema["properties"].as_object().into_iter().flatten() {
             self.possible.insert(format!("{prefix}.{key}"), field);
         }
         for key in schema["required"].as_array().into_iter().flatten() {
@@ -44,6 +47,13 @@ impl<'a> Availability<'a> {
     }
 
     fn merge(&mut self, other: Self) {
+        if other.unreachable && !self.unreachable {
+            return;
+        }
+        if self.unreachable && !other.unreachable {
+            *self = other;
+            return;
+        }
         self.possible.extend(other.possible);
         self.sessions.retain(|key| other.sessions.contains(key));
         self.certain.retain(|key| other.certain.contains(key));
@@ -126,6 +136,83 @@ fn recovery_edges(step: &Value) -> impl Iterator<Item = (&str, &str)> {
         .filter_map(|(category, rule)| Some((category.as_str(), rule["fallback"].as_str()?)))
 }
 
+// Where each Step lives: None at the top level, otherwise the ID of its Loop.
+type Owners<'a> = HashMap<&'a str, Option<&'a str>>;
+
+fn owners<'a>(steps: &'a Value, scope: Option<&'a str>, all: &mut Owners<'a>) -> Result<()> {
+    for step in steps.as_array().unwrap() {
+        let id = step["id"].as_str().unwrap();
+        ensure!(
+            all.insert(id, scope).is_none(),
+            "Step {id}.id: duplicate Step"
+        );
+        if let Some(body) = super::body(step) {
+            owners(body, Some(id), all)?;
+        }
+    }
+    Ok(())
+}
+
+// Explain why a route target is not a Step of this scope.
+fn crossing(owners: &Owners, scope: Option<&str>, to: &str) -> String {
+    let Some(mut owner) = owners.get(to).copied() else {
+        return format!("unknown Step {to}");
+    };
+    let mut entered = to;
+    while owner != scope {
+        let Some(id) = owner else {
+            let id = scope.unwrap();
+            return format!("{to} is outside Loop {id}. Route to {id} to request another pass");
+        };
+        entered = id;
+        owner = owners[id];
+    }
+    format!("{to} is inside Loop {entered}. Route to {entered} instead")
+}
+
+static LOOP: std::sync::LazyLock<Value> = std::sync::LazyLock::new(
+    || serde_json::json!({"properties":{"index":{"type":"integer","minimum":1},"history":{"type":"array"}},"required":["index","history"]}),
+);
+
+impl<'a> Availability<'a> {
+    // Replace the loop variables and agent sessions with those of another scope.
+    fn scoped(mut self, from: &Self) -> Self {
+        let looping = |key: &String| key.starts_with("loop.");
+        self.possible.retain(|key, _| !looping(key));
+        self.certain.retain(|key| !looping(key));
+        for (key, schema) in from.possible.iter().filter(|(key, _)| looping(key)) {
+            self.possible.insert(key.clone(), schema);
+        }
+        self.certain
+            .extend(from.certain.iter().filter(|key| looping(key)).cloned());
+        self.sessions.clone_from(&from.sessions);
+        self
+    }
+
+    // A pass sees everything before its Loop plus its own loop variables.
+    // Sessions stay within the pass that opened them.
+    fn pass(&self, body: &'a Value) -> Self {
+        let mut own = Self::default();
+        own.declare("loop", &LOOP);
+        own.previous(body);
+        self.clone().scoped(&own)
+    }
+
+    fn previous(&mut self, steps: &'a Value) {
+        for step in super::all_steps(steps) {
+            let id = step["id"].as_str().unwrap();
+            for (name, schema) in step["outputs"]["properties"]
+                .as_object()
+                .into_iter()
+                .flatten()
+            {
+                self.possible
+                    .insert(format!("loop.previous.{id}.outputs.{name}"), schema);
+            }
+        }
+    }
+}
+
 pub fn graph(
     definition: &Value,
     files: &super::Files,
@@ -141,39 +228,78 @@ pub fn graph(
         crate::execution::reject_credentials(&serde_json::json!(files))?;
     }
     record(&definition["inputs"]).context("inputs")?;
-    let steps = definition["steps"].as_array().unwrap();
-    let mut ids = HashMap::new();
-    for (i, step) in steps.iter().enumerate() {
-        let id = step["id"].as_str().unwrap();
-        ensure!(ids.insert(id, i).is_none(), "Step {id}.id: duplicate Step");
-        record(&step["outputs"]).with_context(|| format!("Step {id}.outputs"))?;
+    let mut all = Owners::new();
+    owners(&definition["steps"], None, &mut all)?;
+    let mut initial = Availability::default();
+    initial.declare("inputs", &definition["inputs"]);
+    initial.declare("loop", &LOOP);
+    initial.previous(&definition["steps"]);
+    let ends = walk(&all, files, &definition["steps"], None, children, initial)?;
+    if definition.get("outputs").is_some()
+        && let Some(fields) = ends.exit
+    {
+        let outputs = &definition["outputs"];
+        record(outputs).context("Workflow outputs")?;
+        mapping(&fields, &definition["result"], outputs, "Workflow result")?;
     }
-    let mut incoming = vec![0; steps.len()];
+    Ok(())
+}
+
+// What is available where a pass, or the top-level graph, ends.
+struct Ends<'a> {
+    // No route taken: the graph finishes and an enclosing Loop exits.
+    exit: Option<Availability<'a>>,
+    // A route to the enclosing Loop: the pass asks for another.
+    again: Option<Availability<'a>>,
+}
+
+fn walk<'a>(
+    owners: &Owners<'a>,
+    files: &'a super::Files,
+    steps: &'a Value,
+    scope: Option<&'a str>,
+    children: &'a std::collections::BTreeMap<String, super::Snapshot>,
+    start: Availability<'a>,
+) -> Result<Ends<'a>> {
+    let steps = steps.as_array().unwrap();
+    let ids: HashMap<_, _> = steps
+        .iter()
+        .enumerate()
+        .map(|(i, step)| (step["id"].as_str().unwrap(), i))
+        .collect();
+    // A route to the enclosing Loop arrives at a virtual Step after the last.
+    let again = steps.len();
+    let resolve = |to: &str, field: String| -> Result<usize> {
+        if Some(to) == scope {
+            return Ok(again);
+        }
+        ids.get(to)
+            .copied()
+            .with_context(|| format!("{field}: {}", crossing(owners, scope, to)))
+    };
+    for step in steps {
+        if super::body(step).is_none() {
+            let id = step["id"].as_str().unwrap();
+            record(&step["outputs"]).with_context(|| format!("Step {id}.outputs"))?;
+        }
+    }
+    let mut incoming = vec![0; steps.len() + 1];
     for step in steps {
         let id = step["id"].as_str().unwrap();
         for (category, to) in recovery_edges(step) {
-            let dest = ids
-                .get(to)
-                .with_context(|| format!("Step {id}.recovery.{category}: unknown Step {to}"))?;
-            incoming[*dest] += 1;
+            incoming[resolve(to, format!("Step {id}.recovery.{category}"))?] += 1;
         }
         if let Some(to) = step["loop"]["fallback"].as_str() {
-            let dest = ids
-                .get(to)
-                .with_context(|| format!("Step {id}.loop.fallback: unknown Step {to}"))?;
-            incoming[*dest] += 1;
+            incoming[resolve(to, format!("Step {id}.loop.fallback"))?] += 1;
         }
         if let Some(edges) = step["next"].as_array() {
             for (n, edge) in edges.iter().enumerate() {
                 let to = edge["to"].as_str().unwrap();
-                let dest = ids
-                    .get(to)
-                    .with_context(|| format!("Step {id}.next[{n}].to: unknown Step {to}"))?;
+                incoming[resolve(to, format!("Step {id}.next[{n}].to"))?] += 1;
                 ensure!(
                     edge.get("when").is_some() || n + 1 == edges.len(),
                     "Step {id}.next[{n}]: default must be last"
                 );
-                incoming[*dest] += 1;
             }
         }
     }
@@ -184,23 +310,12 @@ pub fn graph(
     }
     let mut visited = HashSet::new();
     let mut exits: Option<Availability> = None;
-    let mut paths = vec![None; steps.len()];
-    let mut initial = Availability::default();
-    initial.declare("inputs", &definition["inputs"]);
-    static LOOP: std::sync::LazyLock<Value> = std::sync::LazyLock::new(
-        || serde_json::json!({"properties":{"index":{"type":"integer","minimum":1},"history":{"type":"array"}},"required":["index","history"]}),
-    );
-    initial.declare("loop", &LOOP);
-    for step in steps {
-        let id = step["id"].as_str().unwrap();
-        for (name, schema) in step["outputs"]["properties"].as_object().unwrap() {
-            initial
-                .possible
-                .insert(format!("loop.previous.{id}.outputs.{name}"), schema);
-        }
-    }
-    paths[0] = Some(initial);
+    let mut paths = vec![None; steps.len() + 1];
+    paths[0] = Some(start);
     while let Some(index) = ready.pop_front() {
+        if index == again {
+            continue;
+        }
         visited.insert(index);
         let step = &steps[index];
         let id = step["id"].as_str().unwrap();
@@ -255,7 +370,25 @@ pub fn graph(
             })
             .with_context(|| format!("Step {id}.github"))?;
         }
-        if let Some(child) = children.get(id) {
+        // Steps after an inline Loop read its final pass. A loop.fallback
+        // receives a final pass that asked for another.
+        let mut repeated = None;
+        if let Some(body) = super::body(step) {
+            let ends = walk(
+                owners,
+                files,
+                body,
+                Some(id),
+                &children[id].children,
+                fields.pass(body),
+            )?;
+            let absent = || Availability {
+                unreachable: true,
+                ..fields.clone()
+            };
+            repeated = Some(ends.again.map_or_else(absent, |a| a.scoped(&fields)));
+            fields = ends.exit.map_or_else(absent, |e| e.scoped(&fields));
+        } else if let Some(child) = children.get(id) {
             let label = format!("Step {id}.subworkflow");
             ensure!(
                 child.definition.get("outputs").is_some(),
@@ -387,7 +520,7 @@ pub fn graph(
             .with_context(|| format!("Step {id}.prompt"))?;
         }
         for (category, to) in recovery_edges(step) {
-            let dest = ids[to];
+            let dest = ids.get(to).copied().unwrap_or(again);
             let mut branch = fields.clone();
             // Test failures expose a validated Command result. No other failure
             // promises a value, including invalid agent output.
@@ -421,7 +554,7 @@ pub fn graph(
             .as_array()
             .and_then(|v| v.last())
             .is_none_or(|edge| edge.get("when").is_some());
-        if can_exit && definition.get("outputs").is_some() {
+        if can_exit {
             if let Some(exit) = &mut exits {
                 exit.merge(fields.clone());
             } else {
@@ -431,6 +564,7 @@ pub fn graph(
         let fallback = step["loop"]
             .get("fallback")
             .map(|to| serde_json::json!({"to":to}));
+        let routes = step["next"].as_array().map_or(0, Vec::len);
         for (n, edge) in step["next"]
             .as_array()
             .into_iter()
@@ -438,6 +572,10 @@ pub fn graph(
             .chain(fallback.iter())
             .enumerate()
         {
+            let fields = match &repeated {
+                Some(fields) if n == routes => fields,
+                _ => &fields,
+            };
             let mut branch = fields.clone();
             if let Some(rule) = edge.get("when") {
                 let path = rule["ref"].as_str().unwrap();
@@ -460,7 +598,10 @@ pub fn graph(
                     instance(schema, &rule["equals"]).context(field)?;
                 }
             }
-            let dest = ids[edge["to"].as_str().unwrap()];
+            let dest = ids
+                .get(edge["to"].as_str().unwrap())
+                .copied()
+                .unwrap_or(again);
             branch.arrive(&mut paths[dest], &mut incoming[dest], dest, &mut ready);
         }
     }
@@ -471,12 +612,10 @@ pub fn graph(
             step["id"]
         );
     }
-    if let Some(fields) = exits {
-        let outputs = &definition["outputs"];
-        record(outputs).context("Workflow outputs")?;
-        mapping(&fields, &definition["result"], outputs, "Workflow result")?;
-    }
-    Ok(())
+    Ok(Ends {
+        exit: exits,
+        again: paths[again].take(),
+    })
 }
 
 fn check_path<'a>(

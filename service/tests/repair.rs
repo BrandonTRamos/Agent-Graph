@@ -58,18 +58,28 @@ fn last(step: &Value) -> &Value {
         .unwrap_or(&Value::Null)
 }
 fn round(pass: &Value) -> &Value {
-    &last(&step(pass, "review")["iterations"][0]["steps"][0])["resources"]["round"]
+    &last(step(pass, "review"))["resources"]["round"]
 }
 // Call the reusable example from a separate Workflow. A local marker
 // stands in for the first publishing action and checks the returned head.
 fn caller() -> Value {
     let child = example("repair-loop.workflow.json");
+    let inputs: serde_json::Map<_, _> = child["inputs"]["required"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|name| {
+            (
+                name.as_str().unwrap().to_owned(),
+                json!(format!("{{{{ inputs.{} }}}}", name.as_str().unwrap())),
+            )
+        })
+        .collect();
     json!({
         "version":1, "name":"Local delivery", "inputs":child["inputs"],
         "steps":[{
             "id":"repair",
-            "subworkflow":{"scope":"project","file":"repair-loop.workflow.json",
-                "inputs":child["steps"][0]["subworkflow"]["inputs"]},
+            "subworkflow":{"scope":"project","file":"repair-loop.workflow.json","inputs":inputs},
             "outputs":child["outputs"],
             "next":[{"to":"deliver","when":{"ref":"steps.repair.outputs.approved","equals":true}}]
         },{
@@ -95,25 +105,20 @@ impl Fixture {
         let base = git(p, &["rev-parse", "HEAD"]);
         request(&state, json!({"op":"registerProject","path":p})).await;
         let root = "local-delivery.workflow.json";
-        for file in [
-            "multi-agent-review.workflow.json",
-            "repair-pass.workflow.json",
-            "repair-loop.workflow.json",
-            root,
-        ] {
+        for file in ["repair-loop.workflow.json", root] {
             let mut def = if file == root {
                 caller()
             } else {
                 example(file)
             };
-            if file == "repair-pass.workflow.json" {
-                let steps = def["steps"].as_array_mut().unwrap();
+            if file == "repair-loop.workflow.json" {
+                let steps = def["steps"][0]["loop"]["steps"].as_array_mut().unwrap();
                 let agent = &mut steps[0]["agent"];
                 assert_eq!(agent["provider"], "codex");
                 agent["provider"] = json!("scripted");
                 agent["model"] = json!("fixture");
-                let reviewers = &mut steps.iter_mut().find(|s| s["id"] == "review").unwrap()["subworkflow"]
-                    ["inputs"]["reviewers"];
+                let reviewers = &mut steps.iter_mut().find(|s| s["id"] == "review").unwrap()["review"]
+                    ["reviewers"];
                 assert_eq!(reviewers[0]["provider"], "codex");
                 assert_eq!(reviewers[1]["provider"], "claude");
                 for row in reviewers.as_array_mut().unwrap() {
@@ -300,7 +305,7 @@ async fn duplicate_exports_require_a_passing_rebuild_and_two_new_approvals() {
     }
     let routes: Vec<_> = events
         .iter()
-        .filter(|e| e["kind"] == "routed" && e["to"] == "repair")
+        .filter(|e| e["kind"] == "routed" && e["to"] == "repairLoop")
         .collect();
     assert_eq!(routes.len(), 2);
     assert_eq!(routes[0]["callPath"][1]["stepId"], "test");
@@ -332,9 +337,7 @@ async fn invalid_report_survives_restart_as_pending_then_exits_on_the_last_pass(
     assert!(last(step(&fresh, "deliver")).is_null());
     f.reply(&fresh, 1, "approve repair").await;
     f.reply(&fresh, 0, "malformed").await;
-    let pending = f
-        .until(|r| step(&passes(r)[2], "review")["iterations"][0]["retryAt"] == 2000)
-        .await;
+    let pending = f.until(|r| passes(r)[2]["retryAt"] == 2000).await;
     let old = round(&passes(&pending)[2]);
     assert!(old["reviewers"][0]["report"].is_null());
     assert_eq!(old["reviewers"][1]["report"]["verdict"], "approve");
@@ -345,9 +348,7 @@ async fn invalid_report_survives_restart_as_pending_then_exits_on_the_last_pass(
     f.client = connect(&f.state, json!({"op":"watch","after":0})).await;
     let correction = f
         .until(|r| {
-            let review = step(&passes(r)[2], "review");
-            let evaluate = &review["iterations"][0]["steps"][0];
-            last(evaluate)["number"] == 2
+            last(step(&passes(r)[2], "review"))["number"] == 2
                 && round(&passes(r)[2])["reviewers"][0]["session"]["request"] == "Verdict?"
         })
         .await;
@@ -400,10 +401,34 @@ async fn overrun_never_exports_an_unapproved_head_even_when_the_fallback_succeed
         assert!(last(step(&blocked, "deliver")).is_null());
         if policy == "fallback" {
             assert_eq!(last(step(repair(&blocked), "stop"))["status"], "succeeded");
+            // No commit was approved, so none is handed off.
             assert_eq!(blocked["outputs"]["reviewedHead"], "");
             assert_eq!(blocked["outputs"]["approved"], false);
         } else {
             assert!(blocked["outputs"].is_null());
         }
     }
+}
+
+#[tokio::test]
+async fn a_rejected_commit_is_not_handed_off_when_the_limit_fallback_succeeds() {
+    let mut f = Fixture::start(2, "./export-test", "fallback").await;
+    let both = f.both(2).await;
+    let rejected = round(&passes(&both)[1])["head"].clone();
+    assert!(rejected.as_str().is_some_and(|head| head.len() == 40));
+    f.reply(&both, 1, "approve repair").await;
+    f.reply(&both, 0, "requestChanges").await;
+    let done = f.until(|r| r["status"] == "succeeded").await;
+    let pass = &passes(&done)[1];
+    assert_eq!(
+        last(step(pass, "review"))["outputs"]["reviewedHead"],
+        rejected
+    );
+    assert_eq!(last(step(pass, "review"))["outputs"]["approved"], false);
+    assert!(last(step(pass, "accepted")).is_null());
+    assert_eq!(last(step(repair(&done), "stop"))["status"], "succeeded");
+    assert!(last(step(repair(&done), "ready")).is_null());
+    assert!(last(step(&done, "deliver")).is_null());
+    assert_eq!(done["outputs"]["approved"], false);
+    assert_eq!(done["outputs"]["reviewedHead"], "");
 }
