@@ -74,28 +74,29 @@ impl Viewers {
     }
 }
 
+#[derive(serde::Deserialize)]
+struct Rules {
+    categories: std::collections::HashMap<String, String>,
+    rules: Vec<(String, std::collections::HashMap<String, Value>)>,
+}
+static RULES: std::sync::LazyLock<Rules> = std::sync::LazyLock::new(|| {
+    serde_json::from_str(include_str!("../../local-api/notifications.json")).unwrap()
+});
+
+pub fn known_category(key: &str) -> bool {
+    RULES.categories.contains_key(key)
+}
+
+// First matching rule wins. null means the field must be present.
 fn category(event: &Value) -> Option<(&'static str, &'static str)> {
-    match event["recovery"]["category"].as_str() {
-        Some("rateLimit") => return Some(("rates", "Rate limits")),
-        Some("authentication") => return Some(("auth", "Authentication")),
-        _ => {}
-    }
-    match event["kind"].as_str()? {
-        "approvalRequested" => Some(("decisions", "Decisions")),
-        "loopEvaluated" if event["outcome"] == "pause" => Some(("decisions", "Decisions")),
-        "sessionWaiting" => Some(("questions", "Questions")),
-        "succeeded" => Some(("completed", "Completion")),
-        "failed" | "rejected" | "stepFailed" | "branchFailed" => Some(("failures", "Failures")),
-        "githubFinished" if event["github"].get("environment").is_some() => {
-            Some(("deployments", "Deployments"))
-        }
-        "deploymentVerified" | "deploymentFailed" | "deploymentUnknown" => {
-            Some(("deployments", "Deployments"))
-        }
-        "stalled" => Some(("stalls", "Stalls")),
-        "thresholdExceeded" => Some(("thresholds", "Thresholds")),
-        _ => None,
-    }
+    let (key, _) = RULES.rules.iter().find(|(_, fields)| {
+        fields.iter().all(|(path, expected)| {
+            path.split('.')
+                .try_fold(event, |v, k| v.get(k))
+                .is_some_and(|actual| expected.is_null() || expected == actual)
+        })
+    })?;
+    Some((key, RULES.categories.get(key)?))
 }
 
 impl Store {

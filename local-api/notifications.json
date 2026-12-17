@@ -1,0 +1,35 @@
+{
+  "categories": {
+    "decisions": "Decisions",
+    "questions": "Questions",
+    "completed": "Completion",
+    "failures": "Failures",
+    "deployments": "Deployments",
+    "rates": "Rate limits",
+    "auth": "Authentication",
+    "stalls": "Stalls",
+    "thresholds": "Thresholds"
+  },
+  "rules": [
+    ["rates", { "recovery.category": "rateLimit" }],
+    ["auth", { "recovery.category": "authentication" }],
+    ["deployments", { "kind": "githubFinished", "github.environment": null }],
+    ["failures", { "timedOut": true }],
+    ["decisions", { "outcome": "pause" }],
+    ["deployments", { "milestone": "deploymentVerified" }],
+    ["decisions", { "kind": "interventionRequired" }],
+    ["decisions", { "kind": "approvalRequested" }],
+    ["decisions", { "kind": "integrationPaused" }],
+    ["questions", { "kind": "sessionWaiting" }],
+    ["completed", { "kind": "succeeded" }],
+    ["failures", { "kind": "rejected" }],
+    ["failures", { "kind": "failed" }],
+    ["failures", { "kind": "stepFailed" }],
+    ["failures", { "kind": "branchFailed" }],
+    ["deployments", { "kind": "deploymentFailed" }],
+    ["deployments", { "kind": "deploymentUnknown" }],
+    ["deployments", { "kind": "deploymentVerified" }],
+    ["stalls", { "kind": "stalled" }],
+    ["thresholds", { "kind": "thresholdExceeded" }]
+  ]
+}

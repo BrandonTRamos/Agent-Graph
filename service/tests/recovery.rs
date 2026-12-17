@@ -671,3 +671,36 @@ async fn cancelling_an_unverified_write_never_releases_its_waiting_replacement()
         }
     }
 }
+
+#[tokio::test]
+async fn unknown_write_requests_a_decision_with_no_viewer() {
+    let fixture = Remote::new();
+    let endpoint = fixture.state.path().join("alerts.sock");
+    let listener = tokio::net::UnixListener::bind(&endpoint).unwrap();
+    let _service = launch_configured(&fixture.state, Some(1000), true, |cmd| {
+        cmd.env(
+            "AGENT_GRAPH_TEST_ADAPTER",
+            fixture.state.path().join("remote"),
+        )
+        .env("AGENT_GRAPH_TEST_KIND", "write")
+        .env("AGENT_GRAPH_TEST_ALERT_SOCKET", &endpoint);
+    });
+    start(&fixture.state, json!([remote_step()])).await;
+    let prefs = request(
+        &fixture.state,
+        json!({"op":"setNotifications","id":1,"native":true,"muted":[],"group":true}),
+    )
+    .await;
+    assert_eq!(prefs["saved"], true);
+    fixture.reply("execute", json!({"failure":"network"})).await;
+    fixture.reply("verify", json!({"failure":"unknown"})).await;
+    let (mut socket, _) =
+        tokio::time::timeout(std::time::Duration::from_secs(3), listener.accept())
+            .await
+            .unwrap()
+            .unwrap();
+    use tokio::io::AsyncReadExt;
+    let mut message = String::new();
+    socket.read_to_string(&mut message).await.unwrap();
+    assert_eq!(message, "Run #1 · Decisions");
+}

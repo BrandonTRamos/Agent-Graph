@@ -332,18 +332,7 @@ impl Service {
                 until,
             } => {
                 ensure!(
-                    muted.iter().all(|s| matches!(
-                        s.as_str(),
-                        "decisions"
-                            | "questions"
-                            | "completed"
-                            | "failures"
-                            | "deployments"
-                            | "rates"
-                            | "auth"
-                            | "stalls"
-                            | "thresholds"
-                    )),
+                    muted.iter().all(|s| crate::alerts::known_category(s)),
                     "Invalid notification category"
                 );
                 ensure!(from.iter().chain(until.iter()).all(|v|v.len()==5 && v.bytes().all(|b|b.is_ascii_digit()||b==b':')),"Invalid quiet hours");

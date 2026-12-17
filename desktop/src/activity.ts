@@ -1,3 +1,4 @@
+import notifications from "../../local-api/notifications.json";
 import type { Activity } from "./service";
 export const labels = {
   trigger: "Trigger",
@@ -78,49 +79,29 @@ export const labels = {
   succeeded: "Run succeeded",
 };
 export type ActivityKind = keyof typeof labels;
-export const categories = {
-  decisions: "Decisions",
-  questions: "Questions",
-  completed: "Completion",
-  failures: "Failures",
-  deployments: "Deployments",
-  rates: "Rate limits",
-  auth: "Authentication",
-  stalls: "Stalls",
-  thresholds: "Thresholds",
-};
+export const categories = notifications.categories;
 export type Category = keyof typeof categories;
-const kinds: Partial<Record<ActivityKind, Category>> = {
-  approvalRequested: "decisions",
 
-  sessionWaiting: "questions",
-  succeeded: "completed",
-  rejected: "failures",
-  failed: "failures",
-  stepFailed: "failures",
-  branchFailed: "failures",
-
-  deploymentFailed: "deployments",
-  deploymentUnknown: "deployments",
-  deploymentVerified: "deployments",
-
-  stalled: "stalls",
-  thresholdExceeded: "thresholds",
-};
+// First matching rule wins. null means the field must be present.
 export function categoryOf(e: Activity): Category | undefined {
-  if (e.recovery?.category === "rateLimit") return "rates";
-  if (e.recovery?.category === "authentication") return "auth";
-  if (
-    e.kind === "githubFinished" &&
-    e.github &&
-    typeof e.github === "object" &&
-    "environment" in e.github
-  )
-    return "deployments";
-  if (e.timedOut) return "failures";
-  if (e.outcome === "pause") return "decisions";
-  if (e.milestone === "deploymentVerified") return "deployments";
-  return Object.hasOwn(kinds, e.kind) ? kinds[e.kind] : undefined;
+  for (const [key, fields] of notifications.rules) {
+    if (typeof key !== "string" || typeof fields !== "object") continue;
+    if (
+      Object.entries(fields).every(([path, expected]) => {
+        const actual = path
+          .split(".")
+          .reduce<unknown>(
+            (value, part) =>
+              value && typeof value === "object" && Object.hasOwn(value, part)
+                ? (value as Record<string, unknown>)[part]
+                : undefined,
+            e,
+          );
+        return expected === null ? actual !== undefined : actual === expected;
+      })
+    )
+      return key as Category;
+  }
 }
 
 export function pausesRun(e: Activity) {
