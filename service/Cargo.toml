@@ -15,7 +15,7 @@ futures-util.workspace = true
 agent-graph-api = { path = "../local-api" }
 serde.workspace = true
 serde_json.workspace = true
-tokio.workspace = true
+tokio = { workspace = true, features = ["io-util"] }
 tokio-tungstenite.workspace = true
 rusqlite = { version = "0.44", features = ["bundled"] }
 hostname = "0.4"

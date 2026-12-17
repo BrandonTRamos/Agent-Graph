@@ -164,12 +164,14 @@ pub fn schema() -> Value {
 
 type Files = std::collections::BTreeMap<String, String>;
 
+pub(crate) fn executable(step: &Value) -> bool {
+    step.get("agent").is_some() || step.get("command").is_some() || step.get("typescript").is_some()
+}
+
 fn validate(definition: &Value, file: &std::path::Path) -> Result<Files> {
-    let commands = definition["steps"].as_array().is_some_and(|steps| {
-        steps
-            .iter()
-            .any(|s| s.get("command").or(s.get("agent")).is_some())
-    });
+    let commands = definition["steps"]
+        .as_array()
+        .is_some_and(|steps| steps.iter().any(executable));
     if commands {
         crate::execution::public_data(definition)?;
     }
@@ -365,7 +367,7 @@ impl Snapshot {
             .as_array()
             .unwrap()
             .iter()
-            .any(|step| step.get("command").or(step.get("agent")).is_some() && predicate(step))
+            .any(|step| executable(step) && predicate(step))
             || self
                 .children
                 .values()

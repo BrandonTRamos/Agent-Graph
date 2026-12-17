@@ -1,6 +1,7 @@
 mod agent;
 mod calls;
 mod command;
+mod deployment;
 mod graph;
 mod intervention;
 mod parallel;
@@ -81,6 +82,8 @@ struct Attempt {
     profile: Option<Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
     resources: Option<Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    deployment: Option<deployment::Deployment>,
 }
 
 impl Run {
@@ -121,6 +124,7 @@ impl Run {
                         prompt: None,
                         profile: None,
                         resources: None,
+                        deployment: None,
                     }],
                 },
                 Step {
@@ -217,6 +221,7 @@ impl Run {
             prompt: None,
             profile: None,
             resources: None,
+            deployment: None,
         });
         events.push(
             json!({"kind":"succeeded","at":at,"runId":self.id,"stepId":"report","attempt":1}),
@@ -256,6 +261,10 @@ impl Run {
                 if self.loop_pause.is_some() {
                     return Err("Extend the Loop or cancel this Run");
                 }
+                if let Some(a) = self.unresolved_deployment() {
+                    a.status = Status::Running;
+                    a.output = None;
+                }
                 self.status = Status::Running;
                 "resumed"
             }
@@ -278,11 +287,34 @@ impl Run {
                         .map(|ws| format!("Workspace retained at {}", ws.path.display()))
                         .collect(),
                 );
+                if let Some(a) = self.unresolved_deployment() {
+                    let d = a.deployment.as_mut().unwrap();
+                    d.status = deployment::State::Unknown;
+                    let effect = format!(
+                        "Verify deployment {}. Cancellation cannot undo the request.",
+                        d.operation
+                    );
+                    self.remaining_effects.as_mut().unwrap().push(effect);
+                }
                 "cancelled"
             }
             Operation::Retry { .. }
                 if matches!(self.status, Status::Failed | Status::Cancelled) =>
             {
+                if self
+                    .active_attempt_mut()
+                    .and_then(|a| a.deployment.as_ref())
+                    .is_some_and(|d| d.status == deployment::State::Succeeded)
+                {
+                    return Err(
+                        "Deployment already verified. Inspect the Workflow output mapping before starting a new Run.",
+                    );
+                }
+                if self.unresolved_deployment().is_some() {
+                    return Err(
+                        "Verify the outstanding deployment on the target. Retry cannot safely repeat this request.",
+                    );
+                }
                 self.status = Status::Running;
                 self.remaining_effects = None;
                 self.finished_at = None;
@@ -302,6 +334,7 @@ impl Run {
                         prompt: None,
                         profile: None,
                         resources: None,
+                        deployment: None,
                     });
                 }
                 "retried"
@@ -338,7 +371,7 @@ impl Run {
                 if let Some(attempt) = step
                     .attempts
                     .last_mut()
-                    .filter(|a| a.status == Status::Running)
+                    .filter(|a| matches!(a.status, Status::Running | Status::Paused))
                 {
                     if let Some(session) = attempt.session.as_mut() {
                         session["actions"] = json!([]);

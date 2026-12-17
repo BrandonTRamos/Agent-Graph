@@ -11,9 +11,16 @@ use std::{
 };
 
 // Classic BPF for seccomp_data. Reject alternate ABIs before matching syscall
-// numbers. Workspace payloads have no sockets (including Unix). Only the
-// authenticated controller needs sockets. Neither can trace other processes.
-pub(crate) fn filter(children: bool, controller: bool) -> Result<File> {
+// numbers. No sockets (including Unix), async syscall submission or host tracing.
+fn filter(children: bool, threads: bool) -> Result<File> {
+    syscall_filter(children, threads, false)
+}
+pub(crate) fn controller_filter() -> Result<File> {
+    syscall_filter(false, true, true)
+}
+// Only the trusted controller may open sockets. Both V8 and Codex need
+// threads, and neither is permitted to fork subprocesses.
+fn syscall_filter(children: bool, threads: bool, controller: bool) -> Result<File> {
     ensure!(
         cfg!(target_arch = "x86_64"),
         "Unsupported sandbox architecture"
@@ -54,26 +61,18 @@ pub(crate) fn filter(children: bool, controller: bool) -> Result<File> {
         emit(0x15, 0, 1, nr as u32)?;
         emit(6, 0, 0, libc::SECCOMP_RET_ERRNO | libc::EPERM as u32)?;
     }
-    if controller {
-        // Only the trusted provider client can reach its API. Permit Rust worker
-        // threads, but no subprocess (including via posix_spawn or clone3).
+    if !children {
+        // glibc falls back to clone on ENOSYS. Permit only threads for V8.
         emit(0x15, 0, 1, libc::SYS_clone3 as u32)?;
         emit(6, 0, 0, libc::SECCOMP_RET_ERRNO | libc::ENOSYS as u32)?;
-        for nr in [libc::SYS_fork, libc::SYS_vfork] {
-            emit(0x15, 0, 1, nr as u32)?;
-            emit(6, 0, 0, libc::SECCOMP_RET_ERRNO | libc::EPERM as u32)?;
+        if threads {
+            emit(0x15, 0, 3, libc::SYS_clone as u32)?;
+            emit(0x20, 0, 0, 16)?; // args[0], flags
+            emit(0x45, 0, 1, libc::CLONE_THREAD as u32)?;
+            emit(6, 0, 0, libc::SECCOMP_RET_ALLOW)?;
+            emit(0x20, 0, 0, 0)?;
         }
-        emit(0x15, 0, 3, libc::SYS_clone as u32)?;
-        emit(0x20, 0, 0, 16)?; // args[0]
-        emit(0x45, 1, 0, libc::CLONE_THREAD as u32)?;
-        emit(6, 0, 0, libc::SECCOMP_RET_ERRNO | libc::EPERM as u32)?;
-    } else if !children {
-        for nr in [
-            libc::SYS_clone,
-            libc::SYS_clone3,
-            libc::SYS_fork,
-            libc::SYS_vfork,
-        ] {
+        for nr in [libc::SYS_clone, libc::SYS_fork, libc::SYS_vfork] {
             emit(0x15, 0, 1, nr as u32)?;
             emit(6, 0, 0, libc::SECCOMP_RET_ERRNO | libc::EPERM as u32)?;
         }
@@ -264,6 +263,12 @@ pub(super) fn spawn(
     for arg in config["argv"].as_array().unwrap() {
         cmd.arg(arg.as_str().unwrap());
     }
+    let child = launch(cmd, fds)?;
+    drop(mounts);
+    Ok((child, reaped))
+}
+
+fn launch(mut cmd: Command, fds: Vec<i32>) -> Result<std::process::Child> {
     // Only async-signal-safe system calls between fork and exec. Bubblewrap
     // consumes the explicitly passed descriptors and closes other inherited descriptors.
     unsafe {
@@ -303,6 +308,88 @@ pub(super) fn spawn(
         .stderr(Stdio::piped())
         .spawn()
         .context("Cannot start bubblewrap. Check Host isolation support")?;
-    drop(mounts);
-    Ok((child, reaped))
+    Ok(child)
+}
+
+// A script gets just the frozen module and its resolved inputs. In particular,
+// imports cannot pick up a changed dependency from a checkout or the Host.
+pub(super) fn script(
+    source: &str,
+    inputs: &Value,
+) -> Result<(std::process::Child, io::PipeReader)> {
+    let runtime = std::env::var_os("AGENT_GRAPH_NODE")
+        .map(std::path::PathBuf::from)
+        .unwrap_or(std::env::current_exe()?.with_file_name("agent-graph-node"));
+    ensure!(
+        runtime.is_absolute() && runtime.is_file(),
+        "Install Agent Graph with Node 22.24.0"
+    );
+    let (reaped, lifetime) = io::pipe()?;
+    let policy = filter(false, true)?;
+    let mut cmd = Command::new("/usr/bin/bwrap");
+    cmd.env_clear().args([
+        "--unshare-user",
+        "--unshare-all",
+        "--disable-userns",
+        "--assert-userns-disabled",
+        "--new-session",
+        "--die-with-parent",
+        "--cap-drop",
+        "ALL",
+        "--proc",
+        "/proc",
+        "--dev",
+        "/dev",
+        "--clearenv",
+        "--sync-fd",
+        &lifetime.as_raw_fd().to_string(),
+        "--seccomp",
+        &policy.as_raw_fd().to_string(),
+    ]);
+    for lib in [
+        "libdl.so.2",
+        "libstdc++.so.6",
+        "libm.so.6",
+        "libgcc_s.so.1",
+        "libpthread.so.0",
+        "libc.so.6",
+    ] {
+        let path = format!("/lib/x86_64-linux-gnu/{lib}");
+        cmd.args(["--ro-bind", &path, &path]);
+    }
+    cmd.args(["--ro-bind", LOADER, LOADER, "--ro-bind"])
+        .arg(runtime)
+        .arg("/node");
+    let mut files = vec![policy];
+    for (name, data) in [
+        ("/script.mts", source),
+        ("/inputs.json", &inputs.to_string()),
+    ] {
+        let mut file = tempfile::tempfile()?;
+        file.write_all(data.as_bytes())?;
+        file.rewind()?;
+        cmd.args(["--ro-bind-data", &file.as_raw_fd().to_string(), name]);
+        files.push(file);
+    }
+    cmd.args([
+        "--remount-ro",
+        "/",
+        "--chdir",
+        "/",
+        "--",
+        "/node",
+        "--no-warnings",
+        "--disable-wasm-trap-handler",
+        "--experimental-strip-types",
+        "--input-type=module",
+        "-e",
+        r#"import {readFileSync} from 'node:fs';
+        if(process.version !== 'v22.24.0') process.exit(78);
+        const inputs = JSON.parse(readFileSync('/inputs.json','utf8'));
+        const module = await import('/script.mts');
+        process.stdout.write(JSON.stringify(await module.default(inputs)));"#,
+    ]);
+    let mut fds = vec![lifetime.as_raw_fd()];
+    fds.extend(files.iter().map(AsRawFd::as_raw_fd));
+    Ok((launch(cmd, fds)?, reaped))
 }

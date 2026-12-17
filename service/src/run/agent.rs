@@ -4,15 +4,6 @@ use anyhow::{Context, Result, ensure};
 use rusqlite::OptionalExtension;
 use serde_json::{Value, json};
 
-impl Run {
-    fn active_attempt(&mut self) -> &mut super::Attempt {
-        let mut step = &mut self.steps[self.current];
-        while let Some(child) = step.iterations.last_mut() {
-            step = &mut child.steps[child.current];
-        }
-        step.attempts.last_mut().unwrap()
-    }
-}
 struct Host<'a> {
     service: &'a Service,
     run: &'a Run,
@@ -65,7 +56,9 @@ impl provider::Host for Host<'_> {
                 "Session cancelled"
             );
             let tx = store.0.transaction()?;
-            run.active_attempt().session = Some(event["data"].clone());
+            run.active_attempt_mut()
+                .context("Missing active Attempt")?
+                .session = Some(event["data"].clone());
             Store::save(&tx, &run, vec![event])?;
             tx.commit()?;
         } else {
@@ -158,7 +151,8 @@ impl Store {
             "No active Agent Session"
         );
         let session = run
-            .active_attempt()
+            .active_attempt_mut()
+            .context("Missing active Attempt")?
             .session
             .as_mut()
             .context("No active Agent Session")?;

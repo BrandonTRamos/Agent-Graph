@@ -1,4 +1,5 @@
 import { AgentFields, SharedPrompt } from "./Agent";
+import { ScriptInputs, ScriptSetup } from "./TypeScript";
 import { CallSetup } from "./Composition";
 import { CommandFields } from "./Command";
 import { Routes } from "./Routes";
@@ -53,13 +54,17 @@ export function Inspector({
                 ? "Subworkflow"
                 : step.agent
                   ? "Agent"
-                  : step.command
-                    ? "Command"
-                    : step.parallel
-                      ? "Parallel"
-                      : step.waitSeconds
-                        ? "Wait"
-                        : "Data"}{" "}
+                  : step.typescript
+                    ? step.profile === "deployment"
+                      ? "Deployment"
+                      : "TypeScript"
+                    : step.command
+                      ? "Command"
+                      : step.parallel
+                        ? "Parallel"
+                        : step.waitSeconds
+                          ? "Wait"
+                          : "Data"}{" "}
             Step
           </b>
           <small>{step.id}</small>
@@ -69,7 +74,7 @@ export function Inspector({
         </button>
       </div>
       <div className="ed-tabs">
-        {(step.result
+        {(step.result || step.typescript
           ? ["Setup", "Inputs", "Outputs", "Routes"]
           : step.agent
             ? ["Setup", "Outputs", "Routes"]
@@ -119,6 +124,8 @@ export function Inspector({
           </datalist>
           {step.subworkflow ? (
             <CallSetup {...{ draft, step, update, project: source.project }} />
+          ) : step.typescript ? (
+            <ScriptSetup {...{ step, update, files }} />
           ) : step.command ? (
             <CommandFields step={step} update={update} />
           ) : !step.result && !step.agent ? (
@@ -204,7 +211,10 @@ export function Inspector({
           )}
         </>
       )}
-      {tab === "Inputs" && (
+      {tab === "Inputs" && step.typescript && (
+        <ScriptInputs {...{ step, update, options }} />
+      )}
+      {tab === "Inputs" && !step.typescript && (
         <>
           <small>
             Map Workflow inputs, earlier outputs or literal values to this
@@ -228,6 +238,7 @@ export function Inspector({
           kind="output"
           change={(outputs, removed) => {
             if (step.agent) return update({ outputs });
+            if (step.typescript) return update({ outputs });
             const result = { ...step.result };
             if (removed) delete result[removed];
             update({ outputs, result });

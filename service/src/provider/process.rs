@@ -37,7 +37,7 @@ impl Drop for Peer {
 impl Peer {
     pub fn launch(scripted: bool, history: Option<&Path>) -> Result<Self> {
         let mut cmd = Command::new("/usr/bin/bwrap");
-        let filter = crate::execution::filter(false, true)?;
+        let filter = crate::execution::controller_filter()?;
         let fd = filter.as_raw_fd();
         cmd.env_clear().args([
             "--unshare-all",

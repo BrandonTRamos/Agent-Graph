@@ -15,6 +15,7 @@ export interface Attempt extends Visibility {
   workspace?: string;
   profile?: import("./editor/Command").Profile;
   resources?: Record<string, unknown>;
+  deployment?: { status: string; operation: unknown };
   branch?: string;
   subworkflow?: string;
   model?: string;
@@ -80,6 +81,7 @@ export interface Run extends Visibility {
   decisions?: (Visibility & { title: string; stepId: string })[];
   workspace?: import("./Projects").Workspace;
   snapshot?: {
+    files?: Record<string, string>;
     source?: { project?: string; file?: string };
     inputs?: unknown;
     children?: Record<string, Run["snapshot"]>;
@@ -93,6 +95,8 @@ export interface Run extends Visibility {
   steps: Step[];
 }
 export interface Definition {
+  scriptFile?: string;
+  typescript?: import("./editor/definition").Step["typescript"];
   loop?: import("./editor/definition").Step["loop"];
   subworkflow?: import("./editor/definition").Step["subworkflow"];
   command?: import("./editor/Command").Command;
@@ -128,6 +132,7 @@ export interface Activity extends Visibility {
   branchAttempt?: number;
   milestone?: string;
   error?: string;
+  operation?: unknown;
   tool?: string;
   arguments?: unknown;
   result?: unknown;
