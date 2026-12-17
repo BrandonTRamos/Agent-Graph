@@ -38,6 +38,7 @@ def check_projects(app, home):
     folder.mkdir(parents=True)
     example = Path("examples/review.workflow.json")
     (folder / example.name).write_bytes(example.read_bytes())
+    app.click("Dashboard")
     app.click("Open Workflow")
     app.click("Change Workflow")
     app.call(app.element("//dialog//option[@value='project']") + "/click", {})
@@ -50,5 +51,8 @@ def check_projects(app, home):
     app.call(app.element("//dialog//input[@name='issue']") + "/value", {"text": "9"})
     app.call(app.element("//select[@name='approved']/option[@value='false']") + "/click", {})
     app.click("Start Workflow")
-    app.expect("Isolated", str(repo), "agent-graph/run-", "Revise the change for issue 9.",
-               "Route selected", "Changes requested", "Eligible for cleanup")
+    app.expect("Isolated", str(repo), "agent-graph/run-", "Route selected",
+               "→ fix", "Skipped", "Eligible for cleanup")
+    app.click("Fix")
+    app.click("Data")
+    app.expect("Revise the change for issue 9.", "Changes requested")
