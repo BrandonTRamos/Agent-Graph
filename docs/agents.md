@@ -79,3 +79,5 @@ On 2026-12-17 UTC each installed CLI ran separately through the service in its o
 | Antigravity CLI 1.5.32 | Signed in, `gemini-4-hydrogen-low`, `low` | Turn start, response activity, validated `{"answer":"42"}`, same session resumed, question containing 42, Run cancelled while waiting |
 
 These checks did not exercise real commands, active process interruption, consent, replies, expired login or quota errors. Scripted peers cover those behaviors offline. To repeat one paid data check, run `cargo test --locked --test agents live_claude -- --ignored --nocapture` or substitute `live_agy`.
+
+The defaults above can be adjusted in the Step's `agent` object via `maxTurns` (1–256), `sessionTimeoutSeconds` and `toolTimeoutSeconds` (1–86400 each). The Host caps a tool request at the remaining session budget. Exact CLI versions stay pinned until new versions pass the live contract. Claude and Antigravity stream activity markers in place of raw response content because those frames can contain private protocol and authentication data. Questions, tool evidence and validated results remain inspectable.

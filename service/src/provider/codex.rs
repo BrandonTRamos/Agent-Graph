@@ -42,10 +42,10 @@ impl Codex {
             "Codex did not confirm the selected session, model, effort or restrictions"
         );
         let schema = action_schema();
-        let deadline = Instant::now() + Duration::from_secs(1800);
+        let (deadline, turns) = budget(config);
         let mut reset_at = None;
         let mut input = prompt.to_string();
-        for _ in 0..64 {
+        for _ in 0..turns {
             host.check()?;
             let request = json!({
                 "threadId":id,"environments":[],"input":[{"type":"text","text":input}],
@@ -168,6 +168,6 @@ impl Codex {
                 }
             }
         }
-        bail!("Agent reached the 64 turn limit. Inspect the Workspace.")
+        bail!("Agent reached the {turns} turn limit. Inspect the Workspace.")
     }
 }

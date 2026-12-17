@@ -334,6 +334,9 @@
             "provider":{"enum":["codex","claude","agy"]},
             "model":{"type":"string","minLength":1},
             "effort":{"type":"string","minLength":1},
+            "maxTurns":{"type":"integer","minimum":1,"maximum":256,"default":64},
+            "sessionTimeoutSeconds":{"type":"integer","minimum":1,"maximum":86400,"default":1800},
+            "toolTimeoutSeconds":{"type":"integer","minimum":1,"maximum":86400,"default":120},
             "confirmTools":{"type":"boolean"},
             "resume":{"oneOf":[{"$ref":"#/$defs/id"},{"const":"loop.previous"}]}
           }

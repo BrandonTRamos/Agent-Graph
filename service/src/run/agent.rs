@@ -4,7 +4,7 @@ use anyhow::{Context, Result, ensure};
 use rusqlite::OptionalExtension;
 use serde_json::{Value, json};
 
-pub(super) struct Host<'a> {
+pub(super) struct ToolContext<'a> {
     pub reviewer: Option<usize>,
     pub workspace: &'a crate::workspace::Workspace,
     pub service: &'a Service,
@@ -12,7 +12,7 @@ pub(super) struct Host<'a> {
     pub profile: &'a Value,
     pub scope: Option<Value>,
 }
-impl provider::Host for Host<'_> {
+impl provider::Host for ToolContext<'_> {
     fn check(&self) -> Result<()> {
         let (active,interrupted):(bool,bool)=self.service.store.lock().unwrap().0.query_row(
             "SELECT json_extract(state,'$.status') IN ('running','paused'),
@@ -97,7 +97,7 @@ impl provider::Host for Host<'_> {
         self.service.changes.send_replace(());
         Ok(())
     }
-    fn shell(&self, command: &str) -> Result<Value> {
+    fn shell(&self, command: &str, timeout: u64) -> Result<Value> {
         ensure!(
             command.len() <= 64000 && !command.contains('\0'),
             "Invalid tool request"
@@ -107,7 +107,7 @@ impl provider::Host for Host<'_> {
         let result = execution::run(
             ws,
             self.profile,
-            &json!({"argv":["sh","-ec",command],"timeoutSeconds":120}),
+            &json!({"argv":["sh","-ec",command],"timeoutSeconds":timeout}),
             None,
             |chunk| {
                 self.check()?;
@@ -171,7 +171,7 @@ impl Service {
             ),
             None => None,
         };
-        let host = Host {
+        let host = ToolContext {
             reviewer: None,
             workspace: run.workspace.as_ref().unwrap(),
             scope: None,

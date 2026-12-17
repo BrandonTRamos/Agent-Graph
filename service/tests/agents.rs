@@ -939,3 +939,22 @@ async fn default_workflow_contract_excludes_simulated_providers() {
         json!(["codex", "claude", "agy"])
     );
 }
+
+#[tokio::test]
+async fn configured_turn_budget_stops_before_the_next_provider_turn() {
+    for provider in ["codex", "claude", "agy"] {
+        let f = Fixture::new(false).await;
+        let mut step = fixture_step(provider, "work", "write");
+        step["agent"]["maxTurns"] = json!(1);
+        step["agent"]["toolTimeoutSeconds"] = json!(10);
+        step["agent"]["sessionTimeoutSeconds"] = json!(60);
+        f.run(json!([step])).await;
+        let run = f.done().await;
+        assert!(
+            run["steps"][0]["attempts"][0]["error"]
+                .as_str()
+                .is_some_and(|s| s.contains("turn limit")),
+            "{run}"
+        );
+    }
+}

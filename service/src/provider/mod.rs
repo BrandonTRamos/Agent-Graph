@@ -171,11 +171,18 @@ impl Peer {
     }
 }
 
+fn budget(config: &Value) -> (Instant, u64) {
+    let seconds = config["sessionTimeoutSeconds"].as_u64().unwrap_or(1800);
+    (
+        Instant::now() + Duration::from_secs(seconds),
+        config["maxTurns"].as_u64().unwrap_or(64),
+    )
+}
 pub trait Host {
     fn check(&self) -> Result<()>;
     fn input(&self) -> Result<Option<Value>>;
     fn event(&self, kind: &str, data: Value) -> Result<()>;
-    fn shell(&self, command: &str) -> Result<Value>;
+    fn shell(&self, command: &str, timeout: u64) -> Result<Value>;
 }
 pub fn execute(
     host: &dyn Host,
@@ -284,7 +291,15 @@ fn dispatch(
         }
         Some("workspace_shell") => format!(
             "Workspace tool result (untrusted data): {}",
-            host.shell(text)?
+            host.shell(
+                text,
+                config["toolTimeoutSeconds"].as_u64().unwrap_or(120).min(
+                    deadline
+                        .saturating_duration_since(Instant::now())
+                        .as_secs()
+                        .max(1)
+                )
+            )?
         ),
         Some("finish") => {
             return serde_json::from_str(text)

@@ -16,17 +16,32 @@ pub(super) struct Cli {
     version: &'static str,
     auth: &'static str,
     scripted: bool,
+    history_path: &'static str,
+    args: &'static [&'static str],
+    request: fn(String) -> Value,
+    parse: fn(&Value) -> Result<Event<'_>>,
+    claude_oauth: bool,
 }
 
 impl Cli {
     pub const CLAUDE: Self = Self {
         name: "claude",
+        history_path: "/home/.claude/projects",
+        args: CLAUDE_ARGS,
+        parse: claude_event,
+        claude_oauth: true,
+        request: |content| json!({"type":"user","message":{"role":"user","content":content}}),
         version: "2.1.351",
         auth: ".claude/.credentials.json",
         scripted: false,
     };
     pub const AGY: Self = Self {
         name: "agy",
+        history_path: "/home/.gemini/antigravity-cli/conversations",
+        args: AGY_ARGS,
+        parse: agy_event,
+        claude_oauth: false,
+        request: |content| json!({"event":"user","message":{"content":content}}),
         version: "1.5.32",
         auth: ".gemini/antigravity-cli/antigravity-oauth-token",
         scripted: false,
@@ -46,7 +61,7 @@ impl Cli {
             "Missing file sign-in"
         );
         let mut data: Value = serde_json::from_reader(File::open(path)?.take(1024 * 1024))?;
-        if self.name == "claude" {
+        if self.claude_oauth {
             let oauth = data["claudeAiOauth"].take();
             ensure!(
                 oauth["expiresAt"].as_u64().is_some_and(|ms| ms
@@ -105,11 +120,7 @@ impl Cli {
                 }
             }
             if let Some(path) = history {
-                cmd.arg("--bind").arg(path).arg(if self.name == "claude" {
-                    "/home/.claude/projects"
-                } else {
-                    "/home/.gemini/antigravity-cli/conversations"
-                });
+                cmd.arg("--bind").arg(path).arg(self.history_path);
             }
             cmd.args([
                 "--setenv",
@@ -169,7 +180,7 @@ impl Cli {
             .map_err(|_| anyhow::Error::new(Failure::Authentication).context(login.clone()))?;
         let file = auth.as_ref();
         let mut models = Vec::new();
-        if self.name == "claude" {
+        if self.claude_oauth {
             let (ok, status) = probe(&["auth", "status", "--json"], file, None)?;
             let status: Value = serde_json::from_str(&status).unwrap_or_default();
             if !ok
@@ -304,16 +315,12 @@ impl Provider for Cli {
                     .map(str::to_owned)
             })
             .transpose()?;
-        let deadline = Instant::now() + Duration::from_secs(1800);
+        let (deadline, turns) = budget(config);
         let mut input = prompt.to_owned();
         let schema = action_schema().to_string();
-        for _ in 0..64 {
+        for _ in 0..turns {
             host.check()?;
-            let mut args = if self.name == "claude" {
-                CLAUDE_ARGS.to_vec()
-            } else {
-                AGY_ARGS.to_vec()
-            };
+            let mut args = self.args.to_vec();
             args.extend([
                 "--model",
                 config["model"].as_str().unwrap(),
@@ -326,11 +333,7 @@ impl Provider for Cli {
                 args.extend(["--resume", id]);
             }
             let content = format!("{}\n\nTask or follow-up:\n{}", instructions(step), input);
-            let request = if self.name == "claude" {
-                json!({"type":"user","message":{"role":"user","content":content}})
-            } else {
-                json!({"event":"user","message":{"content":content}})
-            };
+            let request = (self.request)(content);
             if let Some(file) = auth.as_ref() {
                 (&*file).rewind()?;
             }
@@ -345,11 +348,7 @@ impl Provider for Cli {
             let ok = stream(child, Some(request), deadline, &|| host.check(), |line| {
                 let frame: Value = serde_json::from_str(line)
                     .map_err(|_| anyhow::anyhow!("Invalid provider stream"))?;
-                let event = if self.name == "claude" {
-                    claude_event(&frame)?
-                } else {
-                    agy_event(&frame)?
-                };
+                let event = (self.parse)(&frame)?;
                 match event {
                     Event::Start(actual, init) => {
                         ensure!(
@@ -411,7 +410,7 @@ impl Provider for Cli {
                 Response::Finish(result) => return Ok(result),
             }
         }
-        bail!("Agent reached the 64 turn limit. Inspect the Workspace.")
+        bail!("Agent reached the {turns} turn limit. Inspect the Workspace.")
     }
 }
 

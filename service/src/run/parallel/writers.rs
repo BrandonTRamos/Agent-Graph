@@ -3,7 +3,7 @@ use crate::{
     Service, Store, execution, now, provider,
     run::{
         Run, Status,
-        agent::Host,
+        agent::ToolContext,
         external::{External, Failure, Kind},
     },
     workspace::Workspace,
@@ -222,7 +222,7 @@ impl Service {
         let attempt = branch.steps[branch.current].attempts.last().unwrap();
         let labels =
             json!({"branchId":branch.id,"branchStepId":step["id"],"branchAttempt":attempt.number});
-        let host = Host {
+        let host = ToolContext {
             service: self,
             run,
             profile: &step["profile"],
@@ -409,7 +409,7 @@ impl Service {
             event["resolutionAttempt"] = json!(attempt);
             event["prompt"] = json!(prompt);
         })?;
-        let host = Host {
+        let host = ToolContext {
             service: self,
             run,
             profile: &step["profile"],
