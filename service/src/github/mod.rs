@@ -24,6 +24,31 @@ struct Grant {
     test_endpoint: Option<std::net::SocketAddr>,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) enum GithubAction {
+    Readiness,
+    ReadIssue,
+    CreateIssue,
+    UpdateIssue,
+    InspectPull,
+    VerifyDeployment,
+    Merge,
+    Publish,
+    UpdatePull,
+    RequestReviews,
+}
+impl GithubAction {
+    pub(crate) fn parse(args: &Value) -> Result<Self> {
+        serde_json::from_value(args["action"].clone()).context("Unsupported GitHub action")
+    }
+    pub(crate) fn read_only(self) -> bool {
+        matches!(
+            self,
+            Self::Readiness | Self::ReadIssue | Self::InspectPull | Self::VerifyDeployment
+        )
+    }
+}
 struct Github {
     grant: Grant,
     api: String,
@@ -86,7 +111,10 @@ impl Journal<'_> {
 // Display only the scoped repository, PR number and pinned SHA. Issue text
 // and other externally supplied descriptions must not enter a gate.
 pub(crate) fn gate(args: &Value, approval: &str) -> Option<String> {
-    if !matches!(args["action"].as_str(), Some("publish" | "merge")) {
+    if !matches!(
+        GithubAction::parse(args).ok()?,
+        GithubAction::Publish | GithubAction::Merge
+    ) {
         return None;
     }
     let repo = args["repository"].as_str()?;
@@ -103,13 +131,14 @@ pub fn validate(
     profile: &Value,
     check: impl Fn(&str, &str) -> Result<()>,
 ) -> Result<()> {
-    let action = args["action"].as_str().context("Expected GitHub action")?;
+    use GithubAction::*;
+    let action = GithubAction::parse(args)?;
     let required: &[&str] = match action {
-        "readiness" => &[],
-        "readIssue" => &["issue"],
-        "createIssue" => &["title"],
-        "updateIssue" => &["issue", "title"],
-        "publish" => &[
+        Readiness => &[],
+        ReadIssue => &["issue"],
+        CreateIssue => &["title"],
+        UpdateIssue => &["issue", "title"],
+        Publish => &[
             "issue",
             "base",
             "target",
@@ -118,20 +147,19 @@ pub fn validate(
             "reviewedHead",
             "title",
         ],
-        "updatePull" => &["pull", "base", "target", "head", "branch", "title"],
-        "requestReviews" => &["pull", "base", "target", "head", "branch", "reviewers"],
-        "merge" => &["pull", "base", "target", "head", "branch", "reviewedHead"],
-        "verifyDeployment" => &["mergeRevision", "environment", "timeoutSeconds"],
-        "inspectPull" => &["pull", "base", "target", "head", "branch"],
-        _ => bail!("Unsupported GitHub action"),
+        UpdatePull => &["pull", "base", "target", "head", "branch", "title"],
+        RequestReviews => &["pull", "base", "target", "head", "branch", "reviewers"],
+        Merge => &["pull", "base", "target", "head", "branch", "reviewedHead"],
+        VerifyDeployment => &["mergeRevision", "environment", "timeoutSeconds"],
+        InspectPull => &["pull", "base", "target", "head", "branch"],
     };
+    use crate::execution::ExecutionProfile;
     ensure!(
-        profile == "maintainer"
-            || (profile == "readOnly"
-                && matches!(
-                    action,
-                    "readiness" | "readIssue" | "inspectPull" | "verifyDeployment"
-                )),
+        match ExecutionProfile::from(profile) {
+            ExecutionProfile::Maintainer => true,
+            ExecutionProfile::ReadOnly => action.read_only(),
+            _ => false,
+        },
         "GitHub writes require Maintainer"
     );
     for field in required {
@@ -139,10 +167,7 @@ pub fn validate(
     }
     for (field, value) in args.as_object().context("Expected GitHub settings")? {
         if field == "waitForReview" {
-            ensure!(
-                action == "inspectPull",
-                "waitForReview requires inspectPull"
-            );
+            ensure!(action == InspectPull, "waitForReview requires inspectPull");
             continue;
         }
         if field == "reviewers" || field == "timeoutSeconds" {
@@ -382,25 +407,27 @@ fn execute_inner(ws: &Workspace, args: &Value, profile: &Value, journal: Journal
     let gh = Github::open(&ws.source, args, profile)?;
     let repo = &gh.grant.repository;
     let url = format!("https://github.com/{repo}");
-    match args["action"].as_str() {
-        Some("updatePull" | "requestReviews") => gh.change_pull(args, &journal),
-        Some("publish") => gh.publish(ws, args, &journal),
-        Some("merge") => gh.merge(args, &journal),
-        Some("verifyDeployment" | "inspectPull") => gh.monitor(args, journal),
-        Some("readiness") => {
+    use GithubAction::*;
+    let action = GithubAction::parse(args)?;
+    match action {
+        UpdatePull | RequestReviews => gh.change_pull(args, &journal),
+        Publish => gh.publish(ws, args, &journal),
+        Merge => gh.merge(args, &journal),
+        VerifyDeployment | InspectPull => gh.monitor(args, journal),
+        Readiness => {
             let info = gh.get("")?;
             ensure!(info["full_name"] == *repo, "Unexpected repository");
             Ok(
                 json!({"ready":true,"repository":repo,"url":url,"canPush":gh.grant.maintainer && info["permissions"]["push"]==true}),
             )
         }
-        Some("readIssue" | "createIssue" | "updateIssue") => {
+        ReadIssue | CreateIssue | UpdateIssue => {
             let mut patch = json!({"title":args["title"]});
             if let Some(body) = args.get("body") {
                 patch["body"] = body.clone()
             }
-            let data = match args["action"].as_str() {
-                Some("createIssue") => {
+            let data = match action {
+                CreateIssue => {
                     let marker = format!("<!-- agent-graph:{} -->", journal.identity);
                     patch["body"] = json!(format!(
                         "{}\n\n{marker}",
@@ -437,7 +464,7 @@ fn execute_inner(ws: &Workspace, args: &Value, profile: &Value, journal: Journal
                         data.get("pull_request").is_none() && data["number"] == args["issue"],
                         "Expected GitHub issue"
                     );
-                    if args["action"] == "updateIssue" {
+                    if action == UpdateIssue {
                         let matches =
                             |v: &Value| patch.as_object().unwrap().iter().all(|(k, x)| v[k] == *x);
                         if !matches(&data) && journal.begin("edit")? {
@@ -460,7 +487,6 @@ fn execute_inner(ws: &Workspace, args: &Value, profile: &Value, journal: Journal
                 json!({"issue":issue,"repository":repo,"url":format!("{url}/issues/{issue}"),"title":gh.clean(data["title"].as_str().context("Missing title")?),"body":gh.clean(data["body"].as_str().unwrap_or_default()),"state":gh.clean(data["state"].as_str().context("Missing state")?)}),
             )
         }
-        _ => bail!("Unsupported GitHub action"),
     }
 }
 

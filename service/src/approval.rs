@@ -144,9 +144,17 @@ pub struct Authorization {
 }
 
 #[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[derive(PartialEq, Clone, Copy)]
+enum DecisionKind {
+    Start,
+    Gate,
+    FullAccess,
+}
+#[derive(Serialize, Deserialize)]
 pub struct Decision {
     id: String,
-    kind: String,
+    kind: DecisionKind,
     #[serde(rename = "stepId")]
     pub(crate) step_id: String,
     #[serde(default)]
@@ -172,7 +180,7 @@ impl Authorization {
     pub fn withdraw(&mut self) {
         self.gate_passed = false;
         if let Some(decision) = self.pending.take()
-            && decision.kind == "start"
+            && decision.kind == DecisionKind::Start
         {
             self.changes = Some(decision.changes);
         }
@@ -201,7 +209,7 @@ impl Authorization {
 }
 
 impl Authorization {
-    fn request(&mut self, run: i64, kind: &str, detail: &str, changes: Vec<Value>) {
+    fn request(&mut self, run: i64, kind: DecisionKind, detail: &str, changes: Vec<Value>) {
         self.sequence += 1;
         let id = format!("{}-{}-{}", run, self.sequence, self.revision);
         self.pending = Some(Decision {
@@ -210,7 +218,7 @@ impl Authorization {
             depth: 0,
             source: None,
             call: None,
-            kind: kind.into(),
+            kind,
             detail: detail.into(),
             changes,
         });
@@ -220,13 +228,13 @@ impl Authorization {
         if let Some(detail) = deployment_gate.or_else(|| def["approval"].as_str())
             && !self.gate_passed
         {
-            self.request(run, "gate", detail, vec![]);
+            self.request(run, DecisionKind::Gate, detail, vec![]);
             return true;
         }
         if def["profile"] == "fullAccess" && !self.full_access {
             self.request(
                 run,
-                "fullAccess",
+                DecisionKind::FullAccess,
                 "Allow unrestricted Host access for this Run",
                 vec![],
             );
@@ -245,7 +253,12 @@ impl Run {
         let Some(changes) = auth.changes.take() else {
             return;
         };
-        auth.request(self.id, "start", "Start this execution revision", changes);
+        auth.request(
+            self.id,
+            DecisionKind::Start,
+            "Start this execution revision",
+            changes,
+        );
         self.approval_event(at, events);
     }
 
@@ -288,16 +301,16 @@ impl Store {
             .filter(|p| p.id == decision)
             .context("Stale decision. Refresh the Run.")?;
         ensure!(
-            !remember || (approve && pending.kind == "fullAccess"),
+            !remember || (approve && pending.kind == DecisionKind::FullAccess),
             "Only Full access authorization can be remembered"
         );
         let at = now();
         let (auth, snapshot) = run.decision_scope(pending.depth);
         if approve {
-            if pending.kind == "fullAccess" {
+            if pending.kind == DecisionKind::FullAccess {
                 auth.full_access = true;
             }
-            if pending.kind == "gate" {
+            if pending.kind == DecisionKind::Gate {
                 auth.gate_passed = true;
             } else {
                 let key = snapshot.key();
@@ -306,7 +319,7 @@ impl Store {
                     if remember {
                         policy.full_access = Some(auth.revision.clone());
                     }
-                    if pending.kind == "start" {
+                    if pending.kind == DecisionKind::Start {
                         policy.approved = Some(snapshot.execution());
                     }
                     policy.save(&tx, &key)?;
@@ -315,7 +328,7 @@ impl Store {
             run.status = Status::Running;
         } else {
             auth.gate_passed = false;
-            if pending.kind == "start" {
+            if pending.kind == DecisionKind::Start {
                 auth.changes = Some(pending.changes);
             }
             run.status = Status::Failed;

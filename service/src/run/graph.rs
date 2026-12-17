@@ -74,6 +74,7 @@ impl Run {
         loop {
             let snapshot = self.snapshot.as_ref().unwrap();
             let def = &snapshot.definition["steps"][self.current];
+            let kind = crate::workflow::StepKind::of(def);
             let step = &mut self.steps[self.current];
             if !step
                 .attempts
@@ -170,7 +171,7 @@ impl Run {
                     },
                     ..Attempt::new(step.attempts.len()+1,at)
                 });
-                if crate::workflow::executable(def)
+                if kind.executable()
                     || step.attempts.last().unwrap().external.is_some()
                     || due_at > at
                 {
@@ -179,7 +180,7 @@ impl Run {
                 }
             }
             let mut fallback = None;
-            let outputs = if def.get("subworkflow").is_some() {
+            let outputs = if kind == crate::workflow::StepKind::Call {
                 let child = snapshot.children.get(&step.id).unwrap();
                 let mut call = super::calls::Call {
                     db,
@@ -201,9 +202,7 @@ impl Run {
                     Ok(None) => return,
                     Err(error) => Err(error),
                 }
-            } else if crate::workflow::executable(def)
-                || step.attempts.last().unwrap().external.is_some()
-            {
+            } else if kind.executable() || step.attempts.last().unwrap().external.is_some() {
                 let attempt = step.attempts.last().unwrap();
                 if let Some(error) = &attempt.error {
                     Err(anyhow::anyhow!("{error}"))
@@ -212,7 +211,7 @@ impl Run {
                 } else {
                     return;
                 }
-            } else if def.get("parallel").is_some() {
+            } else if kind == crate::workflow::StepKind::Parallel {
                 let event = json!({"runId":self.id,"stepId":step.id,"attempt":step.attempts.len(),"at":at,"project":self.workspace.as_ref().map(|ws|ws.project)});
                 match super::parallel::advance(
                     step,
@@ -254,28 +253,14 @@ impl Run {
             }) {
                 Ok(v) => v,
                 Err(error) => {
-                    let reason = if crate::workflow::executable(def) {
-                        format!(
-                            "Step {}.{}: {error:#}",
-                            step.id,
-                            if def.get("review").is_some() {
-                                "review"
-                            } else if def.get("github").is_some() {
-                                "github"
-                            } else if def.get("typescript").is_some() {
-                                "typescript"
-                            } else if def.get("agent").is_some() {
-                                "agent"
-                            } else {
-                                "command"
-                            }
-                        )
-                    } else if def.get("parallel").is_some() {
+                    let reason = if kind.executable() {
+                        format!("Step {}.{}: {error:#}", step.id, kind.field())
+                    } else if kind == crate::workflow::StepKind::Parallel {
                         format!("Step {}.parallel: {error:#}", step.id)
                     } else {
                         format!("Step {}.outputs{error}", step.id)
                     };
-                    let category = if def.get("command").is_some()
+                    let category = if kind == crate::workflow::StepKind::Command
                         && attempt
                             .outputs
                             .as_ref()
@@ -307,7 +292,7 @@ impl Run {
                 .and_then(|i| i.outputs.as_ref())
                 .unwrap_or(&outputs);
             context["steps"][&step.id] = json!({"outputs":effective});
-            let repair = def.get("command").is_some() && outputs["exitCode"] != 0;
+            let repair = kind == crate::workflow::StepKind::Command && outputs["exitCode"] != 0;
             let repair_reason =
                 repair.then(|| format!("Command exited with status {}", outputs["exitCode"]));
             if repair && attempt.intervention.is_some() {

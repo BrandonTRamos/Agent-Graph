@@ -1,4 +1,4 @@
-use super::{Batch, Branch, State};
+use super::{Batch, Branch, BranchState};
 use crate::{
     Service, Store, execution, now, provider,
     run::{
@@ -13,8 +13,21 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 #[derive(Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[derive(PartialEq)]
+pub(super) enum IntegrationStatus {
+    #[default]
+    Queued,
+    Merging,
+    Resolving,
+    Validating,
+    Publishing,
+    Paused,
+    Integrated,
+}
+#[derive(Default, Serialize, Deserialize)]
 pub(super) struct Integration {
-    pub status: String,
+    pub status: IntegrationStatus,
     attempts: u64,
     workspace: Option<Workspace>,
     validation: Option<Value>,
@@ -40,7 +53,7 @@ impl Run {
         batch.dispatch = false;
         if let Some(error) = error {
             if let Some(join) = &mut batch.integration {
-                join.status = "paused".into();
+                join.status = IntegrationStatus::Paused;
                 join.error = Some(error.to_string());
                 self.status = Status::Paused;
                 let mut event = self.work_event("integrationPaused", now());
@@ -67,7 +80,7 @@ impl Batch {
     pub(in crate::run) fn failure(&self) -> Option<Failure> {
         self.branches
             .iter()
-            .filter(|b| b.status == State::Failed)
+            .filter(|b| b.status == BranchState::Failed)
             .find_map(|b| {
                 b.steps[b.current]
                     .attempts
@@ -81,7 +94,7 @@ impl Batch {
 
 impl Branch {
     fn agent_pending(&self) -> bool {
-        self.status == State::Running
+        self.status == BranchState::Running
             && self.steps[self.current]
                 .attempts
                 .last()
@@ -276,7 +289,7 @@ impl Service {
             self.checkpoint(run.id, "integrationStarted", |b, event| {
                 let join = b.integration.as_mut().unwrap();
                 join.workspace = Some(ws.clone());
-                join.status = "merging".into();
+                join.status = IntegrationStatus::Merging;
                 event["workspace"] = json!(ws);
             })?;
             let _ = guard.keep();
@@ -336,7 +349,7 @@ impl Service {
                 let join = b.integration.as_mut().unwrap();
                 join.error = None;
                 join.validation = None;
-                join.status = "validating".into();
+                join.status = IntegrationStatus::Validating;
                 join.head = Some(head.clone());
                 event["head"] = json!(head);
             })?;
@@ -373,7 +386,7 @@ impl Service {
         self.check_work(run.id, None, run)?;
         execution::import_pack(parent, &pack)?;
         self.checkpoint(run.id, "integrationPublishing", |b, event| {
-            b.integration.as_mut().unwrap().status = "publishing".into();
+            b.integration.as_mut().unwrap().status = IntegrationStatus::Publishing;
             event["head"] = json!(head);
         })?;
         parent.update_git(&["merge", "--ff-only", &head])?;
@@ -387,7 +400,7 @@ impl Service {
     fn record_integration(&self, id: i64, head: &str) -> Result<()> {
         self.checkpoint(id, "integrated", |b, event| {
             let join = b.integration.as_mut().unwrap();
-            join.status = "integrated".into();
+            join.status = IntegrationStatus::Integrated;
             join.error = None;
             event["head"] = json!(head);
         })
@@ -405,7 +418,7 @@ impl Service {
         self.checkpoint(run.id, "resolutionStarted", |b, event| {
             let join = b.integration.as_mut().unwrap();
             join.attempts = attempt;
-            join.status = "resolving".into();
+            join.status = IntegrationStatus::Resolving;
             event["resolutionAttempt"] = json!(attempt);
             event["prompt"] = json!(prompt);
         })?;

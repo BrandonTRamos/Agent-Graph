@@ -258,12 +258,59 @@ pub fn schema() -> Value {
 
 type Files = std::collections::BTreeMap<String, String>;
 
+// A borrowed view preserves extension fields and the exact JSON saved in
+// the snapshot. Only this boundary classifies validated Step definitions.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum StepKind {
+    Data,
+    Wait,
+    Agent,
+    Command,
+    Review,
+    Script,
+    Github,
+    Call,
+    Parallel,
+}
+impl StepKind {
+    pub(crate) fn of(def: &Value) -> Self {
+        for (field, kind) in [
+            ("review", Self::Review),
+            ("agent", Self::Agent),
+            ("command", Self::Command),
+            ("github", Self::Github),
+            ("typescript", Self::Script),
+            ("subworkflow", Self::Call),
+            ("parallel", Self::Parallel),
+            ("waitSeconds", Self::Wait),
+        ] {
+            if def.get(field).is_some() {
+                return kind;
+            }
+        }
+        Self::Data
+    }
+    pub(crate) fn executable(self) -> bool {
+        matches!(
+            self,
+            Self::Agent | Self::Command | Self::Review | Self::Script | Self::Github
+        )
+    }
+    pub(crate) fn field(self) -> &'static str {
+        match self {
+            Self::Agent => "agent",
+            Self::Command => "command",
+            Self::Review => "review",
+            Self::Script => "typescript",
+            Self::Github => "github",
+            Self::Call => "subworkflow",
+            Self::Parallel => "parallel",
+            Self::Data | Self::Wait => "outputs",
+        }
+    }
+}
 pub(crate) fn executable(step: &Value) -> bool {
-    step.get("review").is_some()
-        || step.get("agent").is_some()
-        || step.get("command").is_some()
-        || step.get("github").is_some()
-        || step.get("typescript").is_some()
+    StepKind::of(step).executable()
 }
 
 fn validate(definition: &Value, file: &std::path::Path) -> Result<Files> {

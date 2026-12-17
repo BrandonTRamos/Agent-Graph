@@ -16,13 +16,20 @@ pub(super) struct Batch {
     integration: Option<writers::Integration>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     focus: Option<Focus>,
-    failure_policy: String,
+    failure_policy: FailurePolicy,
     concurrency: usize,
     branches: Vec<Branch>,
 }
 #[derive(Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
-enum State {
+enum FailurePolicy {
+    ContinueIndependent,
+    PauseAll,
+    FailFast,
+}
+#[derive(Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+enum BranchState {
     Blocked,
     Ready,
     Running,
@@ -38,7 +45,7 @@ struct Branch {
     waiting_for: Vec<Dependency>,
     milestones: Vec<String>,
     id: String,
-    status: State,
+    status: BranchState,
     current: usize,
     steps: Vec<Step>,
 }
@@ -119,7 +126,7 @@ pub(super) fn advance(
     let mut timers = BTreeSet::new();
     let mut waiting = HashMap::<String, Vec<usize>>::new();
     for (index, branch) in batch.branches.iter().enumerate() {
-        if branch.status == State::Ready {
+        if branch.status == BranchState::Ready {
             ready.insert(index);
         }
         if let Some(due) = branch.due() {
@@ -199,11 +206,13 @@ pub(super) fn advance(
                 let mut failure = branch.event(&event, "branchFailed");
                 failure["error"] = json!(error.to_string());
                 call.events.push(failure);
-                if batch.failure_policy == "pauseAll" && *call.status == Status::Running {
+                if batch.failure_policy == FailurePolicy::PauseAll
+                    && *call.status == Status::Running
+                {
                     *call.status = Status::Paused;
                     call.events.push(branch.event(&event, "paused"));
                 }
-                if batch.failure_policy == "failFast" {
+                if batch.failure_policy == FailurePolicy::FailFast {
                     let id = branch.id.clone();
                     batch.cancel(at, &event, call.events);
                     bail!("Branch {id} failed. Batch stopped.")
@@ -219,23 +228,23 @@ pub(super) fn advance(
                 call.events.push(reached);
             }
             if branch.current + 1 == branch.steps.len() {
-                branch.status = State::Succeeded;
+                branch.status = BranchState::Succeeded;
                 call.events.push(branch.event(&event, "branchSucceeded"));
             } else {
                 branch.current += 1;
-                branch.status = State::Ready;
+                branch.status = BranchState::Ready;
                 ready.insert(index);
             }
             if let Some(name) = def["milestone"].as_str() {
                 let id = branch.id.clone();
                 for &dependent in waiting.get(&id).into_iter().flatten() {
                     let other = &mut batch.branches[dependent];
-                    if other.status == State::Blocked {
+                    if other.status == BranchState::Blocked {
                         other
                             .waiting_for
                             .retain(|d| d.branch_id != id || d.milestone != name);
                         if other.waiting_for.is_empty() {
-                            other.status = State::Ready;
+                            other.status = BranchState::Ready;
                             ready.insert(dependent);
                         }
                     }
@@ -272,8 +281,8 @@ pub(super) fn advance(
     let output = batch.join()?;
     if config.get("integration").is_some() && !batch.branches.is_empty() {
         let integration = batch.integration.get_or_insert_default();
-        if integration.status != "integrated" {
-            integration.status = "queued".into();
+        if integration.status != writers::IntegrationStatus::Integrated {
+            integration.status = writers::IntegrationStatus::Queued;
             batch.dispatch = true;
             return Ok(None);
         }
@@ -287,10 +296,8 @@ impl Batch {
             dispatch: false,
             focus: None,
             integration: None,
-            failure_policy: config["failurePolicy"]
-                .as_str()
-                .unwrap_or("continueIndependent")
-                .into(),
+            failure_policy: serde_json::from_value(config["failurePolicy"].clone())
+                .unwrap_or(FailurePolicy::ContinueIndependent),
             concurrency: config["concurrency"].as_f64().unwrap() as usize,
             branches: items
                 .iter()
@@ -300,9 +307,9 @@ impl Batch {
                     milestones: vec![],
                     id: branch["id"].as_str().unwrap().into(),
                     status: if waiting_for.is_empty() {
-                        State::Ready
+                        BranchState::Ready
                     } else {
-                        State::Blocked
+                        BranchState::Blocked
                     },
                     waiting_for,
                     current: 0,
@@ -319,30 +326,30 @@ impl Batch {
     pub(super) fn cancel(&mut self, at: i64, event: &Value, events: &mut Vec<Value>) {
         self.dispatch = false;
         for branch in &mut self.branches {
-            if branch.status == State::Running {
+            if branch.status == BranchState::Running {
                 let attempt = branch.steps[branch.current].attempts.last_mut().unwrap();
                 attempt.finished_at = Some(at);
                 attempt.status = Status::Cancelled;
-                branch.status = State::Cancelled;
+                branch.status = BranchState::Cancelled;
                 events.push(branch.event(event, "branchCancelled"));
             }
         }
     }
     pub(super) fn recover(&mut self, retry: bool) {
-        if !retry && self.failure_policy != "pauseAll" {
+        if !retry && self.failure_policy != FailurePolicy::PauseAll {
             return;
         }
         for branch in &mut self.branches {
-            if matches!(branch.status, State::Failed | State::Cancelled) {
+            if matches!(branch.status, BranchState::Failed | BranchState::Cancelled) {
                 let attempt = branch.steps[branch.current].attempts.last_mut().unwrap();
                 // A sibling can be cancelled between the durable provider
                 // result and the scheduler's milestone/row validation.
-                if branch.status == State::Cancelled && attempt.outputs.is_some() {
-                    branch.status = State::Running;
+                if branch.status == BranchState::Cancelled && attempt.outputs.is_some() {
+                    branch.status = BranchState::Running;
                     attempt.status = Status::Running;
                     attempt.finished_at = None;
                 } else {
-                    branch.status = State::Ready;
+                    branch.status = BranchState::Ready;
                 }
             }
         }
@@ -351,11 +358,17 @@ impl Batch {
         self.branches.iter().filter_map(Branch::due).min()
     }
     fn join(&self) -> Result<Value> {
-        if let Some(failed) = self.branches.iter().find(|b| b.status == State::Failed) {
+        if let Some(failed) = self
+            .branches
+            .iter()
+            .find(|b| b.status == BranchState::Failed)
+        {
             bail!("Branch {} failed", failed.id)
         }
         ensure!(
-            self.branches.iter().all(|b| b.status == State::Succeeded),
+            self.branches
+                .iter()
+                .all(|b| b.status == BranchState::Succeeded),
             "Unresolved branch dependencies"
         );
         let results: Vec<_> = self
@@ -396,7 +409,7 @@ impl Branch {
             ..Attempt::new(attempts.len() + 1, at)
         });
 
-        self.status = State::Running;
+        self.status = BranchState::Running;
         Ok(attempts.last().unwrap().due_at)
     }
 
@@ -434,7 +447,7 @@ impl Branch {
             Err(error) => {
                 attempt.error = Some(error.to_string());
                 attempt.status = Status::Failed;
-                self.status = State::Failed;
+                self.status = BranchState::Failed;
                 Err(error)
             }
         }

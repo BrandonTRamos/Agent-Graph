@@ -3,7 +3,7 @@ use super::{
     deployment::{self, Completion, State},
     external::{Action, External, Failure, Kind},
 };
-use crate::{Service, Store, execution, now};
+use crate::{Service, Store, execution, github::GithubAction, now, workflow::StepKind};
 use anyhow::{Context, Result};
 use serde_json::{Value, json};
 use std::sync::Arc;
@@ -184,7 +184,8 @@ impl Store {
         tx.execute("DELETE FROM commands WHERE id=?", [id])?;
         tx.execute("DELETE FROM session_input WHERE id=?", [id])?;
         if let Some((invocation, step, _)) = run.pending_work() {
-            if step.get("parallel").is_some() {
+            let kind = StepKind::of(step);
+            if kind == StepKind::Parallel {
                 let mut events = Vec::new();
                 run.complete_batch(result.err(), &mut events)?;
                 run.advance_graph(&tx, None, now(), &mut events);
@@ -193,39 +194,36 @@ impl Store {
                 return Ok(());
             }
             let op = invocation.operation();
-            let remote = op.kind != Kind::Command;
+            let simulated = matches!(kind, StepKind::Data | StepKind::Wait);
             let Some(result) = op.outcome(result, &step["outputs"]) else {
                 let event = run.recover_operation();
                 Self::save(&tx, &run, vec![event])?;
                 tx.commit()?;
                 return Ok(());
             };
-            let agent = step.get("agent").is_some();
-            let review = step.get("review").is_some();
             let at = now();
-            let mut event = run.work_event("commandFinished", at);
-            let github = step.get("github").is_some();
-            let script = step.get("typescript").is_some();
-            if review {
-                event["kind"] = json!("reviewFinished");
-            } else if agent {
-                event["kind"] = json!("sessionFinished");
-            } else if github {
-                event["kind"] = json!("githubFinished");
-            } else if script {
-                event["kind"] = json!("scriptFinished");
-            }
-            if remote && !script && !github && !agent {
+            let mut event = run.work_event(
+                match kind {
+                    StepKind::Review => "reviewFinished",
+                    StepKind::Agent => "sessionFinished",
+                    StepKind::Github => "githubFinished",
+                    StepKind::Script => "scriptFinished",
+                    StepKind::Command => "commandFinished",
+                    _ => match op.action {
+                        Action::Verify if result.is_ok() => "writeConfirmed",
+                        Action::Reattach if result.is_ok() => "sessionReattached",
+                        _ => "operationFinished",
+                    },
+                },
+                at,
+            );
+            if simulated {
                 event["key"] = json!(run.operation_key());
-                event["kind"] = json!(match op.action {
-                    Action::Verify if result.is_ok() => "writeConfirmed",
-                    Action::Reattach if result.is_ok() => "sessionReattached",
-                    _ => "operationFinished",
-                });
             }
+            let github = GithubAction::parse(&step["github"]).ok();
             let error = match &result {
                 Ok(Completion::Output(out))
-                    if step["github"]["action"] == "verifyDeployment" && out["status"] != "succeeded" =>
+                    if github==Some(GithubAction::VerifyDeployment) && out["status"] != "succeeded" =>
                 {
                     Some(match out["status"].as_str() {
                         Some("failed") => "Deployment failed. Inspect the Actions run before retrying verification.",
@@ -234,14 +232,14 @@ impl Store {
                     }.into())
                 }
                 Ok(Completion::Output(out))
-                    if step["github"]["action"] == "merge" && out["status"] != "merged" =>
+                    if github==Some(GithubAction::Merge) && out["status"] != "merged" =>
                 {
                     Some(
                         "Merge blocked. Inspect the reviewed revision, required checks and GitHub reviews."
                             .into(),
                     )
                 }
-                Ok(Completion::Output(out)) if !review && !script && !github && !remote && !agent => command_failure(out),
+                Ok(Completion::Output(out)) if kind==StepKind::Command => command_failure(out),
                 _ => None,
             };
             let a = run.active_attempt_mut().unwrap();
@@ -289,16 +287,16 @@ impl Store {
                 }
             }
             match result {
-                Ok(Completion::Output(out)) if review => {
+                Ok(Completion::Output(out)) if kind == StepKind::Review => {
                     event["result"] = out.clone();
                     a.outputs = Some(out);
                 }
-                Ok(Completion::Output(out)) if agent => {
+                Ok(Completion::Output(out)) if kind == StepKind::Agent => {
                     event["kind"] = json!("agentResult");
                     event["result"] = out.clone();
                     a.outputs = Some(out);
                 }
-                Ok(Completion::Output(out)) if script || (remote && !github) => {
+                Ok(Completion::Output(out)) if kind == StepKind::Script || simulated => {
                     a.outputs = Some(out)
                 }
                 Ok(Completion::DeploymentFailed) => {
@@ -308,7 +306,7 @@ impl Store {
                     )
                 }
                 Ok(Completion::Output(out)) => {
-                    if github {
+                    if kind == StepKind::Github {
                         event["github"] = out.clone()
                     } else {
                         for field in ["exitCode", "timedOut", "durationMs"] {
@@ -322,7 +320,7 @@ impl Store {
                     if let Some(failure) = e.downcast_ref::<Failure>() {
                         a.external
                             .get_or_insert_with(|| {
-                                External::new(if agent {
+                                External::new(if kind == StepKind::Agent {
                                     Kind::LocalSession
                                 } else {
                                     Kind::Command
@@ -429,6 +427,7 @@ impl Service {
         let (invocation, step, snapshot) = run.pending_work().context("Work unavailable")?;
         let attempt = invocation.current_attempt();
         let op = invocation.operation();
+        let kind = StepKind::of(step);
         match op.action {
             Action::Execute => anyhow::ensure!(
                 attempt.deployment.is_none(),
@@ -452,11 +451,13 @@ impl Service {
                     .map(Completion::Output);
             }
         }
-        if let Some(config) = step.get("parallel") {
+        if kind == StepKind::Parallel {
+            let config = &step["parallel"];
             self.execute_batch(run, invocation, config)?;
             return Ok(Completion::Output(Value::Null));
         }
-        if let Some(config) = step.get("typescript") {
+        if kind == StepKind::Script {
+            let config = &step["typescript"];
             let inputs = &attempt.resources.as_ref().unwrap()["inputs"];
             crate::workflow::instance(&config["inputSchema"], inputs)
                 .map_err(|_| anyhow::anyhow!("Invalid TypeScript inputs. Check input mappings."))?;
@@ -484,10 +485,7 @@ impl Service {
             }
             return Ok(Completion::Output(result));
         }
-        if invocation.operation().kind != Kind::Command
-            && step.get("github").is_none()
-            && step.get("agent").is_none()
-        {
+        if matches!(kind, StepKind::Data | StepKind::Wait) {
             return invocation
                 .operation()
                 .execute(run, attempt.prompt.as_deref())
@@ -498,7 +496,7 @@ impl Service {
             .as_ref()
             .context("Register the repository and start a Project Workflow to execute this Step")?;
 
-        if step.get("github").is_some() {
+        if kind == StepKind::Github {
             let args = attempt
                 .resources
                 .as_ref()
@@ -526,12 +524,13 @@ impl Service {
         }
         execution::ensure_enforceable(&step["profile"])?;
         ws.verify()?;
-        if step.get("review").is_some() {
+        if kind == StepKind::Review {
             return self.review(run, invocation, ws).map(Completion::Output);
         }
-        if step.get("agent").is_some() {
+        if kind == StepKind::Agent {
             return self.agent(run, invocation, step).map(Completion::Output);
         }
+        anyhow::ensure!(kind == StepKind::Command, "Unsupported worker Step");
         let mut command = step["command"].clone();
         if command["resolveEnvironment"] == true {
             let env = &attempt

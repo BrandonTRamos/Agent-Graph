@@ -80,17 +80,22 @@ impl External {
     pub(super) fn plan(def: &Value) -> Option<Self> {
         // The sandboxed provider process dies with the service. Resuming saved
         // conversation history would start a new turn, not attach this one.
-        if def.get("agent").is_some() {
-            return Some(Self::new(Kind::LocalSession));
-        }
-        if let Some(github) = def.get("github") {
-            return Some(Self::new(match github["action"].as_str() {
-                Some("readIssue" | "inspectPull" | "verifyDeployment" | "readiness") => Kind::Read,
-                _ => Kind::Journal,
-            }));
-        }
-        if def.get("command").is_some() {
-            return Some(Self::new(Kind::Command));
+        use crate::workflow::StepKind;
+        match StepKind::of(def) {
+            StepKind::Agent => return Some(Self::new(Kind::LocalSession)),
+            StepKind::Github => {
+                return Some(Self::new(
+                    if crate::github::GithubAction::parse(&def["github"])
+                        .is_ok_and(|a| a.read_only())
+                    {
+                        Kind::Read
+                    } else {
+                        Kind::Journal
+                    },
+                ));
+            }
+            StepKind::Command => return Some(Self::new(Kind::Command)),
+            _ => {}
         }
         #[cfg(debug_assertions)]
         if def.get("result").is_some()
