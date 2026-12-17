@@ -27,7 +27,7 @@ pub struct Run {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub workspace: Option<crate::workspace::Workspace>,
     coordinator: String,
-    started_at: i64,
+    pub(crate) started_at: i64,
     pub finished_at: Option<i64>,
     pub status: Status,
     seconds: u32,

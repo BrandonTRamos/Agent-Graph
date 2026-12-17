@@ -323,6 +323,32 @@ impl Service {
                 self.workspace_action(id, op)
             }
             _ if grant.is_some() => bail!("This operation requires a person using the desktop"),
+            Operation::SetNotifications {
+                id,
+                native,
+                group,
+                muted,
+                from,
+                until,
+            } => {
+                ensure!(
+                    muted.iter().all(|s| matches!(
+                        s.as_str(),
+                        "decisions"
+                            | "questions"
+                            | "completed"
+                            | "failures"
+                            | "deployments"
+                            | "rates"
+                            | "auth"
+                            | "stalls"
+                            | "thresholds"
+                    )),
+                    "Invalid notification category"
+                );
+                ensure!(from.iter().chain(until.iter()).all(|v|v.len()==5 && v.bytes().all(|b|b.is_ascii_digit()||b==b':')),"Invalid quiet hours");
+                self.store.lock().unwrap().notification_rule(id,json!({ "native":native,"group":group,"muted":muted,"from":from,"until":until }))
+            }
             Operation::Decide { .. } => self.store.lock().unwrap().decide(op),
             Operation::Start { seconds } => self.store.lock().unwrap().start(seconds, None),
             _ => self.project_action(op),

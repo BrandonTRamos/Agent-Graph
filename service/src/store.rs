@@ -8,6 +8,10 @@ use std::path::Path;
 pub struct Store(pub(crate) Connection);
 
 impl Store {
+    pub(crate) fn append_event(db: &Connection, event: &Value) -> Result<()> {
+        db.execute("INSERT INTO events(event) VALUES (?)", [event.to_string()])?;
+        Ok(())
+    }
     pub fn open(path: &Path) -> Result<Self> {
         let db = Connection::open(path)?;
         db.execute_batch("
@@ -22,7 +26,10 @@ impl Store {
             CREATE TABLE IF NOT EXISTS subscriptions(id INTEGER PRIMARY KEY AUTOINCREMENT, source TEXT NOT NULL, data TEXT NOT NULL, due INTEGER);
             CREATE TABLE IF NOT EXISTS deliveries(subscription INTEGER REFERENCES subscriptions(id) ON DELETE CASCADE, delivery TEXT, PRIMARY KEY(subscription,delivery));
             CREATE TABLE IF NOT EXISTS requests(id INTEGER PRIMARY KEY AUTOINCREMENT, data TEXT NOT NULL, queued INTEGER DEFAULT 0);
+            CREATE TABLE IF NOT EXISTS notifications(source TEXT PRIMARY KEY,settings TEXT NOT NULL,cursor INTEGER NOT NULL);
             CREATE TABLE IF NOT EXISTS events (seq INTEGER PRIMARY KEY, event TEXT NOT NULL);
+            CREATE INDEX IF NOT EXISTS run_activity ON events(json_extract(event,'$.runId'),seq);
+            CREATE INDEX IF NOT EXISTS alert_runs ON runs(id) WHERE json_type(state,'$.snapshot.definition.notifications') IS NOT NULL AND json_extract(state,'$.status')='running';
         ")?;
         Ok(Self(db))
     }
@@ -191,6 +198,7 @@ impl Store {
             Self::save(&tx, &run, events)?;
             changed = true;
         };
+        let next = crate::alerts::deadlines(&tx, at, next, &mut changed)?;
         tx.commit()?;
         Ok((next, changed))
     }

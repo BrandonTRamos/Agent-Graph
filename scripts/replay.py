@@ -184,10 +184,12 @@ async def notifications(app, ws, runs):
     app.click("Dashboard")
     events = [dict(seq=267+i, at=1797500101000, runId=188, stepId="Claude Code", attempt=1,
                    kind=kind, message=text) for i, (kind, text) in enumerate([
-                       ("rateLimited", "Try again later"), ("authenticationRequired", "Sign in again"),
+                       ("retryScheduled", "Try again later"), ("interventionRequired", "Sign in again"),
                        ("deploymentFailed", "Check deployment"), ("thresholdExceeded", "Budget exceeded"),
-                       ("stalled", "Muted stall"), ("question", "Which export key?"),
-                       ("question", "Use a lock?"), ("question", "Private question")])]
+                       ("stalled", "Muted stall"), ("sessionWaiting", "Which export key?"),
+                       ("sessionWaiting", "Use a lock?"), ("sessionWaiting", "Private question")])]
+    events[0]["recovery"] = dict(category="rateLimit", nextAction="Wait")
+    events[1]["recovery"] = dict(category="authentication", nextAction="Sign in")
     events[-1]["visibility"] = "restricted"
     await ws.send(json.dumps(dict(cursor=274, runs=runs, events=events)))
     await asyncio.to_thread(app.expect, "Use a lock?")

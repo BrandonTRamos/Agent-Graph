@@ -138,7 +138,13 @@ pub fn validate(
         ensure!(args.get(field).is_some(), "Missing {field}")
     }
     for (field, value) in args.as_object().context("Expected GitHub settings")? {
-        if field=="waitForReview" {ensure!(action=="inspectPull","waitForReview requires inspectPull");continue;}
+        if field == "waitForReview" {
+            ensure!(
+                action == "inspectPull",
+                "waitForReview requires inspectPull"
+            );
+            continue;
+        }
         if field == "reviewers" || field == "timeoutSeconds" {
             continue;
         }
@@ -155,8 +161,20 @@ pub fn validate(
             )
         } else {
             let s = value.as_str().context("Expected text")?;
-            if field=="repository" {
-                ensure!(s.split_once('/').is_some_and(|(owner,repo)| !owner.is_empty() && !repo.is_empty() && !repo.starts_with('.') && owner.bytes().all(|c| c.is_ascii_alphanumeric() || b"-_".contains(&c)) && repo.bytes().all(|c|c.is_ascii_alphanumeric() || b"-_.".contains(&c))),"Invalid GitHub repository");
+            if field == "repository" {
+                ensure!(
+                    s.split_once('/')
+                        .is_some_and(|(owner, repo)| !owner.is_empty()
+                            && !repo.is_empty()
+                            && !repo.starts_with('.')
+                            && owner
+                                .bytes()
+                                .all(|c| c.is_ascii_alphanumeric() || b"-_".contains(&c))
+                            && repo
+                                .bytes()
+                                .all(|c| c.is_ascii_alphanumeric() || b"-_.".contains(&c))),
+                    "Invalid GitHub repository"
+                );
             }
             if field == "environment" {
                 ensure!(

@@ -569,3 +569,71 @@ async fn replace_preserves_an_unresolved_write_for_verification_after_restart() 
         }
     }
 }
+
+#[tokio::test]
+async fn alert_deadlines_fire_once_across_restart_without_a_connected_client() {
+    let state = TempDir::new().unwrap();
+    let service = launch_at(&state, Some(1000));
+    let source = json!({"file":"alerts.workflow.json"});
+    let mut def = workflow(
+        json!([{"id":"work","waitSeconds":20,"result":{},"outputs":{"type":"object","properties":{}}}]),
+    );
+    def["notifications"] = json!({"stallSeconds":5,"thresholdSeconds":6});
+    let saved = request(
+        &state,
+        json!({"op":"saveWorkflow","source":source,"definition":def}),
+    )
+    .await;
+    assert!(saved["revision"].is_string(), "{saved}");
+    let reply = request(
+        &state,
+        json!({"op":"startWorkflow","source":source,"inputs":{}}),
+    )
+    .await;
+    approve(&state, &reply["run"]).await;
+    drop(service);
+    for at in [7000, 8000] {
+        let _service = launch_at(&state, Some(at));
+        let snapshot = frame(&state).await;
+        for kind in ["stalled", "thresholdExceeded"] {
+            assert_eq!(
+                snapshot["events"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .filter(|e| e["kind"] == kind)
+                    .count(),
+                1,
+                "{snapshot}"
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn offline_linux_notifications_use_saved_preferences_and_fixed_text() {
+    let state = TempDir::new().unwrap();
+    let endpoint = state.path().join("alerts.sock");
+    let listener = tokio::net::UnixListener::bind(&endpoint).unwrap();
+    let service = launch_at(&state, Some(1000));
+    let run=start(&state,json!([{"id":"work","waitSeconds":2,"result":{},"outputs":{"type":"object","properties":{}}}])).await;
+    let prefs = request(
+        &state,
+        json!({"op":"setNotifications","id":run["id"],"native":true,"muted":[],"group":true}),
+    )
+    .await;
+    assert_eq!(prefs["saved"], true, "{prefs}");
+    drop(service);
+    let _service = launch_configured(&state, Some(3000), true, |c| {
+        c.env("AGENT_GRAPH_TEST_ALERT_SOCKET", &endpoint);
+    });
+    let (mut socket, _) =
+        tokio::time::timeout(std::time::Duration::from_secs(4), listener.accept())
+            .await
+            .unwrap()
+            .unwrap();
+    use tokio::io::AsyncReadExt;
+    let mut message = String::new();
+    socket.read_to_string(&mut message).await.unwrap();
+    assert_eq!(message, "Run #1 · Completion");
+}

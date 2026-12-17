@@ -1,3 +1,4 @@
+mod alerts;
 mod approval;
 mod authority;
 mod execution;
@@ -45,6 +46,7 @@ fn now() -> i64 {
 }
 
 struct Service {
+    viewers: alerts::Viewers,
     admission: Mutex<()>,
     permissions: std::sync::RwLock<()>,
     desktop: authority::Desktop,
@@ -104,6 +106,7 @@ async fn serve(stream: UnixStream, service: Arc<Service>) -> Result<()> {
         }
     };
     if let Operation::Watch { mut after } = op {
+        let _viewer = (desktop && token.is_none()).then(|| service.viewers.watch());
         // Subscribe before reading. Notifications are hints; SQLite owns the cursor.
         let mut changes = service.changes.subscribe();
         let mut first = true;
@@ -170,6 +173,7 @@ async fn main() -> Result<()> {
     store.recover_commands()?;
     store.tick()?;
     let service = Arc::new(Service {
+        viewers: Default::default(),
         desktop: authority::Desktop::installed(),
         admission: Default::default(),
         permissions: Default::default(),
@@ -178,6 +182,7 @@ async fn main() -> Result<()> {
         commands_finished: Default::default(),
         changes: watch::channel(()).0,
     });
+    tokio::spawn(service.clone().notifications());
     tokio::spawn(service.clone().triggers());
     let cleanup = service.clone();
     tokio::spawn(async move {

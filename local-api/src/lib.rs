@@ -121,6 +121,14 @@ pub enum Operation {
     },
     Capabilities,
     Providers,
+    SetNotifications {
+        id: i64,
+        native: bool,
+        group: bool,
+        muted: Vec<String>,
+        from: Option<String>,
+        until: Option<String>,
+    },
     Prompt {
         source: Source,
         file: String,

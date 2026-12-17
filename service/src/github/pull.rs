@@ -233,8 +233,13 @@ impl Github {
                 self.inspect(args)?
             };
             let now = crate::now();
-            let waiting=!deployment && args["waitForReview"]==true && out["status"]=="pending";
-            let remaining = if waiting {30_000} else {journal.started + timeout - now};
+            let waiting =
+                !deployment && args["waitForReview"] == true && out["status"] == "pending";
+            let remaining = if waiting {
+                30_000
+            } else {
+                journal.started + timeout - now
+            };
             if deployment && remaining <= 0 {
                 out["timedOut"] = json!(true);
                 if out["status"] != "unknown" && out["status"] != "failed" {
@@ -242,7 +247,9 @@ impl Github {
                 }
                 return Ok(out);
             }
-            if (!waiting && timeout == 0) || !matches!(out["status"].as_str(), Some("pending" | "unknown")) {
+            if (!waiting && timeout == 0)
+                || !matches!(out["status"].as_str(), Some("pending" | "unknown"))
+            {
                 return Ok(out);
             }
             if remaining <= 0 {
