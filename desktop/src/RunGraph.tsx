@@ -9,6 +9,7 @@ import {
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
 import { Timer, Terminal } from "lucide-react";
+import { ParallelBranches, capacity } from "./ParallelBranches";
 import { restricted } from "./evidence";
 import { capitalize, latest, reason, stateOf, Status } from "./presentation";
 import type { Run, Activity, Step } from "./service";
@@ -152,12 +153,17 @@ export function RunGraph({
       data: {
         name: def.name ?? capitalize(step.id),
         status: stateOf(run, step),
-        detail: reason(latest(step)),
+        detail:
+          reason(latest(step)) ??
+          (step.parallel && !restricted(step.parallel)
+            ? capacity(step.parallel)
+            : undefined),
         active: step.id === selected,
         select: () => select(step.id),
       },
     };
   });
+  const batch = steps.get(selected)?.parallel;
   return (
     <div className="canvas">
       <div className="row">
@@ -185,6 +191,9 @@ export function RunGraph({
       >
         <Controls showInteractive={false} />
       </ReactFlow>
+      {batch && !restricted(batch) && (
+        <ParallelBranches batch={batch} status={run.status} />
+      )}
     </div>
   );
 }

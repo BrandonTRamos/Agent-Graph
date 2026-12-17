@@ -22,6 +22,12 @@ const labels: Record<string, string> = {
   cancelled: "Run cancelled",
   retried: "Run retried",
   started: "Run started",
+  branchStepStarted: "Branch Step started",
+  branchStepSucceeded: "Branch Step finished",
+  branchFailed: "Branch failed",
+  branchCancelled: "Branch cancelled",
+  branchSucceeded: "Branch finished",
+  milestoneReached: "Milestone reached",
   stepStarted: "Step started",
   stepSucceeded: "Step finished",
   routed: "Route selected",
@@ -78,8 +84,14 @@ export default function Inspector({
         !run.authorization?.pending &&
         (run.snapshot || !!run.seconds) && (
           <p className="notice">
-            {run.steps.some((s) => latest(s)?.status === "running") &&
-              "Wait still running. "}
+            {run.steps.some((s) =>
+              s.parallel
+                ? !restricted(s.parallel) &&
+                  s.parallel.branches.some(
+                    (b) => !restricted(b) && b.status === "running",
+                  )
+                : latest(s)?.status === "running",
+            ) && "Wait still running. "}
             Resume to allow the next Step to start.
           </p>
         )}
@@ -162,6 +174,14 @@ function Event({ event: e }: { event: Activity }) {
           {e.reason && " · " + redact(e.reason)}
         </p>
       )}
+      {e.branchId && (
+        <p>
+          {redact(e.branchId)} · {redact(e.branchStepId ?? "")} · Attempt{" "}
+          {e.branchAttempt}
+          {e.milestone && " · " + redact(e.milestone)}
+        </p>
+      )}
+      {e.branchId && e.error && <p role="alert">{redact(e.error)}</p>}
       {e.tool && <p>{redact(e.tool)}</p>}
       {e.arguments !== undefined && (
         <Field label="Arguments" value={e.arguments} />
@@ -241,6 +261,7 @@ function Panel({
                 {(attempt.finishedAt - attempt.startedAt) / 1000} s
               </>
             ) : (
+              !step.parallel &&
               attempt.dueAt && (
                 <>
                   Due <Time at={attempt.dueAt} />

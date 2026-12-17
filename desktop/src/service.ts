@@ -78,6 +78,7 @@ export interface Definition {
   next?: { to: string }[];
 }
 export interface Step extends Visibility, Definition {
+  parallel?: import("./ParallelBranches").Batch;
   reason?: string;
   status?: Status;
   host: string;
@@ -88,6 +89,11 @@ export interface Activity extends Visibility {
   reason?: string;
   scope?: string;
   remember?: boolean;
+  branchId?: string;
+  branchStepId?: string;
+  branchAttempt?: number;
+  milestone?: string;
+  error?: string;
   tool?: string;
   arguments?: unknown;
   result?: unknown;

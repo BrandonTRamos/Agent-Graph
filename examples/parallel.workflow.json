@@ -1,0 +1,90 @@
+{
+  "$schema": "../workflow.schema.json",
+  "version": 1,
+  "name": "Parallel delivery simulation",
+  "description": "Illustrate dependencies with local timers and data only.",
+  "inputs": {
+    "type": "object",
+    "properties": {
+      "issues": {
+        "type": "array",
+        "default": [
+          { "id": "api", "ticket": 10 },
+          { "id": "ui", "ticket": 11, "dependsOn": [{ "branchId": "api", "milestone": "deploymentVerified" }] },
+          { "id": "docs", "ticket": 12 }
+        ],
+        "items": {
+          "type": "object",
+          "required": ["id", "ticket"],
+          "properties": {
+            "id": { "type": "string" },
+            "ticket": { "type": "integer" },
+            "dependsOn": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": ["branchId", "milestone"],
+                "properties": {
+                  "branchId": { "type": "string" },
+                  "milestone": { "type": "string" }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "required": ["issues"]
+  },
+  "steps": [{
+    "id": "delivery",
+    "parallel": {
+      "concurrency": 2,
+      "collection": "{{ inputs.issues }}",
+      "steps": [
+        {
+          "id": "implement",
+          "waitSeconds": 2,
+          "milestone": "implementationCompleted",
+          "result": { "ticket": "{{ item.ticket }}" },
+          "outputs": { "type": "object", "properties": { "ticket": { "type": "integer" } }, "required": ["ticket"] }
+        },
+        {
+          "id": "merge",
+          "waitSeconds": 2,
+          "milestone": "pullRequestMerged",
+          "result": {},
+          "outputs": { "type": "object", "properties": {} }
+        },
+        {
+          "id": "verify",
+          "waitSeconds": 4,
+          "milestone": "deploymentVerified",
+          "result": { "verifiedTicket": "{{ path.implement.outputs.ticket }}" },
+          "outputs": { "type": "object", "properties": { "verifiedTicket": { "type": "integer" } }, "required": ["verifiedTicket"] }
+        }
+      ]
+    },
+    "outputs": {
+      "type": "object",
+      "required": ["results"],
+      "properties": {
+        "results": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["id", "outputs"],
+            "properties": {
+              "id": { "type": "string" },
+              "outputs": {
+                "type": "object",
+                "required": ["verifiedTicket"],
+                "properties": { "verifiedTicket": { "type": "integer" } }
+              }
+            }
+          }
+        }
+      }
+    }
+  }]
+}
