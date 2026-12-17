@@ -746,37 +746,8 @@ async fn unanimous_internal_review_does_not_count_toward_required_github_reviews
 
 #[tokio::test]
 async fn repository_poll_ignores_history_filters_events_and_deduplicates_deliveries() {
-    let mut polls = 0;
-    let mut fixture=Fixture::new(move |path,_|{
-        assert_eq!(path,"GET /repos/test/demo/events?per_page=100");
-        polls+=1;
-        let event=|id:&str,action:&str,n:u32|json!({"id":id,"type":"IssuesEvent","repo":{"name":"test/demo"},"payload":{"action":action,"issue":{"number":n}}});
-        if polls==1{ok(json!([event("1","opened",1)]))}
-        else{ok(json!([event("3","closed",3),event("2","opened",2),event("1","opened",1)]))}
-    }).await;
+    let (mut fixture, _) = polling_fixture(None).await;
     let state = &fixture.state;
-    drop(fixture._service);
-    fixture._service = launch_at(state, Some(1000));
-    let source = json!({"project":fixture.repo.path(),"file":"triage.workflow.json"});
-    let def = json!({"name":"Issue","version":1,"inputs":{"type":"object","properties":{"issue":{"type":"integer"}},"required":["issue"]},
-    "triggers":[{"kind":"github","id":"triage","repository":"test/demo","filter":{"type":"IssuesEvent","payload.action":"opened"},"inputs":{"issue":"{{event.payload.issue.number}}"}}],
-    "steps":[{"id":"work","result":{},"outputs":{"type":"object","properties":{}}}]});
-    let save = request(
-        state,
-        json!({"op":"saveWorkflow","source":source,"definition":def}),
-    )
-    .await;
-    request(
-        state,
-        json!({"op":"grant","source":source,"label":"poll","author":false,"level":"operate"}),
-    )
-    .await;
-    let reply = request(
-        state,
-        json!({"op":"setTriggers","source":source,"label":"poll","revision":save["revision"]}),
-    )
-    .await;
-    assert_eq!(reply["enabled"], true, "{reply}");
     for (at, count) in [(1000, 0), (61000, 1), (121000, 1)] {
         if at > 1000 {
             drop(fixture._service);
@@ -1119,4 +1090,74 @@ async fn parallel_dependency_waits_for_broker_verified_deployment_after_merge() 
     let branches = &run["steps"][0]["parallel"]["branches"];
     assert_eq!(branches[0]["milestones"], json!(["merged", "deployed"]));
     assert_eq!(branches[1]["status"], "succeeded");
+}
+
+#[path = "common/overlap.rs"]
+mod overlap;
+#[tokio::test]
+async fn repository_trigger_obeys_every_policy_while_a_matching_run_awaits_approval() {
+    for policy in ["skip", "queue", "replace", "parallel"] {
+        let (mut fixture, source) = polling_fixture(Some(policy)).await;
+        let state = &fixture.state;
+        let mut stream = connect(state, json!({"op":"watch","after":0})).await;
+        loop {
+            let frame = receive(&mut stream).await;
+            if frame["events"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|e| e["kind"] == "githubPolled")
+            {
+                break;
+            }
+        }
+        let first = request(
+            state,
+            json!({"op":"startWorkflow","source":source,"inputs":{"issue":2}}),
+        )
+        .await;
+        assert_eq!(first["run"]["status"], "paused", "{first}");
+        drop(fixture._service);
+        fixture._service = launch_at(state, Some(61000));
+        overlap::verify(state, "github", policy).await;
+        drop(fixture._service);
+    }
+}
+
+async fn polling_fixture(policy: Option<&str>) -> (Fixture, Value) {
+    let mut polls = 0;
+    let mut fixture=Fixture::new(move |path,_|{
+        assert_eq!(path,"GET /repos/test/demo/events?per_page=100");
+        polls+=1;
+        let event=|id:&str,action:&str,n:u32|json!({"id":id,"type":"IssuesEvent","repo":{"name":"test/demo"},"payload":{"action":action,"issue":{"number":n}}});
+        if polls==1{ok(json!([event("1","opened",1)]))}
+        else{ok(json!([event("3","closed",3),event("2","opened",2),event("1","opened",1)]))}
+    }).await;
+    let state = &fixture.state;
+    drop(fixture._service);
+    fixture._service = launch_at(state, Some(1000));
+    let source = json!({"project":fixture.repo.path(),"file":"triage.workflow.json"});
+    let mut def = json!({"name":"Issue","version":1,"inputs":{"type":"object","properties":{"issue":{"type":"integer"}},"required":["issue"]},
+    "triggers":[{"kind":"github","id":"triage","repository":"test/demo","filter":{"type":"IssuesEvent","payload.action":"opened"},"inputs":{"issue":"{{event.payload.issue.number}}"}}],
+    "steps":[{"id":"work","result":{},"outputs":{"type":"object","properties":{}}}]});
+    if let Some(policy) = policy {
+        def["overlap"] = json!({"policy":policy,"groupBy":["issue"]});
+    }
+    let save = request(
+        state,
+        json!({"op":"saveWorkflow","source":source,"definition":def}),
+    )
+    .await;
+    request(
+        state,
+        json!({"op":"grant","source":source,"label":"poll","author":false,"level":"operate"}),
+    )
+    .await;
+    let reply = request(
+        state,
+        json!({"op":"setTriggers","source":source,"label":"poll","revision":save["revision"]}),
+    )
+    .await;
+    assert_eq!(reply["enabled"], true, "{reply}");
+    (fixture, source)
 }

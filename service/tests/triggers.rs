@@ -422,3 +422,100 @@ async fn queued_schedule_rechecks_the_bound_credential_and_current_trust() {
         }
     }
 }
+
+#[path = "common/bridge.rs"]
+mod bridge;
+#[path = "common/overlap.rs"]
+mod overlap;
+
+#[tokio::test]
+async fn incoming_triggers_obey_every_policy_while_a_matching_run_awaits_approval() {
+    use std::{fs, net::TcpListener, os::unix::fs::PermissionsExt};
+    for policy in ["skip", "queue", "replace", "parallel"] {
+        for kind in ["manual", "agent", "schedule", "workflow", "webhook"] {
+            let state = TempDir::new().unwrap();
+            let mut service = launch_at(&state, Some(1000));
+            let mut def = definition(policy);
+            let mut rule = json!({"id":"incoming","kind":kind,"inputs":{"repo":"a","issue":1}});
+            if kind == "schedule" {
+                rule["everySeconds"] = json!(10);
+            }
+            if kind == "workflow" {
+                rule["file"] = json!("upstream.workflow.json");
+                rule["filter"] = json!({"status":"succeeded"});
+            }
+            def["triggers"] = json!([rule]);
+            let revision = save(&state, def).await;
+            if !matches!(kind, "manual" | "agent") {
+                enable(&state, source(), revision).await;
+            }
+            let first = request(&state, start("a", 1)).await;
+            assert_eq!(first["run"]["status"], "paused", "{first}");
+            let trigger = json!({"source":source(),"inputs":{},"trigger":"incoming"});
+            match kind {
+                "manual" => {
+                    let mut op = trigger;
+                    op["op"] = json!("startWorkflow");
+                    request(&state, op).await;
+                }
+                "agent" => {
+                    bridge::Client::connect(&state, &source(), false, "operate")
+                        .await
+                        .call("startWorkflow", trigger)
+                        .await;
+                }
+                "schedule" => {
+                    drop(service);
+                    service = launch_at(&state, Some(11000));
+                }
+                "workflow" => {
+                    let up = json!({"file":"upstream.workflow.json"});
+                    let mut def = definition("parallel");
+                    def["steps"][0]
+                        .as_object_mut()
+                        .unwrap()
+                        .remove("waitSeconds");
+                    request(
+                        &state,
+                        json!({"op":"saveWorkflow","source":up,"definition":def}),
+                    )
+                    .await;
+                    request(
+                        &state,
+                        json!({"op":"setTrust","source":up,"trust":"trusted"}),
+                    )
+                    .await;
+                    let mut op = start("a", 1);
+                    op["source"] = up;
+                    let result = request(&state, op).await;
+                    assert_eq!(result["run"]["status"], "succeeded", "{result}");
+                }
+                "webhook" => {
+                    drop(service);
+                    let addr = TcpListener::bind("127.0.0.1:0")
+                        .unwrap()
+                        .local_addr()
+                        .unwrap();
+                    let secret = "disposable-test-only-dummy-auth-value";
+                    let file = state.path().join("agent-graph/webhooks.json");
+                    fs::write(&file,json!({"listen":addr,"routes":[{"source":source(),"trigger":"incoming","secret":secret}]}).to_string()).unwrap();
+                    fs::set_permissions(file, fs::Permissions::from_mode(0o600)).unwrap();
+                    service = launch_at(&state, Some(1000));
+                    let client: ureq::Agent =
+                        ureq::Agent::config_builder().proxy(None).build().into();
+                    let reply = client
+                        .post(format!("http://{addr}/events"))
+                        .header("Authorization", format!("Bearer {secret}"))
+                        .header("X-Delivery-Id", "matrix")
+                        .header("Content-Type", "application/json")
+                        .send("{}")
+                        .unwrap();
+                    assert_eq!(reply.status(), 202);
+                }
+                _ => unreachable!(),
+            }
+            overlap::verify(&state, kind, policy).await;
+            drop(service);
+        }
+    }
+}
