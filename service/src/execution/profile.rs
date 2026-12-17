@@ -44,6 +44,7 @@ fn developer_tools() -> Result<Vec<&'static str>> {
             "python3" => tools.push("python3"),
             "sed" => tools.push("sed"),
             "node" => tools.push("node"),
+            "sdk" => tools.push("sdk"),
             _ => bail!("Unsupported Host Developer tool bundle"),
         }
     }

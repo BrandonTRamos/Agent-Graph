@@ -14,14 +14,14 @@ use std::{
 // Classic BPF for seccomp_data. Reject alternate ABIs before matching syscall
 // numbers. No sockets (including Unix), async syscall submission or host tracing.
 fn filter(children: bool, threads: bool) -> Result<File> {
-    syscall_filter(children, threads, false)
+    syscall_filter(children, threads, false, false)
 }
 pub(crate) fn controller_filter() -> Result<File> {
-    syscall_filter(false, true, true)
+    syscall_filter(false, true, true, false)
 }
 // Only the trusted controller may open sockets. Both V8 and Codex need
 // threads, and neither is permitted to fork subprocesses.
-fn syscall_filter(children: bool, threads: bool, controller: bool) -> Result<File> {
+fn syscall_filter(children: bool, threads: bool, controller: bool, sdk: bool) -> Result<File> {
     ensure!(
         cfg!(target_arch = "x86_64"),
         "Unsupported sandbox architecture"
@@ -38,8 +38,22 @@ fn syscall_filter(children: bool, threads: bool, controller: bool) -> Result<Fil
     emit(0x20, 0, 0, 0)?; // load nr
     emit(0x35, 0, 1, 0x40000000)?; // x32
     emit(6, 0, 0, libc::SECCOMP_RET_KILL_PROCESS)?;
+    if sdk {
+        // Cargo uses an anonymous UNIX sequenced packet pair to launch rustc. Allow
+        // only that IPC primitive. socket(), bind() and connect() stay denied.
+        emit(0x15, 0, 6, libc::SYS_socketpair as u32)?;
+        emit(0x20, 0, 0, 16)?;
+        emit(0x15, 0, 4, libc::AF_UNIX as u32)?;
+        emit(0x20, 0, 0, 24)?;
+        emit(0x54, 0, 0, 0xf)?;
+        emit(0x15, 0, 1, libc::SOCK_SEQPACKET as u32)?;
+        emit(6, 0, 0, libc::SECCOMP_RET_ALLOW)?;
+        emit(0x20, 0, 0, 0)?;
+    }
     for nr in [
         libc::SYS_socket,
+        libc::SYS_connect,
+        libc::SYS_bind,
         libc::SYS_socketpair,
         libc::SYS_io_uring_setup,
         libc::SYS_ptrace,
@@ -56,7 +70,12 @@ fn syscall_filter(children: bool, threads: bool, controller: bool) -> Result<Fil
         libc::SYS_mount,
         libc::SYS_open_by_handle_at,
     ] {
-        if controller && matches!(nr, libc::SYS_socket | libc::SYS_socketpair) {
+        if controller
+            && matches!(
+                nr,
+                libc::SYS_socket | libc::SYS_socketpair | libc::SYS_connect | libc::SYS_bind
+            )
+        {
             continue;
         }
         emit(0x15, 0, 1, nr as u32)?;
@@ -184,7 +203,7 @@ pub(super) fn spawn_with_pack(
         let developer = ExecutionProfile::from(profile) == ExecutionProfile::Developer;
         let policy = super::ensure_enforceable(profile)?;
         let writable = policy["workspace"] == "write";
-        let selected: Vec<_> = policy["tools"]
+        let mut selected: Vec<_> = policy["tools"]
             .as_array()
             .context("Host cannot enforce this profile")?
             .iter()
@@ -204,7 +223,12 @@ pub(super) fn spawn_with_pack(
                 "Custom profile allows only AG_*, CI and MODE environment keys"
             );
         }
-        let filter = filter(policy["subprocesses"] == true, false)?;
+        let filter = syscall_filter(
+            policy["subprocesses"] == true,
+            false,
+            false,
+            developer && selected.contains(&"sdk"),
+        )?;
         fds.extend([workspace.as_raw_fd(), filter.as_raw_fd()]);
         cmd.args([
             "--unshare-all",
@@ -238,6 +262,55 @@ pub(super) fn spawn_with_pack(
             &filter.as_raw_fd().to_string(),
         ]);
         cmd.args(["--symlink", "usr/bin", "/bin"]);
+        // A dedicated Host export only. Never execute SDK binaries (even
+        // through the loader) outside the sandbox or mount the parent state.
+        let sdk = if developer && selected.contains(&"sdk") {
+            use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+            selected.retain(|name| *name != "sdk");
+            let dir = File::options()
+                .read(true)
+                .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW)
+                .open(crate::state_dir()?.join("developer-sdk"))
+                .context("Missing Host Developer SDK")?;
+            let meta = dir.metadata()?;
+            ensure!(
+                meta.uid() == unsafe { libc::geteuid() } && meta.mode() & 0o077 == 0,
+                "Expected private Host Developer SDK"
+            );
+            fds.push(dir.as_raw_fd());
+            cmd.args([
+                "--ro-bind-fd",
+                &dir.as_raw_fd().to_string(),
+                "/sdk",
+                "--setenv",
+                "PATH",
+                "/bin:/sdk/bin",
+                "--setenv",
+                "CARGO_NET_OFFLINE",
+                "true",
+                "--setenv",
+                "npm_config_offline",
+                "true",
+                "--setenv",
+                "CC",
+                "gcc",
+            ]);
+            for lib in [
+                "libstdc++.so.6",
+                "libdl.so.2",
+                "libpthread.so.0",
+                "librt.so.1",
+                "libm.so.6",
+                "libmvec.so.1",
+                "libz.so.1",
+            ] {
+                let path = format!("/usr/lib/x86_64-linux-gnu/{lib}");
+                cmd.args(["--ro-bind", &path, &format!("/lib/x86_64-linux-gnu/{lib}")]);
+            }
+            Some(dir)
+        } else {
+            None
+        };
         if developer && selected.contains(&"python3") {
             let python = Path::new("/usr/bin/python3").canonicalize()?;
             let version = python
@@ -252,6 +325,7 @@ pub(super) fn spawn_with_pack(
             cmd.args(["--ro-bind", &lib, &lib]);
         }
         if developer && selected.contains(&"gcc") {
+            cmd.args(["--symlink", "gcc", "/usr/bin/cc"]);
             let version = Command::new("/usr/bin/gcc")
                 .env_clear()
                 .arg("-dumpversion")
@@ -270,6 +344,7 @@ pub(super) fn spawn_with_pack(
                 "/usr/include",
                 &format!("/usr/lib/gcc/x86_64-linux-gnu/{version}"),
                 &format!("{helpers}/liblto_plugin.so"),
+                &format!("{helpers}/lto-wrapper"),
             ] {
                 cmd.args(["--ro-bind", path, path]);
             }
@@ -280,6 +355,12 @@ pub(super) fn spawn_with_pack(
                 "crtn.o",
                 "libc.so",
                 "libc_nonshared.a",
+                "libutil.a",
+                "librt.a",
+                "libpthread.a",
+                "libm.so",
+                "libmvec.so.1",
+                "libdl.a",
                 "libgcc_s.so.1",
             ] {
                 let path = format!("/usr/lib/x86_64-linux-gnu/{name}");
@@ -309,7 +390,7 @@ pub(super) fn spawn_with_pack(
         tools(&mut cmd, &selected)?;
         cmd.args(["--remount-ro", "/", "--chdir"])
             .arg(Path::new("/workspace").join(cwd));
-        mounts = Some((workspace, filter));
+        mounts = Some((workspace, filter, sdk));
     }
     if let Some(env) = config["environment"].as_object() {
         for (key, v) in env {

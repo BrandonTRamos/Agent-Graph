@@ -918,3 +918,56 @@ async fn mixed_override_cannot_redirect_around_a_gate_or_hide_a_failed_test() {
     assert_eq!(run["steps"][0]["attempts"][0]["outputs"]["exitCode"], 1);
     assert_eq!(run["steps"][1]["attempts"], json!([]));
 }
+
+#[tokio::test]
+async fn host_sdk_builds_offline_with_dependencies_without_home_or_host_cache() {
+    let mut f = Fixture::new().await;
+    assert!(
+        std::process::Command::new(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../scripts/stage-offline-sdk.sh"
+        ))
+        .env("XDG_STATE_HOME", f.state.path())
+        .status()
+        .unwrap()
+        .success()
+    );
+    drop(f.service);
+    f.service = launch_configured(&f.state, None, true, |cmd| {
+        cmd.env_clear()
+            .env("PATH", "/usr/bin")
+            .env("AGENT_GRAPH_DEVELOPER_TOOLS", "gcc,sdk")
+            .env("NPM_TOKEN", "fake");
+    });
+    let mut build = step(
+        r#"test "$HOME" = /tmp; test ! -e /home; test -z "$NPM_TOKEN"
+if touch /sdk/file; then exit 1; fi
+mkdir dep
+echo '[package]
+name="local-dep"
+version="1.0.0"
+[lib]
+path="lib.rs"' >dep/Cargo.toml
+echo 'pub const ANSWER:u8 = 42;' >dep/lib.rs
+echo '[package]
+name="demo"
+edition="2021"
+version="1.0.0"
+[dependencies]
+local-dep={path="dep"}
+[[bin]]
+name="demo"
+path="main.rs"' >Cargo.toml
+echo 'fn main(){println!("{}",local_dep::ANSWER);}' >main.rs
+cargo run --offline -q
+echo '{"scripts":{"test":"node -e \"console.log(6*7)\""}}' > package.json
+npm test --silent"#,
+    );
+    build["profile"] = json!("developer");
+    build["command"]["timeoutSeconds"] = json!(30);
+    f.run(json!([build])).await;
+    let run = f.done().await;
+    let a = &run["steps"][0]["attempts"][0];
+    assert_eq!(a["outputs"]["stdout"], "42\n42\n", "{a}");
+    assert_eq!(run["status"], "succeeded", "{a}");
+}
