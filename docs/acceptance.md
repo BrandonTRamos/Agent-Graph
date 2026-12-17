@@ -1,6 +1,6 @@
 # Linux MVP1 acceptance · 17 December 2026 UTC
 
-**Release remains blocked on live GitHub evidence.** The offline checks cover A01–A13. The Ubuntu check uses the same release service and MCP adapter as the staged desktop test. WebDriver runs only against a separate test executable. The live provider results are from prior disposable contract tests.
+**Release remains blocked on live GitHub evidence.** The offline checks cover A01–A13. The Ubuntu check uses the same release service and MCP adapter as the staged desktop test. WebDriver runs only against a separate test executable. All three live provider contracts passed separately on the updated adapters.
 
 ## Reproduction
 
@@ -55,7 +55,7 @@ These results use the [MVP1 scenario definitions](specs/mvp1.md#release-acceptan
 
 ## External evidence
 
-The [provider contracts](agents.md#contract-evidence) recorded on 17 December used disposable repositories, signed-in Codex 0.178.0 (gpt-6.3-astra, high), Claude Code 2.1.351 (claude-haiku-5-5, low) and Antigravity 1.5.32 (gemini-4-hydrogen-low, low). All returned structured 42, resumed and were cancelled. Codex streamed tool output and wrote a private file. Claude and Antigravity streamed responses and asked a question on resume. These are prior adapter checks from before the registry, budget and protocol strategy changes. Live sign-in, token refresh during extended unattended work and all three provider contracts need fresh validation. This run used no account, live provider interaction or paid session. No claim of live quota, authentication failure or interruption coverage.
+**4 opt-in tests passed** on `b0816f4b6c9ee8defce4ce13a4f546c21e8e0228` on 17 December 2026 UTC. The [provider contracts](agents.md#contract-evidence) checked Codex readiness and ran one disposable workflow per installed CLI with its existing sign-in. Codex 0.178.0 (`gpt-6.3-astra`, high), Claude Code 2.1.351 (`claude-haiku-5-5`, low) and Antigravity 1.5.32 (`gemini-4-hydrogen-low`, low) each returned `{"answer":"42"}`, resumed the same session and accepted Run cancellation. Codex streamed tool activity and wrote a file only in the private Workspace. Claude and Antigravity each asked for confirmation of 42 on resume. These short checks did not exercise unattended token refresh, quota errors, expired sign-in or the Interrupt action.
 
 **Live delivery remains unverified.** No approved test repository or environment was available. No live issue, PR, checks, reviews, merge revision or deployment were produced. Follow [the dedicated repository procedure](issue-to-pr.md) once authorized. Offline results cannot establish live delivery.
 

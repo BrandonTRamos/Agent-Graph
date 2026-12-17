@@ -63,21 +63,23 @@ By default, the service limits each Attempt to 64 turns with a 30-minute deadlin
 
 ## Contract evidence
 
-On 2026-12-17 UTC, the disposable service test used the installed Codex 0.178.0 ChatGPT sign-in and selected `gpt-6.3-astra` with `high` effort. It observed a tool request, terminal output, tool completion, Workspace status and a validated result of `{"answer":"42"}`. The test read `42` from the new file in the private Workspace and verified the original repository had no such file. The next Agent Step resumed the same thread and the service cancelled it after the new turn started. No push or delivery operation was requested.
+On 2026-12-17 UTC, all four opt-in tests passed on `b0816f4b6c9ee8defce4ce13a4f546c21e8e0228` using the installed sign-ins. Each workflow ran through the service in a separate disposable repository. No review or delivery operation was requested.
+
+`live_readiness` confirmed Codex sign-in. `live_codex` used Codex 0.178.0 with `gpt-6.3-astra` and `high` effort. Watch streamed a tool request, terminal output, tool completion, Workspace status and a validated result of `{"answer":"42"}`. The test read `42` from the new `answer` file in the private Developer Workspace and verified the original repository had no such file. The service cancelled the Run when Watch reported the same session ID on the resumed Step.
 
 An earlier experiment with native dynamic tools returned a plausible answer without creating the file. That path was discarded. The successful check used service-executed structured requests. Live reply, redirect, individual tool consent, rate limits, expired login and crash recovery were not certified by the paid test. The scripted process exercises these cases separately. Desktop action coverage uses a scripted Watch endpoint.
 
-Run the offline suite with `cargo test --locked --test agents`. To intentionally spend subscription usage on the disposable live contract, run `cargo test --locked --test agents live_ -- --ignored --nocapture`.
+Run the offline suite with `cargo test --locked --test agents`. To repeat these checks with subscription usage, run `cargo test --offline --locked --test agents live_ -- --ignored --test-threads=1`. Cargo's offline flag applies to dependency resolution. The installed CLIs still contact their providers.
 
 ### Claude Code and Antigravity live contracts
 
-On 2026-12-17 UTC each installed CLI ran separately through the service in its own disposable Git repository and Read-only Workspace. The task asked it to remember 42 and return a structured answer without using tools. A second Step explicitly resumed the conversation and asked for a confirmation question using the remembered value.
+`live_claude` and `live_agy` used Read-only Workspaces. Each task asked the CLI to remember 42 and return a structured answer without using tools. A second Step explicitly resumed the conversation and asked for a confirmation question using the remembered value.
 
 | CLI | Readiness and selection | Observed activity and controls |
 | --- | --- | --- |
-| Claude Code 2.1.351 | Signed in, `claude-haiku-5-5`, `low` | Turn start, response activity, validated `{"answer":"42"}`, same session resumed, question containing 42, Run cancelled while waiting |
-| Antigravity CLI 1.5.32 | Signed in, `gemini-4-hydrogen-low`, `low` | Turn start, response activity, validated `{"answer":"42"}`, same session resumed, question containing 42, Run cancelled while waiting |
+| Claude Code 2.1.351 | Signed in, `claude-haiku-5-5`, `low` | Watch showed validated `{"answer":"42"}` and a question containing 42 in the resumed session. Reply was available. Run cancelled while waiting. |
+| Antigravity CLI 1.5.32 | Signed in, `gemini-4-hydrogen-low`, `low` | Watch showed validated `{"answer":"42"}` and a question containing 42 in the resumed session. Reply was available. Run cancelled while waiting. |
 
-These checks did not exercise real commands, active process interruption, consent, replies, expired login or quota errors. Scripted peers cover those behaviors offline. To repeat one paid data check, run `cargo test --locked --test agents live_claude -- --ignored --nocapture` or substitute `live_agy`.
+These checks verified the streamed Run state. The filtered test output did not retain individual response activity markers for these two CLIs. Efforts are the requested settings. Neither CLI supports mid-turn redirect. These checks did not exercise real commands, active process interruption, consent, replies, expired login or quota errors. Scripted peers cover those behaviors offline. To repeat one paid data check, run `cargo test --locked --test agents live_claude -- --ignored` or substitute `live_agy`.
 
 The defaults above can be adjusted in the Step's `agent` object via `maxTurns` (1–256), `sessionTimeoutSeconds` and `toolTimeoutSeconds` (1–86400 each). The Host caps a tool request at the remaining session budget. Exact CLI versions stay pinned until new versions pass the live contract. Claude and Antigravity stream activity markers in place of raw response content because those frames can contain private protocol and authentication data. Questions, tool evidence and validated results remain inspectable.
