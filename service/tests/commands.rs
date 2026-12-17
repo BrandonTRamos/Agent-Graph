@@ -29,6 +29,7 @@ impl Fixture {
         let service = launch_configured(&state, None, true, |cmd| {
             cmd.env_clear()
                 .env("PATH", "/usr/bin:/bin")
+                .env("AGENT_GRAPH_DEVELOPER_TOOLS", "gcc,make,python3,sed")
                 .env("GH_TOKEN", "synthetic-delivery-token")
                 .env("AWS_SECRET_ACCESS_KEY", "synthetic-deploy-credential")
                 .env("SSH_AUTH_SOCK", "/run/user/synthetic");
@@ -764,4 +765,18 @@ async fn command_references_require_an_available_string_and_a_scoped_environment
             "{reply}"
         );
     }
+}
+
+#[tokio::test]
+async fn developer_runs_host_selected_python_without_host_home() {
+    let f = Fixture::new().await;
+    let mut command =
+        step("python3 -I -c 'import os; assert os.getenv(\"HOME\")==\"/tmp\"; print(42)'");
+    command["profile"] = json!("developer");
+    f.run(json!([command])).await;
+    let run = f.done().await;
+    assert_eq!(
+        run["steps"][0]["attempts"][0]["outputs"]["stdout"], "42\n",
+        "{run}"
+    );
 }

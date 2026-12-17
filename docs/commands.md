@@ -63,3 +63,7 @@ Output is streamed by complete lines, plus any final fragment. Each stream has a
 ## Reusing the execution boundary
 
 The service entry point is `execution::run`. Pass a verified private Workspace, the frozen profile, a validated command object, the Run's authorization and a cancellation/output callback. The callback receives `None` at cancellation checkpoints or a channel and filtered text. Returning an error terminates the sandbox. The result carries both streams, duration, timeout and exit status. Keep authorization and validation in the coordinator. A provider or script requiring additional runtimes, interactive input, trusted credential access or network mediation needs separate support before launch. Never fall back to a direct Host process.
+
+### Developer toolchains
+
+The service owner can set `AGENT_GRAPH_DEVELOPER_TOOLS=gcc,make,python3,sed,node` in the service environment. Omitting the variable selects installed GCC and make. An empty list keeps only the base utilities and Git. Unknown bundles and missing selected binaries block launch. Select only what the project needs. These are Host settings, never Workflow paths. GCC uses the distribution compiler major and matching x86-64 helpers. Python uses the distribution standard library. Node uses the installed private runtime. Dependencies must be available offline inside the Workspace. Scratch and caches are ephemeral. No host package cache, login or network is shared.

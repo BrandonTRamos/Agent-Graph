@@ -1,3 +1,4 @@
+use super::profile::ExecutionProfile;
 use crate::workspace::Workspace;
 use anyhow::{Context, Result, ensure};
 use serde_json::Value;
@@ -87,7 +88,14 @@ const LOADER: &str = "/lib64/ld-linux-x86-64.so.2";
 fn tools(cmd: &mut Command, names: &[&str]) -> Result<()> {
     let mut libs = BTreeSet::new();
     for name in names {
-        let path = if name.starts_with('/') {
+        let path = if *name == "node" {
+            let runtime = std::env::current_exe()?.with_file_name("agent-graph-node");
+            ensure!(
+                runtime.is_file() && !runtime.is_symlink(),
+                "Install Agent Graph Node runtime"
+            );
+            runtime.to_str().context("Invalid runtime path")?.to_owned()
+        } else if name.starts_with('/') {
             name.to_string()
         } else {
             format!("/usr/bin/{name}")
@@ -102,7 +110,15 @@ fn tools(cmd: &mut Command, names: &[&str]) -> Result<()> {
                 libs.insert(lib.to_owned());
             }
         }
-        cmd.args(["--ro-bind", &path, &path]);
+        cmd.args([
+            "--ro-bind",
+            &path,
+            if *name == "node" {
+                "/usr/bin/node"
+            } else {
+                &path
+            },
+        ]);
     }
     for lib in libs {
         cmd.args(["--ro-bind", &lib, &lib]);
@@ -149,7 +165,7 @@ pub(super) fn spawn_with_pack(
     // Full access is a separate, human-authorized plan. Keep PID supervision
     // and a clean environment but expose the user's Host files and network.
     let mut mounts = None;
-    if profile == "fullAccess" {
+    if ExecutionProfile::from(profile) == ExecutionProfile::FullAccess {
         cmd.args([
             "--dev-bind",
             "/",
@@ -165,7 +181,7 @@ pub(super) fn spawn_with_pack(
         }
         cmd.arg("--chdir").arg(ws.path.join(cwd));
     } else {
-        let developer = profile == "developer";
+        let developer = ExecutionProfile::from(profile) == ExecutionProfile::Developer;
         let policy = super::resources(profile)?;
         let writable = policy["workspace"] == "write";
         let selected: Vec<_> = policy["tools"]
@@ -222,11 +238,38 @@ pub(super) fn spawn_with_pack(
             &filter.as_raw_fd().to_string(),
         ]);
         cmd.args(["--symlink", "usr/bin", "/bin"]);
-        if developer {
+        if developer && selected.contains(&"python3") {
+            let python = Path::new("/usr/bin/python3").canonicalize()?;
+            let version = python
+                .file_name()
+                .and_then(|n| n.to_str())
+                .context("Missing Python runtime")?;
+            ensure!(
+                version.starts_with("python3.") && python.parent() == Some(Path::new("/usr/bin")),
+                "Unsupported Python distribution"
+            );
+            let lib = format!("/usr/lib/{version}");
+            cmd.args(["--ro-bind", &lib, &lib]);
+        }
+        if developer && selected.contains(&"gcc") {
+            let version = Command::new("/usr/bin/gcc")
+                .env_clear()
+                .arg("-dumpversion")
+                .output()?;
+            let version = std::str::from_utf8(&version.stdout)?.trim();
+            ensure!(
+                !version.is_empty() && version.bytes().all(|b| b.is_ascii_digit()),
+                "Unsupported GCC distribution"
+            );
+            let helpers = format!("/usr/libexec/gcc/x86_64-linux-gnu/{version}");
+            tools(
+                &mut cmd,
+                &[&format!("{helpers}/cc1"), &format!("{helpers}/collect2")],
+            )?;
             for path in [
                 "/usr/include",
-                "/usr/lib/gcc/x86_64-linux-gnu/13",
-                "/usr/libexec/gcc/x86_64-linux-gnu/13/liblto_plugin.so",
+                &format!("/usr/lib/gcc/x86_64-linux-gnu/{version}"),
+                &format!("{helpers}/liblto_plugin.so"),
             ] {
                 cmd.args(["--ro-bind", path, path]);
             }
@@ -242,6 +285,8 @@ pub(super) fn spawn_with_pack(
                 let path = format!("/usr/lib/x86_64-linux-gnu/{name}");
                 cmd.args(["--ro-bind", &path, &path]);
             }
+        }
+        if developer {
             for role in ["AUTHOR", "COMMITTER"] {
                 cmd.args([
                     "--setenv",
