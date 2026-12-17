@@ -108,7 +108,7 @@ A parallel Step declares `parallel` in place of `result`. Supply a positive inte
 }
 ```
 
-Each path runs data and wait Steps in list order. Use `{{ path.implement.outputs.ticket }}` for earlier results in the same path, `{{ branch.id }}` for identity and `{{ branch.attempt }}` for the current Step's one-based Attempt number. Outer inputs and preceding Workflow Step outputs remain available.
+Each path runs Data, Wait and Agent Steps in list order. Use `{{ path.implement.outputs.ticket }}` for earlier results in the same path, `{{ branch.id }}` for identity and `{{ branch.attempt }}` for the current Step's one-based Attempt number. Outer inputs and preceding Workflow Step outputs remain available.
 
 A Step publishes its named milestone once its output passes validation. All dependencies must match exactly. Missing producers, missing milestones and cycles fail validation as soon as the items are known. Blocked branches consume no capacity. A ready branch starts when capacity permits.
 
@@ -121,6 +121,36 @@ The final Step of each path also validates against the join's `outputs.propertie
 | `pauseAll` | Pause admission. Active waits may finish. | Resume to retry failed work and admit ready paths. |
 
 Watch exposes `steps[].parallel.branches[]` with stable IDs, status, current Step index, Attempts, reached `milestones` and outstanding `waitingFor` pairs. Branch events carry `branchId`, `branchStepId` and `branchAttempt` alongside the parent Step and Attempt. A `milestoneReached` event identifies the milestone. Recovery preserves successful Steps and their milestones, including those in a partially completed path.
+
+### Parallel Agent Steps
+
+Start from a registered Project Workflow with a clean, committed Run Workspace. To try two writers, replace the delivery simulation’s `parallel` object with the following, set the join row’s `outputs` schema to accept a string `answer` and supply `[{"id":"api","ticket":10},{"id":"ui","ticket":11}]` as the issues input. Choose a model and effort available on your Host. Each Agent Session can incur provider usage.
+
+```json
+{
+  "concurrency": 2,
+  "collection": "{{ inputs.issues }}",
+  "steps": [{
+    "id": "edit",
+    "profile": "developer",
+    "agent": {"provider": "codex", "model": "gpt-6.3-astra", "effort": "high"},
+    "prompt": "Create and commit a short note about ticket {{ item.ticket }} in ticket-{{ item.ticket }}.txt. Return the commit ID as answer.",
+    "outputs": {"type": "object", "properties": {"answer": {"type": "string"}}, "required": ["answer"]}
+  }],
+  "integration": {
+    "validation": {"argv": ["sh", "-ec", "test -s ticket-10.txt && test -s ticket-11.txt"], "timeoutSeconds": 60},
+    "maxAttempts": 2
+  }
+}
+```
+
+Use the same inline Agent Step format in a fixed path. Each branch with Developer access gets its own generated branch and working tree from the pinned Run commit. Sequential Steps on that path share it. Read-only paths can share the Run Workspace. Dependencies order execution, while edits remain private until integration. Parallel sessions start fresh, require inline Prompts and run without interactive tool approvals. An unexpected question stops the Attempt. Use a sequential [Agent Step](agents.md) for interactive work. The service dispatches up to eight concurrent sessions per batch, within the configured limit.
+
+Require `integration.validation` whenever any path includes a Developer. Commit all changes on the assigned branches. The service imports only committed Git history through isolated object packs (up to 64 MiB per pack), merges in declaration order and runs the [validation command](commands.md) with Developer access in a disposable checkout of the candidate commit. The Run branch advances only to the tested commit. Validation artifacts stay in the temporary checkout.
+
+The first Developer’s provider, model and effort are the default resolver. Set `integration.resolver` to an explicit Agent selection such as `{"provider":"codex","model":"gpt-6.3-astra","effort":"high"}` or to `"manual"` to skip automated repairs. Conflict and validation repairs share a budget of `maxAttempts` fresh sessions (1–5, default 2). If the budget runs out, a resolver fails or manual repair is required, select the Step and inspect **Parallel Branches**. Check the status and paths. Finish and commit the merge or fix the failing check in the integration Workspace. For a dirty writer, first commit its changes on its assigned branch. Choose **Resume** to check the combined result again. Successful branches keep their outputs.
+
+The Run retains private work after cancellation or failure under its [Workspace retention policy](workspaces.md). Recovering the Run protects all its checkouts. Cleanup requires each writer and integration commit to be present on the Run branch. The Run branch itself must be merged into the original local target before removal.
 
 ## Subworkflows and Loops
 

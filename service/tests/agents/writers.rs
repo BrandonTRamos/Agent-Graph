@@ -266,3 +266,87 @@ async fn wait_for_both(f: &Fixture) {
         assert_eq!(frame["runs"][0]["status"], "running", "{frame}");
     }
 }
+
+#[tokio::test]
+async fn unresolved_conflict_uses_the_configured_bound_and_keeps_the_merge_for_inspection() {
+    let f = Fixture::new(false).await;
+    // The scripted resolver only knows how to fix src/test.c.
+    let clash = "echo {{ branch.id }} > other; git add other; git commit -m edit";
+    let mut work = batch(clash, clash, "true");
+    work["parallel"]["integration"]["maxAttempts"] = json!(1);
+    work["parallel"]["integration"]["resolver"] =
+        json!({"provider":"scripted","model":"fixture","effort":"high"});
+    f.run(json!([work, after("true")])).await;
+    let run = settled(&f).await;
+    assert_eq!(run["status"], "paused", "{run}");
+    let join = &run["steps"][0]["parallel"]["integration"];
+    assert_eq!(join["attempts"], 1);
+    assert!(join["validation"].is_null());
+    assert!(git(path(&join["workspace"]), &["ls-files", "-u"]).contains("other"));
+    assert_eq!(run["steps"][1]["attempts"], json!([]));
+    assert!(!path(&run["workspace"]).join("other").exists());
+}
+
+#[tokio::test]
+async fn collection_paths_share_their_own_checkout_across_steps_and_keep_read_only_tools_restricted()
+ {
+    let f = Fixture::new(false).await;
+    let mut work = batch("", "", "cat left right");
+    let mut read = agent("inspect", "try write");
+    read["profile"] = json!("readOnly");
+    work["parallel"] = json!({"collection":"{{ steps.list.outputs.items }}","concurrency":2,
+       "steps":[agent("create","shell: echo {{ item.id }} > draft"),
+          agent("commit","shell: mv draft {{ item.id }}; git add .; git commit -m {{ item.id }}"),read],
+       "integration":{"validation":{"argv":["sh","-ec","test ! -e forbidden; cat left right"]}}});
+    let list = json!({"id":"list","result":{"items":[{"id":"left"},{"id":"right"}]},
+        "outputs":{"type":"object","required":["items"],"properties":{"items":{"type":"array","items":{"type":"object","properties":{"id":{"type":"string"}},"required":["id"]}}}},
+        "next":[{"to":"batch"}]});
+    f.run(json!([list, work, after("cat left right")])).await;
+    let run = settled(&f).await;
+    assert_eq!(run["status"], "succeeded", "{run}");
+    let rows = &run["steps"][1]["attempts"][0]["outputs"]["results"];
+    assert_eq!(
+        rows,
+        &json!([{"id":"left","outputs":{"answer":"blocked"}},{"id":"right","outputs":{"answer":"blocked"}}])
+    );
+    assert_eq!(
+        run["steps"][2]["attempts"][0]["outputs"]["stdout"],
+        "left\nright\n"
+    );
+}
+
+#[tokio::test]
+async fn pausing_during_validation_holds_publication_until_resume() {
+    let f = Fixture::new(false).await;
+    let write = "echo ok > {{ branch.id }}; git add .; git commit -m edit";
+    f.run(json!([
+        batch(write, write, "echo testing; sleep 1; cat left right"),
+        after("cat left right")
+    ]))
+    .await;
+    let mut watch = f.watch().await;
+    loop {
+        let frame = live_receive(&mut watch).await;
+        if frame["events"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|e| e["kind"] == "commandOutput" && e["stdout"] == "testing\n")
+        {
+            request(&f.state, json!({"op":"pause","id":1})).await;
+            break;
+        }
+    }
+    loop {
+        let frame = live_receive(&mut watch).await;
+        let join = &frame["runs"][0]["steps"][0]["parallel"]["integration"];
+        if join["status"] == "paused" || join["status"] == "integrated" {
+            assert_eq!(join["status"], "paused", "{join}");
+            assert!(!path(&frame["runs"][0]["workspace"]).join("left").exists());
+            break;
+        }
+    }
+    request(&f.state, json!({"op":"resume","id":1})).await;
+    let run = settled(&f).await;
+    assert_eq!(run["status"], "succeeded", "{run}");
+}

@@ -115,6 +115,8 @@ export interface Step extends Visibility, Definition {
   attempts: Attempt[];
 }
 export interface Activity extends Visibility {
+  workspace?: import("./ParallelBranches").BranchWorkspace;
+  resolutionAttempt?: number;
   data?: Visibility & {
     request?: string;
     stdout?: string;

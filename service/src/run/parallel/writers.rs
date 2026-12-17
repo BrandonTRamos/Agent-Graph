@@ -81,6 +81,15 @@ impl Service {
             matches!(run.status, Status::Running | Status::Paused),
             "Batch cancelled"
         );
+        if matches!(
+            kind,
+            "resolutionStarted" | "validationStarted" | "integrationPublishing"
+        ) {
+            ensure!(
+                run.status == Status::Running,
+                "Integration paused. Resume to recheck the combined changes."
+            );
+        }
         let mut event = run.command_event(kind, now());
         update(run.batch_mut()?, &mut event);
         let tx = store.0.transaction()?;
@@ -105,6 +114,15 @@ impl Service {
             .as_ref()
             .unwrap();
         let base = parent.clean_head()?;
+        // A stop can land after the fast-forward but before the integrated
+        // event. Only acknowledge the exact commit whose validation passed.
+        if let Some(join) = &batch.integration
+            && join.head.as_ref() == Some(&base)
+            && join.validation.as_ref().is_some_and(|v| v["exitCode"] == 0)
+            && join.workspace.as_ref().is_some_and(|ws| ws.base != base)
+        {
+            return self.record_integration(run.id, &base);
+        }
         ensure!(
             batch
                 .branches
@@ -325,12 +343,20 @@ impl Service {
         );
         self.check_command(run.id, None, run)?;
         execution::import_pack(parent, &pack)?;
+        self.checkpoint(run.id, "integrationPublishing", |b, event| {
+            b.integration.as_mut().unwrap().status = "publishing".into();
+            event["head"] = json!(head);
+        })?;
         parent.update_git(&["merge", "--ff-only", &head])?;
         ensure!(
             parent.clean_head()? == head,
             "Unexpected Run branch after integration"
         );
-        self.checkpoint(run.id, "integrated", |b, event| {
+        self.record_integration(run.id, &head)
+    }
+
+    fn record_integration(&self, id: i64, head: &str) -> Result<()> {
+        self.checkpoint(id, "integrated", |b, event| {
             let join = b.integration.as_mut().unwrap();
             join.status = "integrated".into();
             join.error = None;
