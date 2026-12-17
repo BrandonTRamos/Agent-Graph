@@ -30,7 +30,7 @@ Every `github` object requires a literal `repository` and `action`. Use whole-va
 | readiness | Read-only | Checks authenticated repository access. Returns ready, repository, url and canPush. Push permission is a hint, not proof of branch permission. |
 | readIssue | Read-only | Takes issue. Returns issue, title, body, state and url. |
 | createIssue, updateIssue | Maintainer | Supply title, optional body, and issue for updates. Returns the same fields as readIssue. Creation appends a hidden reconciliation marker. |
-| publish | Maintainer | Supply issue, title, optional body, target branch name, exact base, branch under agent-graph/, head and reviewedHead. The two heads must agree. Exports the private Workspace HEAD and no uncommitted files. Pushes a new branch and opens one pull request. To fast-forward a fix, supply previousHead and the existing pull number. Returns pull, url, issue, repository, branch, target, base and head. |
+| publish | Maintainer | Supply an optional issue, title, optional body, target branch name, exact base, branch under agent-graph/, head and reviewedHead. The two heads must agree. Exports the private Workspace HEAD and no uncommitted files. Pushes a new branch and opens one pull request. To fast-forward a fix, supply previousHead and the existing pull number. Returns pull, url, issue, repository, branch, target, base and head. |
 | updatePull | Maintainer | Supply pull, branch, target, base, head, title and optional body. Retains the PR identity. |
 | requestReviews | Maintainer | Same PR identity and reviewers as an array of user logins. |
 | inspectPull | Read-only | Same PR identity. Returns status, checks, reviews, reviewDecision, requirements, expected and observed revisions and PR link. Set timeoutSeconds (1–3600) to follow pending or unknown results. Otherwise reads once. |
@@ -60,3 +60,24 @@ The normal tests use disposable Git repositories and a loopback simulator. They 
 3. Copy [the delivery Workflow](../examples/github-delivery.workflow.json) to the checkout's .agent-graph/workflows directory. Replace every EXAMPLE/agent-graph-delivery-test and EXAMPLE-REVIEWER. Register the checkout and load the Workflow. Enter an unused agent-graph/ branch name and the three recorded SHAs.
 4. Review the frozen execution. Approve the test issue and publication only for this repository. Have the independent reviewer review the published commit on GitHub. Inspect the checks and reviews before deciding the merge gate.
 5. Retain only the test repository, Run ID, issue and PR URLs, branch, base, reviewed and observed head, check names and conclusions, review decision and mergeRevision. Compare with GitHub. Exclude credentials, raw responses, logs and signed download links. Remove the temporary grant when finished.
+
+## Verify a push workflow and Amplify together
+
+A repository grant in private `github.json` can opt into one pair of automatic releases. For example, add this property inside the grant.
+
+```json
+"release": {
+  "region": "us-east-1",
+  "appId": "d123example",
+  "branch": "main",
+  "workflow": "iphone-release.yml"
+}
+```
+
+Use a dedicated token where possible. To use the Host's existing GitHub CLI login instead, omit `token` and set `"useGhCli": true`. The broker obtains the active github.com token in memory from `/usr/bin/gh` for each operation. This login may have broader rights than a dedicated token. The broker still restricts operations to the granted project and repository. Only enable Maintainer for workflows you intend to publish and merge. The service user's `/usr/local/bin/aws` needs Amplify GetApp, GetBranch, ListJobs and GetJob. No step starts a deployment.
+
+1. Use `prepareRelease` with Maintainer in a private Workspace. It checks push access, squash support, the default branch, the active Actions file, the Amplify repository and auto-build. It returns `base`, `target` and a new `branch` derived from the Run ID. A stale checkout must be clean and fast-forwardable. Only the private copy receives the fetched history, capped at 64 MiB.
+2. Use the returned values through review, publication and inspection. Publish accepts a feature without an issue number. For grants with a release configured, merge waits up to one hour for previous releases, rechecks CI and the reviewed head, and uses squash. Missing checks, external auto-merge and a stale base block delivery.
+3. Use the Read-only `verifyRelease` action with the exact `mergeRevision` and `timeoutSeconds` (1–3600). It checks the newest push run for that branch and revision, and the matching Amplify job among the last 50. Every Amplify step must succeed. Inspect `actions`, `amplify`, `jobId` and `url`. The iPhone workflow also distinguishes a confirmed upload from an explicit no-inputs skip. An unconfirmed upload remains labeled as such. A retry checks the same release again.
+
+The service binary accepts `--providers`, `--check-workflow /absolute/checkout name.workflow.json` and `--check-release /absolute/checkout owner/repo FULL_SHA` for diagnostics. These commands do not start Runs. To register an existing checkout offline, stop the user service, run `agent-graph-service --register-project /absolute/checkout` and restart the service. Registration grants no trust or approval.

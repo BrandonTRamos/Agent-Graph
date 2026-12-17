@@ -3,6 +3,8 @@ import type { Step, Schema, Field } from "./definition";
 const identity = ["pull", "target", "base", "branch", "head"];
 const fields: Record<string, string[]> = {
   readiness: [],
+  prepareRelease: [],
+  verifyRelease: ["mergeRevision", "timeoutSeconds"],
   readIssue: ["issue"],
   createIssue: ["title", "body"],
   updateIssue: ["issue", "title", "body"],
@@ -40,7 +42,12 @@ export function githubStep(
     for (const name of names) properties[name] = { type };
   };
   if (action === "readiness") add("boolean", "ready", "canPush");
-  else if (action === "verifyDeployment") {
+  else if (action === "prepareRelease") {
+    add("string", "target", "base", "branch");
+  } else if (action === "verifyRelease") {
+    add("string", "status", "mergeRevision", "actions", "amplify");
+    add("boolean", "timedOut");
+  } else if (action === "verifyDeployment") {
     add("string", "mergeRevision", "environment", "status");
     add("boolean", "timedOut");
   } else if (action.endsWith("Issue")) {
@@ -49,7 +56,7 @@ export function githubStep(
   } else {
     add("integer", "pull");
     add("string", "head", "base", "branch", "target");
-    if (action === "publish") add("integer", "issue");
+
     if (action === "requestReviews") add("array", "reviewers");
     if (action === "inspectPull" || action === "merge") {
       add("string", "status");
@@ -64,6 +71,7 @@ export function githubStep(
       "readIssue",
       "inspectPull",
       "verifyDeployment",
+      "verifyRelease",
     ].includes(action)
       ? "readOnly"
       : "maintainer",

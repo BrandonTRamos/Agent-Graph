@@ -2,6 +2,7 @@ query Delivery($owner: String!, $name: String!, $number: Int!) {
   repository(owner: $owner, name: $name) {
     pullRequest(number: $number) {
       number state isCrossRepository isDraft headRefOid headRefName baseRefOid baseRefName
+      autoMergeRequest { enabledAt }
       mergeStateStatus mergeable reviewDecision mergeCommit { oid }
       baseRef {
         branchProtectionRule {

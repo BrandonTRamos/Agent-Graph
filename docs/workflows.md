@@ -2,7 +2,7 @@
 
 For independent review of a Git commit, use [Multi-Agent Review](reviews.md).
 
-Copy the [example](../examples/review.workflow.json) to one of these locations.
+For a registered checkout, choose **Open Workflow** and select a file under **Saved project workflows**. To try the sample, copy the [example](../examples/review.workflow.json) to one of these locations.
 
 | Scope | Directory |
 | --- | --- |

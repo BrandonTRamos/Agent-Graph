@@ -471,3 +471,22 @@ async fn workflow_authoring_cannot_write_into_another_runs_private_checkout() {
         assert!(!workspace.join(".agent-graph").exists());
     }
 }
+
+#[tokio::test]
+async fn desktop_lists_saved_project_workflows_without_following_links() {
+    let state = TempDir::new().unwrap();
+    let _service = launch(&state);
+    let repo = repo();
+    register(&state, &repo).await;
+    let folder = repo.path().join(".agent-graph/workflows");
+    fs::create_dir_all(&folder).unwrap();
+    for file in ["b.workflow.json", "a.workflow.json", "script.ts"] {
+        fs::write(folder.join(file), "{}").unwrap();
+    }
+    std::os::unix::fs::symlink("a.workflow.json", folder.join("other.workflow.json")).unwrap();
+    let reply = request(&state, json!({"op":"projects"})).await;
+    assert_eq!(
+        reply["projects"][0]["workflows"],
+        json!(["a.workflow.json", "b.workflow.json"])
+    );
+}

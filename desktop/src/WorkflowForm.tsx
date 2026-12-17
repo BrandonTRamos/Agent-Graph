@@ -83,6 +83,39 @@ export function WorkflowForm({
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [workflow, setWorkflow] = useState<Workflow>();
+  const [saved, setSaved] = useState<Source[]>([]);
+  async function open() {
+    dialog.current?.showModal();
+    setSaved([]);
+    try {
+      const { projects } = await invoke<{
+        projects: { path: string; workflows?: string[] }[];
+      }>("act", { operation: { op: "projects" } });
+      setSaved(
+        projects.flatMap(({ path, workflows }) =>
+          (workflows ?? []).map((file) => ({ project: path, file })),
+        ),
+      );
+    } catch {
+      // Manual paths remain available when the project list is unavailable.
+    }
+  }
+  async function load(selected: Source) {
+    setError("");
+    setBusy(true);
+    try {
+      const loaded = await invoke<Workflow>("act", {
+        operation: { op: "loadWorkflow", source: selected },
+      });
+      setSource(selected);
+      setProjectScope(!!selected.project);
+      setWorkflow(loaded);
+    } catch (e) {
+      setError(String(e));
+    } finally {
+      setBusy(false);
+    }
+  }
   const [projectScope, setProjectScope] = useState(false);
   const [source, setSource] = useState<Source>();
   const [managing, setManaging] = useState(false);
@@ -186,11 +219,7 @@ export function WorkflowForm({
           setEditing(true);
           return;
         }
-        const loaded = await invoke<Workflow>("act", {
-          operation: { op: "loadWorkflow", source },
-        });
-        setSource(source);
-        setWorkflow(loaded);
+        await load(source);
       }
     } catch (e) {
       setError(String(e));
@@ -201,11 +230,7 @@ export function WorkflowForm({
   if (suspended) return null;
   return (
     <>
-      <button
-        className="btn"
-        disabled={disabled}
-        onClick={() => dialog.current?.showModal()}
-      >
+      <button className="btn" disabled={disabled} onClick={() => void open()}>
         <FolderOpen />
         Open Workflow
       </button>
@@ -311,6 +336,25 @@ export function WorkflowForm({
                     </>
                   ) : (
                     <>
+                      {saved.length > 0 && (
+                        <label>
+                          Saved project workflows
+                          <select
+                            value=""
+                            onChange={(e) => {
+                              if (e.target.value)
+                                void load(saved[Number(e.target.value)]);
+                            }}
+                          >
+                            <option value="">Choose a workflow…</option>
+                            {saved.map(({ project, file }, index) => (
+                              <option key={index} value={index}>
+                                {project?.split("/").pop()} · {file}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+                      )}
                       <label>
                         Scope
                         <select

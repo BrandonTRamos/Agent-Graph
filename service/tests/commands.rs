@@ -1010,6 +1010,7 @@ name="demo"
 path="main.rs"' >Cargo.toml
 echo 'fn main(){println!("{}",local_dep::ANSWER);}' >main.rs
 cargo run --offline -q
+node -e 'const cp = require("node:child_process"); if (cp.execFileSync("node", ["-p", "6 * 7"]).toString().trim() !== "42") process.exit(1)'
 echo '{"scripts":{"test":"node -e \"console.log(6*7)\""}}' > package.json
 npm test --silent"#,
     );
