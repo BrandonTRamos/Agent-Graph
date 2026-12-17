@@ -1,196 +1,158 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import {
   GitBranch,
   Play,
-  Timer,
-  CheckCircle2,
-  Clock3,
-  Activity as Pulse,
-  Monitor,
-  ListChecks,
+  LayoutDashboard,
+  Activity,
+  Inbox,
+  ArrowLeft,
 } from "lucide-react";
-import { useService, type Run, type Activity, type Action } from "./service";
+import { useService, type Run, type Action } from "./service";
+import { Inspector } from "./Inspector";
+import {
+  Status,
+  Time,
+  capitalize,
+  title,
+  projectOf,
+  workflowOf,
+} from "./presentation";
+import { Dashboard, type View } from "./Dashboard";
 import "./style.css";
 
-const labels: Record<string, string> = {
-  paused: "Run paused",
-  resumed: "Run resumed",
-  cancelled: "Run cancelled",
-  retried: "Run retried",
-  started: "Run started",
-  stepSucceeded: "Wait finished",
-  succeeded: "Run succeeded",
-};
-const capitalize = (value: string) => value[0].toUpperCase() + value.slice(1);
-const date = new Intl.DateTimeFormat(undefined, {
-  month: "short",
-  day: "numeric",
-  hour: "numeric",
-  minute: "2-digit",
-  second: "2-digit",
-});
-
-function Time({ at }: { at: number }) {
-  return (
-    <time
-      dateTime={new Date(at).toISOString()}
-      title={new Date(at).toISOString()}
-    >
-      {date.format(at)}
-    </time>
-  );
-}
-function Status({ value }: { value: string }) {
-  return (
-    <span className={"status " + value}>
-      <i />
-      {capitalize(value)}
-    </span>
-  );
-}
-
-const actions: Record<Run["status"], Action[]> = {
+const actions: Partial<Record<Run["status"], Action[]>> = {
   running: ["pause", "cancel"],
   paused: ["resume", "cancel"],
   cancelled: ["retry"],
-  succeeded: [],
 };
 
-function Steps({ run }: { run: Run }) {
-  return (
-    <section>
-      <h3>
-        <ListChecks />
-        Steps
-      </h3>
-      {run.steps.map((step) => (
-        <article key={step.id}>
-          <div className="row">
-            {step.id === "wait" ? <Timer /> : <CheckCircle2 />}
-            <strong>{capitalize(step.id)}</strong>
-            <code>ID · {step.id}</code>
-            <span className="end">Host · {step.host}</span>
-          </div>
-          {step.attempts.length === 0 && (
-            <p>
-              {run.status === "cancelled" ? "Not started" : "Waiting to start"}
-            </p>
-          )}
-          {step.attempts.map((a) => (
-            <div className="attempt" key={a.number}>
-              <div className="row">
-                <b>Attempt {a.number}</b>
-                <Status value={a.status} />
-              </div>
-              <p>
-                Started <Time at={a.startedAt} /> ·{" "}
-                {a.finishedAt ? "Ended" : "Due"}{" "}
-                <Time at={a.finishedAt ?? a.dueAt} />
-              </p>
-              {a.output && (
-                <div className="output">
-                  <span>Output</span> {a.output}
-                </div>
-              )}
-            </div>
-          ))}
-        </article>
-      ))}
-    </section>
-  );
-}
-
-function Timeline({ events }: { events: Activity[] }) {
-  return (
-    <section>
-      <h3>
-        <Pulse />
-        Activity
-      </h3>
-      <ol>
-        {events.map((event) => (
-          <li key={event.seq}>
-            <Time at={event.at} />
-            <strong>
-              {labels[event.kind] ?? event.kind}
-              {event.remainingEffects?.length === 0 &&
-                " · No remaining effects"}
-            </strong>
-            <span>
-              {event.stepId} · Attempt {event.attempt}
-            </span>
-          </li>
-        ))}
-      </ol>
-    </section>
-  );
-}
-
-function Dashboard() {
+function App() {
   const { runs, events, connected, disabled, error, act } = useService();
-  const [selected, select] = useState<number>();
-  const run = runs.find((r) => r.id === selected) ?? runs[0];
+  const [selected, select] = useState<{ id: number; step?: string }>();
+  const [project, filter] = useState("");
+  const [view, navigate] = useState<View>("Dashboard");
+  const projects = [...new Set(runs.map(projectOf))].sort();
+  const visible = runs.filter((r) => !project || projectOf(r) === project);
+  const run = runs.find((r) => r.id === selected?.id);
+  useEffect(() => {
+    function back(event: KeyboardEvent) {
+      if (event.key === "Escape" && !event.defaultPrevented) select(undefined);
+    }
+    window.addEventListener("keydown", back);
+    return () => window.removeEventListener("keydown", back);
+  }, []);
+  const open = (id: number, step?: string) => select({ id, step });
+  const pages = { Dashboard: LayoutDashboard, Inbox, Runs: Activity };
   return (
     <>
-      <aside>
-        <h2>
-          <GitBranch />
-          Agent Graph
-        </h2>
-        <h3>
-          <Clock3 />
-          Runs <span className="end">{runs.length}</span>
-        </h3>
+      {!run && (
         <nav>
-          {runs.map((r) => (
-            <button
-              key={r.id}
-              aria-current={run?.id === r.id}
-              onClick={() => select(r.id)}
-            >
-              <span className="row">
-                <strong>Wait · {r.seconds} s</strong>
-                <code className="end">#{r.id}</code>
-              </span>
-              <Status value={r.status} />
-            </button>
-          ))}
+          <div className="brand">
+            <GitBranch />
+            <span>Agent Graph</span>
+          </div>
+          {(Object.keys(pages) as View[]).map((page) => {
+            const Icon = pages[page];
+            return (
+              <button
+                key={page}
+                aria-current={view === page}
+                title={page}
+                onClick={() => navigate(page)}
+              >
+                <Icon />
+                <span>{page}</span>
+              </button>
+            );
+          })}
+          <div className="project-list">
+            <h3>Projects</h3>
+            {["", ...projects].map((name) => (
+              <button
+                key={name}
+                title={name || "All projects"}
+                aria-current={name === project}
+                onClick={() => filter(name)}
+              >
+                <i />
+                {name || "All projects"}
+              </button>
+            ))}
+          </div>
         </nav>
-        <div className="connection" role="status">
-          <Status value={connected ? "connected" : "offline"} />
-        </div>
-      </aside>
+      )}
       <main>
-        <header>
-          <h1>Dashboard</h1>
-          <form
-            onSubmit={async (e) => {
-              e.preventDefault();
-              const seconds = Number(
-                new FormData(e.currentTarget).get("seconds"),
-              );
-              const id = await act({ op: "start", seconds });
-              if (id) select(id);
-            }}
-          >
-            <label>
-              Wait{" "}
-              <input
-                name="seconds"
-                type="number"
-                min={1}
-                max={86400}
-                required
-                defaultValue={30}
-              />{" "}
-              s
-            </label>
-            <button className="primary" disabled={disabled}>
-              <Play /> Start Run
+        {run ? (
+          <header>
+            <button
+              aria-label={view}
+              title={view + " (Esc)"}
+              onClick={() => select(undefined)}
+            >
+              <ArrowLeft />
             </button>
-          </form>
-        </header>
+            <div className="copy">
+              <small>
+                {projectOf(run)} / {workflowOf(run)} / Run #{run.id}
+              </small>
+              <h1>{title(run)}</h1>
+            </div>
+            <Status value={run.status} />
+            {!!run.seconds &&
+              actions[run.status]?.map((op) => (
+                <button
+                  className={"btn " + op}
+                  key={op}
+                  disabled={disabled}
+                  onClick={() => act({ op, id: run.id })}
+                >
+                  {capitalize(op)}
+                </button>
+              ))}
+          </header>
+        ) : (
+          <header>
+            <h1>{view}</h1>
+            <select
+              aria-label="Project"
+              value={project}
+              onChange={(e) => filter(e.target.value)}
+            >
+              <option value="">All projects</option>
+              {projects.map((name) => (
+                <option key={name}>{name}</option>
+              ))}
+            </select>
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                const seconds = Number(
+                  new FormData(e.currentTarget).get("seconds"),
+                );
+                const id = await act({ op: "start", seconds });
+                if (id) open(id);
+              }}
+            >
+              <label>
+                Wait{" "}
+                <input
+                  name="seconds"
+                  type="number"
+                  min={1}
+                  max={86400}
+                  required
+                  defaultValue={30}
+                />{" "}
+                s
+              </label>
+              <button className="btn primary" disabled={disabled}>
+                <Play />
+                Start Run
+              </button>
+            </form>
+          </header>
+        )}
         {!connected && (
           <p role="alert">
             Reconnecting to the local service. Check agent-graph.service if this
@@ -199,62 +161,31 @@ function Dashboard() {
         )}
         {error && <p role="alert">{error}</p>}
         {run ? (
-          <div className="details" key={run.id}>
-            <div className="row">
-              <h1>Run #{run.id}</h1>
-              <Status value={run.status} />
-              <div className="end row">
-                {actions[run.status].map((op) => (
-                  <button
-                    key={op}
-                    className={op}
-                    disabled={disabled}
-                    onClick={() => act({ op, id: run.id })}
-                  >
-                    {capitalize(op)}
-                  </button>
-                ))}
-              </div>
-            </div>
-            {run.status === "paused" && (
-              <p className="notice">
-                {run.steps[0].attempts.at(-1)?.status === "running"
-                  ? "Wait still running. "
-                  : ""}
-                Resume to allow the report Step to start.
-              </p>
-            )}
-            {run.remainingEffects && (
-              <p className="notice">
-                {run.remainingEffects.join(", ") || "No remaining effects"}
-              </p>
-            )}
-            <div className="meta">
-              <Monitor /> Coordinator · {run.coordinator}{" "}
-              <span>
-                Started <Time at={run.startedAt} />
-              </span>
-              {run.finishedAt && (
-                <span>
-                  Ended <Time at={run.finishedAt} />
-                </span>
-              )}
-            </div>
-            <Steps run={run} />
-            <Timeline events={events.filter((e) => e.runId === run.id)} />
-          </div>
+          <Inspector
+            initial={selected?.step}
+            key={run.id}
+            run={run}
+            events={events.filter((e) => e.runId === run.id)}
+          />
         ) : (
-          <div className="empty">
-            <Timer />
-            <h1>Start your first Run</h1>
-            <p>
-              Choose how long to wait. You can close the app while the service
-              works.
-            </p>
-          </div>
+          <Dashboard view={view} runs={visible} open={open} />
         )}
+        <footer>
+          <Status value={connected ? "connected" : "offline"} />
+          {run && (
+            <>
+              Coordinator · {run.coordinator} <Time at={run.startedAt} />
+              {run.finishedAt && (
+                <>
+                  {" "}
+                  – <Time at={run.finishedAt} />
+                </>
+              )}
+            </>
+          )}
+        </footer>
       </main>
     </>
   );
 }
-createRoot(document.getElementById("root")!).render(<Dashboard />);
+createRoot(document.getElementById("root")!).render(<App />);

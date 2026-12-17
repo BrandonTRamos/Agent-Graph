@@ -1,0 +1,316 @@
+import React, { useState, useEffect, useLayoutEffect, useRef } from "react";
+import {
+  Time,
+  Status,
+  capitalize,
+  stateOf,
+  latest,
+  reason,
+} from "./presentation";
+import { RunGraph, skipReason } from "./RunGraph";
+import { evidence, redact, restricted } from "./evidence";
+import type { Run, Activity, Step, Attempt } from "./service";
+
+const labels: Record<string, string> = {
+  paused: "Run paused",
+  resumed: "Run resumed",
+  cancelled: "Run cancelled",
+  retried: "Run retried",
+  started: "Run started",
+  stepSucceeded: "Step finished",
+  routed: "Route selected",
+  failed: "Step failed",
+  succeeded: "Run succeeded",
+};
+export function Inspector({
+  run,
+  events,
+  initial,
+}: {
+  run: Run;
+  events: Activity[];
+  initial?: string;
+}) {
+  const [selected, select] = useState(
+    () =>
+      initial ??
+      run.steps.find((s) => latest(s)?.status === "failed")?.id ??
+      run.steps.find((s) => latest(s)?.status === "running")?.id ??
+      run.steps[0]?.id,
+  );
+  const step = run.steps.find((s) => s.id === selected);
+  const [width, resize] = useState(
+    () => Number(localStorage.getItem("execution-width")) || 44,
+  );
+  useEffect(() => {
+    localStorage.setItem("execution-width", String(width));
+  }, [width]);
+  useEffect(() => {
+    function move(event: KeyboardEvent) {
+      if (!event.altKey || !["ArrowUp", "ArrowDown"].includes(event.key))
+        return;
+      event.preventDefault();
+      const index = run.steps.findIndex((s) => s.id === selected);
+      const target = run.steps[index + (event.key === "ArrowUp" ? -1 : 1)];
+      if (target) select(target.id);
+    }
+    window.addEventListener("keydown", move);
+    return () => window.removeEventListener("keydown", move);
+  }, [run.steps, selected]);
+  if (!step) return <p className="empty">Steps unavailable</p>;
+  return (
+    <>
+      {run.decisions
+        ?.filter((d) => d.stepId === selected)
+        .map((d) => (
+          <p key={d.title} className="notice">
+            {d.title}
+          </p>
+        ))}
+      {run.status === "paused" && run.seconds && (
+        <p className="notice">
+          {latest(run.steps[0])?.status === "running" && "Wait still running. "}
+          Resume to allow the report Step to start.
+        </p>
+      )}
+      {run.remainingEffects && (
+        <p className="notice">
+          {run.remainingEffects.join(", ") || "No remaining effects"}
+        </p>
+      )}
+      <div
+        className="split"
+        style={{
+          gridTemplateColumns: `clamp(250px,${width}%,100% - 310px) 1px minmax(0,1fr)`,
+        }}
+      >
+        <RunGraph
+          run={run}
+          events={events}
+          selected={selected}
+          select={select}
+        />
+        <div
+          role="separator"
+          tabIndex={0}
+          className="divider"
+          aria-label="Execution panel width"
+          aria-orientation="vertical"
+          aria-valuenow={width}
+          aria-valuemin={30}
+          aria-valuemax={65}
+          title="Drag or use ← and → to resize"
+          onPointerDown={(event) =>
+            event.currentTarget.setPointerCapture(event.pointerId)
+          }
+          onPointerMove={(event) => {
+            if (!event.currentTarget.hasPointerCapture(event.pointerId)) return;
+            const bounds =
+              event.currentTarget.parentElement!.getBoundingClientRect();
+            resize(
+              Math.min(
+                65,
+                Math.max(
+                  30,
+                  Math.round((100 * (event.clientX - bounds.x)) / bounds.width),
+                ),
+              ),
+            );
+          }}
+          onKeyDown={(event) => {
+            if (event.key === "ArrowRight") resize(Math.min(65, width + 2));
+            if (event.key === "ArrowLeft") resize(Math.max(30, width - 2));
+          }}
+        />
+        <Panel key={step.id} run={run} step={step} events={events} />
+      </div>
+    </>
+  );
+}
+
+const attemptId = (a: Attempt) => [a.iteration ?? 1, a.number].join("/");
+function Field({ label, value }: { label: string; value: unknown }) {
+  return (
+    <div>
+      <h3>{label}</h3>
+      <pre>{evidence(value)}</pre>
+    </div>
+  );
+}
+
+function Event({ event: e }: { event: Activity }) {
+  if (restricted(e)) return <article>Restricted</article>;
+  return (
+    <article>
+      <Time at={e.at} /> {redact(e.message ?? labels[e.kind] ?? e.kind)}
+      {e.tool && <p>{redact(e.tool)}</p>}
+      {e.arguments !== undefined && (
+        <Field label="Arguments" value={e.arguments} />
+      )}
+      {e.result !== undefined && <Field label="Result" value={e.result} />}
+      {e.stdout !== undefined && <Field label="stdout" value={e.stdout} />}
+      {e.stderr !== undefined && <Field label="stderr" value={e.stderr} />}
+      {e.exitCode != null && <small>Exit code {e.exitCode}</small>}
+      {e.kind === "routed" && (
+        <>
+          <Field label="Conditions" value={e.conditions} />
+          <p>→ {e.to ?? "End"}</p>
+        </>
+      )}
+    </article>
+  );
+}
+
+const tabs = ["Activity", "Data", "Changes", "Details"];
+
+function Panel({
+  run,
+  step,
+  events,
+}: {
+  run: Run;
+  step: Step;
+  events: Activity[];
+}) {
+  const [tab, show] = useState("Activity");
+  const [selected, choose] = useState<string>();
+  const [following, follow] = useState(true);
+  const attempts = step.attempts.filter((a) => !restricted(a));
+  const attempt =
+    attempts.find((a) => attemptId(a) === selected) ?? attempts.at(-1);
+  const stream = events.filter(
+    (e) =>
+      e.stepId === step.id &&
+      e.attempt === attempt?.number &&
+      (e.iteration ?? 1) === (attempt?.iteration ?? 1),
+  );
+  const timeline = useRef<HTMLDivElement>(null);
+  const id = attempt && attemptId(attempt);
+  useLayoutEffect(() => {
+    if (tab === "Activity" && following && timeline.current)
+      timeline.current.scrollTop = timeline.current.scrollHeight;
+  }, [id, following, stream.length, tab]);
+  return (
+    <aside>
+      <div className="identity">
+        <div className="row">
+          <h1 className="copy">{capitalize(step.id)}</h1>
+          <Status value={attempt?.status ?? stateOf(run, step)} />
+        </div>
+        <small>Host · {step.host}</small>
+        <div className="row">
+          {attempts.map((a) => (
+            <button
+              key={attemptId(a)}
+              className="btn"
+              aria-pressed={a === attempt}
+              onClick={() => choose(attemptId(a))}
+            >
+              {a.iteration && <>Iteration {a.iteration} · </>}Attempt {a.number}
+            </button>
+          ))}
+        </div>
+        {attempt && (
+          <p>
+            Started <Time at={attempt.startedAt} />{" "}
+            {attempt.finishedAt ? (
+              <>
+                Ended <Time at={attempt.finishedAt} />
+              </>
+            ) : (
+              attempt.dueAt && (
+                <>
+                  Due <Time at={attempt.dueAt} />
+                </>
+              )
+            )}
+          </p>
+        )}
+        {reason(attempt) ??
+          (step.reason && redact(step.reason)) ??
+          (!attempt && skipReason(run, step, events))}
+      </div>
+      <div className="tabs row">
+        {tabs.map((name) => (
+          <button
+            aria-pressed={tab === name}
+            key={name}
+            onClick={() => show(name)}
+          >
+            {name}
+          </button>
+        ))}
+        {tab === "Activity" && (
+          <button
+            className="follow"
+            onClick={() => {
+              if (following) choose(id);
+              follow(!following);
+            }}
+          >
+            {following ? "Stop following" : "Resume following"}
+          </button>
+        )}
+      </div>
+      <div
+        key={id}
+        hidden={tab !== "Activity"}
+        className="content"
+        aria-label="Timeline"
+        ref={timeline}
+      >
+        {stream.map((e) => (
+          <Event key={e.seq} event={e} />
+        ))}
+        {!stream.length && <p>No activity recorded</p>}
+        {attempt?.output != null && (
+          <Field label="Output" value={attempt.output} />
+        )}
+      </div>
+      {tab !== "Activity" && (
+        <div key={tab} className="content">
+          {tab === "Data" && (
+            <>
+              <Field
+                label="Resolved inputs and sources"
+                value={attempt?.inputs}
+              />
+              <Field label="Run inputs" value={run.snapshot?.inputs} />
+              <Field label="Prompt" value={attempt?.prompt} />
+              <Field
+                label="Validated outputs"
+                value={attempt?.outputs ?? attempt?.output ?? undefined}
+              />
+            </>
+          )}
+          {tab === "Changes" && (
+            <>
+              <Field label="Diff" value={attempt?.diff} />
+              <Field label="Artifacts" value={attempt?.artifacts} />
+            </>
+          )}
+          {tab === "Details" && (
+            <>
+              <Field label="Step ID" value={step.id} />
+              <Field label="Host" value={step.host} />
+              <Field label="Workspace" value={run.workspace?.path} />
+              <Field
+                label="Branch"
+                value={attempt?.branch ?? run.workspace?.branch}
+              />
+              <Field label="Execution profile" value={attempt?.profile} />
+              <Field label="Nested call" value={attempt?.subworkflow} />
+              <Field label="Model" value={attempt?.model} />
+            </>
+          )}
+        </div>
+      )}
+      {attempt?.routing && (
+        <div className="next">
+          <h3>Next step</h3>
+          {redact(attempt.routing)}
+        </div>
+      )}
+    </aside>
+  );
+}

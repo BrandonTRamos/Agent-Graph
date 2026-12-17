@@ -9,7 +9,7 @@ Use a Linux desktop with systemd user sessions, a current stable Rust toolchain 
 ```sh
 apt-get update
 apt-get install -y build-essential pkg-config libwebkit2gtk-4.1-dev libgtk-3-dev \
-  libssl-dev librsvg2-dev xvfb xauth dbus-daemon webkit2gtk-driver desktop-file-utils python3
+  libssl-dev librsvg2-dev xvfb xauth dbus-daemon webkit2gtk-driver desktop-file-utils python3 python3-websockets
 ```
 
 Run the following as the desktop user from the checkout. The native build embeds the compiled React interface, so rebuild the frontend first after UI changes.

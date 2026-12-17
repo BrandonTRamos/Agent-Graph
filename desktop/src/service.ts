@@ -1,26 +1,79 @@
 import { useEffect, useState } from "react";
+import { restricted, type Visibility } from "./evidence";
 import { invoke, Channel } from "@tauri-apps/api/core";
 
-type Status = "running" | "paused" | "succeeded" | "cancelled";
-interface Attempt {
+type Status =
+  | "running"
+  | "paused"
+  | "succeeded"
+  | "cancelled"
+  | "failed"
+  | "waiting"
+  | "skipped";
+export interface Attempt extends Visibility {
+  profile?: string;
+  branch?: string;
+  subworkflow?: string;
+  model?: string;
+  inputs?: unknown;
+  outputs?: unknown;
+  prompt?: string;
+  error?: string;
+  artifacts?: unknown;
+  diff?: string;
+  reason?: string;
+  routing?: string;
+  iteration?: number;
   number: number;
   startedAt: number;
-  dueAt: number;
+  dueAt?: number;
   finishedAt: number | null;
   status: Status;
   output: string | null;
 }
-export interface Run {
+export interface Run extends Visibility {
   id: number;
-  seconds: number;
+  seconds?: number;
+  title?: string;
+  project?: string;
+  workflow?: string;
+  decisions?: { title: string; stepId: string }[];
+  workspace?: { source: string; path: string; branch: string };
+  snapshot?: {
+    source?: { project?: string };
+    inputs?: unknown;
+    definition: { name: string; steps?: Definition[] };
+  };
   status: Status;
   coordinator: string;
   remainingEffects: string[] | null;
   startedAt: number;
   finishedAt: number | null;
-  steps: { id: string; host: string; attempts: Attempt[] }[];
+  steps: Step[];
 }
-export interface Activity {
+export interface Definition {
+  id: string;
+  name?: string;
+  position?: { x: number; y: number };
+  next?: { to: string }[];
+}
+export interface Step extends Visibility, Definition {
+  reason?: string;
+  status?: Status;
+  host: string;
+  attempts: Attempt[];
+}
+export interface Activity extends Visibility {
+  tool?: string;
+  arguments?: unknown;
+  result?: unknown;
+  conditions?: unknown[];
+  to?: string | null;
+  message?: string;
+  exitCode?: number;
+  stderr?: string;
+  stdout?: string;
+  iteration?: number;
   seq: number;
   at: number;
   runId: number;
@@ -54,11 +107,19 @@ export function useService() {
       const updates = new Channel<Snapshot>();
       let closed = false;
       updates.onmessage = (snapshot) => {
-        if (stopped || closed) return;
+        if (stopped || closed || snapshot.cursor < after) return;
+        // Watch IDs are ordered globally, including events for other Runs.
+        const events = snapshot.events.filter((event) => event.seq > after);
         after = snapshot.cursor;
         setState((previous) => ({
           ...snapshot,
-          events: [...previous.events, ...snapshot.events],
+          runs: snapshot.runs
+            .filter((run) => !restricted(run))
+            .map((run) => ({
+              ...run,
+              steps: run.steps.filter((step) => !restricted(step)),
+            })),
+          events: [...previous.events, ...events],
         }));
         setConnected(true);
       };

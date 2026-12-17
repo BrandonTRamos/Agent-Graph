@@ -1,5 +1,8 @@
 """Exercise installed binaries with real WebKitGTK and a disposable user home."""
+import asyncio
 import json
+
+from monitor import monitor
 import os
 from pathlib import Path
 import socket
@@ -49,17 +52,26 @@ class Desktop:
     def close(self):
         self.call(self.session, method="DELETE")
 
-    def text(self):
+    def evaluate(self, script, *args):
         return self.call(self.session + "/execute/sync", {
-            "script": "return document.body?.innerText || ''", "args": []
+            "script": script, "args": args
         })
+
+    def text(self):
+        return self.evaluate("return document.body?.innerText || ''")
 
     def element(self, xpath):
         found = self.call(self.session + "/element", {"using": "xpath", "value": xpath})
         return self.session + "/element/" + next(iter(found.values()))
 
     def click(self, label):
-        self.call(self.element(f"//button[normalize-space(.)='{label}']") + "/click", {})
+        # React Flow measures cards before displaying them. Wait for the visible control.
+        eventually(lambda: self.evaluate("""
+            return [...document.querySelectorAll('button')].some(b =>
+                (b.getAttribute('aria-label') === arguments[0] || b.textContent.trim() === arguments[0])
+                && b.getClientRects().length && getComputedStyle(b).visibility === 'visible')
+        """, label))
+        self.call(self.element(f"//button[normalize-space(.)='{label}' or @aria-label='{label}']") + "/click", {})
 
     def wait_seconds(self, seconds):
         field = self.element("//input[@type='number']")
@@ -103,9 +115,14 @@ def smoke(home):
             app.expect("Run #1", "Running", "Coordinator", "Host", "Attempt 1")
             app.close()
             app.launch()
-            app.expect("Run #1", "Succeeded", "Waited 3 s", "Wait complete")
+            app.expect("Recent runs", "Wait · 3 s")
+            app.click("Wait · 3 s")
+            app.expect("Run #1", "Succeeded", "Waited 3 s")
             assert app.text().count("Run started") == 1
+            app.click("Report")
+            app.expect("Wait complete")
             assert app.text().count("Run succeeded") == 1
+            app.click("Dashboard")
             app.wait_seconds(30)
             app.click("Start Run")
             app.expect("Run #2", "Running")
@@ -125,6 +142,11 @@ def smoke(home):
             app.click("Retry")
             app.expect("Running", "Attempt 1", "Attempt 2", "Run retried")
             app.close()
+            service.terminate()
+            service.wait(timeout=5)
+            socket_path = home / ".local/state/agent-graph/control.sock"
+            socket_path.unlink(missing_ok=True)
+            asyncio.run(monitor(app, socket_path))
         finally:
             driver.terminate()
             driver.wait(timeout=5)
