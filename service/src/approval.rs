@@ -52,7 +52,11 @@ impl Snapshot {
     // Exclude only known presentation fields at their defined positions.
     // A result or a JSON Schema property named "layout" still affects execution.
     fn execution(&self) -> Value {
-        json!({"definition":logic(self.definition.clone()),"files":self.files})
+        let mut execution = json!({"definition":logic(self.definition.clone()),"files":self.files});
+        for (id, child) in &self.children {
+            execution["children"][id] = child.execution();
+        }
+        execution
     }
 }
 
@@ -133,7 +137,7 @@ pub struct Authorization {
     pub generation: u64,
     trust: Trust,
     changes: Option<Vec<Value>>,
-    sequence: u64,
+    pub(crate) sequence: u64,
     gate_passed: bool,
     full_access: bool,
     pub pending: Option<Decision>,
@@ -144,12 +148,22 @@ pub struct Decision {
     id: String,
     kind: String,
     #[serde(rename = "stepId")]
-    step_id: String,
+    pub(crate) step_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) source: Option<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) call: Option<Value>,
     detail: String,
     changes: Vec<Value>,
 }
 
 impl Authorization {
+    pub(crate) fn identify(&self, pending: &mut Decision, snapshot: &Snapshot, inputs: &Value) {
+        pending.source = Some(json!(snapshot.source));
+        pending.call = Some(
+            json!({"stepId":pending.step_id,"trust":self.trust,"revision":self.revision,"inputs":inputs}),
+        );
+    }
     pub fn withdraw(&mut self) {
         self.gate_passed = false;
         if let Some(decision) = self.pending.take()
@@ -188,6 +202,8 @@ impl Authorization {
         self.pending = Some(Decision {
             id,
             step_id: String::new(),
+            source: None,
+            call: None,
             kind: kind.into(),
             detail: detail.into(),
             changes,
@@ -270,6 +286,7 @@ impl Store {
             "Only Full access authorization can be remembered"
         );
         let at = now();
+        let (auth, snapshot) = run.decision_scope();
         if approve {
             if pending.kind == "fullAccess" {
                 auth.full_access = true;
@@ -277,7 +294,6 @@ impl Store {
             if pending.kind == "gate" {
                 auth.gate_passed = true;
             } else {
-                let snapshot = run.snapshot.as_ref().unwrap();
                 let key = snapshot.key();
                 let mut policy = Policy::load(&tx, &key)?;
                 if policy.generation == auth.generation {
@@ -306,7 +322,7 @@ impl Store {
         event["reason"] = json!(reason);
         event["remember"] = json!(remember);
         let mut events = vec![event];
-        run.advance(at, &mut events);
+        run.advance(&tx, at, &mut events);
         Self::save(&tx, &run, events)?;
         tx.commit()?;
         Ok(json!({"run":run}))

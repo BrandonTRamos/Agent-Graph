@@ -165,7 +165,7 @@ fn validate(definition: &Value, file: &std::path::Path) -> Result<Files> {
             }
         }
     }
-    check::graph(definition, &files)?;
+
     Ok(files)
 }
 
@@ -214,17 +214,72 @@ pub(crate) fn revision(data: &[u8]) -> String {
 }
 
 fn load(source: &Source) -> Result<Value> {
+    let snapshot = read(source, &mut vec![])?;
+    Ok(
+        json!({"definition":snapshot.definition,"revision":snapshot.revision,"files":snapshot.files}),
+    )
+}
+
+fn read(source: &Source, stack: &mut Vec<PathBuf>) -> Result<Snapshot> {
     let file = path(source, false)?;
+    ensure!(
+        !stack.contains(&file),
+        "Subworkflow cycle at {}",
+        source.file
+    );
+    ensure!(stack.len() < 16, "Subworkflow nesting exceeds 16 levels");
     ensure!(file.is_file(), "Missing Workflow {}", source.file);
     let data = fs::read(&file).with_context(|| format!("Cannot load {}", source.file))?;
     let definition = serde_json::from_slice(&data)?;
     let files = validate(&definition, &file)?;
-    Ok(json!({"definition": definition,"revision":revision(&data),"files":files}))
+    let children = children(source, &definition, stack)?;
+    check::graph(&definition, &files, &children)?;
+    Ok(Snapshot {
+        source: source.clone(),
+        definition,
+        revision: revision(&data),
+        files,
+        children,
+        inputs: Value::Null,
+    })
+}
+
+fn children(
+    source: &Source,
+    definition: &Value,
+    stack: &mut Vec<PathBuf>,
+) -> Result<std::collections::BTreeMap<String, Snapshot>> {
+    stack.push(path(source, false)?);
+    let mut children = std::collections::BTreeMap::new();
+    for step in definition["steps"].as_array().unwrap() {
+        let Some(call) = step.get("subworkflow") else {
+            continue;
+        };
+        let id = step["id"].as_str().unwrap();
+        let project =
+            if call["scope"] == "project" {
+                Some(source.project.clone().with_context(|| {
+                    format!("Step {id}: project scope requires a Project Workflow")
+                })?)
+            } else {
+                None
+            };
+        let child = Source {
+            project,
+            file: call["file"].as_str().unwrap().to_owned(),
+        };
+        let loaded = read(&child, stack).with_context(|| format!("Step {id}: {}", child.file))?;
+        children.insert(id.into(), loaded);
+    }
+    stack.pop();
+    Ok(children)
 }
 
 fn save(source: &Source, definition: Value, expected: Option<String>) -> Result<Value> {
     let file = path(source, true)?;
     let files = validate(&definition, &file)?;
+    let children = children(source, &definition, &mut vec![])?;
+    check::graph(&definition, &files, &children)?;
     let data = serde_json::to_string_pretty(&definition)? + "\n";
     use std::io::Write;
     let mut temp = tempfile::NamedTempFile::new_in(file.parent().unwrap())?;
@@ -247,33 +302,27 @@ fn save(source: &Source, definition: Value, expected: Option<String>) -> Result<
     Ok(json!({"definition":definition,"revision":revision(data.as_bytes()),"files":files}))
 }
 
-#[derive(serde::Serialize, serde::Deserialize)]
+#[derive(serde::Serialize, serde::Deserialize, Clone)]
 pub struct Snapshot {
     pub source: Source,
     pub definition: Value,
     revision: String,
     pub inputs: Value,
     pub files: Files,
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub children: std::collections::BTreeMap<String, Snapshot>,
 }
 
 fn capture(source: Source, inputs: Value, expected: Option<String>) -> Result<Snapshot> {
-    let mut loaded = load(&source)?;
-    let revision = loaded["revision"].as_str().unwrap().to_owned();
+    let mut snapshot = read(&source, &mut vec![])?;
     ensure!(
-        expected.is_none_or(|r| r == revision),
+        expected.is_none_or(|r| r == snapshot.revision),
         "Workflow revision changed. Reload before starting."
     );
-    let definition = loaded["definition"].take();
-    check::instance(&definition["inputs"], &inputs).context("inputs")?;
-    parallel::check_inputs(&definition, &inputs)?;
-    let files = serde_json::from_value(loaded["files"].take())?;
-    Ok(Snapshot {
-        source,
-        definition,
-        revision,
-        inputs,
-        files,
-    })
+    check::instance(&snapshot.definition["inputs"], &inputs).context("inputs")?;
+    parallel::check_inputs(&snapshot.definition, &inputs)?;
+    snapshot.inputs = inputs;
+    Ok(snapshot)
 }
 
 pub struct Reference<'a> {

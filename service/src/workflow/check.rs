@@ -75,7 +75,32 @@ impl<'a> Availability<'a> {
     }
 }
 
-pub fn graph(definition: &Value, files: &super::Files) -> Result<()> {
+fn mapping(fields: &Availability, value: &Value, schema: &Value, label: &str) -> Result<()> {
+    for name in schema["required"].as_array().into_iter().flatten() {
+        ensure!(
+            value.get(name.as_str().unwrap()).is_some(),
+            "{label}: missing {name}"
+        );
+    }
+    for (name, item) in value.as_object().unwrap() {
+        let target = &schema["properties"][name];
+        ensure!(!target.is_null(), "{label}: undeclared field {name}");
+        if !item.to_string().contains("{{") {
+            instance(target, item).with_context(|| format!("{label}.{name}"))?;
+        }
+    }
+    super::map_result(value, schema, label, &|text, target| {
+        fields.check(text, Some(target))?;
+        Ok(Value::Null)
+    })?;
+    Ok(())
+}
+
+pub fn graph(
+    definition: &Value,
+    files: &super::Files,
+    children: &std::collections::BTreeMap<String, super::Snapshot>,
+) -> Result<()> {
     record(&definition["inputs"]).context("inputs")?;
     let steps = definition["steps"].as_array().unwrap();
     let mut ids = HashMap::new();
@@ -87,6 +112,12 @@ pub fn graph(definition: &Value, files: &super::Files) -> Result<()> {
     let mut incoming = vec![0; steps.len()];
     for step in steps {
         let id = step["id"].as_str().unwrap();
+        if let Some(to) = step["loop"]["fallback"].as_str() {
+            let dest = ids
+                .get(to)
+                .with_context(|| format!("Step {id}.loop.fallback: unknown Step {to}"))?;
+            incoming[*dest] += 1;
+        }
         if let Some(edges) = step["next"].as_array() {
             for (n, edge) in edges.iter().enumerate() {
                 let to = edge["to"].as_str().unwrap();
@@ -110,12 +141,41 @@ pub fn graph(definition: &Value, files: &super::Files) -> Result<()> {
     let mut paths = vec![None; steps.len()];
     let mut initial = Availability::default();
     initial.declare("inputs", &definition["inputs"]);
+    static LOOP: std::sync::LazyLock<Value> = std::sync::LazyLock::new(
+        || serde_json::json!({"properties":{"index":{"type":"integer","minimum":1},"history":{"type":"array"}},"required":["index","history"]}),
+    );
+    initial.declare("loop", &LOOP);
+    for step in steps {
+        let id = step["id"].as_str().unwrap();
+        for (name, schema) in step["outputs"]["properties"].as_object().unwrap() {
+            initial
+                .possible
+                .insert(format!("loop.previous.{id}.outputs.{name}"), schema);
+        }
+    }
     paths[0] = Some(initial);
     while let Some(index) = ready.pop_front() {
         visited.insert(index);
         let step = &steps[index];
         let id = step["id"].as_str().unwrap();
         let mut fields = paths[index].take().unwrap();
+        if let Some(child) = children.get(id) {
+            let label = format!("Step {id}.subworkflow");
+            ensure!(
+                child.definition.get("outputs").is_some(),
+                "{label}: child must declare outputs and result"
+            );
+            ensure!(
+                child.definition["outputs"] == step["outputs"],
+                "{label}: outputs must match child Workflow outputs"
+            );
+            mapping(
+                &fields,
+                &step["subworkflow"]["inputs"],
+                &child.definition["inputs"],
+                &format!("{label}.inputs"),
+            )?;
+        }
         if let Some(config) = step.get("parallel") {
             let results = &step["outputs"]["properties"]["results"];
             ensure!(
@@ -179,7 +239,48 @@ pub fn graph(definition: &Value, files: &super::Files) -> Result<()> {
             .with_context(|| format!("Step {id}.prompt"))?;
         }
         fields.declare(&format!("steps.{id}.outputs"), &step["outputs"]);
-        for (n, edge) in step["next"].as_array().into_iter().flatten().enumerate() {
+        if let Some(until) = step["loop"].get("until") {
+            let path = until["ref"].as_str().unwrap();
+            let label = format!("Step {id}.loop.until");
+            let schema = fields
+                .possible
+                .get(path)
+                .with_context(|| format!("{label}: unavailable reference {path}"))?;
+            if let Some(expected) = until.get("equals") {
+                instance(schema, expected).context(label.clone())?;
+                if let Some(value) = until.get("fallback") {
+                    instance(schema, value).context(label)?;
+                } else {
+                    ensure!(
+                        fields.certain.contains(path),
+                        "{label}: {path} may be missing"
+                    );
+                }
+            }
+        }
+        let can_exit = step["next"]
+            .as_array()
+            .and_then(|v| v.last())
+            .is_none_or(|edge| edge.get("when").is_some());
+        if can_exit && let Some(outputs) = definition.get("outputs") {
+            record(outputs).context("Workflow outputs")?;
+            mapping(
+                &fields,
+                &definition["result"],
+                outputs,
+                &format!("Workflow result after Step {id}"),
+            )?;
+        }
+        let fallback = step["loop"]
+            .get("fallback")
+            .map(|to| serde_json::json!({"to":to}));
+        for (n, edge) in step["next"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .chain(fallback.iter())
+            .enumerate()
+        {
             let mut branch = fields.clone();
             if let Some(rule) = edge.get("when") {
                 let path = rule["ref"].as_str().unwrap();

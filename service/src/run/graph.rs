@@ -3,6 +3,7 @@ use serde_json::{Value, json};
 
 impl Run {
     pub fn workflow(
+        db: &rusqlite::Connection,
         id: i64,
         host: String,
         at: i64,
@@ -10,6 +11,19 @@ impl Run {
         workspace: Option<crate::workspace::Workspace>,
         authorization: crate::approval::Authorization,
     ) -> (Self, Vec<Value>) {
+        let mut run = Self::new_graph(id, host, at, snapshot, workspace, authorization);
+        let mut events = vec![run.event("started", at)];
+        run.advance(db, at, &mut events);
+        (run, events)
+    }
+    pub(super) fn new_graph(
+        id: i64,
+        host: String,
+        at: i64,
+        snapshot: Snapshot,
+        workspace: Option<crate::workspace::Workspace>,
+        authorization: crate::approval::Authorization,
+    ) -> Self {
         let steps = snapshot.definition["steps"]
             .as_array()
             .unwrap()
@@ -18,10 +32,15 @@ impl Run {
                 id: def["id"].as_str().unwrap().to_owned(),
                 host: host.clone(),
                 attempts: vec![],
+                iterations: vec![],
+                limit: None,
                 parallel: None,
             })
             .collect();
-        let mut run = Self {
+        Self {
+            loop_pause: None,
+            inputs: None,
+            outputs: None,
             id,
             workspace,
             coordinator: host,
@@ -34,23 +53,27 @@ impl Run {
             current: 0,
             snapshot: Some(snapshot),
             authorization: Some(authorization),
-        };
-        let mut events = vec![run.event("started", at)];
-        run.advance(at, &mut events);
-        (run, events)
+        }
     }
 
-    pub(super) fn advance_graph(&mut self, at: i64, events: &mut Vec<Value>) {
+    pub(super) fn advance_graph(
+        &mut self,
+        db: &rusqlite::Connection,
+        iteration: Option<Value>,
+        at: i64,
+        events: &mut Vec<Value>,
+    ) {
         let snapshot = self.snapshot.as_ref().unwrap();
-        let definitions = snapshot.definition["steps"].as_array().unwrap();
-        let mut context = json!({"inputs":snapshot.inputs,"steps":{}});
+
+        let mut context = json!({"inputs":snapshot.inputs,"steps":{},"loop":iteration.unwrap_or_else(||json!({"index":1,"history":[]}))});
         for step in &self.steps {
             if let Some(outputs) = step.attempts.last().and_then(|a| a.outputs.as_ref()) {
                 context["steps"][&step.id] = json!({"outputs":outputs});
             }
         }
         loop {
-            let def = &definitions[self.current];
+            let snapshot = self.snapshot.as_ref().unwrap();
+            let def = &snapshot.definition["steps"][self.current];
             let step = &mut self.steps[self.current];
             if !step
                 .attempts
@@ -95,7 +118,30 @@ impl Run {
                     return;
                 }
             }
-            let outputs = if def.get("parallel").is_some() {
+            let mut fallback = None;
+            let outputs = if def.get("subworkflow").is_some() {
+                let child = snapshot.children.get(&step.id).unwrap();
+                let mut call = super::calls::Call {
+                    db,
+                    at,
+                    events,
+                    pause: &mut self.loop_pause,
+                    status: &mut self.status,
+                    auth: self.authorization.as_mut().unwrap(),
+                    id: self.id,
+                    project: self.workspace.as_ref().map(|ws| ws.project),
+                };
+                match call.advance(step, child, def, &context) {
+                    Ok(Some((value, take_fallback))) => {
+                        if take_fallback {
+                            fallback = def["loop"]["fallback"].as_str();
+                        }
+                        Ok(value)
+                    }
+                    Ok(None) => return,
+                    Err(error) => Err(error),
+                }
+            } else if def.get("parallel").is_some() {
                 let event = json!({"runId":self.id,"stepId":step.id,"attempt":step.attempts.len(),"at":at,"project":self.workspace.as_ref().map(|ws|ws.project)});
                 match super::parallel::advance(
                     step,
@@ -142,8 +188,11 @@ impl Run {
             attempt.status = Status::Succeeded;
             events.push(self.event("stepSucceeded", at));
             let mut conditions = Vec::new();
-            let mut destination = None;
+            let mut destination = fallback;
             for edge in def["next"].as_array().into_iter().flatten() {
+                if fallback.is_some() {
+                    break;
+                }
                 if let Some(rule) = edge.get("when") {
                     let actual = lookup(&context, rule["ref"].as_str().unwrap());
                     let value = actual.or_else(|| rule.get("fallback"));
@@ -164,7 +213,7 @@ impl Run {
                 destination = edge["to"].as_str();
                 break;
             }
-            if def.get("next").is_some() {
+            if def.get("next").is_some() || fallback.is_some() {
                 let mut route = self.event("routed", at);
                 route["conditions"] = json!(conditions);
                 route["to"] = json!(destination);
@@ -173,12 +222,30 @@ impl Run {
             let Some(to) = destination else { break };
             self.current = self.steps.iter().position(|s| s.id == to).unwrap();
         }
+        let definition = &self.snapshot.as_ref().unwrap().definition;
+        if definition.get("outputs").is_some() {
+            let result = result(definition, &context).and_then(|v| {
+                crate::workflow::instance(&definition["outputs"], &v)?;
+                Ok(v)
+            });
+            match result {
+                Ok(v) => self.outputs = Some(v),
+                Err(error) => {
+                    self.status = Status::Failed;
+                    self.finished_at = Some(at);
+                    let mut event = self.event("failed", at);
+                    event["error"] = json!(format!("Workflow outputs: {error:#}"));
+                    events.push(event);
+                    return;
+                }
+            }
+        }
         self.status = Status::Succeeded;
         self.finished_at = Some(at);
         events.push(self.event("succeeded", at));
     }
 }
-fn lookup<'a>(context: &'a Value, path: &str) -> Option<&'a Value> {
+pub(super) fn lookup<'a>(context: &'a Value, path: &str) -> Option<&'a Value> {
     path.split('.').try_fold(context, |v, key| v.get(key))
 }
 

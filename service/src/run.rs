@@ -1,3 +1,4 @@
+mod calls;
 mod graph;
 mod parallel;
 use crate::workflow::Snapshot;
@@ -8,6 +9,12 @@ use serde_json::{Value, json};
 #[serde(rename_all = "camelCase")]
 pub struct Run {
     pub id: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    loop_pause: Option<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    inputs: Option<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    outputs: Option<Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub workspace: Option<crate::workspace::Workspace>,
     coordinator: String,
@@ -40,6 +47,10 @@ struct Step {
     id: String,
     host: String,
     attempts: Vec<Attempt>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    iterations: Vec<Run>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    limit: Option<usize>,
     #[serde(skip_serializing_if = "Option::is_none")]
     parallel: Option<parallel::Batch>,
 }
@@ -65,6 +76,9 @@ impl Run {
     pub fn start(id: i64, host: String, at: i64, seconds: u32) -> Self {
         Self {
             id,
+            loop_pause: None,
+            inputs: None,
+            outputs: None,
             workspace: None,
             remaining_effects: None,
             coordinator: host.clone(),
@@ -77,6 +91,8 @@ impl Run {
             authorization: None,
             steps: vec![
                 Step {
+                    iterations: vec![],
+                    limit: None,
                     parallel: None,
                     id: "wait".into(),
                     host: host.clone(),
@@ -93,6 +109,8 @@ impl Run {
                     }],
                 },
                 Step {
+                    iterations: vec![],
+                    limit: None,
                     parallel: None,
                     id: "report".into(),
                     host,
@@ -104,6 +122,9 @@ impl Run {
 
     pub fn due(&self) -> Option<i64> {
         let step = &self.steps[self.current];
+        if let Some(child) = step.iterations.last() {
+            return child.due();
+        }
         let attempt = step.attempts.last()?;
         if let Some(batch) = &step.parallel {
             return batch.due();
@@ -127,10 +148,10 @@ impl Run {
         event
     }
 
-    pub fn complete_wait(&mut self, at: i64) -> Vec<Value> {
+    pub fn complete_wait(&mut self, db: &rusqlite::Connection, at: i64) -> Vec<Value> {
         if self.snapshot.is_some() {
             let mut events = vec![];
-            self.advance_graph(at, &mut events);
+            self.advance_graph(db, None, at, &mut events);
             return events;
         }
         let attempt = self.steps[self.current].attempts.last_mut().unwrap();
@@ -138,11 +159,11 @@ impl Run {
         attempt.finished_at = Some(at);
         attempt.output = Some(format!("Waited {} s", self.seconds));
         let mut events = vec![self.event("stepSucceeded", at)];
-        self.advance(at, &mut events);
+        self.advance(db, at, &mut events);
         events
     }
 
-    pub(crate) fn advance(&mut self, at: i64, events: &mut Vec<Value>) {
+    pub(crate) fn advance(&mut self, db: &rusqlite::Connection, at: i64, events: &mut Vec<Value>) {
         if self.status != Status::Running
             || (self.steps[self.current].parallel.is_none() && self.due().is_some())
         {
@@ -153,7 +174,7 @@ impl Run {
             if self.status == Status::Paused {
                 return;
             }
-            return self.advance_graph(at, events);
+            return self.advance_graph(db, None, at, events);
         }
         self.status = Status::Succeeded;
         self.finished_at = Some(at);
@@ -175,11 +196,21 @@ impl Run {
 
     pub fn intervene(
         &mut self,
+        db: &rusqlite::Connection,
         op: super::Operation,
         at: i64,
         actor: &str,
     ) -> Result<Vec<Value>, &'static str> {
         use super::Operation;
+        if let Operation::ExtendLoop {
+            decision,
+            additional,
+            reason,
+            ..
+        } = op
+        {
+            return self.extend(db, at, actor, &decision, additional, &reason);
+        }
         let kind = match op {
             Operation::Pause { .. } if self.status == Status::Running => {
                 self.status = Status::Paused;
@@ -192,6 +223,9 @@ impl Run {
                     .is_some_and(|auth| auth.pending.is_some())
                 {
                     return Err("Human approval required");
+                }
+                if self.loop_pause.is_some() {
+                    return Err("Extend the Loop or cancel this Run");
                 }
                 self.status = Status::Running;
                 "resumed"
@@ -259,7 +293,7 @@ impl Run {
             batch.cancel(at, &event, &mut events);
         }
         events.push(event);
-        self.advance(at, &mut events);
+        self.advance(db, at, &mut events);
         Ok(events)
     }
 }

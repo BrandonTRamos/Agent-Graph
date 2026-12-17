@@ -19,6 +19,7 @@ pub enum WorkspaceMode {
 /// Omitting project selects the user's Global Workflow directory.
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
+#[derive(Clone)]
 pub struct Source {
     pub project: Option<PathBuf>,
     pub file: String,
@@ -64,6 +65,12 @@ pub enum Operation {
     },
     Reimport {
         source: Source,
+    },
+    ExtendLoop {
+        id: i64,
+        decision: String,
+        additional: u32,
+        reason: String,
     },
     Decide {
         id: i64,

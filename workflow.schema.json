@@ -4,7 +4,10 @@
   "type": "object",
   "required": ["version", "name", "inputs", "steps"],
   "additionalProperties": false,
+  "dependentRequired": { "outputs": ["result"], "result": ["outputs"] },
   "properties": {
+    "outputs": { "$ref": "#/$defs/record" },
+    "result": { "type": "object" },
     "$schema": { "type": "string" },
     "version": { "const": 1 },
     "name": { "type": "string", "minLength": 1 },
@@ -109,16 +112,42 @@
         }
       }
     },
+    "loop": {
+      "type": "object", "required": ["until"], "additionalProperties": false,
+      "properties": {
+        "until": { "$ref": "#/$defs/edge/properties/when" },
+        "maxIterations": { "type": "integer", "minimum": 1, "default": 5 },
+        "onLimit": { "enum": ["pause", "fail", "fallback"], "default": "pause" },
+        "fallback": { "$ref": "#/$defs/id" }
+      },
+      "if": { "required": ["onLimit"], "properties": { "onLimit": { "const": "fallback" } } },
+      "then": { "required": ["fallback"] },
+      "else": { "not": { "required": ["fallback"] }
+      }
+    },
+    "subworkflow": {
+      "type": "object", "required": ["file", "scope", "inputs"], "additionalProperties": false,
+      "properties": {
+        "file": { "type": "string" },
+        "scope": { "enum": ["global", "project"] },
+        "inputs": { "type": "object" }
+      }
+    },
     "step": {
       "type": "object",
       "required": ["id", "outputs"],
       "oneOf": [
-        { "required": ["result"], "not": { "required": ["parallel"] } },
+        { "required": ["result"], "not": { "anyOf": [{ "required": ["parallel"] }, { "required": ["subworkflow"] }] } },
+        { "required": ["subworkflow"], "not": { "anyOf": [
+          { "required": ["waitSeconds"] }, { "required": ["prompt"] },
+          { "required": ["promptFile"] }, { "required": ["scriptFile"] }
+        ] } },
         { "required": ["parallel"], "not": { "anyOf": [
           { "required": ["waitSeconds"] }, { "required": ["prompt"] },
           { "required": ["promptFile"] }, { "required": ["scriptFile"] }
         ] } }
       ],
+      "dependentRequired": { "loop": ["subworkflow"] },
       "not": { "required": ["prompt", "promptFile"] },
       "additionalProperties": false,
       "properties": {
@@ -132,6 +161,8 @@
         "prompt": { "type": "string" },
         "promptFile": { "type": "string" },
         "scriptFile": { "type": "string" },
+        "loop": { "$ref": "#/$defs/loop" },
+        "subworkflow": { "$ref": "#/$defs/subworkflow" },
         "parallel": { "$ref": "#/$defs/parallel" },
         "next": { "type": "array", "items": { "$ref": "#/$defs/edge" } },
         "result": { "type": "object" },

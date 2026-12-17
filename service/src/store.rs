@@ -57,7 +57,7 @@ impl Store {
                 json!({"error":"Checkout in use by another Run. Choose an isolated Workspace."}),
             );
         }
-        self.create(|id, host, at| {
+        self.create(|_, id, host, at| {
             let mut run = Run::start(id, host, at, seconds);
             run.workspace = workspace;
             let events = vec![run.event("started", at)];
@@ -73,8 +73,9 @@ impl Store {
     ) -> Result<Value> {
         let policy = crate::approval::Policy::load(&self.0, &snapshot.key())?;
         let authorization = crate::approval::Authorization::new(&snapshot, policy);
-        self.create(|id, host, at| {
-            let (run, mut events) = Run::workflow(id, host, at, snapshot, workspace, authorization);
+        self.create(|db, id, host, at| {
+            let (run, mut events) =
+                Run::workflow(db, id, host, at, snapshot, workspace, authorization);
             events[0]["actor"] = json!(actor);
             (run, events)
         })
@@ -82,12 +83,13 @@ impl Store {
 
     fn create(
         &mut self,
-        start: impl FnOnce(i64, String, i64) -> (Run, Vec<Value>),
+        start: impl FnOnce(&Connection, i64, String, i64) -> (Run, Vec<Value>),
     ) -> Result<Value> {
         let tx = self.0.transaction()?;
         tx.execute("INSERT INTO runs(state) VALUES ('{}')", [])?;
         let at = now();
         let (run, events) = start(
+            &tx,
             tx.last_insert_rowid(),
             hostname::get()?.to_string_lossy().into(),
             at,
@@ -116,7 +118,7 @@ impl Store {
                 return Ok(json!({"error":"Checkout in use by another Run"}));
             }
         }
-        let events = match run.intervene(op, now(), actor) {
+        let events = match run.intervene(&tx, op, now(), actor) {
             Ok(events) => events,
             Err(error) => return Ok(json!({"error":error})),
         };
@@ -141,7 +143,7 @@ impl Store {
                 |r| r.get(0),
             )?;
             let mut run: Run = serde_json::from_str(&data)?;
-            let events = run.complete_wait(at);
+            let events = run.complete_wait(&tx, at);
             Self::save(&tx, &run, events)?;
             changed = true;
         };

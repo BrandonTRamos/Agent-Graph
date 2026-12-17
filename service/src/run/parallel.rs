@@ -201,6 +201,8 @@ impl Batch {
                             id: step["id"].as_str().unwrap().into(),
                             host: host.into(),
                             attempts: vec![],
+                            iterations: vec![],
+                            limit: None,
                             parallel: None,
                         })
                         .collect(),
