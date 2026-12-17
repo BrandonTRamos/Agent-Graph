@@ -1,0 +1,268 @@
+use super::*;
+
+fn batch(left: &str, right: &str, validation: &str) -> Value {
+    let branch = |id: &str, script: &str| json!({"id":id,"steps":[agent("edit", &format!("shell: {script}"))]});
+    json!({"id":"batch","parallel":{"concurrency":2,
+        "branches":[branch("left",left),branch("right",right)],
+        "integration":{"validation":{"argv":["sh","-ec",validation]}}},
+        "outputs":{"type":"object","properties":{"results":{"type":"array","items":{"type":"object","properties":{"id":{"type":"string"},"outputs":{"type":"object"}}}}},"required":["results"]},
+        "next":[{"to":"after"}]})
+}
+fn after(script: &str) -> Value {
+    json!({"id":"after","profile":"readOnly","command":{"argv":["sh","-ec",script]},"outputs":{"type":"object","properties":{}}})
+}
+fn path(ws: &Value) -> &Path {
+    Path::new(ws["path"].as_str().unwrap())
+}
+
+#[tokio::test]
+async fn writers_commit_in_private_parallel_branches_and_publish_a_tested_merge() {
+    let f = Fixture::new(false).await;
+    let write = "test -z \"$(git remote)\"; test ! -e left; test ! -e right; git branch --show-current > {{ branch.id }}; git add .; git commit -m {{ branch.id }}";
+    f.run(json!([
+        batch(write, write, "cat left right; echo tested > scratch"),
+        after("test ! -e scratch; cat left right")
+    ]))
+    .await;
+    let run = settled(&f).await;
+    assert_eq!(run["status"], "succeeded", "{run}");
+    let b = &run["steps"][0]["parallel"];
+    let first = &b["branches"][0]["workspace"];
+    let second = &b["branches"][1]["workspace"];
+    assert_ne!(first["path"], second["path"]);
+    assert_ne!(first["branch"], second["branch"]);
+    assert_ne!(first["branch"], run["workspace"]["branch"]);
+    let lines = format!(
+        "{}\n{}\n",
+        first["branch"].as_str().unwrap(),
+        second["branch"].as_str().unwrap()
+    );
+    assert_eq!(run["steps"][1]["attempts"][0]["outputs"]["stdout"], lines);
+    assert_eq!(b["integration"]["status"], "integrated");
+    assert_eq!(b["integration"]["validation"]["stdout"], lines);
+    assert_eq!(
+        b["integration"]["head"],
+        git(path(&run["workspace"]), &["rev-parse", "HEAD"])
+    );
+    assert_eq!(git(f.repo.path(), &["branch", "--list"]), "* main");
+    assert!(!f.repo.path().join("left").exists());
+    drop(f._service);
+    let _restart = launch(&f.state);
+    let mut watch = connect(&f.state, json!({"op":"watch","after":0})).await;
+    loop {
+        let frame = live_receive(&mut watch).await;
+        if frame["runs"][0]["steps"][0]["parallel"]["integration"]["workspace"]["cleaned"] == true {
+            break;
+        }
+    }
+    assert!(!path(first).exists() && !path(second).exists());
+    assert!(!path(&b["integration"]["workspace"]).exists());
+    assert!(path(&run["workspace"]).join("left").exists());
+}
+
+const CONFLICT: &str = "echo {{ branch.id }} > src/test.c; git commit -am {{ branch.id }}";
+async fn settled(f: &Fixture) -> Value {
+    let mut watch = f.watch().await;
+    loop {
+        let frame = live_receive(&mut watch).await;
+        let run = &frame["runs"][0];
+        if run["status"] != "running" {
+            return run.clone();
+        }
+    }
+}
+
+#[tokio::test]
+async fn conflict_is_resolved_by_a_fresh_agent_before_validation() {
+    let f = Fixture::new(false).await;
+    f.run(json!([
+        batch(CONFLICT, CONFLICT, "grep resolved src/test.c"),
+        after("cat src/test.c")
+    ]))
+    .await;
+    let run = settled(&f).await;
+    let join = &run["steps"][0]["parallel"]["integration"];
+    assert_eq!(run["status"], "succeeded", "{join}");
+    assert_eq!(
+        run["steps"][1]["attempts"][0]["outputs"]["stdout"],
+        "resolved\n"
+    );
+    assert_eq!(join["attempts"], 1);
+    assert_eq!(
+        git(path(&run["workspace"]), &["rev-list", "--count", "HEAD"]),
+        "4"
+    );
+}
+
+#[tokio::test]
+async fn failed_validation_exhausts_budget_and_resume_checks_the_repair_without_repeating_writers()
+{
+    let f = Fixture::new(false).await;
+    let write = "echo ok > {{ branch.id }}; git add .; git commit -m edit";
+    f.run(json!([
+        batch(write, write, "cat left right; test -e repaired"),
+        after("cat repaired")
+    ]))
+    .await;
+    let paused = settled(&f).await;
+    assert_eq!(paused["status"], "paused", "{paused}");
+    let join = &paused["steps"][0]["parallel"]["integration"];
+    assert_eq!(join["attempts"], 2, "{join}");
+    assert_eq!(join["validation"]["exitCode"], 1);
+    assert_eq!(paused["steps"][1]["attempts"], json!([]));
+    assert!(!path(&paused["workspace"]).join("left").exists());
+    let repair = path(&join["workspace"]);
+    fs::write(repair.join("repaired"), "ready").unwrap();
+    git(repair, &["add", "repaired"]);
+    git(repair, &["commit", "-m", "manual fix"]);
+    request(&f.state, json!({"op":"resume","id":paused["id"]})).await;
+    let run = settled(&f).await;
+    assert_eq!(run["status"], "succeeded", "{run}");
+    assert_eq!(run["steps"][1]["attempts"][0]["outputs"]["stdout"], "ready");
+    let frame = live_receive(&mut f.watch().await).await;
+    let count = |kind: &str| {
+        frame["events"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|e| e["kind"] == kind)
+            .count()
+    };
+    assert_eq!(count("branchStepStarted"), 2);
+    assert_eq!(count("validationFinished"), 4);
+    assert_eq!(count("resolutionStarted"), 2);
+}
+
+#[tokio::test]
+async fn manual_resolution_retains_conflicts_and_rechecks_the_committed_merge() {
+    let f = Fixture::new(false).await;
+    let mut work = batch(CONFLICT, CONFLICT, "grep manual src/test.c");
+    work["parallel"]["integration"]["resolver"] = json!("manual");
+    f.run(json!([work, after("cat src/test.c")])).await;
+    let paused = settled(&f).await;
+    assert_eq!(paused["status"], "paused", "{paused}");
+    let join = &paused["steps"][0]["parallel"]["integration"];
+    assert_eq!(join["attempts"], 0);
+    let repair = path(&join["workspace"]);
+    assert!(git(repair, &["ls-files", "-u"]).contains("src/test.c"));
+    assert_eq!(
+        git(path(&paused["workspace"]), &["rev-parse", "HEAD"]),
+        git(f.repo.path(), &["rev-parse", "HEAD"])
+    );
+    fs::write(repair.join("src/test.c"), "manual").unwrap();
+    git(repair, &["commit", "-am", "resolve"]);
+    request(&f.state, json!({"op":"resume","id":paused["id"]})).await;
+    let run = settled(&f).await;
+    assert_eq!(run["status"], "succeeded", "{run}");
+    assert_eq!(
+        run["steps"][1]["attempts"][0]["outputs"]["stdout"],
+        "manual"
+    );
+}
+
+#[tokio::test]
+async fn cancellation_retains_dirty_and_unmerged_work_past_retention() {
+    let f = Fixture::new(false).await;
+    f.run(json!([
+        batch(
+            "echo keep > draft; echo ready; sleep 90",
+            "echo saved > saved; git add saved; git commit -m saved",
+            "false"
+        ),
+        after("false")
+    ]))
+    .await;
+    wait_for_both(&f).await;
+    let reply = request(&f.state, json!({"op":"cancel","id":1})).await;
+    let run = &reply["run"];
+    assert_eq!(run["status"], "cancelled", "{reply}");
+    let branches = &run["steps"][0]["parallel"]["branches"];
+    let dirty = path(&branches[0]["workspace"]);
+    let committed = path(&branches[1]["workspace"]);
+    for ws in [dirty, committed] {
+        assert!(
+            run["remainingEffects"]
+                .to_string()
+                .contains(ws.to_str().unwrap()),
+            "{run}"
+        );
+    }
+    drop(f._service);
+    let _restart = launch_at(
+        &f.state,
+        Some(run["finishedAt"].as_i64().unwrap() + 8 * 86_400_000),
+    );
+    let clean = request(&f.state, json!({"op":"cleanWorkspace","id":1})).await;
+    assert!(
+        clean["error"].as_str().unwrap().contains("Parallel"),
+        "{clean}"
+    );
+    assert_eq!(fs::read_to_string(dirty.join("draft")).unwrap(), "keep\n");
+    assert_eq!(git(committed, &["show", "HEAD:saved"]), "saved");
+    assert!(path(&run["workspace"]).exists());
+    assert!(!f.repo.path().join("draft").exists());
+}
+
+#[tokio::test]
+async fn retry_after_cancellation_keeps_a_finished_sibling_and_reuses_the_dirty_checkout() {
+    let f = Fixture::new(false).await;
+    let left = "if test {{ branch.attempt }} = 1; then echo wip > left; echo ready; sleep 90; else grep wip left; git add left; git commit -m left; fi";
+    let right = "echo saved > right; git add right; git commit -m right";
+    f.run(json!([
+        batch(left, right, "cat left right"),
+        after("cat left right")
+    ]))
+    .await;
+    wait_for_both(&f).await;
+    request(&f.state, json!({"op":"cancel","id":1})).await;
+    request(&f.state, json!({"op":"retry","id":1})).await;
+    let run = settled(&f).await;
+    assert_eq!(run["status"], "succeeded", "{run}");
+    let b = &run["steps"][0]["parallel"]["branches"];
+    assert_eq!(b[0]["steps"][0]["attempts"].as_array().unwrap().len(), 2);
+    assert_eq!(b[1]["steps"][0]["attempts"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        run["steps"][1]["attempts"][0]["outputs"]["stdout"],
+        "wip\nsaved\n"
+    );
+}
+
+#[tokio::test]
+async fn hidden_changes_cannot_enter_a_tested_merge_or_be_deleted() {
+    let f = Fixture::new(false).await;
+    let left = "git update-index --assume-unchanged src/test.c; echo hidden > src/test.c";
+    let right = "echo edit > right; git add right; git commit -m edit";
+    f.run(json!([batch(left, right, "true"), after("true")]))
+        .await;
+    let run = settled(&f).await;
+    assert_eq!(run["status"], "paused", "{run}");
+    let b = &run["steps"][0]["parallel"];
+    assert!(
+        b["integration"]["error"]
+            .as_str()
+            .unwrap()
+            .contains("index")
+    );
+    assert!(!path(&run["workspace"]).join("right").exists());
+    request(&f.state, json!({"op":"cancel","id":1})).await;
+    let blocked = request(&f.state, json!({"op":"cleanWorkspace","id":1})).await;
+    assert!(blocked["error"].is_string());
+    assert_eq!(
+        fs::read_to_string(path(&b["branches"][0]["workspace"]).join("src/test.c")).unwrap(),
+        "hidden\n"
+    );
+}
+
+async fn wait_for_both(f: &Fixture) {
+    let mut watch = f.watch().await;
+    let mut ready = false;
+    let mut saved = false;
+    while !ready || !saved {
+        let frame = live_receive(&mut watch).await;
+        for e in frame["events"].as_array().unwrap() {
+            ready |= e["kind"] == "agentTerminal" && e["data"]["stdout"] == "ready\n";
+            saved |= e["kind"] == "agentResult" && e["branchId"] == "right";
+        }
+        assert_eq!(frame["runs"][0]["status"], "running", "{frame}");
+    }
+}

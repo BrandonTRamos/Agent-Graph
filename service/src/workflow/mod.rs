@@ -172,9 +172,11 @@ pub(crate) fn executable(step: &Value) -> bool {
 }
 
 fn validate(definition: &Value, file: &std::path::Path) -> Result<Files> {
-    let commands = definition["steps"]
-        .as_array()
-        .is_some_and(|steps| steps.iter().any(executable));
+    let commands = definition["steps"].as_array().is_some_and(|steps| {
+        steps
+            .iter()
+            .any(|s| executable(s) || parallel::agents(s).next().is_some())
+    });
     if commands {
         crate::execution::public_data(definition)?;
     }
@@ -370,7 +372,9 @@ impl Snapshot {
             .as_array()
             .unwrap()
             .iter()
-            .any(|step| executable(step) && predicate(step))
+            .any(|step| {
+                (executable(step) && predicate(step)) || parallel::agents(step).any(predicate)
+            })
             || self
                 .children
                 .values()

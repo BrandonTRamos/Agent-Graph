@@ -59,6 +59,10 @@ for line in sys.stdin:
             action={"action":"workspace_shell","text":"echo bad > forbidden"}
         elif prompt.startswith("Workspace tool result") and '"exitCode":0' not in prompt:
             action={"action":"finish","text":json.dumps({"answer":"blocked"})}
+        elif prompt.startswith("Resolve the integration conflict"):
+            action={"action":"workspace_shell","text":"echo resolved > src/test.c; git add src/test.c; git commit -m resolved"}
+        elif prompt.startswith("shell: "):
+            action={"action":"workspace_shell","text":prompt[7:]}
         elif prompt=="write":
             action={"action":"workspace_shell","text":"env; test ! -e /home/auth.json; echo 42 > answer"}
         else:

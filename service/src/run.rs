@@ -281,10 +281,16 @@ impl Run {
                     auth.withdraw();
                 }
                 self.finished_at = Some(at);
+                let retained: Vec<_> = self
+                    .parallel_workspaces()
+                    .into_iter()
+                    .map(|w| format!("Workspace retained at {}", w.path.display()))
+                    .collect();
                 self.remaining_effects = Some(
                     self.workspace
                         .iter()
                         .map(|ws| format!("Workspace retained at {}", ws.path.display()))
+                        .chain(retained)
                         .collect(),
                 );
                 if let Some(a) = self.unresolved_deployment() {

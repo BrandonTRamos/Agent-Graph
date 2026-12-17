@@ -174,6 +174,8 @@ async def monitor(app, socket_path):
                  waitingFor=[dict(branchId="base", milestone="deploymentVerified")]),
             dict(id="other", status="ready", current=0, waitingFor=[], milestones=[], steps=[]),
             dict(id=secret, visibility="restricted")])
+        batch["parallel"]["branches"][0]["workspace"] = dict(branch="agent-graph/writer-1", path="/private/one")
+        batch["parallel"]["integration"] = dict(status="merging", workspace=dict(branch="agent-graph/join", path="/private/join"))
         runs.append(run(187, "Relay", "Parallel delivery", "running", [batch]))
         reached = event(48, "Delivery", "Milestone reached", runId=187, branchId="base",
                         branchStepId="merge", branchAttempt=1, milestone="pullRequestMerged")
@@ -181,7 +183,8 @@ async def monitor(app, socket_path):
         await asyncio.to_thread(app.expect, "Parallel delivery")
         app.click("Parallel delivery")
         app.expect("1 / 1 active", "Waiting for base · deploymentVerified",
-                   "Waiting for capacity", "pullRequestMerged", "verify")
+                   "Waiting for capacity", "pullRequestMerged", "verify",
+                   "agent-graph/writer-1", "Integration · merging", "/private/join")
         assert secret not in app.evaluate("return document.body.innerHTML")
         app.click("Dashboard")
         question = step("Inspect", "running", session=dict(

@@ -115,6 +115,15 @@ pub(super) fn spawn(
     profile: &Value,
     config: &Value,
 ) -> Result<(std::process::Child, io::PipeReader)> {
+    spawn_with_pack(ws, profile, config, None)
+}
+
+pub(super) fn spawn_with_pack(
+    ws: &Workspace,
+    profile: &Value,
+    config: &Value,
+    pack: Option<&File>,
+) -> Result<(std::process::Child, io::PipeReader)> {
     let workspace = ws.open_private()?;
     let cwd = Path::new(config["cwd"].as_str().unwrap_or("."));
     ensure!(
@@ -244,6 +253,14 @@ pub(super) fn spawn(
                     "agent-graph@localhost",
                 ]);
             }
+        }
+        if let Some(file) = pack {
+            fds.push(file.as_raw_fd());
+            cmd.args([
+                "--ro-bind-data",
+                &file.as_raw_fd().to_string(),
+                "/candidate.pack",
+            ]);
         }
         tools(&mut cmd, &selected)?;
         cmd.args(["--remount-ro", "/", "--chdir"])

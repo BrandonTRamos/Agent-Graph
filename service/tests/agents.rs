@@ -512,3 +512,6 @@ async fn repeated_call_keeps_frozen_prompts_and_one_fresh_conversation_per_itera
     assert_eq!(second["outputs"]["answer"], "iteration 2");
     assert_ne!(first["session"]["id"], second["session"]["id"]);
 }
+
+#[path = "agents/writers.rs"]
+mod writers;

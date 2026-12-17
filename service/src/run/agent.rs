@@ -4,10 +4,11 @@ use anyhow::{Context, Result, ensure};
 use rusqlite::OptionalExtension;
 use serde_json::{Value, json};
 
-struct Host<'a> {
-    service: &'a Service,
-    run: &'a Run,
-    profile: &'a Value,
+pub(super) struct Host<'a> {
+    pub(super) scope: Option<(Value, &'a crate::workspace::Workspace)>,
+    pub(super) service: &'a Service,
+    pub(super) run: &'a Run,
+    pub(super) profile: &'a Value,
 }
 impl provider::Host for Host<'_> {
     fn check(&self) -> Result<()> {
@@ -25,6 +26,9 @@ impl provider::Host for Host<'_> {
         Ok(())
     }
     fn input(&self) -> Result<Option<Value>> {
+        if self.scope.is_some() {
+            return Ok(None);
+        }
         let input: Option<String> = self
             .service
             .store
@@ -49,7 +53,22 @@ impl provider::Host for Host<'_> {
         let mut store = self.service.store.lock().unwrap();
         let mut event = self.run.command_event(kind, now());
         event["data"] = data;
-        if matches!(kind, "sessionStarted" | "sessionWaiting" | "sessionBusy") {
+        if let Some((scope, _)) = &self.scope {
+            ensure!(
+                kind != "sessionWaiting",
+                "Parallel session needs operator input. Inspect the Workspace before retrying."
+            );
+            event
+                .as_object_mut()
+                .unwrap()
+                .extend(scope.as_object().unwrap().clone());
+            if let Some(data) = event["data"].as_object_mut() {
+                data.remove("actions");
+            }
+        }
+        if self.scope.is_none()
+            && matches!(kind, "sessionStarted" | "sessionWaiting" | "sessionBusy")
+        {
             let mut run = store.load_run(self.run.id)?;
             ensure!(
                 matches!(run.status, super::Status::Running | super::Status::Paused),
@@ -75,7 +94,12 @@ impl provider::Host for Host<'_> {
             "Invalid tool request"
         );
         self.event("agentTool", json!({"command":command}))?;
-        let ws = self.run.workspace.as_ref().unwrap();
+        let ws = self
+            .scope
+            .as_ref()
+            .map(|(_, ws)| *ws)
+            .or(self.run.workspace.as_ref())
+            .context("Missing Workspace")?;
         let result = execution::run(
             ws,
             self.profile,
@@ -120,6 +144,7 @@ impl Service {
             })
             .transpose()?;
         let host = Host {
+            scope: None,
             service: self,
             run,
             profile: &step["profile"],
