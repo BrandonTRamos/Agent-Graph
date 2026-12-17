@@ -40,6 +40,5 @@ jobs:
           export XDG_STATE_HOME="$(mktemp -d)"
           mkdir -m 700 "$XDG_STATE_HOME/agent-graph"
           target/debug/agent-graph-service --check-workflow "$PWD" implement-feature.workflow.json
-          target/debug/agent-graph-service --check-workflow "$PWD" feature-pass.workflow.json
       - name: Run Rust tests compatible with hosted runners
-        run: cargo test --locked --bins --test runs --test projects --test composition --test triggers
+        run: cargo test --locked --bins --test runs --test projects --test composition --test triggers --test legacy
