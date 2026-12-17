@@ -1,0 +1,159 @@
+use super::{Attempt, Run, Snapshot, Status, Step};
+use serde_json::{Value, json};
+
+impl Run {
+    pub fn workflow(
+        id: i64,
+        host: String,
+        at: i64,
+        snapshot: Snapshot,
+        workspace: Option<crate::workspace::Workspace>,
+    ) -> (Self, Vec<Value>) {
+        let steps = snapshot.definition["steps"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|def| Step {
+                id: def["id"].as_str().unwrap().to_owned(),
+                host: host.clone(),
+                attempts: vec![],
+            })
+            .collect();
+        let mut run = Self {
+            id,
+            workspace,
+            coordinator: host,
+            started_at: at,
+            finished_at: None,
+            status: Status::Running,
+            seconds: 0,
+            remaining_effects: None,
+            steps,
+            current: 0,
+            snapshot: Some(snapshot),
+        };
+        let mut events = vec![run.event("started", at)];
+        run.advance(at, &mut events);
+        (run, events)
+    }
+
+    pub(super) fn advance_graph(&mut self, at: i64, events: &mut Vec<Value>) {
+        let snapshot = self.snapshot.as_ref().unwrap();
+        let definitions = snapshot.definition["steps"].as_array().unwrap();
+        let mut context = json!({"inputs":snapshot.inputs,"steps":{}});
+        for step in &self.steps {
+            if let Some(outputs) = step.attempts.last().and_then(|a| a.outputs.as_ref()) {
+                context["steps"][&step.id] = json!({"outputs":outputs});
+            }
+        }
+        loop {
+            let def = &definitions[self.current];
+            let step = &mut self.steps[self.current];
+            if !step
+                .attempts
+                .last()
+                .is_some_and(|a| a.status == Status::Running)
+            {
+                if self.status == Status::Paused {
+                    return;
+                }
+                let due_at = at + def["waitSeconds"].as_f64().unwrap_or_default() as i64 * 1000;
+                let prompt = crate::workflow::prompt(def, &snapshot.files).map(|text| {
+                    crate::workflow::interpolate(text, |reference| {
+                        let value = resolve(&context, reference);
+                        Ok(value
+                            .as_str()
+                            .map(String::from)
+                            .unwrap_or_else(|| value.to_string()))
+                    })
+                    .expect("validated prompt")
+                });
+                step.attempts.push(Attempt {
+                    number: step.attempts.len() + 1,
+                    started_at: at,
+                    due_at,
+                    finished_at: None,
+                    status: Status::Running,
+                    output: None,
+                    outputs: None,
+                    error: None,
+                    prompt,
+                });
+                if due_at > at {
+                    events.push(self.event("stepStarted", at));
+                    return;
+                }
+            }
+            let attempt = step.attempts.last_mut().unwrap();
+            attempt.finished_at = Some(at);
+            let outputs = crate::workflow::map_result(
+                &def["result"],
+                &def["outputs"],
+                "result",
+                &|text, _| Ok(resolve(&context, text)),
+            )
+            .expect("validated result references");
+            if let Err(error) = crate::workflow::instance(&def["outputs"], &outputs) {
+                let reason = format!("Step {}.outputs{error}", step.id);
+                attempt.status = Status::Failed;
+                attempt.error = Some(reason.clone());
+
+                self.status = Status::Failed;
+                self.finished_at = Some(at);
+                let mut event = self.event("failed", at);
+                event["error"] = json!(reason);
+                events.push(event);
+                return;
+            }
+            context["steps"][&step.id] = json!({"outputs":outputs});
+            attempt.outputs = Some(outputs);
+            attempt.status = Status::Succeeded;
+            events.push(self.event("stepSucceeded", at));
+            let mut conditions = Vec::new();
+            let mut destination = None;
+            for edge in def["next"].as_array().into_iter().flatten() {
+                if let Some(rule) = edge.get("when") {
+                    let actual = lookup(&context, rule["ref"].as_str().unwrap());
+                    let value = actual.or_else(|| rule.get("fallback"));
+                    let matched = if rule.get("exists").is_some() {
+                        value.is_some()
+                    } else {
+                        value == rule.get("equals")
+                    };
+                    let mut evidence = json!({"rule":rule,"value":value,"matched":matched});
+                    if rule.get("fallback").is_some() {
+                        evidence["usedFallback"] = json!(actual.is_none());
+                    }
+                    conditions.push(evidence);
+                    if !matched {
+                        continue;
+                    }
+                }
+                destination = edge["to"].as_str();
+                break;
+            }
+            if def.get("next").is_some() {
+                let mut route = self.event("routed", at);
+                route["conditions"] = json!(conditions);
+                route["to"] = json!(destination);
+                events.push(route);
+            }
+            let Some(to) = destination else { break };
+            self.current = self.steps.iter().position(|s| s.id == to).unwrap();
+        }
+        self.status = Status::Succeeded;
+        self.finished_at = Some(at);
+        events.push(self.event("succeeded", at));
+    }
+}
+fn lookup<'a>(context: &'a Value, path: &str) -> Option<&'a Value> {
+    path.split('.').try_fold(context, |v, key| v.get(key))
+}
+
+fn resolve(context: &Value, text: &str) -> Value {
+    let reference = crate::workflow::Reference::parse(text).expect("validated reference");
+    lookup(context, reference.path)
+        .cloned()
+        .or(reference.fallback)
+        .unwrap_or_default()
+}

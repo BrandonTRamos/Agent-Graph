@@ -1,6 +1,7 @@
 """Exercise installed binaries with real WebKitGTK and a disposable user home."""
 from smoke_projects import check_projects
 import json
+from workflow_form import exercise_workflow_form
 import os
 from pathlib import Path
 import socket
@@ -125,6 +126,7 @@ def smoke(home):
             app.expect("Cancelled", "No remaining effects")
             app.click("Retry")
             app.expect("Running", "Attempt 1", "Attempt 2", "Run retried")
+            exercise_workflow_form(app, home)
             check_projects(app, home)
             app.close()
         finally:

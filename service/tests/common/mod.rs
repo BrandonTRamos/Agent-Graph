@@ -31,6 +31,7 @@ pub fn launch_at(state: &TempDir, at: Option<i64>) -> Service {
     }
     let mut child = command
         .env("XDG_STATE_HOME", state.path())
+        .env("XDG_CONFIG_HOME", state.path())
         .stdout(Stdio::piped())
         .spawn()
         .unwrap();

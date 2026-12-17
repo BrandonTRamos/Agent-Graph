@@ -203,3 +203,6 @@ async fn expired_wait_recovers_before_reconnect_without_repeating_finished_steps
     assert_eq!(retry["run"]["steps"][0], run["steps"][0]);
     assert_eq!(retry["run"]["steps"][1]["attempts"][0]["number"], 1);
 }
+
+#[path = "runs/workflows.rs"]
+mod workflows;

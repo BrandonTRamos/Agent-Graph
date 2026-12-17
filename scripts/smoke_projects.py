@@ -1,5 +1,6 @@
 """Drive the Projects and Workspace panels through the installed app."""
 import subprocess
+from pathlib import Path
 
 
 def check_projects(app, home):
@@ -31,3 +32,23 @@ def check_projects(app, home):
     app.click("Confirm cleanup")
     app.expect("Workspace cleaned")
     assert (repo / ".git").is_dir()
+
+    # Use the same registered repository through the Workflow form.
+    folder = repo / ".agent-graph/workflows"
+    folder.mkdir(parents=True)
+    example = Path("examples/review.workflow.json")
+    (folder / example.name).write_bytes(example.read_bytes())
+    app.click("Open Workflow")
+    app.click("Change Workflow")
+    app.call(app.element("//dialog//option[@value='project']") + "/click", {})
+    app.call(app.element("//dialog//input[@name='project']") + "/value", {"text": str(repo)})
+    file = app.element("//dialog//input[@name='file']")
+    app.call(file + "/clear", {})
+    app.call(file + "/value", {"text": example.name})
+    app.click("Load Workflow")
+    app.expect("Review decision", "Issue number", "Approved")
+    app.call(app.element("//dialog//input[@name='issue']") + "/value", {"text": "9"})
+    app.call(app.element("//select[@name='approved']/option[@value='false']") + "/click", {})
+    app.click("Start Workflow")
+    app.expect("Isolated", str(repo), "agent-graph/run-", "Revise the change for issue 9.",
+               "Route selected", "Changes requested", "Eligible for cleanup")

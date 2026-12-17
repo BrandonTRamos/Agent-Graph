@@ -16,6 +16,14 @@ pub enum WorkspaceMode {
     Current,
 }
 
+/// Omitting project selects the user's Global Workflow directory.
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Source {
+    pub project: Option<PathBuf>,
+    pub file: String,
+}
+
 #[derive(Deserialize, Serialize)]
 #[serde(tag = "op", rename_all = "camelCase", deny_unknown_fields)]
 pub enum Operation {
@@ -40,6 +48,20 @@ pub enum Operation {
         branch: Option<String>,
         #[serde(rename = "retentionDays")]
         retention_days: Option<u16>,
+    },
+    WorkflowSchema,
+    StartWorkflow {
+        source: Source,
+        inputs: Value,
+        revision: Option<String>,
+    },
+    LoadWorkflow {
+        source: Source,
+    },
+    SaveWorkflow {
+        source: Source,
+        definition: Value,
+        revision: Option<String>,
     },
     Start {
         seconds: u32,

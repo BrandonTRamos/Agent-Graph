@@ -396,3 +396,96 @@ async fn cleanup_rechecks_git_activity_and_preserves_work_after_a_branch_reset()
     assert!(action(&state, run, "cleanWorkspace").await["error"].is_string());
     assert_eq!(git(work, &["log", "-1", "--format=%s", &candidate]), "keep");
 }
+
+#[tokio::test]
+async fn registered_workflow_keeps_its_private_workspace_and_snapshot_on_retry() {
+    let state = TempDir::new().unwrap();
+    let service = launch(&state);
+    let repo = repo();
+    let project = register(&state, &repo).await;
+    let source = json!({"project":project["path"],"file":"review.workflow.json"});
+    let mut definition: Value =
+        serde_json::from_str(include_str!("../../examples/review.workflow.json")).unwrap();
+    definition["steps"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("waitSeconds");
+    definition["steps"][2]["waitSeconds"] = json!(60);
+    let saved = request(
+        &state,
+        json!({"op":"saveWorkflow","source":source,"definition":definition}),
+    )
+    .await;
+    assert!(saved["revision"].is_string(), "{saved}");
+    let start = json!({"op":"startWorkflow","source":source,"inputs":{"issue":9,"approved":false},"revision":saved["revision"]});
+    let reply = request(&state, start).await;
+    let run = &reply["run"];
+    let id = &run["id"];
+    let ws = &run["workspace"];
+    assert_eq!(ws["project"], project["id"], "{reply}");
+    assert_eq!(ws["mode"], "isolated");
+    assert_eq!(ws["base"], project["head"]);
+    assert!(path(ws).join(".git").is_dir());
+    assert_eq!(git(path(ws), &["remote"]), "");
+    assert_eq!(run["steps"][2]["attempts"][0]["status"], "running");
+    fs::write(path(ws).join("file"), "draft").unwrap();
+    let cancelled = request(&state, json!({"op":"cancel","id":id})).await;
+    assert_eq!(
+        cancelled["run"]["steps"][2]["attempts"][0]["status"],
+        "cancelled"
+    );
+    assert!(
+        cancelled["run"]["remainingEffects"][0]
+            .as_str()
+            .unwrap()
+            .contains(path(ws).to_str().unwrap())
+    );
+    drop(service);
+    fs::write(
+        repo.path()
+            .join(".agent-graph/workflows/review.workflow.json"),
+        "edited",
+    )
+    .unwrap();
+    let _restart = launch(&state);
+    let retried = request(&state, json!({"op":"retry","id":id})).await;
+    assert_eq!(retried["run"]["workspace"], *ws);
+    assert_eq!(retried["run"]["snapshot"], run["snapshot"]);
+    assert_eq!(
+        retried["run"]["steps"][2]["attempts"][1]["status"],
+        "running"
+    );
+    let history = request(&state, json!({"op":"watch","after":0})).await;
+    for event in history["events"].as_array().unwrap() {
+        assert_eq!(event["project"], project["id"], "{event}");
+    }
+    assert_eq!(fs::read_to_string(path(ws).join("file")).unwrap(), "draft");
+    assert_eq!(
+        fs::read_to_string(repo.path().join("file")).unwrap(),
+        "committed"
+    );
+}
+
+#[tokio::test]
+async fn workflow_authoring_cannot_write_into_another_runs_private_checkout() {
+    let state = TempDir::new().unwrap();
+    let _service = launch(&state);
+    let repo = repo();
+    let project = register(&state, &repo).await;
+    let started = request(&state, start(&project)).await;
+    let workspace = path(&started["run"]["workspace"]);
+    let alias = repo.path().join("alias");
+    std::os::unix::fs::symlink(workspace, &alias).unwrap();
+    let definition: Value =
+        serde_json::from_str(include_str!("../../examples/review.workflow.json")).unwrap();
+    for root in [workspace, alias.as_path()] {
+        let source = json!({"project":root,"file":"review.workflow.json"});
+        let reply = request(
+            &state,
+            json!({"op":"saveWorkflow","source":source,"definition":definition}),
+        )
+        .await;
+        assert!(reply["error"].is_string(), "{reply}");
+        assert!(!workspace.join(".agent-graph").exists());
+    }
+}

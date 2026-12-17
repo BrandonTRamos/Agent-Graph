@@ -1,0 +1,288 @@
+mod check;
+use agent_graph_api::{Operation, Source};
+use anyhow::{Context, Result, ensure};
+pub use check::instance;
+use rusqlite::OptionalExtension;
+use serde_json::{Value, json};
+use std::{env, fs, path::PathBuf, sync::LazyLock};
+
+impl super::Service {
+    // File access and schema validation must not hold the scheduler's store lock.
+    pub fn workflow_action(&self, op: Operation) -> Result<Value> {
+        match op {
+            Operation::LoadWorkflow { source } => load(&source),
+            Operation::SaveWorkflow {
+                source,
+                definition,
+                revision,
+            } => save(&source, definition, revision),
+            Operation::StartWorkflow {
+                source,
+                inputs,
+                revision,
+            } => {
+                let snapshot = capture(source, inputs, revision)?;
+                if let Some(path) = &snapshot.source.project {
+                    let path = path.canonicalize()?;
+                    let project = self
+                        .store
+                        .lock()
+                        .unwrap()
+                        .0
+                        .query_row(
+                            "SELECT id FROM projects WHERE path=?",
+                            [path.to_str().context("Expected UTF-8 path")?],
+                            |row| row.get(0),
+                        )
+                        .optional()?;
+                    if let Some(project) = project {
+                        return self.start_in_workspace(
+                            project,
+                            path,
+                            agent_graph_api::WorkspaceMode::Isolated,
+                            None,
+                            None,
+                            |store, workspace| store.start_workflow(snapshot, Some(workspace)),
+                        );
+                    }
+                }
+                self.store.lock().unwrap().start_workflow(snapshot, None)
+            }
+            _ => unreachable!(),
+        }
+    }
+}
+
+pub fn schema() -> Value {
+    serde_json::from_str(include_str!("../../../workflow.schema.json")).unwrap()
+}
+
+type Files = std::collections::BTreeMap<String, String>;
+
+fn validate(definition: &Value, file: &std::path::Path) -> Result<Files> {
+    static VALIDATOR: LazyLock<jsonschema::Validator> =
+        LazyLock::new(|| jsonschema::validator_for(&schema()).unwrap());
+    if let Err(e) = VALIDATOR.validate(definition) {
+        let path = e.instance_path().to_string();
+        if let Some(index) = path
+            .strip_prefix("/steps/")
+            .and_then(|p| p.split('/').next())
+            .and_then(|p| p.parse::<usize>().ok())
+            && let Some(id) = definition["steps"][index]["id"].as_str()
+        {
+            anyhow::bail!("Step {id} ({path}): {e}");
+        }
+        anyhow::bail!("Workflow {path}: {e}");
+    }
+    let mut files = Files::new();
+    for step in definition["steps"].as_array().unwrap() {
+        for (field, suffix) in [("promptFile", ".md"), ("scriptFile", ".ts")] {
+            if let Some(name) = step[field].as_str() {
+                let label = format!("Step {}.{field}", step["id"].as_str().unwrap());
+                let mut asset = file.parent().unwrap().to_owned();
+                ensure!(name.ends_with(suffix), "{label}: expected {suffix}");
+                for part in std::path::Path::new(name).components() {
+                    ensure!(
+                        matches!(part, std::path::Component::Normal(_)),
+                        "{label}: expected relative path within Workflow directory"
+                    );
+                    asset.push(part);
+                    ensure!(!asset.is_symlink(), "{label}: symlinks not allowed");
+                }
+                ensure!(asset.is_file(), "{label}: missing file {name}");
+                if !files.contains_key(name) {
+                    files.insert(name.into(), fs::read_to_string(&asset).context(label)?);
+                }
+            }
+        }
+    }
+    check::graph(definition, &files)?;
+    Ok(files)
+}
+
+fn path(source: &Source, create: bool) -> Result<PathBuf> {
+    ensure!(
+        source.file.ends_with(".workflow.json") && !source.file.contains('/'),
+        "Expected a .workflow.json filename"
+    );
+    let (mut root, folder) = if let Some(project) = &source.project {
+        ensure!(
+            project.is_absolute() && project.is_dir(),
+            "Expected absolute project directory"
+        );
+        let root = project.canonicalize()?;
+        ensure!(
+            !root.starts_with(agent_graph_api::state_dir()?.canonicalize()?),
+            "Choose a project outside Agent Graph state and managed Workspaces"
+        );
+        (root, ".agent-graph")
+    } else {
+        let root = env::var_os("XDG_CONFIG_HOME")
+            .map(PathBuf::from)
+            .filter(|p| p.is_absolute())
+            .or_else(|| env::var_os("HOME").map(|p| PathBuf::from(p).join(".config")))
+            .context("Set HOME or XDG_CONFIG_HOME")?;
+        (root, "agent-graph")
+    };
+    for component in [folder, "workflows"] {
+        root.push(component);
+        ensure!(!root.is_symlink(), "Workflow directory cannot be a symlink");
+        if create {
+            fs::create_dir_all(&root)?;
+        }
+    }
+    root.push(&source.file);
+    ensure!(!root.is_symlink(), "Workflow file cannot be a symlink");
+    Ok(root)
+}
+
+fn revision(data: &[u8]) -> String {
+    use sha2::{Digest, Sha256};
+    Sha256::digest(data)
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
+
+fn load(source: &Source) -> Result<Value> {
+    let file = path(source, false)?;
+    ensure!(file.is_file(), "Missing Workflow {}", source.file);
+    let data = fs::read(&file).with_context(|| format!("Cannot load {}", source.file))?;
+    let definition = serde_json::from_slice(&data)?;
+    let files = validate(&definition, &file)?;
+    Ok(json!({"definition": definition,"revision":revision(&data),"files":files}))
+}
+
+fn save(source: &Source, definition: Value, expected: Option<String>) -> Result<Value> {
+    let file = path(source, true)?;
+    let files = validate(&definition, &file)?;
+    let data = serde_json::to_string_pretty(&definition)? + "\n";
+    use std::io::Write;
+    let mut temp = tempfile::NamedTempFile::new_in(file.parent().unwrap())?;
+    temp.write_all(data.as_bytes())?;
+    temp.as_file().sync_all()?;
+    let conflict = "Workflow revision changed. Reload before saving.";
+    // Serialize the revision check and atomic replacement across editor requests.
+    static SAVES: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _guard = SAVES.lock().unwrap();
+    if let Some(expected) = expected {
+        ensure!(file.is_file() && !file.is_symlink(), conflict);
+        ensure!(
+            revision(&fs::read(&file).context(conflict)?) == expected,
+            conflict
+        );
+        temp.persist(file)?;
+    } else {
+        temp.persist_noclobber(file).context(conflict)?;
+    }
+    Ok(json!({"definition":definition,"revision":revision(data.as_bytes()),"files":files}))
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+pub struct Snapshot {
+    source: Source,
+    pub definition: Value,
+    revision: String,
+    pub inputs: Value,
+    pub files: Files,
+}
+
+fn capture(source: Source, inputs: Value, expected: Option<String>) -> Result<Snapshot> {
+    let mut loaded = load(&source)?;
+    let revision = loaded["revision"].as_str().unwrap().to_owned();
+    ensure!(
+        expected.is_none_or(|r| r == revision),
+        "Workflow revision changed. Reload before starting."
+    );
+    let definition = loaded["definition"].take();
+    check::instance(&definition["inputs"], &inputs).context("inputs")?;
+    let files = serde_json::from_value(loaded["files"].take())?;
+    Ok(Snapshot {
+        source,
+        definition,
+        revision,
+        inputs,
+        files,
+    })
+}
+
+pub struct Reference<'a> {
+    pub path: &'a str,
+    pub fallback: Option<Value>,
+}
+
+impl<'a> Reference<'a> {
+    pub fn parse(text: &'a str) -> Result<Self> {
+        let body = text
+            .strip_prefix("{{")
+            .and_then(|s| s.strip_suffix("}}"))
+            .context("Malformed reference")?;
+        let (path, fallback) = match body.split_once("??") {
+            Some((path, value)) => (
+                path,
+                Some(serde_json::from_str(value.trim()).context("Expected JSON fallback")?),
+            ),
+            None => (body, None),
+        };
+        Ok(Self {
+            path: path.trim(),
+            fallback,
+        })
+    }
+}
+
+pub fn prompt<'a>(step: &'a Value, files: &'a Files) -> Option<&'a str> {
+    step["prompt"]
+        .as_str()
+        .or_else(|| files.get(step["promptFile"].as_str()?).map(String::as_str))
+}
+
+pub fn interpolate(
+    mut text: &str,
+    mut render: impl FnMut(&str) -> Result<String>,
+) -> Result<String> {
+    let mut result = String::new();
+    while let Some((prefix, rest)) = text.split_once("{{") {
+        result.push_str(prefix);
+        let (expression, tail) = rest.split_once("}}").context("Unclosed reference")?;
+        result.push_str(&render(&format!("{{{{{expression}}}}}"))?);
+        text = tail;
+    }
+    result.push_str(text);
+    Ok(result)
+}
+
+/// Validation and execution visit the same reference positions. Resolved values are
+/// data, so never expand references embedded in user-supplied strings a second time.
+pub fn map_result(
+    value: &Value,
+    schema: &Value,
+    path: &str,
+    map: &impl Fn(&str, &Value) -> Result<Value>,
+) -> Result<Value> {
+    match value {
+        Value::Array(items) => items
+            .iter()
+            .enumerate()
+            .map(|(i, item)| map_result(item, &schema["items"], &format!("{path}[{i}]"), map))
+            .collect::<Result<Vec<_>>>()
+            .map(Value::Array),
+        Value::Object(fields) => fields
+            .iter()
+            .map(|(name, item)| {
+                let val = map_result(
+                    item,
+                    &schema["properties"][name],
+                    &format!("{path}.{name}"),
+                    map,
+                )?;
+                Ok((name.clone(), val))
+            })
+            .collect::<Result<serde_json::Map<_, _>>>()
+            .map(Value::Object),
+        Value::String(text) if text.contains("{{") => {
+            map(text, schema).with_context(|| path.to_owned())
+        }
+        other => Ok(other.clone()),
+    }
+}
