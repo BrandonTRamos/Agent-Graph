@@ -41,6 +41,8 @@ Review interface mockups before UI implementation. Validate the [selected stack]
 
 Pair native clients with the Linux service over [Tailscale](docs/adr/0020-private-connectivity.md). Users can start and monitor runs, receive notifications, answer agents, and intervene remotely. The [iPhone interface](docs/adr/0021-shared-client-interface.md#iphone-experience) prioritizes those tasks over full graph editing. Execution stays on Linux.
 
+Read the [MVP2 specification](docs/specs/mvp2.md) for the Mac-to-iPhone handoff, device permissions, recovery after a lost connection and acceptance tests on real devices. [Issue #31](https://github.com/BrandonTRamos/Agent-Graph/issues/31) tracks delivery.
+
 ### V3 — Distributed execution
 
 Manage [multiple independent hosts](docs/adr/0003-independent-execution-hosts.md) and schedule individual steps on different machines. For example, a Linux coordinator could send an Xcode build to a Mac. Each run retains [one coordinator](docs/adr/0004-one-coordinator-per-run.md) responsible for progress and recovery.
