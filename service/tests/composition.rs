@@ -852,3 +852,41 @@ async fn inline_loop_rules_are_enforced_with_the_step_named() {
         assert!(error.contains(expected), "{path}: {reply}");
     }
 }
+
+#[tokio::test]
+async fn body_full_access_asks_on_every_pass_unless_remembered() {
+    let state = TempDir::new().unwrap();
+    let _service = launch(&state);
+    let def = looped(json!([
+        {"id":"repeat","loop":{"steps":[
+            {"id":"wide","profile":"fullAccess","result":{"n":"{{ loop.index }}"},"outputs":record(),
+             "next":[{"to":"repeat","when":{"ref":"loop.index","equals":1}}]}
+        ]}}
+    ]));
+    let mut run = run_looped(&state, &def).await;
+    let mut asked = vec![];
+    while run["status"] == "paused" {
+        let pending = &run["authorization"]["pending"];
+        asked.push((
+            pending["kind"].clone(),
+            pending["call"]["iteration"].clone(),
+        ));
+        run = approve(&state, &run).await;
+    }
+    assert_eq!(run["status"], "succeeded", "{run}");
+    assert_eq!(
+        asked,
+        [
+            (json!("fullAccess"), json!(1)),
+            (json!("fullAccess"), json!(2))
+        ]
+    );
+    let next = request(
+        &state,
+        json!({"op":"startWorkflow","source":{"file":LOOPED},"inputs":{"n":7}}),
+    )
+    .await["run"]
+        .clone();
+    let remembered = request(&state, json!({"op":"decide","id":next["id"],"decision":next["authorization"]["pending"]["id"],"approve":true,"reason":"Remember","remember":true})).await;
+    assert_eq!(remembered["run"]["status"], "succeeded", "{remembered}");
+}
