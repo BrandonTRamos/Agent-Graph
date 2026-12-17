@@ -1,5 +1,6 @@
 mod command;
 mod graph;
+mod intervention;
 mod parallel;
 use crate::workflow::Snapshot;
 use serde::{Deserialize, Serialize};
@@ -57,6 +58,8 @@ struct Attempt {
     #[serde(skip_serializing_if = "Option::is_none")]
     outputs: Option<Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    intervention: Option<intervention::Intervention>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     error: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     prompt: Option<String>,
@@ -93,6 +96,7 @@ impl Run {
                         finished_at: None,
                         output: None,
                         outputs: None,
+                        intervention: None,
                         error: None,
                         prompt: None,
                         profile: None,
@@ -176,6 +180,7 @@ impl Run {
             status: Status::Succeeded,
             output: Some("Wait complete".into()),
             outputs: None,
+            intervention: None,
             error: None,
             prompt: None,
             profile: None,
@@ -247,6 +252,7 @@ impl Run {
                         finished_at: None,
                         output: None,
                         outputs: None,
+                        intervention: None,
                         error: None,
                         prompt: None,
                         profile: None,

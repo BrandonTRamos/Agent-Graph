@@ -73,12 +73,16 @@ export function WorkflowForm({
   const [workflow, setWorkflow] = useState<Workflow>();
   const [projectScope, setProjectScope] = useState(false);
   const [source, setSource] = useState<Source>();
+  const [managing, setManaging] = useState(false);
   const [editing, setEditing] = useState(false);
   const [session, reset] = useState(0);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const schema = workflow?.definition.inputs;
-  async function submit(form: HTMLFormElement, create: boolean) {
+  async function submit(
+    form: HTMLFormElement,
+    action: string | null | undefined,
+  ) {
     setBusy(true);
     setError("");
     try {
@@ -100,7 +104,13 @@ export function WorkflowForm({
           file: String(data.get("file")),
           project: projectScope ? String(data.get("project")) : undefined,
         };
-        if (create) {
+        if (action === "access") {
+          setSource(source);
+          setManaging(true);
+          return;
+        }
+        setManaging(false);
+        if (action === "new") {
           setSource(source);
           setEditing(true);
           return;
@@ -165,13 +175,14 @@ export function WorkflowForm({
             </div>
             <form
               key={workflow?.revision ?? "source"}
+              onChange={() => setManaging(false)}
               onSubmit={(e) => {
                 e.preventDefault();
                 void submit(
                   e.currentTarget,
                   (e.nativeEvent as SubmitEvent).submitter?.getAttribute(
                     "value",
-                  ) === "new",
+                  ),
                 );
               }}
             >
@@ -277,11 +288,22 @@ export function WorkflowForm({
                     </button>
                   )}
                 </div>
+                {!workflow && (
+                  <button className="btn" value="access" disabled={disabled}>
+                    Manage access
+                  </button>
+                )}
               </fieldset>
             </form>
-            {workflow && source && (
+            {managing && (
+              <small>
+                Creating a Workflow resets prior grants. Grant authoring again
+                after creation to allow edits.
+              </small>
+            )}
+            {(workflow || managing) && source && (
               <WorkflowAccess
-                key={session}
+                key={session + (managing ? "-source" : "-loaded")}
                 source={source}
                 disabled={disabled || busy}
               />

@@ -190,6 +190,14 @@ impl Service {
             .as_ref()
             .map_or_else(|| "local user".to_owned(), |g| format!("agent:{}", g.label));
         match op {
+            Operation::Capabilities => {
+                let grant = grant.context("Supply a Workflow grant")?;
+                let source: Value = serde_json::from_str(&grant.source)?;
+                Ok(json!({
+                    "source":source, "author":grant.author, "level":grant.level,
+                    "loops":crate::workflow::schema()["$defs"]["loop"].is_object()
+                }))
+            }
             Operation::WorkflowSchema => Ok(crate::workflow::schema()),
             Operation::LoadWorkflow { .. }
             | Operation::ValidateWorkflow { .. }
@@ -222,6 +230,17 @@ impl Service {
                     }
                 }
                 Ok(reply)
+            }
+            Operation::OverrideStep { id, .. } => {
+                let mut store = self.store.lock().unwrap();
+                if let Some(g) = grant {
+                    ensure!(
+                        g.level >= Level::Override
+                            && store.load_run(id).is_ok_and(|run| g.permits(&run)),
+                        "Override grant required for this Run"
+                    );
+                }
+                store.override_step(id, op, &actor)
             }
             _ if grant.is_some() => bail!("This operation requires a person using the desktop"),
             Operation::Decide { .. } => self.store.lock().unwrap().decide(op),
