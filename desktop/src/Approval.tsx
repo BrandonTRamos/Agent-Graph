@@ -56,8 +56,10 @@ export function Approval({
       </small>
       {pending.call && (
         <p>
-          Iteration {pending.call.iteration} · {pending.call.stepId} · Inputs{" "}
-          {evidence(pending.call.inputs)}
+          Iteration {pending.call.iteration} · {pending.call.stepId}
+          {/* An inline Loop pass has no inputs of its own. */}
+          {pending.call.inputs != null &&
+            ` · Inputs ${evidence(pending.call.inputs)}`}
         </p>
       )}
       <p>
