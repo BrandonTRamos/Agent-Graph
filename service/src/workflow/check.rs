@@ -185,6 +185,28 @@ pub fn graph(
         let step = &steps[index];
         let id = step["id"].as_str().unwrap();
         let mut fields = paths[index].take().unwrap();
+        if step["command"]["resolveEnvironment"] == true {
+            ensure!(
+                matches!(step["profile"].as_str(), Some("developer" | "readOnly")),
+                "Step {id}: environment references require Developer or Read-only"
+            );
+            for (name, value) in step["command"]["environment"]
+                .as_object()
+                .into_iter()
+                .flatten()
+            {
+                let text = value.as_str().unwrap();
+                if text.contains("{{") {
+                    ensure!(
+                        name.starts_with("AG_"),
+                        "Step {id}: use AG_ for mapped variables"
+                    );
+                    fields
+                        .check(text, Some(&serde_json::json!({"type":"string"})))
+                        .with_context(|| format!("Step {id}.command.environment.{name}"))?;
+                }
+            }
+        }
         if let Some(config) = step.get("review") {
             mapping(
                 &fields,
@@ -292,7 +314,9 @@ pub fn graph(
                 super::prompt(step, files).is_some_and(|p| !p.trim().is_empty()),
                 "Step {id}.prompt: supply instructions"
             );
-            if let Some(previous) = agent["resume"].as_str() {
+            if let Some(previous) = agent["resume"].as_str()
+                && previous != "loop.previous"
+            {
                 ensure!(
                     fields.sessions.contains(previous),
                     "Step {id}.agent.resume: select a guaranteed earlier Agent Step"

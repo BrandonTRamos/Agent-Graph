@@ -4,6 +4,7 @@ export interface Command {
   argv: string[];
   cwd?: string;
   timeoutSeconds?: number;
+  resolveEnvironment?: boolean;
   environment?: Record<string, string>;
 }
 
@@ -214,6 +215,14 @@ export function CommandFields({
       <small>
         Use public values only. They are saved in the Workflow and Run Snapshot.
       </small>
+      <label>
+        <input
+          type="checkbox"
+          checked={command.resolveEnvironment ?? false}
+          onChange={(e) => change({ resolveEnvironment: e.target.checked })}
+        />{" "}
+        Resolve string references in AG_ variables
+      </label>
       {vars.map(([key, value], i) => (
         <div className="command-row" key={i}>
           <label>

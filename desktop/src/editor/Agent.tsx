@@ -152,11 +152,16 @@ export function AgentFields({
           onChange={(e) => change({ resume: e.target.value || undefined })}
         >
           <option value="">Start fresh</option>
-          {agent.resume && !choices.some((s) => s.id === agent.resume) && (
-            <option disabled value={agent.resume}>
-              Unavailable · {agent.resume}
-            </option>
-          )}
+          <option value="loop.previous">
+            Resume this Step from the previous Iteration
+          </option>
+          {agent.resume &&
+            agent.resume !== "loop.previous" &&
+            !choices.some((s) => s.id === agent.resume) && (
+              <option disabled value={agent.resume}>
+                Unavailable · {agent.resume}
+              </option>
+            )}
           {choices.map((s) => (
             <option key={s.id} value={s.id}>
               Resume · {s.name || s.id} ({s.id})

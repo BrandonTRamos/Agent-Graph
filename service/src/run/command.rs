@@ -445,10 +445,30 @@ impl Service {
         if step.get("agent").is_some() {
             return self.agent(&run, invocation, step).map(Completion::Output);
         }
+        let mut command = step["command"].clone();
+        if command["resolveEnvironment"] == true {
+            let attempt = invocation.steps[invocation.current]
+                .attempts
+                .last()
+                .unwrap();
+            let env = &attempt
+                .resources
+                .as_ref()
+                .context("Missing Command resources")?["environment"];
+            anyhow::ensure!(
+                env.as_object()
+                    .into_iter()
+                    .flatten()
+                    .all(|(_, v)| v.is_string()),
+                "Missing string for Command environment"
+            );
+            execution::public_data(env)?;
+            command["environment"] = env.clone();
+        }
         execution::run(
             ws,
             &step["profile"],
-            &step["command"],
+            &command,
             invocation.authorization.as_ref(),
             |chunk| self.check_command(id, chunk, &run),
         )

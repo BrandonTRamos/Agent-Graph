@@ -291,6 +291,7 @@ function Event({ event: e }: { event: Activity }) {
       {e.kind === "loopEvaluated" && (
         <p>
           Iteration {e.iteration} · {redact(e.reason ?? "")}
+          {e.remaining != null && ` · ${e.remaining} remaining`}
         </p>
       )}
       {e.scope && <small> · Attempt {e.attempt}</small>}
@@ -332,6 +333,7 @@ function Event({ event: e }: { event: Activity }) {
       {e.exitCode != null && <small>Exit code {e.exitCode}</small>}
       {e.kind === "routed" && (
         <>
+          {e.reason && <p>{redact(e.reason)}</p>}
           {e.conditions !== undefined && (
             <Field label="Conditions" value={e.conditions} />
           )}

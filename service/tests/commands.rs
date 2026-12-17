@@ -719,3 +719,15 @@ async fn timeout_and_provider_shaped_output_cannot_retry_or_route_a_command() {
     assert_eq!(attempts[0]["recovery"]["category"], "timeout");
     assert_eq!(done["steps"][1]["attempts"], json!([]));
 }
+
+#[tokio::test]
+async fn command_can_explicitly_map_public_strings_without_shell_interpolation() {
+    let f = Fixture::new().await;
+    let mut check = step("printf '%s' \"$AG_TEXT\"");
+    check["command"]["environment"] = json!({"AG_TEXT":"{{ steps.source.outputs.value }}"});
+    check["command"]["resolveEnvironment"] = json!(true);
+    let text = "$(echo expanded)";
+    f.run(json!([{"id":"source","result":{"value":"$(echo expanded)"},"outputs":{"type":"object","properties":{"value":{"type":"string"}},"required":["value"]},"next":[{"to":"check"}]},check])).await;
+    let run = f.done().await;
+    assert_eq!(run["steps"][1]["attempts"][0]["outputs"]["stdout"], text);
+}

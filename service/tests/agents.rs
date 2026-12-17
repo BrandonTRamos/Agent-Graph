@@ -562,3 +562,36 @@ async fn malformed_agent_result_requests_correction_without_repeating_a_complete
     );
     assert_eq!(run["steps"][0]["attempts"].as_array().unwrap().len(), 1);
 }
+
+#[tokio::test]
+async fn only_an_explicit_continuation_uses_the_same_step_in_the_previous_iteration() {
+    let f = Fixture::new(false).await;
+    let mut implement = agent("implement", "Fix {{ loop.index }}");
+    implement["agent"]["resume"] = json!("loop.previous");
+    implement["next"] = json!([{"to":"independent"}]);
+    let independent = agent("independent", "fresh");
+    let source = json!({"file":"body.workflow.json","project":f.repo.path()});
+    let body = json!({"name":"Repair","version":1,"inputs":{"type":"object","properties":{}},
+        "steps":[implement,independent],"outputs":independent["outputs"],"result":{"answer":"{{ steps.implement.outputs.answer }}"}});
+    let save = request(
+        &f.state,
+        json!({"op":"saveWorkflow","source":source,"definition":body}),
+    )
+    .await;
+    assert!(save["revision"].is_string(), "{save}");
+    request(
+        &f.state,
+        json!({"op":"setTrust","source":source,"trust":"trusted"}),
+    )
+    .await;
+    f.run(json!([{"id":"repair","subworkflow":{"scope":"project","file":"body.workflow.json","inputs":{}},
+        "loop":{"until":{"ref":"loop.index","equals":2}},"outputs":body["outputs"]}])).await;
+    let run = f.done().await;
+    assert_eq!(run["status"], "succeeded", "{run}");
+    let passes = &run["steps"][0]["iterations"];
+    let id = |i: usize, s: usize| &passes[i]["steps"][s]["attempts"][0]["session"]["id"];
+    assert!(id(0, 0).is_string());
+    assert_eq!(id(0, 0), id(1, 0));
+    assert_ne!(id(0, 1), id(1, 1));
+    assert_ne!(id(0, 0), id(1, 1));
+}

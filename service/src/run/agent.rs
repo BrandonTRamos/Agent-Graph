@@ -117,17 +117,34 @@ impl Service {
             .attempts
             .last()
             .unwrap();
-        let resume = step["agent"]["resume"]
-            .as_str()
-            .map(|id| {
+        let resume = match step["agent"]["resume"].as_str() {
+            // Only the immediate caller owns this Loop. Never search a parent
+            // Loop, a skipped pass, another Step, or a failed Attempt for history.
+            Some("loop.previous") => {
+                let mut current = run;
+                let mut previous = None;
+                while let Some((child, earlier)) =
+                    current.steps[current.current].iterations.split_last()
+                {
+                    previous = earlier.last();
+                    current = child;
+                }
+                previous.and_then(|pass| {
+                    let attempt = pass.steps[invocation.current].attempts.last()?;
+                    (attempt.status == super::Status::Succeeded).then_some(())?;
+                    attempt.session.as_ref()
+                })
+            }
+            Some(id) => Some(
                 invocation
                     .steps
                     .iter()
                     .find(|s| s.id == id)
                     .and_then(|s| s.attempts.last()?.session.as_ref())
-                    .context("Earlier session unavailable")
-            })
-            .transpose()?;
+                    .context("Earlier session unavailable")?,
+            ),
+            None => None,
+        };
         let host = Host {
             reviewer: None,
             workspace: run.workspace.as_ref().unwrap(),

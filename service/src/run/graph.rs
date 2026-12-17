@@ -181,7 +181,16 @@ impl Run {
                             .expect("validated GitHub references"),
                         )
                     } else {
-                        def.get("command").or(def.get("agent")).and_then(|_| crate::execution::resources(&def["profile"]).ok())
+                        def.get("command").or(def.get("agent")).and_then(|_| {
+                            let mut resources = crate::execution::resources(&def["profile"]).ok()?;
+                            if def["command"]["resolveEnvironment"] == true {
+                                resources["environment"] = crate::workflow::map_result(
+                                    &def["command"]["environment"], &Value::Null, "environment",
+                                    &|text, _| Ok(resolve(&context, text)),
+                                ).expect("validated environment references");
+                            }
+                            Some(resources)
+                        })
                     },
                 });
                 if crate::workflow::executable(def)
@@ -309,6 +318,8 @@ impl Run {
             };
             context["steps"][&step.id] = json!({"outputs":outputs});
             let repair = def.get("command").is_some() && outputs["exitCode"] != 0;
+            let repair_reason =
+                repair.then(|| format!("Command exited with status {}", outputs["exitCode"]));
             if repair {
                 fallback = def["recovery"]["testFailure"]["fallback"].as_str();
                 if fallback.is_none() && !super::command::routes_exit(def, &outputs["exitCode"]) {
@@ -370,6 +381,9 @@ impl Run {
             }
             if def.get("next").is_some() || fallback.is_some() {
                 let mut route = self.event("routed", at);
+                if let Some(reason) = repair_reason {
+                    route["reason"] = json!(reason);
+                }
                 route["conditions"] = json!(conditions);
                 let choice = self.steps[self.current]
                     .attempts

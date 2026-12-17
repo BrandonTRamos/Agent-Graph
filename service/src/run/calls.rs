@@ -218,7 +218,7 @@ impl Call<'_> {
             self.events.push(json!({
                 "at":self.at, "kind":"loopEvaluated", "runId":self.id,
                 "project":self.project, "stepId":step.id, "attempt":step.attempts.len(),
-                "iteration":index, "limit":limit, "rule":rule, "value":value,
+                "iteration":index, "limit":limit, "remaining":limit.saturating_sub(index), "rule":rule, "value":value,
                 "outcome":outcome, "reason":reason,
             }));
             if done || outcome == "fallback" {
