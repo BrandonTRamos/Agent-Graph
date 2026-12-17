@@ -200,17 +200,6 @@ impl Service {
             | Operation::ValidateWorkflow { .. }
             | Operation::SaveWorkflow { .. }
             | Operation::StartWorkflow { .. } => self.workflow_action(op, grant.as_ref()),
-            Operation::OverrideStep { id, .. } => {
-                let mut store = self.store.lock().unwrap();
-                if let Some(g) = grant {
-                    ensure!(
-                        g.level >= Level::Override
-                            && store.load_run(id).is_ok_and(|run| g.permits(&run)),
-                        "Override grant required for this Run"
-                    );
-                }
-                store.override_step(id, op, &actor)
-            }
             Operation::Pause { id }
             | Operation::Resume { id }
             | Operation::Retry { id }
@@ -224,6 +213,17 @@ impl Service {
                     );
                 }
                 store.intervene(id, op, &actor)
+            }
+            Operation::OverrideStep { id, .. } => {
+                let mut store = self.store.lock().unwrap();
+                if let Some(g) = grant {
+                    ensure!(
+                        g.level >= Level::Override
+                            && store.load_run(id).is_ok_and(|run| g.permits(&run)),
+                        "Override grant required for this Run"
+                    );
+                }
+                store.override_step(id, op, &actor)
             }
             _ if grant.is_some() => bail!("This operation requires a person using the desktop"),
             Operation::Decide { .. } => self.store.lock().unwrap().decide(op),

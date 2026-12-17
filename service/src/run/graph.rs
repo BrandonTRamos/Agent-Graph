@@ -173,14 +173,14 @@ impl Run {
                 destination = edge["to"].as_str();
                 break;
             }
-            let choice = self.steps[self.current]
-                .attempts
-                .last()
-                .and_then(|a| a.intervention.as_ref())
-                .and_then(|i| i.branch.as_deref());
             if def.get("next").is_some() {
                 let mut route = self.event("routed", at);
                 route["conditions"] = json!(conditions);
+                let choice = self.steps[self.current]
+                    .attempts
+                    .last()
+                    .and_then(|a| a.intervention.as_ref())
+                    .and_then(|i| i.branch.as_deref());
                 if let Some(to) = choice {
                     route["originalTo"] = json!(destination);
                     destination = Some(to);
