@@ -133,23 +133,29 @@ pub fn validate(
     }
     Ok(())
 }
+pub(crate) fn matches_project(ws: &Workspace, repository: &Value) -> Result<()> {
+    project_grant(ws, repository).map(|_| ())
+}
+fn project_grant(ws: &Workspace, repository: &Value) -> Result<Grant> {
+    let file = fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW)
+        .open(agent_graph_api::state_dir()?.join("github.json"))
+        .context("Configure private github.json for this Project")?;
+    ensure!(
+        file.metadata()?.permissions().mode() & 0o077 == 0,
+        "Make github.json private (0600)"
+    );
+    let grants: Vec<Grant> =
+        serde_json::from_reader(file).map_err(|_| anyhow::anyhow!("Invalid github.json"))?;
+    grants
+        .into_iter()
+        .find(|g| g.project == ws.source && *repository == g.repository)
+        .context("GitHub repository not granted for this Project")
+}
 impl Github {
     fn open(ws: &Workspace, args: &Value, profile: &Value) -> Result<Self> {
-        let file = fs::OpenOptions::new()
-            .read(true)
-            .custom_flags(libc::O_NOFOLLOW)
-            .open(agent_graph_api::state_dir()?.join("github.json"))
-            .context("Configure private github.json for this Project")?;
-        ensure!(
-            file.metadata()?.permissions().mode() & 0o077 == 0,
-            "Make github.json private (0600)"
-        );
-        let grants: Vec<Grant> =
-            serde_json::from_reader(file).map_err(|_| anyhow::anyhow!("Invalid github.json"))?;
-        let grant = grants
-            .into_iter()
-            .find(|g| g.project == ws.source && args["repository"] == g.repository)
-            .context("GitHub repository not granted for this Project")?;
+        let grant = project_grant(ws, &args["repository"])?;
         ensure!(
             profile == "readOnly" || (profile == "maintainer" && grant.maintainer),
             "Maintainer access not granted"

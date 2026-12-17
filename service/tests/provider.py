@@ -49,7 +49,42 @@ for line in sys.stdin:
             continue
         if prompt=="reroute":
             send(method="model/rerouted",params=scope)
-        if prompt=="sensitive":
+        if prompt.startswith("Review assignment\n") and json.loads(prompt.splitlines()[1])["reviewer"] in ("autoA","autoB"):
+            assignment=json.loads(prompt.splitlines()[1])
+            report={k:assignment[k] for k in ("reviewer","base","head")}
+            report.update(verdict="approve",findings=[],rationale="No issues")
+            action={"action":"finish","text":json.dumps(report)}
+        elif prompt.startswith("Review assignment\n"):
+            assignment=json.loads(prompt.splitlines()[1])
+            assert len(assignment["prior"])=={"independent":0,"critic":1,"adjudicator":2}[assignment["role"]]
+            action={"action":"workspace_shell","text":
+                    'test "$(git rev-parse HEAD)" = '+assignment["head"]+
+                    ' && test "$(cat export)" = "key without user" && ! (echo forbidden > export)'}
+        elif "assignment" in globals() and prompt.startswith("Workspace tool result"):
+            assert '"exitCode":0' in prompt
+            action={"action":"question","text":"Verdict?"}
+        elif "assignment" in globals():
+            report={k:assignment[k] for k in ("reviewer","base","head")}
+            report.update(verdict=prompt,findings=[],rationale="Checked "+assignment["area"])
+            if assignment["role"]=="adjudicator":
+                report.update(rationale="Dismissed the first finding because the caller scopes the key")
+            if assignment["role"]=="critic":
+                report.update(critique="I disagree with the first report")
+            if prompt=="requestChanges":
+                report["findings"]=[dict(location="export:1",severity="high",evidence="Missing user ID")]
+            if prompt in ("stale","wrongIdentity"):
+                report.update(verdict="approve")
+                if prompt=="stale":
+                    report.update(head=assignment["base"])
+                else:
+                    report.update(reviewer="one")
+            if prompt=="emptyEvidence":
+                report.update(verdict="requestChanges",findings=[dict(location="export:1",severity="high",evidence=" ")])
+            if prompt=="missing":
+                send(method="turn/completed",params={"threadId":thread,"turn":{"id":turn,"status":"completed"}})
+                continue
+            action={"action":"finish","text":"{" if prompt=="malformed" else json.dumps(report)}
+        elif prompt=="sensitive":
             action={"action":"finish","text":json.dumps({"answer":"value","password":"planted-canary"})}
         elif prompt=="bad":
             action={"action":"finish","text":"{}"}

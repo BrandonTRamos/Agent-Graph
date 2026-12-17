@@ -187,6 +187,7 @@
       "type": "object",
       "required": ["id", "outputs"],
       "oneOf": [
+        { "required": ["review", "profile"], "properties": { "profile": { "const": "readOnly" } } },
         { "required": ["agent", "profile"], "anyOf": [{"required":["prompt"]},{"required":["promptFile"]}],
           "properties":{"profile":{"enum":["readOnly","developer"]}} },
         { "required": ["typescript", "profile", "scriptFile"], "if": { "properties": { "profile": { "const": "deployment" } } },
@@ -217,6 +218,18 @@
           { "required": ["promptFile"] }, { "required": ["scriptFile"] }
         ] } }
       ],
+      "allOf": [{
+        "if": { "required": ["review"] },
+        "then": {
+          "required": ["profile"],
+          "properties": { "profile": { "const": "readOnly" } },
+          "not": { "anyOf": [
+            {"required":["agent"]}, {"required":["command"]}, {"required":["github"]}, {"required":["typescript"]},
+            {"required":["parallel"]}, {"required":["subworkflow"]}, {"required":["result"]}, {"required":["waitSeconds"]},
+            {"required":["prompt"]}, {"required":["promptFile"]}, {"required":["scriptFile"]}
+          ] }
+        }
+      }],
       "dependentRequired": { "loop": ["subworkflow"], "typescript": ["scriptFile", "profile"] },
       "not": { "required": ["prompt", "promptFile"] },
       "if": { "required": ["agent"] },
@@ -229,6 +242,14 @@
         "metadata": { "type": "object" },
         "approval": { "type": "string", "pattern": "\\S" },
         "profile": { "$ref": "#/$defs/profile" },
+        "review": {
+          "type": "object", "additionalProperties": false,
+          "required": ["repository", "base", "head", "reviewers", "strategy"],
+          "properties": {
+            "repository": {"type":"string"}, "base": {"type":"string"}, "head": {"type":"string"},
+            "reviewers": {"type":["array","string"]}, "strategy": {"type":"string"}
+          }
+        },
         "agent": {
           "type":"object", "required":["provider","model","effort"], "additionalProperties":false,
           "properties":{

@@ -47,7 +47,9 @@ fn git(dir: &TempDir, args: &[&str]) -> String {
 }
 fn launch_test(state: &TempDir) -> Service {
     launch_configured(state, None, true, |c| {
-        c.env_clear().env("PATH", "/usr/bin");
+        c.env_clear()
+            .env("PATH", "/usr/bin")
+            .env("AGENT_GRAPH_TEST_PROVIDER", "1");
     })
 }
 const SECRET: &str = "synthetic-private-value";
@@ -618,4 +620,50 @@ async fn publish_fix_requires_matching_open_pull_before_touching_its_branch() {
             .contains("Unexpected pull request"),
         "{run}"
     );
+}
+
+#[tokio::test]
+async fn unanimous_internal_review_does_not_count_toward_required_github_reviews() {
+    let sha = std::sync::Arc::new(std::sync::OnceLock::<(String, String)>::new());
+    let remote = sha.clone();
+    let f = Fixture::new(move |route, _| {
+        assert_eq!(route, "POST /graphql", "No merge is allowed");
+        let (base, head) = remote.get().unwrap();
+        let mut pr = evidence();
+        pr["baseRefOid"] = json!(base);
+        pr["headRefOid"] = json!(head);
+        pr["statusCheckRollup"]["commit"]["oid"] = json!(head);
+        pr["latestOpinionatedReviews"]["nodes"] = json!([]);
+        pr["reviewDecision"] = json!("REVIEW_REQUIRED");
+        graphql(&pr)
+    })
+    .await;
+    let base = git(&f.repo, &["rev-parse", "HEAD"]);
+    git(&f.repo, &["commit", "--allow-empty", "-m", "candidate"]);
+    let head = git(&f.repo, &["rev-parse", "HEAD"]);
+    sha.set((base.clone(), head.clone())).unwrap();
+    let workflow: Value = serde_json::from_str(include_str!(
+        "../../examples/multi-agent-review.workflow.json"
+    ))
+    .unwrap();
+    let reviewers=["autoA","autoB"].map(|id|json!({"id":id,"provider":"scripted","model":"fixture","effort":"high","area":"correctness"}));
+    let mut review = workflow["steps"][0].clone();
+    review["review"] = json!({"repository":"test/demo","base":base,"head":head,"strategy":"unanimous","reviewers":reviewers});
+    review["next"] =
+        json!([{"to":"deliver","when":{"ref":"steps.evaluate.outputs.approved","equals":true}}]);
+    let mut merge = pull("merge");
+    merge["github"]["base"] = json!(base);
+    merge["github"]["head"] = json!(head);
+    merge["github"]["reviewedHead"] = json!("{{ steps.evaluate.outputs.reviewedHead }}");
+    f.start(vec![review, merge]).await;
+    let run = f.done().await;
+    assert_eq!(
+        run["steps"][0]["attempts"][0]["outputs"]["approved"], true,
+        "{run}"
+    );
+    assert_eq!(
+        run["steps"][1]["attempts"][0]["outputs"]["status"],
+        "pending"
+    );
+    assert_eq!(run["status"], "failed");
 }

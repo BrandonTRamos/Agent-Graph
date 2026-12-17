@@ -111,11 +111,14 @@ impl Store {
         tx.execute("DELETE FROM session_input WHERE id=?", [id])?;
         if let Some((_, step, _)) = run.pending_command() {
             let agent = step.get("agent").is_some();
+            let review = step.get("review").is_some();
             let at = now();
             let mut event = run.command_event("commandFinished", at);
             let github = step.get("github").is_some();
             let script = step.get("typescript").is_some();
-            if agent {
+            if review {
+                event["kind"] = json!("reviewFinished");
+            } else if agent {
                 event["kind"] = json!("sessionFinished");
             } else if github {
                 event["kind"] = json!("githubFinished");
@@ -131,7 +134,7 @@ impl Store {
                             .into(),
                     )
                 }
-                Ok(Completion::Output(out)) if !script && !github && !agent => command_failure(step, out),
+                Ok(Completion::Output(out)) if !review && !script && !github && !agent => command_failure(step, out),
                 _ => None,
             };
             let a = run.active_attempt_mut().unwrap();
@@ -165,6 +168,10 @@ impl Store {
                 }
             }
             match result {
+                Ok(Completion::Output(out)) if review => {
+                    event["result"] = out.clone();
+                    a.outputs = Some(out);
+                }
                 Ok(Completion::Output(out)) if agent => {
                     event["kind"] = json!("agentResult");
                     event["result"] = out.clone();
@@ -313,6 +320,9 @@ impl Service {
         }
         execution::resources(&step["profile"])?;
         ws.verify()?;
+        if step.get("review").is_some() {
+            return self.review(&run, invocation, ws).map(Completion::Output);
+        }
         if step.get("agent").is_some() {
             return self.agent(&run, invocation, step).map(Completion::Output);
         }

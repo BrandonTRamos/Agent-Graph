@@ -1,3 +1,4 @@
+import { ReviewGraph } from "./Reviews";
 import {
   ReactFlow,
   Handle,
@@ -199,6 +200,7 @@ export function RunGraph({
       >
         <Controls showInteractive={false} />
       </ReactFlow>
+      <ReviewGraph stream={events.filter((e) => e.stepId === selected)} />
       {batch && !restricted(batch) && (
         <ParallelBranches batch={batch} status={run.status} />
       )}

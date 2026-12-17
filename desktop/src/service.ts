@@ -115,6 +115,7 @@ export interface Step extends Visibility, Definition {
   attempts: Attempt[];
 }
 export interface Activity extends Visibility {
+  reviewerIndex?: number;
   data?: unknown;
   github?: unknown;
   callPath?: {

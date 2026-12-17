@@ -1,3 +1,4 @@
+import { Reviews, reviews } from "./Reviews";
 import { SessionControls } from "./Session";
 import { Iterations } from "./Iterations";
 import React, { useState, useEffect, useLayoutEffect, useRef } from "react";
@@ -262,7 +263,7 @@ function Panel({
   step: Step;
   events: Activity[];
 }) {
-  const [tab, show] = useState("Activity");
+  const [chosenTab, show] = useState<string>();
   const [selected, choose] = useState<string>();
   const [following, follow] = useState(true);
   const attempts = step.attempts.filter((a) => !restricted(a));
@@ -277,6 +278,16 @@ function Panel({
           ["approvalRequested", "rejected", "approved"].includes(e.kind))) &&
       (step.iterations || (e.iteration ?? 1) === (attempt?.iteration ?? 1)),
   );
+  const hasReviews = reviews(stream).length > 0;
+  const tab =
+    chosenTab === "Reviews" && !hasReviews
+      ? "Activity"
+      : (chosenTab ?? (hasReviews ? "Reviews" : "Activity"));
+  const panelTabs = [
+    ...(hasReviews ? ["Reviews"] : []),
+    ...tabs,
+    ...(step.iterations ? ["Iterations"] : []),
+  ];
   const script = run.snapshot?.definition.steps?.find(
     (s) => s.id === step.id && s.typescript,
   );
@@ -331,7 +342,7 @@ function Panel({
           (!attempt && skipReason(run, step, events))}
       </div>
       <div className="tabs row">
-        {(step.iterations ? [...tabs, "Iterations"] : tabs).map((name) => (
+        {panelTabs.map((name) => (
           <button
             aria-pressed={tab === name}
             key={name}
@@ -374,7 +385,8 @@ function Panel({
           <Field label="Output" value={attempt.output} />
         )}
       </div>
-      {tab !== "Activity" && (
+      {tab === "Reviews" && <Reviews key={id} stream={stream} run={run} />}
+      {tab !== "Activity" && tab !== "Reviews" && (
         <div key={tab} className="content">
           {tab === "Iterations" && (
             <Iterations

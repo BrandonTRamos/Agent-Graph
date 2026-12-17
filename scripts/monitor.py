@@ -198,4 +198,6 @@ async def monitor(app, socket_path):
         peer, action = await asyncio.wait_for(connections.get(), 5)
         assert action == dict(op="sessionAction", id=188, turn="turn1", action="reply", text="exports"), action
         await peer.send(json.dumps({"run": runs[-1]}))
+        from review_inspector import exercise_reviews
+        await exercise_reviews(app, ws, runs, 49)
         app.close()

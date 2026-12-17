@@ -1,0 +1,69 @@
+.reviews {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  overflow-wrap: anywhere;
+}
+.reviews > * {
+  flex-shrink: 0;
+}
+.reviews .back,
+.reviews strong,
+.review-graph strong {
+  color: var(--violet);
+}
+.reviews .review-card,
+.review-graph > div {
+  display: grid;
+  gap: 8px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 14px;
+  text-align: left;
+  min-width: 0;
+}
+.reviews .review-card:hover {
+  border-color: var(--violet);
+}
+.reviews .review-card + .review-card strong,
+.review-graph > div:nth-child(2) strong,
+.reviews .requestChanges {
+  color: var(--orange);
+}
+.reviews .approve {
+  color: var(--mint);
+}
+.review-action,
+.review-rule {
+  border-top: 1px solid var(--line);
+  padding-top: 12px;
+  color: var(--sub);
+}
+.review-action {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 6em;
+  overflow: auto;
+  font-size: 13px;
+}
+.review-action time {
+  font-size: 11px;
+  color: var(--quiet);
+}
+.review-rule {
+  margin-top: auto;
+}
+.review-graph {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.review-graph > div {
+  flex: 1;
+  padding: 10px;
+  overflow-wrap: anywhere;
+}
+.reviews article {
+  margin: 0;
+}

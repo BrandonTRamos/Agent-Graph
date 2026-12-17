@@ -153,6 +153,47 @@ impl Store {
 }
 
 impl Workspace {
+    // Never mount a writer's checkout, index, refs, hooks or uncommitted
+    // files in a reviewer session. Import only pinned objects in isolation.
+    pub(crate) fn review_checkout(&self, base: &str, head: &str) -> Result<(Self, TempDir)> {
+        let dir = tempfile::tempdir_in(self.path.parent().context("Missing Workspace directory")?)?;
+        let path = dir.path().to_owned();
+        let checkout = Self {
+            sandbox_git: true,
+            retention_days: 0,
+            recovered: false,
+            cleaned: false,
+            inode: path.metadata()?.ino(),
+            project: self.project,
+            source: self.source.clone(),
+            path,
+            mode: WorkspaceMode::Isolated,
+            branch: "review".into(),
+            target: "review".into(),
+            base: base.into(),
+        };
+        fs::write(
+            checkout.path.join("objects.pack"),
+            crate::execution::review_pack(self, head)?,
+        )?;
+        let script = r#"git init --template= -b review
+            git index-pack --strict --stdin <objects.pack
+            rm objects.pack
+            git merge-base --is-ancestor "$1" "$2"
+            git reset --hard "$2""#;
+        let result = crate::execution::run(
+            &checkout,
+            &json!("developer"),
+            &json!({"argv":["sh","-ec",script,"review",base,head]}),
+            None,
+            |_| Ok(()),
+        )?;
+        ensure!(
+            result["exitCode"] == 0,
+            "Cannot pin review checkout. Verify commits and ancestry."
+        );
+        Ok((checkout, dir))
+    }
     pub(crate) fn open_private(&self) -> Result<fs::File> {
         use std::os::unix::fs::OpenOptionsExt;
         ensure!(
