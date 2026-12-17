@@ -14,6 +14,8 @@ pub(super) struct Batch {
     pub(super) dispatch: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     integration: Option<writers::Integration>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    focus: Option<Focus>,
     failure_policy: String,
     concurrency: usize,
     branches: Vec<Branch>,
@@ -41,6 +43,25 @@ struct Branch {
     steps: Vec<Step>,
 }
 
+#[derive(Serialize, Deserialize)]
+struct Focus {
+    index: usize,
+    key: String,
+}
+
+impl Step {
+    pub(super) fn call_key(&self) -> &str {
+        self.parallel
+            .as_ref()
+            .and_then(|b| b.focus.as_ref())
+            .map_or(&self.id, |f| &f.key)
+    }
+    pub(super) fn branch_scope(&self) -> Option<(&str, &str)> {
+        let batch = self.parallel.as_ref()?;
+        let b = &batch.branches[batch.focus.as_ref()?.index];
+        Some((&b.id, &b.steps[b.current].id))
+    }
+}
 impl Branch {
     fn due(&self) -> Option<i64> {
         let attempt = self.steps[self.current].attempts.last()?;
@@ -58,13 +79,13 @@ impl Branch {
 
 pub(super) fn advance(
     step: &mut Step,
-    status: &mut Status,
+    call: &mut super::calls::Call,
+    snapshot: &super::Snapshot,
     definition: &Value,
     context: &mut Value,
-    at: i64,
     event: Value,
-    events: &mut Vec<Value>,
 ) -> Result<Option<Value>> {
+    let at = call.at;
     let config = &definition["parallel"];
     let collection = config["collection"]
         .as_str()
@@ -83,6 +104,14 @@ pub(super) fn advance(
         ));
     }
     let batch = step.parallel.as_mut().unwrap();
+    // A single durable worker/decision slot is shared by all invocations.
+    // Park sleeping calls on their own path, and restore the focused call
+    // before admitting another branch or consuming a human decision.
+    let focus = batch.focus.take();
+    if let Some(f) = &focus {
+        let b = &mut batch.branches[f.index];
+        b.steps[b.current].iterations = std::mem::take(&mut step.iterations);
+    }
     // Only branch progress is durable. Rebuild the queues on each wake so a
     // restart and an ordinary timer tick make exactly the same decisions.
     let mut agents = 0;
@@ -94,7 +123,14 @@ pub(super) fn advance(
             ready.insert(index);
         }
         if let Some(due) = branch.due() {
-            timers.insert((due, index));
+            timers.insert((
+                if focus.as_ref().is_some_and(|f| f.index == index) {
+                    i64::MIN
+                } else {
+                    due
+                },
+                index,
+            ));
         }
         for dep in &branch.waiting_for {
             waiting
@@ -116,31 +152,75 @@ pub(super) fn advance(
             if collection.is_some() {
                 context["item"] = items[index].clone();
             }
+            if def.get("subworkflow").is_some() {
+                let index_in_path = branch.current;
+                let number = branch.steps[index_in_path].attempts.len();
+                branch.scope(context, number);
+                let inner = &mut branch.steps[index_in_path];
+                let key =
+                    crate::workflow::parallel::key(&step.id, path(config, &items[index]), def);
+                let child = &snapshot.children[&key];
+                let start = call.events.len();
+                let outcome = call.advance(inner, child, def, context);
+                for e in &mut call.events[start..] {
+                    e["branchId"] = json!(branch.id);
+                    e["branchStepId"] = json!(inner.id);
+                    e["branchAttempt"] = json!(number);
+                    e["stepId"] = json!(step.id);
+                    e["attempt"] = event["attempt"].clone();
+                }
+                let a = inner.attempts.last_mut().unwrap();
+                match outcome {
+                    Ok(Some((outputs, _))) => a.outputs = Some(outputs),
+                    Err(err) => a.error = Some(err.to_string()),
+                    Ok(None) => {
+                        let invocation = inner.iterations.last_mut().unwrap();
+                        invocation.snapshot = Some(child.clone());
+                        let due = invocation.due();
+                        invocation.snapshot = None;
+                        if *call.status == Status::Running
+                            && let Some(deadline) = due
+                            && deadline > at
+                        {
+                            a.due_at = deadline;
+                            timers.insert((deadline, index));
+                            continue;
+                        }
+                        if let Some(decision) = &mut call.auth.pending {
+                            decision.step_id = step.id.clone();
+                        }
+                        step.iterations = std::mem::take(&mut inner.iterations);
+                        batch.focus = Some(Focus { index, key });
+                        return Ok(None);
+                    }
+                }
+            }
             if let Err(error) = branch.finish(def, context, row_schema, at) {
                 let mut failure = branch.event(&event, "branchFailed");
                 failure["error"] = json!(error.to_string());
-                events.push(failure);
-                if batch.failure_policy == "pauseAll" && *status == Status::Running {
-                    *status = Status::Paused;
-                    events.push(branch.event(&event, "paused"));
+                call.events.push(failure);
+                if batch.failure_policy == "pauseAll" && *call.status == Status::Running {
+                    *call.status = Status::Paused;
+                    call.events.push(branch.event(&event, "paused"));
                 }
                 if batch.failure_policy == "failFast" {
                     let id = branch.id.clone();
-                    batch.cancel(at, &event, events);
+                    batch.cancel(at, &event, call.events);
                     bail!("Branch {id} failed. Batch stopped.")
                 }
                 continue;
             }
-            events.push(branch.event(&event, "branchStepSucceeded"));
+            call.events
+                .push(branch.event(&event, "branchStepSucceeded"));
             if let Some(name) = def["milestone"].as_str() {
                 branch.milestones.push(name.into());
                 let mut reached = branch.event(&event, "milestoneReached");
                 reached["milestone"] = json!(name);
-                events.push(reached);
+                call.events.push(reached);
             }
             if branch.current + 1 == branch.steps.len() {
                 branch.status = State::Succeeded;
-                events.push(branch.event(&event, "branchSucceeded"));
+                call.events.push(branch.event(&event, "branchSucceeded"));
             } else {
                 branch.current += 1;
                 branch.status = State::Ready;
@@ -163,7 +243,7 @@ pub(super) fn advance(
             }
             continue;
         }
-        if *status == Status::Paused || timers.len() + agents >= batch.concurrency {
+        if *call.status == Status::Paused || timers.len() + agents >= batch.concurrency {
             return Ok(None);
         }
         let Some(index) = ready.pop_first() else {
@@ -174,6 +254,9 @@ pub(super) fn advance(
         if collection.is_some() {
             context["item"] = items[index].clone();
         }
+        if agents > 0 && def.get("subworkflow").is_some() {
+            return Ok(None);
+        }
         let due = branch.start(def, context, at)?;
         if def.get("agent").is_some() {
             agents += 1;
@@ -181,7 +264,7 @@ pub(super) fn advance(
         } else {
             timers.insert((due, index));
         }
-        events.push(branch.event(&event, "branchStepStarted"));
+        call.events.push(branch.event(&event, "branchStepStarted"));
     }
     if batch.dispatch || !timers.is_empty() {
         return Ok(None);
@@ -202,6 +285,7 @@ impl Batch {
     fn new(config: &Value, host: &str, items: &[Value], plan: Vec<Vec<Dependency>>) -> Self {
         Self {
             dispatch: false,
+            focus: None,
             integration: None,
             failure_policy: config["failurePolicy"]
                 .as_str()
@@ -353,7 +437,7 @@ impl Branch {
         attempt.finished_at = Some(at);
         let result = if let Some(error) = &attempt.error {
             Err(anyhow::anyhow!("{error}"))
-        } else if def.get("agent").is_some() {
+        } else if def.get("agent").is_some() || def.get("subworkflow").is_some() {
             attempt.outputs.take().context("Missing branch result")
         } else {
             graph::result(def, context)

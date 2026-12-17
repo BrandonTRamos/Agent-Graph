@@ -11,8 +11,8 @@ impl Run {
         let mut auth = self.authorization.as_mut().unwrap();
         let mut step = &mut self.steps[self.current];
         for _ in 0..depth {
+            snapshot = &snapshot.children[step.call_key()];
             let child = step.iterations.last_mut().unwrap();
-            snapshot = &snapshot.children[&step.id];
             auth = child.authorization.as_mut().unwrap();
             step = &mut child.steps[child.current];
         }

@@ -401,24 +401,25 @@ fn children(
     stack.push(path(source, false)?);
     let mut children = std::collections::BTreeMap::new();
     for step in definition["steps"].as_array().unwrap() {
-        let Some(call) = step.get("subworkflow") else {
-            continue;
-        };
-        let id = step["id"].as_str().unwrap();
-        let project =
-            if call["scope"] == "project" {
+        let direct = step
+            .get("subworkflow")
+            .map(|call| (step["id"].as_str().unwrap().to_string(), call));
+        for (id, call) in direct.into_iter().chain(parallel::calls(step)) {
+            let project = if call["scope"] == "project" {
                 Some(source.project.clone().with_context(|| {
                     format!("Step {id}: project scope requires a Project Workflow")
                 })?)
             } else {
                 None
             };
-        let child = Source {
-            project,
-            file: call["file"].as_str().unwrap().to_owned(),
-        };
-        let loaded = read(&child, stack).with_context(|| format!("Step {id}: {}", child.file))?;
-        children.insert(id.into(), loaded);
+            let child = Source {
+                project,
+                file: call["file"].as_str().unwrap().to_owned(),
+            };
+            let loaded =
+                read(&child, stack).with_context(|| format!("Step {id}: {}", child.file))?;
+            children.insert(id, loaded);
+        }
     }
     stack.pop();
     Ok(children)

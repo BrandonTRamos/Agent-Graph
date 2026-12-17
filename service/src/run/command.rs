@@ -35,7 +35,7 @@ impl Run {
                 return None;
             }
             if let Some(child) = step.iterations.last() {
-                snapshot = snapshot.children.get(&step.id)?;
+                snapshot = snapshot.children.get(step.call_key())?;
                 run = child;
             } else {
                 let def = &snapshot.definition["steps"][run.current];
@@ -95,7 +95,11 @@ impl Run {
         let mut snapshot = self.snapshot.as_ref().unwrap();
         let mut path = Vec::new();
         while let Some(child) = step.iterations.last() {
-            snapshot = &snapshot.children[&step.id];
+            if let Some((branch, inner)) = step.branch_scope() {
+                event["branchId"] = json!(branch);
+                event["branchStepId"] = json!(inner);
+            }
+            snapshot = &snapshot.children[step.call_key()];
             let inner = &child.steps[child.current];
             path.push(
                 json!({"iteration":step.iterations.len(),"file":snapshot.source.file,
@@ -368,7 +372,8 @@ impl Service {
     }
 
     fn execute(&self, id: i64) -> Result<Completion> {
-        let run = self.store.lock().unwrap().load_run(id)?;
+        let mut run = self.store.lock().unwrap().load_run(id)?;
+        run.workspace = self.dispatch_workspace(&run)?;
         let (invocation, step, snapshot) = run.pending_command().context("Command unavailable")?;
         if let Some(config) = step.get("parallel") {
             self.execute_batch(&run, invocation, config)?;

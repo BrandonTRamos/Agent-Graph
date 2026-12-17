@@ -808,3 +808,38 @@ async fn project_workflow_checkout_choice_survives_trigger_admission() {
         assert_eq!(done["status"], "succeeded", "{done}");
     }
 }
+
+#[tokio::test]
+async fn parallel_subworkflow_writers_integrate_only_after_validation() {
+    let f = Fixture::new().await;
+    let source = json!({"file":"write.workflow.json","project":f.repo.path()});
+    let mut write = step("echo written > $AG_NAME; git add $AG_NAME; git commit -m written");
+    write["profile"] = json!("developer");
+    write["command"]["resolveEnvironment"] = json!(true);
+    write["command"]["environment"] = json!({"AG_NAME":"{{ inputs.name }}"});
+    let schema =
+        json!({"type":"object","properties":{"name":{"type":"string"}},"required":["name"]});
+    let child = json!({"version":1,"name":"Write","inputs":schema,"steps":[write],"outputs":schema,"result":{"name":"{{ inputs.name }}"}});
+    let saved = request(
+        &f.state,
+        json!({"op":"saveWorkflow","source":source,"definition":child}),
+    )
+    .await;
+    assert!(saved["revision"].is_string(), "{saved}");
+    request(
+        &f.state,
+        json!({"op":"setTrust","source":source,"trust":"trusted"}),
+    )
+    .await;
+    let branches=["a","b"].map(|id| json!({"id":id,"steps":[{"id":"write","subworkflow":{"scope":"project","file":"write.workflow.json","inputs":{"name":"{{ branch.id }}"}},"outputs":schema,"milestone":"tested"}]}));
+    f.run(json!([{"id":"batch","parallel":{"concurrency":2,"branches":branches,"integration":{"validation":{"argv":["sh","-ec","test -f src/a && test -f src/b"]}}},"outputs":{"type":"object","properties":{"results":{"type":"array","items":{"type":"object","properties":{"id":{"type":"string"},"outputs":{"type":"object"}}}}},"required":["results"]}}])).await;
+    let run = f.done().await;
+    assert_eq!(run["status"], "succeeded", "{run}");
+    let batch = &run["steps"][0]["parallel"];
+    assert_ne!(
+        batch["branches"][0]["workspace"]["path"],
+        batch["branches"][1]["workspace"]["path"]
+    );
+    assert_eq!(batch["integration"]["status"], "integrated");
+    assert!(!f.repo.path().join("src/a").exists());
+}

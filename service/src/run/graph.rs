@@ -242,12 +242,20 @@ impl Run {
                 let event = json!({"runId":self.id,"stepId":step.id,"attempt":step.attempts.len(),"at":at,"project":self.workspace.as_ref().map(|ws|ws.project)});
                 match super::parallel::advance(
                     step,
-                    &mut self.status,
+                    &mut super::calls::Call {
+                        db,
+                        at,
+                        events,
+                        pause: &mut self.loop_pause,
+                        status: &mut self.status,
+                        auth: self.authorization.as_mut().unwrap(),
+                        id: self.id,
+                        project: self.workspace.as_ref().map(|ws| ws.project),
+                    },
+                    snapshot,
                     def,
                     &mut context,
-                    at,
                     event,
-                    events,
                 ) {
                     Ok(Some(outputs)) => Ok(outputs),
                     Ok(None) => return,

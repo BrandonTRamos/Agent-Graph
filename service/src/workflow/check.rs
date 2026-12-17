@@ -255,7 +255,12 @@ pub fn graph(
             mapping(&fields, &config["inputs"], &config["inputSchema"], &label)?;
         }
         if let Some(config) = step.get("parallel") {
-            let writes = super::parallel::agents(step).any(|s| s["profile"] == "developer");
+            let writes = super::parallel::agents(step).any(|s| s["profile"] == "developer")
+                || super::parallel::calls(step).any(|(key, _)| {
+                    children[&key].has_command_where(|s| {
+                        s["profile"] == "developer" || s["profile"]["workspace"] == "write"
+                    })
+                });
             ensure!(
                 writes == config.get("integration").is_some(),
                 "Step {id}.parallel: configure integration.validation exactly when there are writers"
@@ -295,13 +300,25 @@ pub fn graph(
                 record(item).context("collection items")?;
                 let mut local = fields.clone();
                 local.declare("item", item);
-                check_path(config, &format!("Step {id}, collection"), local)?;
+                check_path(
+                    id,
+                    children,
+                    config,
+                    &format!("Step {id}, collection"),
+                    local,
+                )?;
             } else {
                 super::parallel::dependencies(config, config["branches"].as_array().unwrap())
                     .with_context(|| format!("Step {id}.parallel"))?;
                 for branch in config["branches"].as_array().unwrap() {
                     let name = branch["id"].as_str().unwrap();
-                    check_path(branch, &format!("Step {id}, branch {name}"), fields.clone())?;
+                    check_path(
+                        id,
+                        children,
+                        branch,
+                        &format!("Step {id}, branch {name}"),
+                        fields.clone(),
+                    )?;
                 }
             }
         }
@@ -451,7 +468,13 @@ pub fn graph(
     Ok(())
 }
 
-fn check_path<'a>(branch: &'a Value, label: &str, mut fields: Availability<'a>) -> Result<()> {
+fn check_path<'a>(
+    outer: &str,
+    children: &std::collections::BTreeMap<String, super::Snapshot>,
+    branch: &'a Value,
+    label: &str,
+    mut fields: Availability<'a>,
+) -> Result<()> {
     let mut ids = HashSet::new();
     static BRANCH: std::sync::LazyLock<Value> = std::sync::LazyLock::new(|| {
         serde_json::json!({
@@ -476,6 +499,23 @@ fn check_path<'a>(branch: &'a Value, label: &str, mut fields: Availability<'a>) 
                 Ok(String::new())
             })
             .with_context(|| format!("{label}.prompt"))?;
+        }
+        if let Some(call) = inner.get("subworkflow") {
+            let child = &children[&super::parallel::key(outer, branch, inner)];
+            ensure!(
+                child.definition["outputs"] == inner["outputs"],
+                "{label}: outputs must match child Workflow outputs"
+            );
+            mapping(
+                &fields,
+                &call["inputs"],
+                &child.definition["inputs"],
+                &label,
+            )?;
+            ensure!(
+                !child.has_command_where(|s| s["profile"] == "fullAccess"),
+                "Parallel calls require isolated profiles"
+            );
         }
         record(&inner["outputs"]).context(label.clone())?;
         super::map_result(

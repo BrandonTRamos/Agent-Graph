@@ -96,12 +96,14 @@
         "required": ["id", "outputs"],
         "oneOf": [
           { "required": ["result"], "not": { "anyOf": [{"required":["agent"]},{"required":["profile"]},{"required":["prompt"]}] } },
+          { "required":["subworkflow"], "not":{"anyOf":[{"required":["agent"]},{"required":["result"]},{"required":["prompt"]},{"required":["profile"]},{"required":["waitSeconds"]}]} },
           { "required": ["agent", "profile", "prompt"], "not": { "anyOf": [{"required":["result"]},{"required":["waitSeconds"]}] } }
         ],
         "additionalProperties": false,
         "properties": {
           "id": { "$ref": "#/$defs/id" },
           "milestone": { "$ref": "#/$defs/id" },
+          "subworkflow": {"$ref":"#/$defs/subworkflow"},
           "profile": {"enum":["readOnly","developer"]},
           "prompt": {"type":"string","pattern":"\\S"},
           "agent": {"$ref":"#/$defs/parallelAgent"},

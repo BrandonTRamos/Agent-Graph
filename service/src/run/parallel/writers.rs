@@ -282,11 +282,15 @@ impl Service {
             let _ = guard.keep();
             ws
         };
-        let resolver = config.get("resolver").unwrap_or_else(|| {
-            &crate::workflow::parallel::agents(run.pending_command().unwrap().1)
-                .find(|s| s["profile"] == "developer")
-                .unwrap()["agent"]
-        });
+        let manual = json!("manual");
+        let resolver = config
+            .get("resolver")
+            .or_else(|| {
+                crate::workflow::parallel::agents(run.pending_command()?.1)
+                    .find(|s| s["profile"] == "developer")
+                    .map(|s| &s["agent"])
+            })
+            .unwrap_or(&manual);
         let limit = if resolver == "manual" {
             0
         } else {
@@ -445,5 +449,78 @@ impl Run {
         }
         workspaces.retain(|w| !w.cleaned);
         workspaces
+    }
+}
+
+impl Service {
+    // Resolve the active path before executing a nested Step. Only the
+    // worker's local view changes. The durable parent retains its own checkout.
+    pub(in crate::run) fn dispatch_workspace(&self, run: &Run) -> Result<Option<Workspace>> {
+        let mut workspace = run.workspace.clone();
+        let mut node = run;
+        let Some(mut snapshot) = run.snapshot.as_ref() else {
+            return Ok(workspace);
+        };
+        let mut depth = 0;
+        while let Some(child) = node.steps[node.current].iterations.last() {
+            let step = &node.steps[node.current];
+            if let Some(batch) = &step.parallel
+                && let Some(focus) = &batch.focus
+            {
+                let branch = &batch.branches[focus.index];
+                let config = &snapshot.definition["steps"][node.current]["parallel"];
+                let path =
+                    crate::workflow::parallel::path(config, &config["branches"][focus.index]);
+                let writes = path["steps"].as_array().unwrap().iter().any(|s| {
+                    s["profile"] == "developer"
+                        || (s.get("subworkflow").is_some()
+                            && snapshot.children
+                                [&crate::workflow::parallel::key(&step.id, path, s)]
+                                .has_command_where(|v| {
+                                    v["profile"] == "developer"
+                                        || v["profile"]["workspace"] == "write"
+                                }))
+                });
+                if let Some(ws) = &branch.workspace {
+                    workspace = Some(ws.clone());
+                } else if writes {
+                    let parent = workspace
+                        .as_ref()
+                        .context("Parallel writers require a Project")?;
+                    let base = parent.clean_head()?;
+                    let (ws, guard) = parent.fork(&base, &execution::history(parent, &base)?)?;
+                    let mut store = self.store.lock().unwrap();
+                    let mut latest = store.load_run(run.id)?;
+                    ensure!(
+                        matches!(latest.status, Status::Running | Status::Paused),
+                        "Run cancelled"
+                    );
+                    let mut active = &mut latest;
+                    for _ in 0..depth {
+                        active = active.steps[active.current]
+                            .iterations
+                            .last_mut()
+                            .context("Missing invocation")?;
+                    }
+                    let b = active.steps[active.current]
+                        .parallel
+                        .as_mut()
+                        .context("Missing Parallel Branch")?;
+                    b.branches[focus.index].workspace = Some(ws.clone());
+                    let mut event = latest.command_event("branchWorkspace", now());
+                    event["workspace"] = json!(ws);
+                    let tx = store.0.transaction()?;
+                    Store::save(&tx, &latest, vec![event])?;
+                    tx.commit()?;
+                    let _ = guard.keep();
+                    self.changes.send_replace(());
+                    workspace = Some(ws);
+                }
+            }
+            snapshot = &snapshot.children[step.call_key()];
+            node = child;
+            depth += 1;
+        }
+        Ok(workspace)
     }
 }

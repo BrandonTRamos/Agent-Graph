@@ -110,6 +110,33 @@ pub(super) fn check_inputs(definition: &Value, inputs: &Value) -> Result<()> {
     Ok(())
 }
 
+pub fn key(outer: &str, path: &Value, inner: &Value) -> String {
+    format!(
+        "{}:{}:{}",
+        outer,
+        path["id"].as_str().unwrap_or("*"),
+        inner["id"].as_str().unwrap()
+    )
+}
+
+pub fn calls(step: &Value) -> impl Iterator<Item = (String, &Value)> {
+    let config = &step["parallel"];
+    std::iter::once(config)
+        .chain(config["branches"].as_array().into_iter().flatten())
+        .flat_map(move |path| {
+            path["steps"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(move |inner| {
+                    Some((
+                        key(step["id"].as_str()?, path, inner),
+                        inner.get("subworkflow")?,
+                    ))
+                })
+        })
+}
+
 pub fn agents(step: &Value) -> impl Iterator<Item = &Value> {
     let config = &step["parallel"];
     std::iter::once(config)
