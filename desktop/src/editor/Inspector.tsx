@@ -37,6 +37,7 @@ export function Inspector({
 }) {
   const [tab, setTab] = useState(routing ? "Routes" : "Setup");
   const options = variables(draft, step);
+  const outputs = step.outputs ?? { type: "object", properties: {} };
   const promptError = error.includes(step.id + ".prompt") ? error : "";
   return (
     <>
@@ -162,7 +163,7 @@ export function Inspector({
           ) : step.command ? (
             <CommandFields step={step} update={update} />
           ) : !step.result && !step.agent ? (
-            <pre>{JSON.stringify(step.parallel, null, 2)}</pre>
+            <pre>{JSON.stringify(step.parallel ?? step.loop, null, 2)}</pre>
           ) : (
             <>
               {step.agent ? (
@@ -253,10 +254,10 @@ export function Inspector({
             Map Workflow inputs, earlier outputs or literal values to this
             Step’s result. Use JSON for non-string values.
           </small>
-          {!Object.keys(step.outputs.properties).length && (
+          {!Object.keys(outputs.properties).length && (
             <p>Declare an output first.</p>
           )}
-          {Object.entries(step.outputs.properties).map(([name, field]) => (
+          {Object.entries(outputs.properties).map(([name, field]) => (
             <Mapping
               key={name}
               {...{ name, field, step, update, options }}
@@ -267,7 +268,7 @@ export function Inspector({
       )}
       {tab === "Outputs" && (
         <Fields
-          schema={step.outputs}
+          schema={outputs}
           kind="output"
           change={(outputs, removed) => {
             if (step.agent) return update({ outputs });

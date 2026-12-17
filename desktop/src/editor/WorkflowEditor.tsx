@@ -22,7 +22,7 @@ import { Returns } from "./Composition";
 import { Inspector } from "./Inspector";
 import { Fields, inputError } from "./Fields";
 import { Graph, stepIcons, StepSymbol } from "./Graph";
-import { arrange, isInternalStep, stepSubtitle } from "./definition";
+import { allSteps, arrange, isInternalStep, stepSubtitle } from "./definition";
 import type { Definition, Step, Source, Workflow } from "./definition";
 import "./editor.css";
 
@@ -257,7 +257,7 @@ export default function WorkflowEditor({
     setKeyOnly(false);
     const call = kind === "Loop" || kind === "Subworkflow";
     let index = draft.steps.length + 1;
-    while (draft.steps.some((s) => s.id === "step" + index)) index++;
+    while (allSteps(draft.steps).some((s) => s.id === "step" + index)) index++;
     const id = "step" + index;
     const next: Step = {
       id,

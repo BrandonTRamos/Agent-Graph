@@ -29,10 +29,13 @@ export function LoopPause({
     <section className="approval" aria-label="Loop limit">
       <h2>Loop limit reached · {redact(pause.stepId)}</h2>
       <p>
-        {pause.limit} Iterations complete. The stopping condition is still
-        unmet. Extend this Run or cancel.
+        {pause.limit} Iterations complete.{" "}
+        {pause.until
+          ? "The stopping condition is still unmet."
+          : "The last pass asked for another."}{" "}
+        Extend this Run or cancel.
       </p>
-      <p>Stop when {formatCondition(pause.until)}</p>
+      {!!pause.until && <p>Stop when {formatCondition(pause.until)}</p>}
       <div className="row">
         <label>
           Extra Iterations{" "}
@@ -144,6 +147,7 @@ export function Iterations({
       <h3>
         {redact(
           (!hidden(raw) &&
+            !def?.loop?.steps &&
             !hidden(def?.subworkflow) &&
             ((!hidden(inner) &&
               !hidden(inner?.source) &&
@@ -158,8 +162,9 @@ export function Iterations({
             ? `Iteration ${iteration} of ${limit} · ${remaining} remaining`
             : `Limit ${limit}`}
           {" · "}
-          {redact(def.loop.onLimit ?? "pause")} · Stop when{" "}
-          {formatCondition(def.loop.until)}
+          {redact(def.loop.onLimit ?? "pause")}
+          {!!def.loop.until &&
+            " · Stop when " + formatCondition(def.loop.until)}
         </p>
       )}
       <div className="row iteration-picker">
@@ -220,8 +225,16 @@ export function Iterations({
                 </div>
               ))}
           </div>
-          <HumanData label="Inputs" value={visibleChild.inputs} />
-          <HumanData label="Returned outputs" value={visibleChild.outputs} />
+          {/* An inline Loop pass shares the Run's scope and returns nothing. */}
+          {!def?.loop?.steps && (
+            <>
+              <HumanData label="Inputs" value={visibleChild.inputs} />
+              <HumanData
+                label="Returned outputs"
+                value={visibleChild.outputs}
+              />
+            </>
+          )}
         </div>
       ) : (
         <p>{calls.length ? "Restricted" : "No iterations yet"}</p>

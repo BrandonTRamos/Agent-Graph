@@ -405,6 +405,7 @@ function Navigation({
             {calls.length} / {loopLimit(def, step)} passes
             {def?.loop &&
               !hidden(def.loop) &&
+              !!def.loop.until &&
               " · Stop when " + formatCondition(def.loop.until)}
           </small>
         </>

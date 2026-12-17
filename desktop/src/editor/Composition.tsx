@@ -1,8 +1,8 @@
 import { useState, useEffect, useRef } from "react";
 import { invokeOperation as invoke } from "../service";
 import { Fields, Mapping, parseValue, variables } from "./Fields";
-import { changeCondition, conditionLabel } from "./definition";
-import type { Definition, Step, Schema, Workflow } from "./definition";
+import { allSteps, changeCondition, conditionLabel } from "./definition";
+import type { Definition, Route, Step, Schema, Workflow } from "./definition";
 
 const empty: Schema = { type: "object", properties: {} };
 
@@ -18,8 +18,8 @@ export function Returns({
   const options = variables(draft, { id: "", outputs, result }).filter(
     (v) => !v.path.startsWith("steps."),
   );
-  for (const s of draft.steps)
-    for (const [name, field] of Object.entries(s.outputs.properties))
+  for (const s of allSteps(draft.steps))
+    for (const [name, field] of Object.entries(s.outputs?.properties ?? {}))
       options.push({
         path: "steps." + s.id + ".outputs." + name,
         type: field.type,
@@ -100,7 +100,10 @@ export function CallSetup({
       setBusy(false);
     }
   }
-  const loop = step.loop;
+  // A Subworkflow Loop always stops on until.
+  const loop = step.loop as
+    | (NonNullable<Step["loop"]> & { until: NonNullable<Route["when"]> })
+    | undefined;
   const atLimit =
     loop?.onLimit === "fail"
       ? "fail the run"
@@ -169,7 +172,7 @@ export function CallSetup({
           <pre>{JSON.stringify(call.inputs, null, 2)}</pre>
         )}
         <p>Returns</p>
-        {Object.entries(step.outputs.properties).map(([key, field]) => (
+        {Object.entries(step.outputs?.properties ?? {}).map(([key, field]) => (
           <div key={key}>
             {key} · {field.type}
           </div>
