@@ -12,6 +12,7 @@ from urllib import request, error
 from monitor import monitor
 from approvals import check_approvals
 from workflow_editor import exercise_editor
+from command_steps import exercise_commands
 from workflow_form import exercise_workflow_form
 from smoke_projects import check_projects
 
@@ -156,6 +157,7 @@ def smoke(home):
             check_approvals(app, home)
             app.click("Dashboard")
             exercise_editor(app, home)
+            exercise_commands(app, home)
             app.close()
             service.terminate()
             service.wait(timeout=5)

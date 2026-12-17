@@ -34,6 +34,15 @@ pub fn launch_unprivileged(state: &TempDir) -> Service {
 }
 
 fn launch_as(state: &TempDir, at: Option<i64>, desktop: bool) -> Service {
+    launch_configured(state, at, desktop, |_| {})
+}
+
+pub fn launch_configured(
+    state: &TempDir,
+    at: Option<i64>,
+    desktop: bool,
+    configure: impl FnOnce(&mut Command),
+) -> Service {
     // Stage the test client as the desktop alongside its own service binary.
     let service = std::path::Path::new(env!("CARGO_BIN_EXE_agent-graph-service"));
     let bin = tempfile::tempdir_in(service.parent().unwrap()).unwrap();
@@ -49,6 +58,7 @@ fn launch_as(state: &TempDir, at: Option<i64>, desktop: bool) -> Service {
     if let Some(at) = at {
         command.env("AGENT_GRAPH_TEST_NOW_MS", at.to_string());
     }
+    configure(&mut command);
     let mut child = command
         .env("XDG_STATE_HOME", state.path())
         .env("XDG_CONFIG_HOME", state.path())

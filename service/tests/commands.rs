@@ -26,7 +26,13 @@ struct Fixture {
 impl Fixture {
     async fn new() -> Self {
         let state = TempDir::new().unwrap();
-        let service = launch(&state);
+        let service = launch_configured(&state, None, true, |cmd| {
+            cmd.env_clear()
+                .env("PATH", "/usr/bin:/bin")
+                .env("GH_TOKEN", "synthetic-delivery-token")
+                .env("AWS_SECRET_ACCESS_KEY", "synthetic-deploy-credential")
+                .env("SSH_AUTH_SOCK", "/run/user/synthetic");
+        });
         let repo = TempDir::new().unwrap();
         git(repo.path(), &["init", "-b", "main", "--template="]);
         fs::create_dir(repo.path().join("src")).unwrap();
@@ -134,6 +140,7 @@ async fn exit_failure_and_timeout_are_distinct_and_only_explicit_failures_route_
         json!([{"to":"repair","when":{"ref":"steps.check.outputs.exitCode","equals":17}}]);
     f.run(json!([check,{"id":"repair","result":{"details":"{{steps.check.outputs.stderr}}"},"outputs":{"type":"object","properties":{"details":{"type":"string"}}}}])).await;
     let run = f.done().await;
+    assert_eq!(run["steps"][0]["attempts"][0]["status"], "failed", "{run}");
     assert_eq!(
         run["steps"][1]["attempts"][0]["outputs"]["details"], "broken\n",
         "{run}"
@@ -160,8 +167,9 @@ async fn developer_compiles_tests_and_commits_privately_with_no_network_or_deliv
    ./test
    gcc sockets.c -o sockets
    sh -ec ./sockets
-   git add test.c
-   git commit --allow-empty -m tested
+   echo passed > result
+   git add result
+   git commit -m tested
  "#,
     );
     command["profile"] = json!("developer");
@@ -189,6 +197,8 @@ async fn developer_compiles_tests_and_commits_privately_with_no_network_or_deliv
             .contains("PASS")
     );
     assert_eq!(git(ws, &["log", "-1", "--format=%s"]), "tested");
+    assert_eq!(git(ws, &["show", "HEAD:src/result"]), "passed");
+    assert!(!f.repo.path().join("src/result").exists());
     assert_eq!(git(f.repo.path(), &["log", "-1", "--format=%s"]), "probe");
     assert!(!f.repo.path().join("src/test").exists());
 }
@@ -266,4 +276,198 @@ async fn unsupported_profiles_and_lost_enforcement_block_before_payload() {
                 .exists()
         );
     }
+}
+
+#[tokio::test]
+async fn reviewer_and_descendants_cannot_write_or_read_outside_workspace() {
+    let f = Fixture::new().await;
+    let marker = f.state.path().join("hidden");
+    fs::write(&marker, "planted").unwrap();
+    std::os::unix::fs::symlink(&marker, f.repo.path().join("src/link")).unwrap();
+    git(f.repo.path(), &["add", "."]);
+    git(f.repo.path(), &["commit", "-m", "link"]);
+    f.run(json!([step(
+        "sh -c 'cat link || echo denied; echo change >test.c'"
+    )]))
+    .await;
+    let run = f.done().await;
+    assert_eq!(run["status"], "failed");
+    let a = &run["steps"][0]["attempts"][0];
+    assert_eq!(a["outputs"]["stdout"], "denied\n");
+    assert!(
+        a["outputs"]["stderr"]
+            .as_str()
+            .unwrap()
+            .contains("Read-only")
+    );
+    assert_eq!(a["resources"]["network"], false);
+    assert_eq!(a["profile"], "readOnly");
+    assert_eq!(
+        fs::read(f.repo.path().join("src/test.c")).unwrap(),
+        fs::read(Path::new(run["workspace"]["path"].as_str().unwrap()).join("src/test.c")).unwrap()
+    );
+}
+
+#[tokio::test]
+async fn full_access_command_never_launches_before_a_separate_human_decision() {
+    let f = Fixture::new().await;
+    let mut command = step("echo protected");
+    command["profile"] = json!("fullAccess");
+    let run = f.run(json!([command])).await;
+    assert_eq!(run["status"], "paused");
+    assert_eq!(run["authorization"]["pending"]["kind"], "fullAccess");
+    assert_eq!(run["steps"][0]["attempts"], json!([]));
+    let denied=request(&f.state,json!({"op":"decide","id":run["id"],"decision":run["authorization"]["pending"]["id"],"approve":false,"reason":"No unrestricted access"})).await;
+    assert_eq!(denied["run"]["status"], "failed");
+    assert_eq!(denied["run"]["steps"][0]["attempts"], json!([]));
+}
+
+#[tokio::test]
+async fn cancellation_reaps_detached_descendants_before_retry_and_restart_never_repeats_work() {
+    for restart in [false, true] {
+        let f = Fixture::new().await;
+        let mut command =
+            step("echo start >> launches; setsid flock child sh -c 'echo ready; sleep 60' & wait");
+        command["profile"] = json!("developer");
+        let run = f.run(json!([command])).await;
+        let ws = Path::new(run["workspace"]["path"].as_str().unwrap()).join("src");
+        let mut c = f.watch().await;
+        loop {
+            let frame = receive(&mut c).await;
+            if frame["events"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|e| e["stdout"] == "ready\n")
+            {
+                break;
+            }
+        }
+        let lock = fs::File::open(ws.join("child")).unwrap();
+        assert!(lock.try_lock().is_err());
+        if restart {
+            drop(f.service);
+            let _s = launch(&f.state);
+            let snapshot = request(&f.state, json!({"op":"watch","after":0})).await;
+            assert_eq!(snapshot["runs"][0]["status"], "failed");
+            assert!(snapshot.to_string().contains("interrupted"));
+        } else {
+            let cancelled = request(&f.state, json!({"op":"cancel","id":run["id"]})).await;
+            assert_eq!(cancelled["run"]["status"], "cancelled");
+        }
+        lock.try_lock().expect("detached command still running");
+        assert_eq!(fs::read_to_string(ws.join("launches")).unwrap(), "start\n");
+    }
+}
+
+#[tokio::test]
+async fn kernel_denial_of_sandbox_setup_never_executes_or_routes_the_payload() {
+    use std::os::unix::process::CommandExt;
+    let mut f = Fixture::new().await;
+    drop(f.service);
+    f.service = launch_configured(&f.state, None, true, |cmd| {
+        // Deny installing a filter in this disposable service's descendants.
+        // Bubblewrap has to fail before exec. No service test switch is involved.
+        unsafe {
+            cmd.pre_exec(|| {
+                let mut insns = [
+                    libc::sock_filter {
+                        code: 0x20,
+                        jt: 0,
+                        jf: 0,
+                        k: 0,
+                    },
+                    libc::sock_filter {
+                        code: 0x15,
+                        jt: 0,
+                        jf: 1,
+                        k: libc::SYS_seccomp as u32,
+                    },
+                    libc::sock_filter {
+                        code: 6,
+                        jt: 0,
+                        jf: 0,
+                        k: libc::SECCOMP_RET_ERRNO | libc::EPERM as u32,
+                    },
+                    libc::sock_filter {
+                        code: 0x15,
+                        jt: 0,
+                        jf: 3,
+                        k: libc::SYS_prctl as u32,
+                    },
+                    libc::sock_filter {
+                        code: 0x20,
+                        jt: 0,
+                        jf: 0,
+                        k: 16,
+                    },
+                    libc::sock_filter {
+                        code: 0x15,
+                        jt: 0,
+                        jf: 1,
+                        k: libc::PR_SET_SECCOMP as u32,
+                    },
+                    libc::sock_filter {
+                        code: 6,
+                        jt: 0,
+                        jf: 0,
+                        k: libc::SECCOMP_RET_ERRNO | libc::EPERM as u32,
+                    },
+                    libc::sock_filter {
+                        code: 6,
+                        jt: 0,
+                        jf: 0,
+                        k: libc::SECCOMP_RET_ALLOW,
+                    },
+                ];
+                let prog = libc::sock_fprog {
+                    len: insns.len() as _,
+                    filter: insns.as_mut_ptr(),
+                };
+                if libc::prctl(libc::PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) < 0
+                    || libc::prctl(libc::PR_SET_SECCOMP, libc::SECCOMP_MODE_FILTER, &prog) < 0
+                {
+                    return Err(std::io::Error::last_os_error());
+                }
+                Ok(())
+            });
+        }
+    });
+    let mut command = step("echo launched > launched");
+    command["profile"] = json!("developer");
+    command["next"] =
+        json!([{"to":"repair","when":{"ref":"steps.check.outputs.exitCode","equals":1}}]);
+    f.run(json!([command,{"id":"repair","result":{},"outputs":{"type":"object","properties":{}}}]))
+        .await;
+    let run = f.done().await;
+    assert_eq!(run["status"], "failed", "{run}");
+    assert!(
+        run["steps"][0]["attempts"][0]["error"]
+            .as_str()
+            .unwrap()
+            .contains("Sandbox"),
+        "{run}"
+    );
+    assert_eq!(run["steps"][1]["attempts"], json!([]));
+    assert!(
+        !Path::new(run["workspace"]["path"].as_str().unwrap())
+            .join("src/launched")
+            .exists()
+    );
+}
+
+#[tokio::test]
+async fn writer_supplied_git_metadata_cannot_redirect_later_inspection_to_the_host() {
+    let f = Fixture::new().await;
+    let mut command = step("git status --porcelain");
+    command["profile"] = json!("developer");
+    f.run(json!([command])).await;
+    let run = f.done().await;
+    let op = json!({"op":"inspectWorkspace","id":run["id"]});
+    assert!(request(&f.state, op.clone()).await["head"].is_string());
+    let ws = Path::new(run["workspace"]["path"].as_str().unwrap());
+    fs::remove_file(ws.join(".git/config")).unwrap();
+    std::os::unix::fs::symlink(f.repo.path().join(".git/config"), ws.join(".git/config")).unwrap();
+    let reply = request(&f.state, op).await;
+    assert!(reply["error"].is_string(), "{reply}");
 }

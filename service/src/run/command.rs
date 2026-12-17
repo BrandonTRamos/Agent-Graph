@@ -18,6 +18,13 @@ impl Run {
 }
 
 impl Store {
+    pub(crate) fn has_command(&self, id: i64) -> Result<bool> {
+        Ok(self.0.query_row(
+            "SELECT EXISTS(SELECT 1 FROM commands WHERE id=?)",
+            [id],
+            |r| r.get(0),
+        )?)
+    }
     pub fn recover_commands(&mut self) -> Result<()> {
         let ids = self
             .0
@@ -72,14 +79,15 @@ impl Service {
     pub fn dispatch_commands(self: &Arc<Self>) -> Result<()> {
         let ids = {
             let store = self.store.lock().unwrap();
-            let mut q = store.0.prepare("SELECT id FROM commands WHERE claimed=0")?;
-            let ids = q
-                .query_map([], |r| r.get(0))?
-                .collect::<Result<Vec<i64>, _>>()?;
-            store
-                .0
-                .execute("UPDATE commands SET claimed=1 WHERE claimed=0", [])?;
-            ids
+            // Leave capacity for control requests, especially cancellation.
+            let mut q = store.0.prepare(
+                "UPDATE commands SET claimed=1 WHERE id IN (
+                    SELECT id FROM commands WHERE claimed=0 ORDER BY id
+                    LIMIT (SELECT max(0,8-count(*)) FROM commands WHERE claimed=1)
+                ) RETURNING id",
+            )?;
+            q.query_map([], |r| r.get(0))?
+                .collect::<Result<Vec<i64>, _>>()?
         };
         for id in ids {
             let service = self.clone();
@@ -94,6 +102,7 @@ impl Service {
                 {
                     eprintln!("Unable to record Command Step outcome. Check service storage.");
                 }
+                service.commands_finished.notify_all();
                 service.changes.send_replace(());
                 service.reschedule.notify_one();
             });
@@ -107,20 +116,31 @@ impl Service {
             "Register the repository and start a Project Workflow to use a Command Step",
         )?;
         let step = run.command_step().context("Command unavailable")?;
-        execution::run(ws, &step["profile"], &step["command"], |chunk| {
-            let store = self.store.lock().unwrap();
-            let active:bool=store.0.query_row("SELECT json_extract(state,'$.status') IN ('running','paused') FROM runs WHERE id=?",[id],|r|r.get(0))?;
-            anyhow::ensure!(active, "Command cancelled");
-            if let Some((channel, data)) = chunk {
-                let mut event = run.event("commandOutput", now());
-                event[channel] = json!(data);
-                store
-                    .0
-                    .execute("INSERT INTO events(event) VALUES (?)", [event.to_string()])?;
-                self.changes.send_replace(());
-            }
-            Ok(())
-        })
+        execution::resources(&step["profile"])?;
+        ws.verify()?;
+        execution::run(
+            ws,
+            &step["profile"],
+            &step["command"],
+            run.authorization.as_ref(),
+            |chunk| {
+                let store = self.store.lock().unwrap();
+                let active: bool = store.0.query_row(
+                    "SELECT json_extract(state,'$.status') IN ('running','paused') FROM runs WHERE id=?",
+                    [id], |r|r.get(0)
+                )?;
+                anyhow::ensure!(active, "Command cancelled");
+                if let Some((channel, data)) = chunk {
+                    let mut event = run.event("commandOutput", now());
+                    event[channel] = json!(data);
+                    store
+                        .0
+                        .execute("INSERT INTO events(event) VALUES (?)", [event.to_string()])?;
+                    self.changes.send_replace(());
+                }
+                Ok(())
+            },
+        )
     }
 }
 

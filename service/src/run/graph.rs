@@ -7,9 +7,16 @@ impl Run {
         host: String,
         at: i64,
         snapshot: Snapshot,
-        workspace: Option<crate::workspace::Workspace>,
+        mut workspace: Option<crate::workspace::Workspace>,
         authorization: crate::approval::Authorization,
     ) -> (Self, Vec<Value>) {
+        if let Some(ws) = &mut workspace {
+            ws.sandbox_git = snapshot.definition["steps"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|s| s.get("command").is_some() && s["profile"] != "readOnly");
+        }
         let steps = snapshot.definition["steps"]
             .as_array()
             .unwrap()
@@ -89,6 +96,10 @@ impl Run {
                     outputs: None,
                     error: None,
                     prompt,
+                    profile: def.get("profile").cloned(),
+                    resources: def
+                        .get("command")
+                        .and_then(|_| crate::execution::resources(&def["profile"]).ok()),
                 });
                 if def.get("command").is_some() || due_at > at {
                     events.push(self.event("stepStarted", at));
@@ -149,9 +160,27 @@ impl Run {
                 }
             };
             context["steps"][&step.id] = json!({"outputs":outputs});
+            let repair = def.get("command").is_some() && outputs["exitCode"] != 0;
+            if repair {
+                attempt.error = Some(format!(
+                    "Command exited with status {}. Following its recovery route.",
+                    outputs["exitCode"]
+                ));
+            }
             attempt.outputs = Some(outputs);
-            attempt.status = Status::Succeeded;
-            events.push(self.event("stepSucceeded", at));
+            attempt.status = if repair {
+                Status::Failed
+            } else {
+                Status::Succeeded
+            };
+            events.push(self.event(
+                if repair {
+                    "stepFailed"
+                } else {
+                    "stepSucceeded"
+                },
+                at,
+            ));
             let mut conditions = Vec::new();
             let mut destination = None;
             for edge in def["next"].as_array().into_iter().flatten() {

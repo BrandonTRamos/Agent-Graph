@@ -13,11 +13,12 @@ use std::{
     time::{Duration, Instant},
 };
 
-struct Guard(Child);
+struct Guard(Child, std::io::PipeReader);
 impl Drop for Guard {
     fn drop(&mut self) {
         let _ = self.0.kill();
         let _ = self.0.wait();
+        let _ = self.1.read(&mut [0]);
     }
 }
 
@@ -79,10 +80,18 @@ pub(crate) fn run(
     ws: &Workspace,
     profile: &Value,
     config: &Value,
+    authorization: Option<&crate::approval::Authorization>,
     mut update: impl FnMut(Option<(&str, &str)>) -> Result<()>,
 ) -> Result<Value> {
+    if profile == "fullAccess" {
+        ensure!(
+            authorization.is_some_and(|a| a.allows_full_access()),
+            "Full access requires human authorization"
+        );
+    }
     update(None)?;
-    let mut child = Guard(sandbox::spawn(ws, profile, config)?);
+    let (child, reaped) = sandbox::spawn(ws, profile, config)?;
+    let mut child = Guard(child, reaped);
     let start = Instant::now();
     let timeout = Duration::from_secs(config["timeoutSeconds"].as_u64().unwrap_or(300));
     let mut stdout = Stream::new("stdout", child.0.stdout.take().unwrap())?;
@@ -108,4 +117,35 @@ pub(crate) fn run(
         }
         std::thread::sleep(Duration::from_millis(25));
     }
+}
+
+// A writer controls its private .git, including attributes, hooks, symlinks,
+// filters, alternates and submodules. Subsequent inspection must never execute
+// Git over that metadata in the service's own filesystem namespace.
+pub(crate) fn inspect_git(ws: &Workspace, args: &[&str]) -> Result<String> {
+    let mut argv = vec![
+        "git",
+        "--no-optional-locks",
+        "-c",
+        "core.hooksPath=/dev/null",
+        "-c",
+        "core.fsmonitor=false",
+    ];
+    argv.extend_from_slice(args);
+    let result = run(
+        ws,
+        &json!("readOnly"),
+        &json!({"argv":argv,"timeoutSeconds":10,"environment":{"GIT_NO_REPLACE_OBJECTS":"1","GIT_ALLOW_PROTOCOL":""}}),
+        None,
+        |_| Ok(()),
+    )?;
+    ensure!(
+        result["exitCode"] == 0,
+        "Sandbox Git inspection failed. Check Host isolation and private Git metadata."
+    );
+    Ok(result["stdout"]
+        .as_str()
+        .unwrap()
+        .trim_end_matches('\n')
+        .to_owned())
 }

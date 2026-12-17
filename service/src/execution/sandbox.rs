@@ -98,108 +98,142 @@ pub(super) fn spawn(
     ws: &Workspace,
     profile: &Value,
     config: &Value,
-) -> Result<std::process::Child> {
-    let developer = profile == "developer";
-    let policy = super::resources(profile)?;
-    let writable = policy["workspace"] == "write";
-    let selected: Vec<_> = policy["tools"]
-        .as_array()
-        .context("Host cannot enforce this profile")?
-        .iter()
-        .map(|v| v.as_str().unwrap())
-        .collect();
-    if profile.is_object() {
-        ensure!(
-            selected.contains(&config["argv"][0].as_str().unwrap()),
-            "Tool not allowed by custom profile"
-        );
-        ensure!(
-            config
-                .get("environment")
-                .is_none_or(|v| v.as_object().is_some_and(|m| m
-                    .keys()
-                    .all(|k| k.starts_with("AG_") || k == "MODE" || k == "CI"))),
-            "Custom profile allows only AG_*, CI and MODE environment keys"
-        );
-    }
-    ws.verify()?;
+) -> Result<(std::process::Child, io::PipeReader)> {
     let workspace = ws.open_private()?;
-    let filter = filter(policy["subprocesses"] == true)?;
-    let fds = [workspace.as_raw_fd(), filter.as_raw_fd()];
     let cwd = Path::new(config["cwd"].as_str().unwrap_or("."));
     ensure!(
         cwd.components()
-            .all(|c| matches!(c, Component::Normal(_) | Component::CurDir)),
-        "Expected a Workspace-relative directory"
+            .all(|c| matches!(c, Component::Normal(_) | Component::CurDir))
+            && ws
+                .path
+                .join(cwd)
+                .canonicalize()
+                .is_ok_and(|path| path == ws.path.join(cwd)),
+        "Expected an existing Workspace-relative directory without symlinks"
     );
+    let (reaped, lifetime) = io::pipe()?;
     let mut cmd = Command::new("/usr/bin/bwrap");
     cmd.env_clear().args([
-        "--unshare-all",
         "--unshare-user",
-        "--disable-userns",
-        "--assert-userns-disabled",
+        "--unshare-pid",
         "--new-session",
         "--die-with-parent",
-        "--cap-drop",
-        "ALL",
-        "--proc",
-        "/proc",
-        "--dev",
-        "/dev",
-        "--size",
-        "67108864",
-        "--tmpfs",
-        "/tmp",
-        "--clearenv",
-        "--setenv",
-        "PATH",
-        "/bin",
-        "--setenv",
-        "HOME",
-        "/tmp",
-        if writable {
-            "--bind-fd"
-        } else {
-            "--ro-bind-fd"
-        },
-        &fds[0].to_string(),
-        "/workspace",
-        "--seccomp",
-        &fds[1].to_string(),
+        "--sync-fd",
+        &lifetime.as_raw_fd().to_string(),
     ]);
-    cmd.args(["--symlink", "usr/bin", "/bin"]);
-    if developer {
-        for path in [
-            "/usr/include",
-            "/usr/lib/gcc/x86_64-linux-gnu/13",
-            "/usr/libexec/gcc/x86_64-linux-gnu/13/liblto_plugin.so",
-        ] {
-            cmd.args(["--ro-bind", path, path]);
+    let mut fds = vec![lifetime.as_raw_fd()];
+    // Full access is a separate, human-authorized plan. Keep PID supervision
+    // and a clean environment but expose the user's Host files and network.
+    let mut mounts = None;
+    if profile == "fullAccess" {
+        cmd.args([
+            "--dev-bind",
+            "/",
+            "/",
+            "--proc",
+            "/proc",
+            "--setenv",
+            "PATH",
+            "/usr/local/bin:/usr/bin:/bin",
+        ]);
+        if let Some(home) = std::env::var_os("HOME") {
+            cmd.args(["--setenv", "HOME"]).arg(home);
         }
-        for name in [
-            "Scrt1.o",
-            "crt1.o",
-            "crti.o",
-            "crtn.o",
-            "libc.so",
-            "libc_nonshared.a",
-            "libgcc_s.so.1",
-        ] {
-            let path = format!("/usr/lib/x86_64-linux-gnu/{name}");
-            cmd.args(["--ro-bind", &path, &path]);
+        cmd.arg("--chdir").arg(ws.path.join(cwd));
+    } else {
+        let developer = profile == "developer";
+        let policy = super::resources(profile)?;
+        let writable = policy["workspace"] == "write";
+        let selected: Vec<_> = policy["tools"]
+            .as_array()
+            .context("Host cannot enforce this profile")?
+            .iter()
+            .map(|v| v.as_str().unwrap())
+            .collect();
+        if profile.is_object() {
+            ensure!(
+                selected.contains(&config["argv"][0].as_str().unwrap()),
+                "Tool not allowed by custom profile"
+            );
+            ensure!(
+                config
+                    .get("environment")
+                    .is_none_or(|v| v.as_object().is_some_and(|m| m
+                        .keys()
+                        .all(|k| k.starts_with("AG_") || k == "MODE" || k == "CI"))),
+                "Custom profile allows only AG_*, CI and MODE environment keys"
+            );
         }
-        for role in ["AUTHOR", "COMMITTER"] {
-            cmd.args([
-                "--setenv",
-                &format!("GIT_{role}_NAME"),
-                "Agent Graph",
-                "--setenv",
-                &format!("GIT_{role}_EMAIL"),
-                "agent-graph@localhost",
-            ]);
+        let filter = filter(policy["subprocesses"] == true)?;
+        fds.extend([workspace.as_raw_fd(), filter.as_raw_fd()]);
+        cmd.args([
+            "--unshare-all",
+            "--disable-userns",
+            "--assert-userns-disabled",
+            "--cap-drop",
+            "ALL",
+            "--proc",
+            "/proc",
+            "--dev",
+            "/dev",
+            "--size",
+            "67108864",
+            "--tmpfs",
+            "/tmp",
+            "--clearenv",
+            "--setenv",
+            "PATH",
+            "/bin",
+            "--setenv",
+            "HOME",
+            "/tmp",
+            if writable {
+                "--bind-fd"
+            } else {
+                "--ro-bind-fd"
+            },
+            &workspace.as_raw_fd().to_string(),
+            "/workspace",
+            "--seccomp",
+            &filter.as_raw_fd().to_string(),
+        ]);
+        cmd.args(["--symlink", "usr/bin", "/bin"]);
+        if developer {
+            for path in [
+                "/usr/include",
+                "/usr/lib/gcc/x86_64-linux-gnu/13",
+                "/usr/libexec/gcc/x86_64-linux-gnu/13/liblto_plugin.so",
+            ] {
+                cmd.args(["--ro-bind", path, path]);
+            }
+            for name in [
+                "Scrt1.o",
+                "crt1.o",
+                "crti.o",
+                "crtn.o",
+                "libc.so",
+                "libc_nonshared.a",
+                "libgcc_s.so.1",
+            ] {
+                let path = format!("/usr/lib/x86_64-linux-gnu/{name}");
+                cmd.args(["--ro-bind", &path, &path]);
+            }
+            for role in ["AUTHOR", "COMMITTER"] {
+                cmd.args([
+                    "--setenv",
+                    &format!("GIT_{role}_NAME"),
+                    "Agent Graph",
+                    "--setenv",
+                    &format!("GIT_{role}_EMAIL"),
+                    "agent-graph@localhost",
+                ]);
+            }
         }
+        tools(&mut cmd, &selected)?;
+        cmd.args(["--remount-ro", "/", "--chdir"])
+            .arg(Path::new("/workspace").join(cwd));
+        mounts = Some((workspace, filter));
     }
-    tools(&mut cmd, &selected)?;
     if let Some(env) = config["environment"].as_object() {
         for (key, v) in env {
             ensure!(
@@ -209,17 +243,15 @@ pub(super) fn spawn(
             cmd.args(["--setenv", key, v.as_str().unwrap()]);
         }
     }
-    cmd.args(["--remount-ro", "/", "--chdir"])
-        .arg(Path::new("/workspace").join(cwd))
-        .arg("--");
+    cmd.arg("--");
     for arg in config["argv"].as_array().unwrap() {
         cmd.arg(arg.as_str().unwrap());
     }
     // Only async-signal-safe system calls between fork and exec. Bubblewrap
-    // consumes the two descriptors and closes other inherited descriptors.
+    // consumes the explicitly passed descriptors and closes other inherited descriptors.
     unsafe {
         cmd.pre_exec(move || {
-            for fd in fds {
+            for &fd in &fds {
                 if libc::fcntl(fd, libc::F_SETFD, 0) < 0 {
                     return Err(io::Error::last_os_error());
                 }
@@ -248,9 +280,12 @@ pub(super) fn spawn(
         });
     }
     use std::process::Stdio;
-    cmd.stdin(Stdio::null())
+    let child = cmd
+        .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
-        .context("Cannot start bubblewrap. Check Host isolation support")
+        .context("Cannot start bubblewrap. Check Host isolation support")?;
+    drop(mounts);
+    Ok((child, reaped))
 }

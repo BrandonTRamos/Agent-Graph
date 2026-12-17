@@ -60,6 +60,10 @@ struct Attempt {
     error: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     prompt: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    profile: Option<Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    resources: Option<Value>,
 }
 
 impl Run {
@@ -91,6 +95,8 @@ impl Run {
                         outputs: None,
                         error: None,
                         prompt: None,
+                        profile: None,
+                        resources: None,
                     }],
                 },
                 Step {
@@ -172,6 +178,8 @@ impl Run {
             outputs: None,
             error: None,
             prompt: None,
+            profile: None,
+            resources: None,
         });
         events.push(
             json!({"kind":"succeeded","at":at,"runId":self.id,"stepId":"report","attempt":1}),
@@ -241,6 +249,8 @@ impl Run {
                         outputs: None,
                         error: None,
                         prompt: None,
+                        profile: None,
+                        resources: None,
                     });
                 }
                 "retried"

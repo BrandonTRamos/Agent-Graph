@@ -36,18 +36,22 @@ pub(super) fn git(path: &Path, args: &[&str]) -> Result<String> {
 }
 
 pub(super) fn inspect(path: &Path) -> Result<Value> {
+    inspect_using(path, |args| git(path, args))
+}
+
+pub(super) fn inspect_using(
+    path: &Path,
+    run_git: impl Fn(&[&str]) -> Result<String>,
+) -> Result<Value> {
     ensure!(
-        Path::new(&git(path, &["rev-parse", "--show-toplevel"])?) == path,
+        Path::new(&run_git(&["rev-parse", "--show-toplevel"])?) == path,
         "Select the root of a Git checkout"
     );
-    let head = git(path, &["rev-parse", "--verify", "HEAD^{commit}"])
+    let head = run_git(&["rev-parse", "--verify", "HEAD^{commit}"])
         .context("Git checkout needs an initial commit")?;
-    let branches = git(
-        path,
-        &["for-each-ref", "--format=%(refname:strip=2)", "refs/heads/"],
-    )?;
-    let branch = git(path, &["symbolic-ref", "--short", "HEAD"]).ok();
-    let dirty = !git(path, &["status", "--porcelain", "--ignore-submodules=all"])?.is_empty();
+    let branches = run_git(&["for-each-ref", "--format=%(refname:strip=2)", "refs/heads/"])?;
+    let branch = run_git(&["symbolic-ref", "--short", "HEAD"]).ok();
+    let dirty = !run_git(&["status", "--porcelain", "--ignore-submodules=all"])?.is_empty();
     Ok(
         json!({"path":path,"branch":branch,"head":head,"dirty":dirty,"branches":branches.lines().collect::<Vec<_>>()}),
     )

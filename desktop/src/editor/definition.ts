@@ -1,3 +1,4 @@
+import type { Command, Profile } from "./Command";
 import type { XYPosition } from "@xyflow/react";
 
 export interface Source {
@@ -32,6 +33,8 @@ export interface Route {
 }
 export interface Step {
   parallel?: unknown;
+  command?: Command;
+  profile?: Profile;
   id: string;
   name?: string;
   position?: Partial<XYPosition> & { editorGroup?: string };
@@ -39,7 +42,7 @@ export interface Step {
   prompt?: string;
   promptFile?: string;
   scriptFile?: string;
-  result: Record<string, unknown>;
+  result?: Record<string, unknown>;
   outputs: Schema;
   next?: Route[];
 }

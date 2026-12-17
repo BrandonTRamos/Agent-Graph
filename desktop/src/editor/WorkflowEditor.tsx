@@ -1,3 +1,4 @@
+import { commandStep } from "./Command";
 import { useState, useEffect, useRef } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import {
@@ -10,6 +11,7 @@ import {
   CheckCircle2,
   GitBranch,
   Save,
+  Terminal,
   Timer,
   X,
 } from "lucide-react";
@@ -137,16 +139,20 @@ export default function WorkflowEditor({
       steps: draft.steps.map((s) => (s === step ? { ...s, ...patch } : s)),
     });
   }
-  function add(wait: boolean) {
+  function add(kind: "Wait" | "Data" | "Command") {
     let index = draft.steps.length + 1;
     while (draft.steps.some((s) => s.id === "step" + index)) index++;
     const id = "step" + index;
     const next: Step = {
       id,
-      name: wait ? "Wait" : "Data",
-      ...(wait ? { waitSeconds: 1 } : {}),
-      outputs: { type: "object", properties: {} },
-      result: {},
+      name: kind,
+      ...(kind === "Wait" ? { waitSeconds: 1 } : {}),
+      ...(kind === "Command"
+        ? commandStep()
+        : {
+            outputs: { type: "object", properties: {} },
+            result: {},
+          }),
       position: { x: 0, y: draft.steps.length * 120 },
     };
     const steps = draft.steps.map((s) =>
@@ -289,13 +295,17 @@ export default function WorkflowEditor({
             <small>
               {step ? "After " + (step.name || step.id) : "Step library"}
             </small>
-            <button onClick={() => add(false)}>
+            <button onClick={() => add("Data")}>
               <Braces />
               Data
             </button>
-            <button onClick={() => add(true)}>
+            <button onClick={() => add("Wait")}>
               <Timer />
               Wait
+            </button>
+            <button onClick={() => add("Command")}>
+              <Terminal />
+              Command
             </button>
             <button onClick={() => select("")}>
               <GitBranch />

@@ -13,6 +13,7 @@ const BUILD: &[&str] = &[
     "mv",
     "touch",
     "setsid",
+    "flock",
     "/usr/libexec/gcc/x86_64-linux-gnu/13/cc1",
     "/usr/libexec/gcc/x86_64-linux-gnu/13/collect2",
 ];

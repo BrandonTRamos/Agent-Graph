@@ -30,6 +30,8 @@ impl Store {
         )?;
         if run.command_pending() {
             tx.execute("INSERT OR IGNORE INTO commands(id) VALUES (?)", [run.id])?;
+        } else if run.status == crate::run::Status::Cancelled {
+            tx.execute("DELETE FROM commands WHERE id=? AND claimed=0", [run.id])?;
         }
         for event in events {
             tx.execute("INSERT INTO events(event) VALUES (?)", [event.to_string()])?;

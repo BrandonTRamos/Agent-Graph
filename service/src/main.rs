@@ -46,6 +46,7 @@ struct Service {
     desktop: authority::Desktop,
     store: Mutex<Store>,
     reschedule: Notify,
+    commands_finished: std::sync::Condvar,
     changes: watch::Sender<()>,
 }
 
@@ -165,6 +166,7 @@ async fn main() -> Result<()> {
         permissions: Default::default(),
         store: Mutex::new(store),
         reschedule: Notify::new(),
+        commands_finished: Default::default(),
         changes: watch::channel(()).0,
     });
     let cleanup = service.clone();

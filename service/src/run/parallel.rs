@@ -265,6 +265,8 @@ impl Branch {
             outputs: None,
             error: None,
             prompt: None,
+            profile: None,
+            resources: None,
         });
 
         self.status = State::Running;
