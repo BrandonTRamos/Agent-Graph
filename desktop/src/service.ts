@@ -10,7 +10,15 @@ type Status =
   | "failed"
   | "waiting"
   | "skipped";
+interface Recovery extends Visibility {
+  category: string;
+  nextAction: string;
+  retryAt?: number;
+  fallback?: string;
+}
 export interface Attempt extends Visibility {
+  recovery?: Recovery;
+  external?: { action: "execute" | "reattach" | "verify" };
   workspace?: string;
   profile?: import("./editor/Command").Profile;
   resources?: Record<string, unknown>;
@@ -92,6 +100,7 @@ export interface Run extends Visibility {
   steps: Step[];
 }
 export interface Definition {
+  recovery?: Record<string, { fallback?: string }>;
   loop?: import("./editor/definition").Step["loop"];
   subworkflow?: import("./editor/definition").Step["subworkflow"];
   command?: import("./editor/Command").Command;
@@ -110,6 +119,7 @@ export interface Step extends Visibility, Definition {
   attempts: Attempt[];
 }
 export interface Activity extends Visibility {
+  recovery?: Recovery;
   callPath?: {
     file: string;
     stepId: string;

@@ -1,8 +1,10 @@
 mod calls;
 mod command;
+pub(crate) mod external;
 mod graph;
 mod intervention;
 mod parallel;
+mod recovery;
 use crate::workflow::Snapshot;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -13,6 +15,8 @@ pub struct Run {
     pub id: i64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     loop_pause: Option<Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    retry_at: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     inputs: Option<Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -78,6 +82,10 @@ struct Attempt {
     profile: Option<Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
     resources: Option<Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    recovery: Option<Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    external: Option<external::External>,
 }
 
 impl Run {
@@ -85,6 +93,7 @@ impl Run {
         Self {
             id,
             loop_pause: None,
+            retry_at: None,
             inputs: None,
             outputs: None,
             workspace: None,
@@ -116,6 +125,8 @@ impl Run {
                         error: None,
                         prompt: None,
                         profile: None,
+                        recovery: None,
+                        external: None,
                         resources: None,
                     }],
                 },
@@ -134,6 +145,12 @@ impl Run {
     pub fn due(&self) -> Option<i64> {
         if !matches!(self.status, Status::Running | Status::Paused) || self.command_pending() {
             return None;
+        }
+        if self.status == Status::Paused && self.waiting_for_retry() {
+            return None;
+        }
+        if let Some(at) = self.retry_at {
+            return Some(at);
         }
         let step = &self.steps[self.current];
         if let Some(child) = step.iterations.last() {
@@ -211,6 +228,8 @@ impl Run {
             error: None,
             prompt: None,
             profile: None,
+            recovery: None,
+            external: None,
             resources: None,
         });
         events.push(
@@ -235,6 +254,44 @@ impl Run {
         {
             return self.extend(db, at, actor, &decision, additional, &reason);
         }
+        let mut invocation = &*self;
+        while let Some(child) = invocation.steps[invocation.current].iterations.last() {
+            invocation = child;
+        }
+        let last = invocation.steps[invocation.current].attempts.last();
+        if matches!(op, Operation::Retry { .. })
+            && invocation.status == Status::Failed
+            && last.is_some_and(|attempt| attempt.status == Status::Succeeded)
+        {
+            return Err(
+                "The final Step completed. Correct the Workflow output mapping and start a new Run.",
+            );
+        }
+        let category = last
+            .and_then(|a| a.recovery.as_ref())
+            .and_then(|r| r["category"].as_str());
+        let blocked = matches!(
+            category,
+            Some("authentication" | "unknown" | "sessionUnavailable")
+        );
+        let uncertain = last.is_some_and(|a| {
+            a.external.as_ref().is_some_and(|op| {
+                matches!(op.kind, external::Kind::Session | external::Kind::Write)
+            }) && matches!(
+                a.status,
+                Status::Running | Status::Paused | Status::Cancelled
+            )
+        });
+        if uncertain && matches!(op, Operation::Retry { .. }) {
+            return Err("Cannot repeat an unresolved external operation");
+        }
+        if blocked
+            && matches!(op, Operation::Resume { .. } | Operation::Retry { .. })
+            && actor != "local user"
+        {
+            return Err("Human intervention required");
+        }
+        let reason = category.map(str::to_owned);
         let kind = match op {
             Operation::Pause { .. } if self.status == Status::Running => {
                 self.status = Status::Paused;
@@ -250,6 +307,13 @@ impl Run {
                 }
                 if self.loop_pause.is_some() {
                     return Err("Extend the Loop or cancel this Run");
+                }
+                if matches!(category, Some("unknown" | "sessionUnavailable")) {
+                    let a = self.active_attempt_mut();
+                    a.status = Status::Running;
+                    a.error = None;
+                    a.recovery = None;
+                    a.external.as_mut().unwrap().failure = None;
                 }
                 self.status = Status::Running;
                 "resumed"
@@ -273,6 +337,12 @@ impl Run {
                         .map(|ws| format!("Workspace retained at {}", ws.path.display()))
                         .collect(),
                 );
+                if uncertain {
+                    self.remaining_effects
+                        .as_mut()
+                        .unwrap()
+                        .push("External effect may remain. Inspect the remote system.".into());
+                }
                 "cancelled"
             }
             Operation::Retry { .. }
@@ -295,6 +365,8 @@ impl Run {
                         error: None,
                         prompt: None,
                         profile: None,
+                        recovery: None,
+                        external: None,
                         resources: None,
                     });
                 }
@@ -322,6 +394,9 @@ impl Run {
         }
         let mut event = self.event(kind, at);
         event["actor"] = json!(actor);
+        if blocked {
+            event["reason"] = json!(reason);
+        }
         if let Some(effects) = &self.remaining_effects {
             event["remainingEffects"] = json!(effects);
         }
@@ -332,7 +407,7 @@ impl Run {
                 if let Some(attempt) = step
                     .attempts
                     .last_mut()
-                    .filter(|a| a.status == Status::Running)
+                    .filter(|a| matches!(a.status, Status::Running | Status::Paused))
                 {
                     attempt.status = Status::Cancelled;
                     attempt.finished_at = Some(at);

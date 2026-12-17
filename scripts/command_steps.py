@@ -84,3 +84,34 @@ def exercise_commands(app, home):
     app.click("Iterations")
     app.click("Iteration 1")
     app.expect("Stopping condition unmet", "verified", "[Redacted]")
+
+    # Inspect a completed recovery through both installed clients.
+    review = {"id": "review", "prompt": "Review", "result": {}, "outputs": outputs,
+              "recovery": {"invalidOutput": {"maxRetries": 1, "delaySeconds": 1, "fallback": "stop"}}}
+    recovery = {"version": 1, "name": "Correction", "inputs": empty,
+                "steps": [review, {"id": "stop", "result": {}, "outputs": empty}]}
+    (folder / "correction.workflow.json").write_text(json.dumps(recovery))
+    app.click("Dashboard")
+    app.click("Open Workflow")
+    app.click("Change Workflow")
+    fill("file", "correction.workflow.json")
+    app.click("Load Workflow")
+    app.expect("Correction")
+    app.click("Trust and grants")
+    app.expect("No agent grants")
+    fill("agentLabel", "Recovery-observer")
+    app.click("Grant access")
+    app.expect("Copy this credential now")
+    token = app.evaluate("return document.querySelector('.workflow-access input[readonly]').value")
+    app.click("Trust and grants")
+    app.click("Start Workflow")
+    app.expect("Review execution")
+    app.call(app.element("//input[@name='decisionReason']") + "/value", {"text": "Exercise recovery"})
+    app.click("Approve")
+    app.expect("Attempt 2", "Continue to stop")
+    app.click("Attempt 1")
+    app.expect("Request a corrected result", "Retry scheduled", "invalidOutput")
+    observation = call(home, token, "watch", {"after": 0})
+    attempts = observation["runs"][0]["steps"][0]["attempts"]
+    assert attempts[0]["recovery"]["retryAt"] <= attempts[1]["startedAt"]
+    assert attempts[1]["recovery"]["fallback"] == "stop"

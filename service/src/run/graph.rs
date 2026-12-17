@@ -42,6 +42,7 @@ impl Run {
             .collect();
         Self {
             loop_pause: None,
+            retry_at: None,
             inputs: None,
             outputs: None,
             id,
@@ -66,6 +67,13 @@ impl Run {
         at: i64,
         events: &mut Vec<Value>,
     ) {
+        if self
+            .retry_at
+            .is_some_and(|t| t > at || self.status == Status::Paused)
+        {
+            return;
+        }
+        self.retry_at = None;
         let snapshot = self.snapshot.as_ref().unwrap();
 
         let mut context = json!({"inputs":snapshot.inputs,"steps":{},"loop":iteration.unwrap_or_else(||json!({"index":1,"history":[]}))});
@@ -95,7 +103,7 @@ impl Run {
                     return;
                 }
                 let due_at = at + def["waitSeconds"].as_f64().unwrap_or_default() as i64 * 1000;
-                let prompt = crate::workflow::prompt(def, &snapshot.files).map(|text| {
+                let mut prompt = crate::workflow::prompt(def, &snapshot.files).map(|text| {
                     crate::workflow::interpolate(text, |reference| {
                         let value = resolve(&context, reference);
                         Ok(value
@@ -105,6 +113,18 @@ impl Run {
                     })
                     .expect("validated prompt")
                 });
+                if let Some(previous) = step.attempts.last()
+                    && previous
+                        .recovery
+                        .as_ref()
+                        .is_some_and(|r| r["category"] == "invalidOutput")
+                    && let Some(text) = &mut prompt
+                {
+                    text.push_str(&format!(
+                        "\nCorrect the previous result to satisfy the output schema. {}",
+                        previous.error.as_deref().unwrap_or_default()
+                    ));
+                }
                 step.attempts.push(Attempt {
                     number: step.attempts.len() + 1,
                     started_at: at,
@@ -117,11 +137,16 @@ impl Run {
                     error: None,
                     prompt,
                     profile: def.get("profile").cloned(),
+                    recovery: None,
+                    external: super::external::External::plan(def),
                     resources: def
                         .get("command")
                         .and_then(|_| crate::execution::resources(&def["profile"]).ok()),
                 });
-                if def.get("command").is_some() || due_at > at {
+                if def.get("command").is_some()
+                    || step.attempts.last().unwrap().external.is_some()
+                    || due_at > at
+                {
                     events.push(self.event("stepStarted", at));
                     return;
                 }
@@ -149,7 +174,9 @@ impl Run {
                     Ok(None) => return,
                     Err(error) => Err(error),
                 }
-            } else if def.get("command").is_some() {
+            } else if def.get("command").is_some()
+                || step.attempts.last().unwrap().external.is_some()
+            {
                 let attempt = step.attempts.last().unwrap();
                 if let Some(error) = &attempt.error {
                     Err(anyhow::anyhow!("{error}"))
@@ -199,20 +226,37 @@ impl Run {
                     } else {
                         format!("Step {}.outputs{error}", step.id)
                     };
-                    attempt.status = Status::Failed;
-                    attempt.error = Some(reason.clone());
-
-                    self.status = Status::Failed;
-                    self.finished_at = Some(at);
-                    let mut event = self.event("failed", at);
-                    event["error"] = json!(reason);
-                    events.push(event);
+                    let category = if def.get("command").is_some()
+                        && attempt
+                            .outputs
+                            .as_ref()
+                            .is_some_and(|v| v["timedOut"] == true)
+                    {
+                        "timeout"
+                    } else if (def.get("result").is_some()
+                        || attempt
+                            .external
+                            .as_ref()
+                            .is_some_and(|op| op.kind != super::external::Kind::Command))
+                        && attempt.error.is_none()
+                    {
+                        "invalidOutput"
+                    } else {
+                        "execution"
+                    };
+                    if self.fail_step(category, reason, at, events) {
+                        continue;
+                    }
                     return;
                 }
             };
             context["steps"][&step.id] = json!({"outputs":outputs});
             let repair = def.get("command").is_some() && outputs["exitCode"] != 0;
             if repair {
+                fallback = def["recovery"]["testFailure"]["fallback"].as_str();
+                attempt.recovery = Some(
+                    json!({"category":"testFailure","fallback":fallback,"nextAction":"Follow repair route"}),
+                );
                 attempt.error = Some(format!(
                     "Command exited with status {}. Following its recovery route.",
                     outputs["exitCode"]

@@ -1,10 +1,24 @@
-use super::{Run, Status};
+use super::{
+    Run, Status,
+    external::{Action, External, Failure, Kind},
+};
 use crate::{Service, Store, execution, now};
 use anyhow::{Context, Result};
 use serde_json::{Value, json};
 use std::sync::Arc;
 
 impl Run {
+    // Include every call and Iteration. Identity is stable across a worker
+    // restart and distinct for a fresh Attempt even with a frozen clock.
+    pub(crate) fn operation_key(&self) -> String {
+        let scope = json!([
+            self.coordinator,
+            self.started_at,
+            self.command_event("operation", 0)
+        ]);
+        crate::workflow::revision(scope.to_string().as_bytes())
+    }
+
     // Only the root stores the frozen tree. Traverse it alongside the active
     // invocations so a command always uses its own definition and approval.
     fn pending_command(&self) -> Option<(&Run, &Value)> {
@@ -24,16 +38,56 @@ impl Run {
                 run = child;
             } else {
                 let def = &snapshot.definition["steps"][run.current];
-                return def.get("command").map(|_| (run, def));
+                return (attempt.external.is_some() || def.get("command").is_some())
+                    .then_some((run, def));
             }
         }
+    }
+
+    fn operation(&self) -> &External {
+        // Commands persisted before recovery support did not record a kind.
+        const LEGACY: External = External::new(Kind::Command);
+        self.steps[self.current]
+            .attempts
+            .last()
+            .unwrap()
+            .external
+            .as_ref()
+            .unwrap_or(&LEGACY)
+    }
+
+    pub(super) fn active_attempt_mut(&mut self) -> &mut super::Attempt {
+        let mut active = &mut self.steps[self.current];
+        while let Some(child) = active.iterations.last_mut() {
+            active = &mut child.steps[child.current];
+        }
+        active.attempts.last_mut().unwrap()
+    }
+
+    fn recover_operation(&mut self) -> Value {
+        let mut event = self.command_event("operationRecovered", now());
+        event["key"] = json!(self.operation_key());
+        let op = self.active_attempt_mut().external.as_mut().unwrap();
+        match op.kind {
+            Kind::Write => {
+                op.action = Action::Verify;
+                event["kind"] = json!("verifyingWrite");
+            }
+            Kind::Session => {
+                op.action = Action::Reattach;
+                event["kind"] = json!("reattachingSession");
+            }
+            Kind::Read => {}
+            Kind::Command => unreachable!("Interrupted commands require inspection"),
+        }
+        event
     }
 
     pub(crate) fn command_pending(&self) -> bool {
         self.pending_command().is_some()
     }
 
-    fn command_event(&self, kind: &str, at: i64) -> Value {
+    pub(super) fn command_event(&self, kind: &str, at: i64) -> Value {
         let mut event = self.event(kind, at);
         let mut step = &self.steps[self.current];
         let mut snapshot = self.snapshot.as_ref().unwrap();
@@ -69,12 +123,18 @@ impl Store {
             .query_map([], |r| r.get(0))?
             .collect::<Result<Vec<i64>, _>>()?;
         for id in ids {
-            self.finish_command(
-                id,
-                Err(anyhow::anyhow!(
-                    "Command interrupted. Inspect the retained Workspace before retrying."
-                )),
-            )?;
+            let mut run = self.load_run(id)?;
+            if let Some((invocation, _)) = run.pending_command()
+                && invocation.operation().kind != Kind::Command
+            {
+                let event = run.recover_operation();
+                let tx = self.0.transaction()?;
+                tx.execute("UPDATE commands SET claimed=0 WHERE id=?", [id])?;
+                Self::save(&tx, &run, vec![event])?;
+                tx.commit()?;
+                continue;
+            }
+            self.finish_command(id, Err(Failure::Interrupted.into()))?;
         }
         Ok(())
     }
@@ -83,27 +143,62 @@ impl Store {
         let mut run = self.load_run(id)?;
         let tx = self.0.transaction()?;
         tx.execute("DELETE FROM commands WHERE id=?", [id])?;
-        if let Some((_, step)) = run.pending_command() {
+        if let Some((invocation, step)) = run.pending_command() {
+            let op = invocation.operation();
+            let remote = op.kind != Kind::Command;
+            let Some(result) = op.outcome(result, &step["outputs"]) else {
+                let event = run.recover_operation();
+                Self::save(&tx, &run, vec![event])?;
+                tx.commit()?;
+                return Ok(());
+            };
             let at = now();
-            let mut event = run.command_event("commandFinished", at);
+            let mut event = run.command_event(
+                if remote {
+                    "operationFinished"
+                } else {
+                    "commandFinished"
+                },
+                at,
+            );
             let error = result
                 .as_ref()
                 .ok()
+                .filter(|_| !remote)
                 .and_then(|out| command_failure(step, out));
-            let mut active = &mut run.steps[run.current];
-            while let Some(child) = active.iterations.last_mut() {
-                active = &mut child.steps[child.current];
+            if remote {
+                event["key"] = json!(run.operation_key());
             }
-            let a = active.attempts.last_mut().unwrap();
+            let a = run.active_attempt_mut();
             match result {
                 Ok(out) => {
-                    for field in ["exitCode", "timedOut", "durationMs"] {
-                        event[field] = out[field].clone();
+                    if a.external
+                        .as_ref()
+                        .is_some_and(|op| op.action == Action::Verify)
+                    {
+                        event["kind"] = json!("writeConfirmed");
+                    } else if a
+                        .external
+                        .as_ref()
+                        .is_some_and(|op| op.action == Action::Reattach)
+                    {
+                        event["kind"] = json!("sessionReattached");
+                    } else if !remote {
+                        for field in ["exitCode", "timedOut", "durationMs"] {
+                            event[field] = out[field].clone();
+                        }
                     }
                     a.error = error;
                     a.outputs = Some(out);
                 }
-                Err(e) => a.error = Some(e.to_string()),
+                Err(e) => {
+                    if let Some(failure) = e.downcast_ref::<Failure>() {
+                        a.external
+                            .get_or_insert_with(|| External::new(Kind::Command))
+                            .failure = Some(*failure);
+                    }
+                    a.error = Some(e.to_string());
+                }
             }
             let mut events = vec![event];
             run.advance_graph(&tx, None, at, &mut events);
@@ -152,10 +247,19 @@ impl Service {
 
     fn execute(&self, id: i64) -> Result<Value> {
         let run = self.store.lock().unwrap().load_run(id)?;
+        let (invocation, step) = run.pending_command().context("Command unavailable")?;
+        let attempt = invocation.steps[invocation.current]
+            .attempts
+            .last()
+            .unwrap();
+        if invocation.operation().kind != Kind::Command {
+            return invocation
+                .operation()
+                .execute(&run, attempt.prompt.as_deref());
+        }
         let ws = run.workspace.as_ref().context(
             "Register the repository and start a Project Workflow to use a Command Step",
         )?;
-        let (invocation, step) = run.pending_command().context("Command unavailable")?;
         execution::resources(&step["profile"])?;
         ws.verify()?;
         execution::run(
@@ -184,7 +288,7 @@ impl Service {
     }
 }
 
-// A nonzero status is recoverable only through an explicit exitCode edge.
+// A nonzero exit can only take an explicit repair route or matching exitCode edge.
 // A default success edge must never swallow a failed build.
 fn command_failure(step: &Value, out: &Value) -> Option<String> {
     if out["timedOut"] == true {
@@ -200,7 +304,7 @@ fn command_failure(step: &Value, out: &Value) -> Option<String> {
     let Some(code) = out["exitCode"].as_i64() else {
         return Some("Command terminated by signal".into());
     };
-    if code == 0 {
+    if code == 0 || step["recovery"]["testFailure"]["fallback"].is_string() {
         return None;
     }
     let path = format!("steps.{}.outputs.exitCode", step["id"].as_str().unwrap());

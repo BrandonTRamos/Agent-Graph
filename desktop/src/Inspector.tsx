@@ -34,6 +34,14 @@ const labels: Record<string, string> = {
   milestoneReached: "Milestone reached",
   stepFailed: "Step failed · recovery route selected",
   commandOutput: "Command output",
+  retryScheduled: "Retry scheduled",
+  interventionRequired: "Human intervention required",
+  verifyingWrite: "Checking remote outcome",
+  writeConfirmed: "Remote write confirmed",
+  reattachingSession: "Reconnecting to session",
+  sessionReattached: "Session reconnected",
+  operationRecovered: "Resuming read",
+  operationFinished: "Operation finished",
   commandFinished: "Command finished",
   stepStarted: "Step started",
   stepSucceeded: "Step finished",
@@ -100,7 +108,7 @@ export default function Inspector({
                   )
                 : latest(s)?.status === "running",
             ) && "Wait still running. "}
-            Resume to allow the next Step to start.
+            Check the current Step before resuming.
           </p>
         )}
       {run.remainingEffects && (
@@ -168,6 +176,21 @@ function Field({ label, value }: { label: string; value: unknown }) {
   );
 }
 
+function Recovery({ value }: { value?: Attempt["recovery"] }) {
+  if (!value || restricted(value)) return null;
+  return (
+    <p>
+      {redact(value.category)} · {redact(value.nextAction)}
+      {value.retryAt != null && (
+        <>
+          {" "}
+          · Retry scheduled for <Time at={value.retryAt} />
+        </>
+      )}
+    </p>
+  );
+}
+
 function Event({ event: e }: { event: Activity }) {
   if (restricted(e)) return <article>Restricted</article>;
   return (
@@ -200,7 +223,8 @@ function Event({ event: e }: { event: Activity }) {
           {e.milestone && " · " + redact(e.milestone)}
         </p>
       )}
-      {e.branchId && e.error && <p role="alert">{redact(e.error)}</p>}
+      {e.error && <p role="alert">{redact(e.error)}</p>}
+      {e.callPath && <Recovery value={e.recovery} />}
       {e.tool && <p>{redact(e.tool)}</p>}
       {e.arguments !== undefined && (
         <Field label="Arguments" value={e.arguments} />
@@ -211,7 +235,7 @@ function Event({ event: e }: { event: Activity }) {
       {e.exitCode != null && <small>Exit code {e.exitCode}</small>}
       {e.kind === "routed" && (
         <>
-          <Field label="Conditions" value={e.conditions} />
+          {e.conditions && <Field label="Conditions" value={e.conditions} />}
           <p>→ {e.to ?? "End"}</p>
         </>
       )}
@@ -283,6 +307,7 @@ function Panel({
               !step.parallel &&
               !step.iterations &&
               !attempt.resources &&
+              !attempt.external &&
               attempt.dueAt && (
                 <>
                   Due <Time at={attempt.dueAt} />
@@ -291,6 +316,7 @@ function Panel({
             )}
           </p>
         )}
+        <Recovery value={attempt?.recovery} />
         {reason(attempt) ??
           (step.reason && redact(step.reason)) ??
           (!attempt && skipReason(run, step, events))}

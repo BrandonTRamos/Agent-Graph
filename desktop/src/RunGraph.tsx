@@ -12,16 +12,25 @@ import { Timer, Terminal } from "lucide-react";
 import { ParallelBranches, capacity } from "./ParallelBranches";
 import { restricted } from "./evidence";
 import { capitalize, latest, reason, stateOf, Status } from "./presentation";
-import type { Run, Activity, Step } from "./service";
+import type { Run, Activity, Step, Definition } from "./service";
 
 function definitions(run: Run) {
   return run.snapshot?.definition.steps ?? run.steps;
 }
 
+function targetsOf(step: Definition) {
+  const destinations = new Set(step.next?.map((edge) => edge.to));
+  if (step.loop?.fallback) destinations.add(step.loop.fallback);
+  for (const rule of Object.values(step.recovery ?? {})) {
+    if (rule.fallback) destinations.add(rule.fallback);
+  }
+  return destinations;
+}
+
 export function skipReason(run: Run, step: Step, events: Activity[]) {
   if (step.attempts.length) return "Restricted";
   const upstream = definitions(run).filter((source) =>
-    source.next?.some((edge) => edge.to === step.id),
+    targetsOf(source).has(step.id),
   );
   const route = events
     .filter(
@@ -108,13 +117,8 @@ export function RunGraph({
   const implicit = !run.snapshot && !graph.some((def) => def.next);
   for (const [i, source] of graph.entries()) {
     const targets =
-      implicit && graph[i + 1]
-        ? [{ to: graph[i + 1].id }]
-        : [
-            ...(source.next ?? []),
-            ...(source.loop?.fallback ? [{ to: source.loop.fallback }] : []),
-          ];
-    for (const { to } of targets) {
+      implicit && graph[i + 1] ? [graph[i + 1].id] : targetsOf(source);
+    for (const to of targets) {
       const target = steps.get(to);
       if (!target) continue;
       const active = routes.has(source.id)
