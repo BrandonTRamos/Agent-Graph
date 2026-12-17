@@ -323,6 +323,7 @@ impl Service {
                 self.workspace_action(id, op)
             }
             _ if grant.is_some() => bail!("This operation requires a person using the desktop"),
+            Operation::ListWorkflows => self.list_workflows(),
             Operation::SetNotifications {
                 id,
                 native,

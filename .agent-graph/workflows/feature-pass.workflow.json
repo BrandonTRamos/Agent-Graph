@@ -1,6 +1,11 @@
 {
   "version": 1,
-  "name": "Agent Graph · Astra, tests, Opus and Neon, PR and CI",
+  "name": "Feature delivery pass",
+  "description": "Run one delivery pass. Implement and test the change, get independent reviews from Opus and Neon, then open or update the PR and check Linux CI. Return failures to the next pass.",
+  "metadata": {
+    "role": "subworkflow",
+    "internal": true
+  },
   "inputs": {
     "type": "object",
     "properties": {
@@ -30,6 +35,14 @@
   "steps": [
     {
       "id": "implement",
+      "name": "Implement the change",
+      "position": {
+        "editorGroup": "1. Implement & Test"
+      },
+      "metadata": {
+        "summary": "Astra uses the request and any previous feedback to commit a fix with regression tests and draft the PR.",
+        "internal": false
+      },
       "profile": "developer",
       "agent": {
         "provider": "codex",
@@ -65,12 +78,23 @@
       },
       "next": [
         {
-          "to": "candidate"
+          "to": "candidate",
+          "metadata": {
+            "label": "Change committed"
+          }
         }
       ]
     },
     {
       "id": "candidate",
+      "name": "Check the new commit",
+      "position": {
+        "editorGroup": "1. Implement & Test"
+      },
+      "metadata": {
+        "summary": "Confirm the reported commit is checked out, differs from the base and previous attempt, and has no uncommitted changes.",
+        "internal": true
+      },
       "profile": "readOnly",
       "command": {
         "argv": [
@@ -115,12 +139,23 @@
       },
       "next": [
         {
-          "to": "build"
+          "to": "build",
+          "metadata": {
+            "label": "New commit confirmed"
+          }
         }
       ]
     },
     {
       "id": "build",
+      "name": "Build the desktop app",
+      "position": {
+        "editorGroup": "1. Implement & Test"
+      },
+      "metadata": {
+        "summary": "Install dependencies from the offline cache, type-check the frontend and build the app.",
+        "internal": false
+      },
       "profile": "developer",
       "command": {
         "argv": [
@@ -165,12 +200,23 @@
       },
       "next": [
         {
-          "to": "test"
+          "to": "test",
+          "metadata": {
+            "label": "Build passed"
+          }
         }
       ]
     },
     {
       "id": "test",
+      "name": "Run delivery tests",
+      "position": {
+        "editorGroup": "1. Implement & Test"
+      },
+      "metadata": {
+        "summary": "Test branch validation, PR updates, retry behavior and the Linux CI requirement.",
+        "internal": false
+      },
       "profile": "developer",
       "command": {
         "argv": [
@@ -215,12 +261,23 @@
       },
       "next": [
         {
-          "to": "verify"
+          "to": "verify",
+          "metadata": {
+            "label": "Tests passed"
+          }
         }
       ]
     },
     {
       "id": "verify",
+      "name": "Recheck the checkout",
+      "position": {
+        "editorGroup": "1. Implement & Test"
+      },
+      "metadata": {
+        "summary": "Confirm the build and tests left the same commit checked out and the working tree clean.",
+        "internal": true
+      },
       "profile": "readOnly",
       "command": {
         "argv": [
@@ -263,12 +320,23 @@
       },
       "next": [
         {
-          "to": "assign"
+          "to": "assign",
+          "metadata": {
+            "label": "Commit unchanged"
+          }
         }
       ]
     },
     {
       "id": "assign",
+      "name": "Assign review areas",
+      "position": {
+        "editorGroup": "2. Multi-Agent Review"
+      },
+      "metadata": {
+        "summary": "Ask Opus to check logic and failure paths, and Neon to check integration and test coverage.",
+        "internal": true
+      },
       "profile": "readOnly",
       "scriptFile": "assign.ts",
       "typescript": {
@@ -300,12 +368,23 @@
       },
       "next": [
         {
-          "to": "review"
+          "to": "review",
+          "metadata": {
+            "label": "Reviewers assigned"
+          }
         }
       ]
     },
     {
       "id": "review",
+      "name": "Review the proposed change",
+      "position": {
+        "editorGroup": "2. Multi-Agent Review"
+      },
+      "metadata": {
+        "summary": "Opus and Neon review the full change against the feature request and report any blockers.",
+        "internal": false
+      },
       "outputs": {
         "type": "object",
         "properties": {
@@ -360,10 +439,16 @@
           "when": {
             "ref": "steps.review.outputs.approved",
             "equals": false
+          },
+          "metadata": {
+            "label": "Changes requested"
           }
         },
         {
-          "to": "accepted"
+          "to": "accepted",
+          "metadata": {
+            "label": "Approved"
+          }
         }
       ],
       "profile": "readOnly",
@@ -377,6 +462,14 @@
     },
     {
       "id": "repair",
+      "name": "Request another pass",
+      "position": {
+        "editorGroup": "2. Multi-Agent Review"
+      },
+      "metadata": {
+        "summary": "Return a failed build, test failure or review finding to the next implementation pass.",
+        "internal": true
+      },
       "result": {
         "retry": true
       },
@@ -394,12 +487,23 @@
       },
       "next": [
         {
-          "to": "state"
+          "to": "state",
+          "metadata": {
+            "label": "Retry needed"
+          }
         }
       ]
     },
     {
       "id": "accepted",
+      "name": "Record the approved commit",
+      "position": {
+        "editorGroup": "2. Multi-Agent Review"
+      },
+      "metadata": {
+        "summary": "Keep the exact commit the reviewers approved for publication.",
+        "internal": true
+      },
       "result": {
         "reviewedHead": "{{ steps.review.outputs.reviewedHead }}"
       },
@@ -416,12 +520,23 @@
       },
       "next": [
         {
-          "to": "choose"
+          "to": "choose",
+          "metadata": {
+            "label": "Approved commit recorded"
+          }
         }
       ]
     },
     {
       "id": "choose",
+      "name": "Choose how to publish",
+      "position": {
+        "editorGroup": "3. Publish PR"
+      },
+      "metadata": {
+        "summary": "Reuse the previous PR if one exists. Otherwise open a new one.",
+        "internal": true
+      },
       "result": {},
       "outputs": {
         "type": "object",
@@ -435,15 +550,29 @@
             "ref": "loop.previous.state.outputs.pull",
             "fallback": 0,
             "equals": 0
+          },
+          "metadata": {
+            "label": "Open new PR"
           }
         },
         {
-          "to": "update"
+          "to": "update",
+          "metadata": {
+            "label": "Update existing PR"
+          }
         }
       ]
     },
     {
       "id": "publish",
+      "name": "Open the pull request",
+      "position": {
+        "editorGroup": "3. Publish PR"
+      },
+      "metadata": {
+        "summary": "Push the approved commit and open a PR against main with the prepared title and description.",
+        "internal": false
+      },
       "profile": "maintainer",
       "github": {
         "action": "publish",
@@ -477,12 +606,23 @@
       },
       "next": [
         {
-          "to": "pull"
+          "to": "pull",
+          "metadata": {
+            "label": "PR opened"
+          }
         }
       ]
     },
     {
       "id": "update",
+      "name": "Update the pull request",
+      "position": {
+        "editorGroup": "3. Publish PR"
+      },
+      "metadata": {
+        "summary": "Push the new reviewed commit to the existing PR after checking its previous commit.",
+        "internal": false
+      },
       "profile": "maintainer",
       "github": {
         "action": "publish",
@@ -518,12 +658,23 @@
       },
       "next": [
         {
-          "to": "pull"
+          "to": "pull",
+          "metadata": {
+            "label": "PR updated"
+          }
         }
       ]
     },
     {
       "id": "pull",
+      "name": "Confirm the PR number",
+      "position": {
+        "editorGroup": "3. Publish PR"
+      },
+      "metadata": {
+        "summary": "Require exactly one PR number from the open or update step.",
+        "internal": true
+      },
       "profile": "readOnly",
       "scriptFile": "published-pull.ts",
       "typescript": {
@@ -561,12 +712,23 @@
       },
       "next": [
         {
-          "to": "inspect"
+          "to": "inspect",
+          "metadata": {
+            "label": "PR identified"
+          }
         }
       ]
     },
     {
       "id": "inspect",
+      "name": "Check GitHub reviews and CI",
+      "position": {
+        "editorGroup": "4. Verify CI"
+      },
+      "metadata": {
+        "summary": "Wait up to an hour for GitHub checks on the reviewed commit and collect review feedback.",
+        "internal": false
+      },
       "profile": "readOnly",
       "github": {
         "action": "inspectPull",
@@ -621,12 +783,23 @@
       },
       "next": [
         {
-          "to": "state"
+          "to": "state",
+          "metadata": {
+            "label": "Results received"
+          }
         }
       ]
     },
     {
       "id": "state",
+      "name": "Return the pass result",
+      "position": {
+        "editorGroup": "4. Verify CI"
+      },
+      "metadata": {
+        "summary": "Require a successful Agent Graph Linux run before reporting success. Keep the previous PR details if this pass stopped locally.",
+        "internal": true
+      },
       "profile": "readOnly",
       "scriptFile": "state.ts",
       "typescript": {
