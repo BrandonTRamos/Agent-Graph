@@ -110,6 +110,7 @@ export interface Step extends Visibility, Definition {
   attempts: Attempt[];
 }
 export interface Activity extends Visibility {
+  github?: unknown;
   callPath?: {
     file: string;
     stepId: string;

@@ -33,6 +33,8 @@ const labels: Record<string, string> = {
   branchSucceeded: "Branch finished",
   milestoneReached: "Milestone reached",
   stepFailed: "Step failed · recovery route selected",
+  githubProgress: "GitHub requirements updated",
+  githubFinished: "GitHub operation finished",
   commandOutput: "Command output",
   commandFinished: "Command finished",
   stepStarted: "Step started",
@@ -201,6 +203,7 @@ function Event({ event: e }: { event: Activity }) {
         </p>
       )}
       {e.branchId && e.error && <p role="alert">{redact(e.error)}</p>}
+      {e.github !== undefined && <Field label="GitHub" value={e.github} />}
       {e.tool && <p>{redact(e.tool)}</p>}
       {e.arguments !== undefined && (
         <Field label="Arguments" value={e.arguments} />

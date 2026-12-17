@@ -1,3 +1,4 @@
+import { GitHubFields } from "./GitHub";
 import { CallSetup } from "./Composition";
 import { CommandFields } from "./Command";
 import { Routes } from "./Routes";
@@ -46,13 +47,15 @@ export function Inspector({
               ? "Loop"
               : step.subworkflow
                 ? "Subworkflow"
-                : step.command
-                  ? "Command"
-                  : step.parallel
-                    ? "Parallel"
-                    : step.waitSeconds
-                      ? "Wait"
-                      : "Data"}{" "}
+                : step.github
+                  ? "GitHub"
+                  : step.command
+                    ? "Command"
+                    : step.parallel
+                      ? "Parallel"
+                      : step.waitSeconds
+                        ? "Wait"
+                        : "Data"}{" "}
             Step
           </b>
           <small>{step.id}</small>
@@ -110,6 +113,8 @@ export function Inspector({
           </datalist>
           {step.subworkflow ? (
             <CallSetup {...{ draft, step, update, project }} />
+          ) : step.github ? (
+            <GitHubFields step={step} update={update} />
           ) : step.command ? (
             <CommandFields step={step} update={update} />
           ) : !step.result ? (

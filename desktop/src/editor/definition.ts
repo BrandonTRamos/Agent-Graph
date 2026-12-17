@@ -1,3 +1,4 @@
+import type { GitHub } from "./GitHub";
 import type { Command, Profile } from "./Command";
 import type { XYPosition } from "@xyflow/react";
 
@@ -45,6 +46,8 @@ export interface Step {
     fallback?: string;
   };
   command?: Command;
+  github?: GitHub;
+  approval?: string;
   profile?: Profile;
   id: string;
   name?: string;

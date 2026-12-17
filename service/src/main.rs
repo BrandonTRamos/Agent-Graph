@@ -1,6 +1,7 @@
 mod approval;
 mod authority;
 mod execution;
+mod github;
 mod projects;
 mod run;
 mod store;

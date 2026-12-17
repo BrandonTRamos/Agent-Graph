@@ -117,11 +117,22 @@ impl Run {
                     error: None,
                     prompt,
                     profile: def.get("profile").cloned(),
-                    resources: def
-                        .get("command")
-                        .and_then(|_| crate::execution::resources(&def["profile"]).ok()),
+                    resources: if let Some(config) = def.get("github") {
+                        Some(
+                            crate::workflow::map_result(
+                                config,
+                                &Value::Null,
+                                "github",
+                                &|text, _| Ok(resolve(&context, text)),
+                            )
+                            .expect("validated GitHub references"),
+                        )
+                    } else {
+                        def.get("command")
+                            .and_then(|_| crate::execution::resources(&def["profile"]).ok())
+                    },
                 });
-                if def.get("command").is_some() || due_at > at {
+                if def.get("command").is_some() || def.get("github").is_some() || due_at > at {
                     events.push(self.event("stepStarted", at));
                     return;
                 }
@@ -149,7 +160,7 @@ impl Run {
                     Ok(None) => return,
                     Err(error) => Err(error),
                 }
-            } else if def.get("command").is_some() {
+            } else if def.get("command").is_some() || def.get("github").is_some() {
                 let attempt = step.attempts.last().unwrap();
                 if let Some(error) = &attempt.error {
                     Err(anyhow::anyhow!("{error}"))
@@ -192,7 +203,9 @@ impl Run {
             }) {
                 Ok(v) => v,
                 Err(error) => {
-                    let reason = if def.get("command").is_some() {
+                    let reason = if def.get("github").is_some() {
+                        format!("Step {}.github: {error:#}", step.id)
+                    } else if def.get("command").is_some() {
                         format!("Step {}.command: {error:#}", step.id)
                     } else if def.get("parallel").is_some() {
                         format!("Step {}.parallel: {error:#}", step.id)

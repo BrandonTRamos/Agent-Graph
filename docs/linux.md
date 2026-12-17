@@ -8,7 +8,7 @@ Use a Linux desktop with systemd user sessions, a current stable Rust toolchain 
 
 ```sh
 apt-get update
-apt-get install -y git bubblewrap gcc-13 build-essential pkg-config libwebkit2gtk-4.1-dev libgtk-3-dev \
+apt-get install -y git bubblewrap gcc-13 cmake build-essential pkg-config libwebkit2gtk-4.1-dev libgtk-3-dev \
   libssl-dev librsvg2-dev xvfb xauth dbus-daemon webkit2gtk-driver desktop-file-utils python3 python3-websockets
 ```
 

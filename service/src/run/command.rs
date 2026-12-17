@@ -24,7 +24,10 @@ impl Run {
                 run = child;
             } else {
                 let def = &snapshot.definition["steps"][run.current];
-                return def.get("command").map(|_| (run, def));
+                return def
+                    .get("command")
+                    .or_else(|| def.get("github"))
+                    .map(|_| (run, def));
             }
         }
     }
@@ -69,6 +72,17 @@ impl Store {
             .query_map([], |r| r.get(0))?
             .collect::<Result<Vec<i64>, _>>()?;
         for id in ids {
+            if self
+                .load_run(id)?
+                .pending_command()
+                .is_some_and(|(_, def)| def.get("github").is_some())
+            {
+                // The GitHub broker journals each write before dispatch and
+                // rechecks its postcondition even after process death.
+                self.0
+                    .execute("UPDATE commands SET claimed=0 WHERE id=?", [id])?;
+                continue;
+            }
             self.finish_command(
                 id,
                 Err(anyhow::anyhow!(
@@ -85,11 +99,26 @@ impl Store {
         tx.execute("DELETE FROM commands WHERE id=?", [id])?;
         if let Some((_, step)) = run.pending_command() {
             let at = now();
-            let mut event = run.command_event("commandFinished", at);
-            let error = result
-                .as_ref()
-                .ok()
-                .and_then(|out| command_failure(step, out));
+            let github = step.get("github").is_some();
+            let mut event = run.command_event(
+                if github {
+                    "githubFinished"
+                } else {
+                    "commandFinished"
+                },
+                at,
+            );
+            let error = if step["github"]["action"] == "merge"
+                && result.as_ref().is_ok_and(|v| v["status"] != "merged")
+            {
+                Some("Merge blocked. Inspect the reviewed revision, required checks and GitHub reviews.".into())
+            } else {
+                result
+                    .as_ref()
+                    .ok()
+                    .filter(|_| !github)
+                    .and_then(|out| command_failure(step, out))
+            };
             let mut active = &mut run.steps[run.current];
             while let Some(child) = active.iterations.last_mut() {
                 active = &mut child.steps[child.current];
@@ -97,8 +126,12 @@ impl Store {
             let a = active.attempts.last_mut().unwrap();
             match result {
                 Ok(out) => {
-                    for field in ["exitCode", "timedOut", "durationMs"] {
-                        event[field] = out[field].clone();
+                    if github {
+                        event["github"] = out.clone()
+                    } else {
+                        for field in ["exitCode", "timedOut", "durationMs"] {
+                            event[field] = out[field].clone();
+                        }
                     }
                     a.error = error;
                     a.outputs = Some(out);
@@ -153,9 +186,38 @@ impl Service {
     fn execute(&self, id: i64) -> Result<Value> {
         let run = self.store.lock().unwrap().load_run(id)?;
         let ws = run.workspace.as_ref().context(
-            "Register the repository and start a Project Workflow to use a Command Step",
+            "Register the repository and start a Project Workflow to use a Command Step or GitHub Step",
         )?;
         let (invocation, step) = run.pending_command().context("Command unavailable")?;
+        if step.get("github").is_some() {
+            let attempt = invocation.steps[invocation.current]
+                .attempts
+                .last()
+                .unwrap();
+            let args = attempt
+                .resources
+                .as_ref()
+                .context("Missing GitHub operation")?;
+            let mut event = run.command_event("github", 0);
+            // Attempts share a remote identity. Loop Iterations do not.
+            event.as_object_mut().unwrap().remove("attempt");
+            for call in event["callPath"].as_array_mut().into_iter().flatten() {
+                call.as_object_mut().unwrap().remove("attempt");
+            }
+            let identity = crate::workflow::revision(&serde_json::to_vec(&(event, &ws.path))?);
+            return crate::github::execute(
+                ws,
+                args,
+                &step["profile"],
+                crate::github::Journal {
+                    service: self,
+                    id,
+                    identity,
+                    progress: run.command_event("githubProgress", 0),
+                    started: attempt.started_at,
+                },
+            );
+        }
         execution::resources(&step["profile"])?;
         ws.verify()?;
         execution::run(
