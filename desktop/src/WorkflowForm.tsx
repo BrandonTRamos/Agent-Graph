@@ -3,23 +3,8 @@ import { invoke } from "@tauri-apps/api/core";
 import { FolderOpen, Play } from "lucide-react";
 import "./workflow.css";
 
-interface Field {
-  type: "string" | "integer" | "number" | "boolean" | "object" | "array";
-  title?: string;
-  description?: string;
-  minimum?: number;
-  maximum?: number;
-  enum?: unknown[];
-  default?: unknown;
-}
-
-interface Workflow {
-  revision: string;
-  definition: {
-    name: string;
-    inputs: { properties: Record<string, Field>; required?: string[] };
-  };
-}
+import type {Field, Source, Workflow} from "./editor/definition";
+import {WorkflowEditor} from "./editor/WorkflowEditor";
 
 function control(name: string, field: Field, required: boolean) {
   const options =
@@ -86,11 +71,12 @@ export function WorkflowForm({
   const dialog = useRef<HTMLDialogElement>(null);
   const [workflow, setWorkflow] = useState<Workflow>();
   const [projectScope, setProjectScope] = useState(false);
-  const [source, setSource] = useState<{ file: string; project?: string }>();
+  const [source, setSource] = useState<Source>();
+  const [editing, setEditing] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const schema = workflow?.definition.inputs;
-  async function submit(form: HTMLFormElement) {
+  async function submit(form: HTMLFormElement, create: boolean) {
     setBusy(true);
     setError("");
     try {
@@ -112,6 +98,11 @@ export function WorkflowForm({
           file: String(data.get("file")),
           project: projectScope ? String(data.get("project")) : undefined,
         };
+        if (create) {
+          setSource(source);
+          setEditing(true);
+          return;
+        }
         const loaded = await invoke<Workflow>("act", {
           operation: { op: "loadWorkflow", source },
         });
@@ -135,13 +126,15 @@ export function WorkflowForm({
         Open Workflow
       </button>
       <dialog
-        className="workflow"
+        className={editing ? "editor" : "workflow"}
         ref={dialog}
         aria-labelledby="workflow-title"
         onCancel={(e) => {
-          if (busy) e.preventDefault();
+          if (busy || editing) e.preventDefault();
         }}
       >
+        {editing && source ? <WorkflowEditor source={source} initial={workflow} disabled={disabled}
+          onExit={saved => { setWorkflow(saved); setEditing(false); setError(""); }}/> : <>
         <div className="row">
           <h1 id="workflow-title">
             {workflow?.definition.name ?? "Open Workflow"}
@@ -158,7 +151,7 @@ export function WorkflowForm({
           key={workflow?.revision ?? "source"}
           onSubmit={(e) => {
             e.preventDefault();
-            void submit(e.currentTarget);
+            void submit(e.currentTarget, (e.nativeEvent as SubmitEvent).submitter?.getAttribute("value")==="new");
           }}
         >
           <fieldset disabled={busy}>
@@ -222,6 +215,7 @@ export function WorkflowForm({
                 </small>
               </>
             )}
+            {workflow && <button type="button" className="btn" onClick={()=>setEditing(true)}>Edit Workflow</button>}
             {error && <p role="alert">{error}</p>}
             <div className="row">
               {workflow && (
@@ -246,9 +240,11 @@ export function WorkflowForm({
                   "Load Workflow"
                 )}
               </button>
+              {!workflow && <button className="btn" value="new" disabled={disabled}>New Workflow</button>}
             </div>
           </fieldset>
         </form>
+      </>}
       </dialog>
     </>
   );

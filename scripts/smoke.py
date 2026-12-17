@@ -2,6 +2,7 @@
 from smoke_projects import check_projects
 import json
 from workflow_form import exercise_workflow_form
+from workflow_editor import exercise_editor
 import os
 from pathlib import Path
 import socket
@@ -128,6 +129,7 @@ def smoke(home):
             app.expect("Running", "Attempt 1", "Attempt 2", "Run retried")
             exercise_workflow_form(app, home)
             check_projects(app, home)
+            exercise_editor(app, home)
             app.close()
         finally:
             driver.terminate()
