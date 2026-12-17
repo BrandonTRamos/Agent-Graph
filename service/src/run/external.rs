@@ -9,6 +9,7 @@ use serde_json::Value;
 #[serde(rename_all = "camelCase")]
 pub(crate) enum Kind {
     Command,
+    Journal,
     Read,
     Write,
     Session,
@@ -74,6 +75,12 @@ impl External {
     }
 
     pub(super) fn plan(def: &Value) -> Option<Self> {
+        if let Some(github) = def.get("github") {
+            return Some(Self::new(match github["action"].as_str() {
+                Some("readIssue" | "inspectPull" | "readiness") => Kind::Read,
+                _ => Kind::Journal,
+            }));
+        }
         if def.get("command").is_some() {
             return Some(Self::new(Kind::Command));
         }
@@ -103,7 +110,7 @@ impl External {
             .as_ref()
             .err()
             .and_then(|e| e.downcast_ref::<Failure>());
-        if matches!(self.kind, Kind::Command | Kind::Read) {
+        if matches!(self.kind, Kind::Command | Kind::Read | Kind::Journal) {
             return Some(result);
         }
         if self.kind == Kind::Session {

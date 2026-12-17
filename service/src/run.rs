@@ -282,7 +282,10 @@ impl Run {
         let uncertain = last.is_some_and(|a| {
             a.deployment.is_none()
                 && a.external.as_ref().is_some_and(|op| {
-                    matches!(op.kind, external::Kind::Session | external::Kind::Write)
+                    matches!(
+                        op.kind,
+                        external::Kind::Session | external::Kind::Write | external::Kind::Journal
+                    )
                 })
                 && matches!(
                     a.status,

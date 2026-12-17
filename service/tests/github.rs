@@ -95,7 +95,7 @@ impl Fixture {
                     let data = data.to_string();
                     let _ = write!(
                         socket,
-                        "HTTP/1.1 {code} Test\r\nContent-Length: {}\r\nContent-Type: application/json\r\nConnection: close\r\n\r\n{data}",
+                        "HTTP/1.1 {code} Test\r\nX-RateLimit-Reset: 2000000000\r\nContent-Length: {}\r\nContent-Type: application/json\r\nConnection: close\r\n\r\n{data}",
                         data.len()
                     );
                 }
@@ -560,16 +560,17 @@ async fn uncertain_write_never_repeats_on_operator_retry() {
     )])
     .await;
     let run = f.done().await;
-    assert_eq!(run["status"], "failed", "{run}");
-    request(&f.state, json!({"op":"retry","id":run["id"]})).await;
+    assert_eq!(run["status"], "paused", "{run}");
+    let retry = request(&f.state, json!({"op":"retry","id":run["id"]})).await;
+    assert!(retry["error"].is_string());
+    let resumed = request(&f.state, json!({"op":"resume","id":run["id"]})).await;
+    assert_eq!(resumed["run"]["status"], "running");
     let run = f.done().await;
-    assert_eq!(run["status"], "failed", "{run}");
-    assert!(
-        run["steps"][0]["attempts"][1]["error"]
-            .as_str()
-            .unwrap()
-            .contains("uncertain")
-    );
+    assert_eq!(run["status"], "paused", "{run}");
+    let attempts = &run["steps"][0]["attempts"];
+    assert_eq!(attempts.as_array().unwrap().len(), 1);
+    assert_eq!(attempts[0]["recovery"]["category"], "unknown");
+    assert!(attempts[0]["error"].as_str().unwrap().contains("uncertain"));
     assert_eq!(writes.load(Ordering::SeqCst), 1);
 }
 #[tokio::test]
@@ -618,4 +619,45 @@ async fn publish_fix_requires_matching_open_pull_before_touching_its_branch() {
             .contains("Unexpected pull request"),
         "{run}"
     );
+}
+
+#[tokio::test]
+async fn github_read_pauses_for_sign_in_then_observes_server_reset() {
+    let mut login = false;
+    let f = Fixture::new(move |_, _| {
+        if login {
+            Some((429, json!({})))
+        } else {
+            login = true;
+            Some((401, json!({})))
+        }
+    })
+    .await;
+    f.start(vec![step(
+        "read",
+        "readOnly",
+        json!({"action":"readIssue","issue":9}),
+    )])
+    .await;
+    let paused = f.done().await;
+    assert_eq!(paused["status"], "paused");
+    assert_eq!(
+        paused["steps"][0]["attempts"][0]["recovery"]["category"],
+        "authentication"
+    );
+    request(&f.state, json!({"op":"resume","id":1})).await;
+    let mut client = connect(&f.state, json!({"op":"watch","after":0})).await;
+    loop {
+        let msg = receive(&mut client).await;
+        let run = &msg["runs"][0];
+        assert_eq!(run["status"], "running");
+        if run["retryAt"].is_number() {
+            assert_eq!(run["retryAt"], 2000000000000_i64);
+            assert_eq!(
+                run["steps"][0]["attempts"][1]["recovery"]["category"],
+                "rateLimit"
+            );
+            break;
+        }
+    }
 }

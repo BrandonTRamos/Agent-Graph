@@ -75,7 +75,7 @@ impl Run {
                 op.action = Action::Reattach;
                 event["kind"] = json!("reattachingSession");
             }
-            Kind::Read => {}
+            Kind::Read | Kind::Journal => {}
             Kind::Command => unreachable!("Interrupted commands require inspection"),
         }
         event
@@ -172,7 +172,7 @@ impl Store {
             } else if script {
                 event["kind"] = json!("scriptFinished");
             }
-            if remote && !script {
+            if remote && !script && !github {
                 event["key"] = json!(run.operation_key());
                 event["kind"] = json!(match op.action {
                     Action::Verify if result.is_ok() => "writeConfirmed",
@@ -234,7 +234,9 @@ impl Store {
                 }
             }
             match result {
-                Ok(Completion::Output(out)) if script || remote => a.outputs = Some(out),
+                Ok(Completion::Output(out)) if script || (remote && !github) => {
+                    a.outputs = Some(out)
+                }
                 Ok(Completion::DeploymentFailed) => {
                     a.error = Some(
                         "Deployment failed. Inspect the target and revision before retrying."
@@ -347,7 +349,7 @@ impl Service {
             }
             return Ok(Completion::Output(result));
         }
-        if invocation.operation().kind != Kind::Command {
+        if invocation.operation().kind != Kind::Command && step.get("github").is_none() {
             let attempt = invocation.steps[invocation.current]
                 .attempts
                 .last()

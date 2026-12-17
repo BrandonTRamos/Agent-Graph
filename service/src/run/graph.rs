@@ -281,10 +281,12 @@ impl Run {
                     {
                         "timeout"
                     } else if (def.get("result").is_some()
-                        || attempt
-                            .external
-                            .as_ref()
-                            .is_some_and(|op| op.kind != super::external::Kind::Command))
+                        || attempt.external.as_ref().is_some_and(|op| {
+                            matches!(
+                                op.kind,
+                                super::external::Kind::Session | super::external::Kind::Read
+                            )
+                        }))
                         && attempt.error.is_none()
                     {
                         "invalidOutput"
