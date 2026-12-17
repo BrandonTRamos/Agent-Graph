@@ -76,6 +76,9 @@ impl Fixture {
         if matches!(strategy, "adjudicated" | "sequentialAdjudicated") {
             reviewers.push(json!({"id":"judge","area":"Dispute resolution","provider":"scripted","model":"fixture","effort":"high"}));
         }
+        self.start_with(strategy, reviewers).await
+    }
+    async fn start_with(&self, strategy: &str, reviewers: Vec<Value>) -> Client {
         let inputs = json!({"repository":self.repo.path(),"base":self.base,"head":self.head,"strategy":strategy,"reviewers":reviewers});
         let mut r=request(&self.state,json!({"op":"startWorkflow","source":{"project":self.repo.path(),"file":"parent.workflow.json"},"inputs":inputs})).await;
         while let Some(decision) = r["run"]["authorization"]["pending"]["id"].as_str() {
@@ -112,6 +115,87 @@ fn waiting(msg: &Value, i: usize) -> bool {
 fn finished(msg: &Value) -> bool {
     !msg["runs"][0]["finishedAt"].is_null()
 }
+fn mixed_reviewers() -> Vec<Value> {
+    vec![
+        json!({"id":"one","area":"Data isolation","provider":"scripted","model":"fixture","effort":"high"}),
+        json!({"id":"two","area":"Concurrency","provider":"scripted-claude","model":"fixture","effort":"high"}),
+    ]
+}
+
+#[tokio::test]
+async fn codex_and_claude_review_the_same_pinned_revision() {
+    let f = Fixture::new().await;
+    let mut c = f.start_with("specialized", mixed_reviewers()).await;
+    let both = until(&mut c, |m| waiting(m, 0) && waiting(m, 1)).await;
+    f.reply(&both, 1, "approve concurrency").await;
+    let partial = until(&mut c, |m| {
+        waiting(m, 0) && round(m)["reviewers"][1]["report"].is_object()
+    })
+    .await;
+    let r = round(&partial);
+    let rows = &r["reviewers"];
+    assert_ne!(rows[0]["session"]["id"], rows[1]["session"]["id"]);
+    for (i, provider) in ["scripted", "scripted-claude"].into_iter().enumerate() {
+        let row = &rows[i];
+        assert_eq!(row["session"]["provider"], provider);
+        assert_eq!(row["session"]["model"], "fixture");
+        assert_eq!(row["session"]["effort"], "high");
+        assert!(
+            row["prompt"]
+                .as_str()
+                .unwrap()
+                .contains(r["diff"].as_str().unwrap())
+        );
+    }
+    assert_eq!(rows[1]["report"]["verdict"], "approve");
+    assert!(partial["runs"][0]["steps"][0]["attempts"][0]["outputs"].is_null());
+    f.reply(&partial, 0, "requestChanges").await;
+    let done = until(&mut c, finished).await;
+    let out = &done["runs"][0]["steps"][0]["attempts"][0]["outputs"];
+    assert_eq!(out["verdict"], "requestChanges");
+    assert_eq!(out["reviewedHead"], f.head);
+    assert_eq!(out["findings"][0]["reviewer"], "one");
+    for (i, id) in ["one", "two"].into_iter().enumerate() {
+        let report = &out["reports"][i];
+        assert_eq!(report["reviewer"], id);
+        assert_eq!(report["base"], f.base);
+        assert_eq!(report["head"], f.head);
+    }
+}
+
+#[tokio::test]
+async fn unsupported_review_assignment_never_substitutes_another_session() {
+    for (field, value) in [
+        ("model", "Fixture"),
+        ("effort", "low"),
+        ("provider", "unavailable"),
+    ] {
+        let f = Fixture::new().await;
+        let mut reviewers = mixed_reviewers();
+        reviewers[0]["id"] = json!("autoA");
+        reviewers[1][field] = json!(value);
+        let mut c = f.start_with("specialized", reviewers).await;
+        let done = until(&mut c, finished).await;
+        assert_eq!(done["runs"][0]["status"], "failed");
+        let rows = &round(&done)["reviewers"];
+        assert_eq!(rows[0]["report"]["head"], f.head);
+        assert_eq!(rows[1][field], value);
+        assert!(rows[1]["session"].is_null());
+        assert!(rows[1]["report"].is_null());
+        assert!(
+            rows[1]["error"]
+                .as_str()
+                .unwrap()
+                .contains(if field == "provider" {
+                    "Provider unavailable"
+                } else {
+                    "Unsupported model or effort"
+                })
+        );
+        assert!(done["runs"][0]["steps"][0]["attempts"][0]["outputs"].is_null());
+    }
+}
+
 #[tokio::test]
 async fn overlapping_fresh_read_only_sessions_return_attributed_split_decision() {
     let f = Fixture::new().await;
@@ -423,23 +507,29 @@ async fn restart_cannot_complete_a_partial_review_after_head_moves() {
 
 #[tokio::test]
 async fn reviewer_sign_in_does_not_clear_another_reviewers_quota_reset() {
-    let f = Fixture::new().await;
-    let mut c = f.start("unanimous").await;
-    let both = until(&mut c, |m| waiting(m, 0) && waiting(m, 1)).await;
-    f.reply(&both, 0, "quota").await;
-    f.reply(&both, 1, "expired").await;
-    let paused = until(&mut c, |m| m["runs"][0]["status"] == "paused").await;
-    assert!(paused["runs"][0]["steps"][0]["attempts"][0]["outputs"].is_null());
-    let resumed = request(&f.state, json!({"op":"resume","id":1})).await;
-    assert_eq!(resumed["run"]["status"], "running");
-    let pending = until(&mut c, |m| {
-        m["runs"][0]["steps"][0]["iterations"][0]["retryAt"].is_number()
-            || waiting(m, 0)
-            || waiting(m, 1)
-    })
-    .await;
-    assert_eq!(
-        pending["runs"][0]["steps"][0]["iterations"][0]["retryAt"],
-        2_000_000_000_000_i64
-    );
+    for mixed in [false, true] {
+        let f = Fixture::new().await;
+        let mut c = if mixed {
+            f.start_with("specialized", mixed_reviewers()).await
+        } else {
+            f.start("unanimous").await
+        };
+        let both = until(&mut c, |m| waiting(m, 0) && waiting(m, 1)).await;
+        f.reply(&both, 0, "quota").await;
+        f.reply(&both, 1, "expired").await;
+        let paused = until(&mut c, |m| m["runs"][0]["status"] == "paused").await;
+        assert!(paused["runs"][0]["steps"][0]["attempts"][0]["outputs"].is_null());
+        let resumed = request(&f.state, json!({"op":"resume","id":1})).await;
+        assert_eq!(resumed["run"]["status"], "running");
+        let pending = until(&mut c, |m| {
+            m["runs"][0]["steps"][0]["iterations"][0]["retryAt"].is_number()
+                || waiting(m, 0)
+                || waiting(m, 1)
+        })
+        .await;
+        assert_eq!(
+            pending["runs"][0]["steps"][0]["iterations"][0]["retryAt"],
+            2_000_000_000_000_i64
+        );
+    }
 }

@@ -155,7 +155,7 @@ impl Store {
                 .is_some_and(|(_, s, _)| s.get("agent").is_some())
             {
                 let error = Err(Failure::Unsupported).context(
-                    "Session interrupted. This Host cannot safely reattach the terminated Codex turn. Inspect the retained Workspace.",
+                    "Session interrupted. This Host cannot safely reattach the terminated provider session. Inspect the retained Workspace.",
                 );
                 self.finish_command(id, error)?;
             } else {

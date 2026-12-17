@@ -8,15 +8,15 @@ use std::{
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
     sync::mpsc::{self, Receiver, RecvTimeoutError},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
-pub fn binary() -> Option<PathBuf> {
+pub fn binary(name: &str) -> Option<PathBuf> {
     let home = PathBuf::from(std::env::var_os("HOME")?);
     [
-        home.join(".local/bin/codex"),
-        PathBuf::from("/usr/local/bin/codex"),
-        PathBuf::from("/usr/bin/codex"),
+        home.join(".local/bin").join(name),
+        PathBuf::from("/usr/local/bin").join(name),
+        PathBuf::from("/usr/bin").join(name),
     ]
     .into_iter()
     .find(|p| p.is_absolute() && p.is_file())
@@ -36,37 +36,7 @@ impl Drop for Peer {
 }
 impl Peer {
     pub fn launch(scripted: bool, history: Option<&Path>) -> Result<Self> {
-        let mut cmd = Command::new("/usr/bin/bwrap");
-        let filter = crate::execution::controller_filter()?;
-        let fd = filter.as_raw_fd();
-        cmd.env_clear().args([
-            "--unshare-all",
-            "--unshare-user",
-            "--disable-userns",
-            "--assert-userns-disabled",
-            "--new-session",
-            "--die-with-parent",
-            "--cap-drop",
-            "ALL",
-            "--proc",
-            "/proc",
-            "--dev",
-            "/dev",
-            "--tmpfs",
-            "/tmp",
-            "--tmpfs",
-            "/home",
-            "--setenv",
-            "HOME",
-            "/home",
-            "--setenv",
-            "CODEX_HOME",
-            "/home",
-            "--chdir",
-            "/tmp",
-            "--seccomp",
-            &fd.to_string(),
-        ]);
+        let (mut cmd, filter) = isolated()?;
         if scripted {
             ensure!(super::scripted_enabled(), "Test provider disabled");
             cmd.args([
@@ -86,7 +56,7 @@ impl Peer {
                 include_str!("../../tests/provider.py"),
             ]);
         } else {
-            let cli = binary().context("Install Codex in ~/.local/bin")?;
+            let cli = binary("codex").context("Install Codex in ~/.local/bin")?;
             let home = std::env::var_os("CODEX_HOME")
                 .map(PathBuf::from)
                 .unwrap_or_else(|| PathBuf::from(std::env::var_os("HOME").unwrap()).join(".codex"));
@@ -124,29 +94,7 @@ impl Peer {
                 "web_search=\"disabled\"",
             ]);
         }
-        unsafe {
-            cmd.pre_exec(move || {
-                if libc::fcntl(fd, libc::F_SETFD, 0) < 0
-                    || libc::prctl(libc::PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) < 0
-                    || libc::setrlimit(
-                        libc::RLIMIT_CORE,
-                        &libc::rlimit {
-                            rlim_cur: 0,
-                            rlim_max: 0,
-                        },
-                    ) < 0
-                {
-                    return Err(std::io::Error::last_os_error());
-                }
-                Ok(())
-            });
-        }
-        let mut child = cmd
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn()
-            .context("Cannot start isolated provider")?;
+        let mut child = spawn(cmd, &filter, None)?;
         // Never block cancellation on a provider that has stopped reading stdin.
         let (requests, pending) = mpsc::sync_channel::<Value>(4);
         let mut writer = child.stdin.take().unwrap();
@@ -205,4 +153,132 @@ impl Peer {
             }
         }
     }
+}
+
+pub(super) fn isolated() -> Result<(Command, std::fs::File)> {
+    let mut cmd = Command::new("/usr/bin/bwrap");
+    let filter = crate::execution::controller_filter()?;
+    let fd = filter.as_raw_fd();
+    cmd.env_clear().args([
+        "--unshare-all",
+        "--unshare-user",
+        "--disable-userns",
+        "--assert-userns-disabled",
+        "--new-session",
+        "--die-with-parent",
+        "--cap-drop",
+        "ALL",
+        "--proc",
+        "/proc",
+        "--dev",
+        "/dev",
+        "--tmpfs",
+        "/tmp",
+        "--tmpfs",
+        "/home",
+        "--setenv",
+        "HOME",
+        "/home",
+        "--setenv",
+        "CODEX_HOME",
+        "/home",
+        "--chdir",
+        "/tmp",
+        "--seccomp",
+        &fd.to_string(),
+    ]);
+    Ok((cmd, filter))
+}
+pub(super) fn spawn(
+    mut cmd: Command,
+    filter: &std::fs::File,
+    auth: Option<&std::fs::File>,
+) -> Result<Child> {
+    let fd = filter.as_raw_fd();
+    let extra = auth.map(AsRawFd::as_raw_fd);
+    unsafe {
+        cmd.pre_exec(move || {
+            if libc::fcntl(fd, libc::F_SETFD, 0) < 0
+                || extra.is_some_and(|f| libc::fcntl(f, libc::F_SETFD, 0) < 0)
+                || libc::prctl(libc::PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) < 0
+                || libc::setrlimit(
+                    libc::RLIMIT_CORE,
+                    &libc::rlimit {
+                        rlim_cur: 0,
+                        rlim_max: 0,
+                    },
+                ) < 0
+            {
+                return Err(std::io::Error::last_os_error());
+            }
+            Ok(())
+        });
+    }
+    cmd.stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .context("Cannot start isolated provider")
+}
+
+// The child can stall on either pipe. Poll cancellation even during startup
+// and require EOF and a clean exit before accepting a turn.
+pub(super) fn stream(
+    mut child: Child,
+    input: Option<Value>,
+    deadline: Instant,
+    check: &dyn Fn() -> Result<()>,
+    mut consume: impl FnMut(&str) -> Result<()>,
+) -> Result<bool> {
+    let mut stdin = child.stdin.take().unwrap();
+    std::thread::spawn(move || {
+        if let Some(input) = input {
+            let _ = writeln!(stdin, "{input}");
+        }
+    });
+    let mut out = BufReader::new(child.stdout.take().unwrap());
+    let (tx, rx) = mpsc::sync_channel(8);
+    std::thread::spawn(move || {
+        loop {
+            let mut line = String::new();
+            match out.by_ref().take(4 * 1024 * 1024).read_line(&mut line) {
+                Ok(0) => {
+                    let _ = tx.send(None);
+                    break;
+                }
+                Ok(n) if n < 4 * 1024 * 1024 => {
+                    if tx.send(Some(line)).is_err() {
+                        break;
+                    }
+                }
+                _ => break,
+            }
+        }
+    });
+    let result = (|| {
+        loop {
+            check()?;
+            ensure!(
+                Instant::now() < deadline,
+                "Provider timed out. Check connection and sign-in."
+            );
+            match rx.recv_timeout(Duration::from_millis(60)) {
+                Ok(Some(line)) => consume(&line)?,
+                Ok(None) => break,
+                Err(RecvTimeoutError::Timeout) => continue,
+                Err(_) => anyhow::bail!("Invalid provider stream"),
+            }
+        }
+        loop {
+            if let Some(status) = child.try_wait()? {
+                return Ok(status.success());
+            }
+            check()?;
+            ensure!(Instant::now() < deadline, "Provider did not exit");
+            std::thread::sleep(Duration::from_millis(30));
+        }
+    })();
+    let _ = child.kill();
+    let _ = child.wait();
+    result
 }

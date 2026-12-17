@@ -2,10 +2,17 @@ import { invoke } from "@tauri-apps/api/core";
 import { useEffect, useState } from "react";
 import type { Definition, Source, Step } from "./definition";
 
+const providerNames: Record<string, string> = {
+  codex: "Codex",
+  claude: "Claude Code",
+  agy: "Google Antigravity CLI",
+};
+
 interface Provider {
   installed: boolean;
   signedIn: boolean | null;
   reason?: string;
+  limitations?: string;
   version?: string;
   actions: string[];
   models: { id: string; efforts: string[] }[];
@@ -77,7 +84,7 @@ export function AgentFields({
         >
           {[...new Set([agent.provider, ...Object.keys(catalog)])].map((id) => (
             <option key={id} value={id}>
-              {id === "codex" ? "Codex" : id}
+              {providerNames[id] ?? id}
             </option>
           ))}
         </select>
@@ -95,7 +102,10 @@ export function AgentFields({
                     ? "Signed in"
                     : "Signed out",
                 current.reason || current.actions.join(", "),
-              ].join(" · ")
+                current.limitations,
+              ]
+                .filter(Boolean)
+                .join(" · ")
             : "Checking provider…")}
       </small>
       <button onClick={() => reload(refresh + 1)}>Refresh providers</button>
