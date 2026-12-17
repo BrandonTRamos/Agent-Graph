@@ -11,6 +11,19 @@ Choose **Open Workflow**, select the scope, enter the absolute repository direct
 
 For a [registered repository](workspaces.md), use the same checkout root in the Project form. Each Run captures the current Workflow files, including uncommitted edits, and creates a private Workspace from the checked-out local branch tip. Retry keeps both the snapshot and the Workspace. The Projects panel's branch and retention controls apply to **Start project Run** only. Global Workflows and unregistered directories still support data and wait Steps without a Workspace. Managed Workspaces cannot serve as Project directories.
 
+## Visual editor
+
+1. Choose **Open Workflow**, select Global or Project and enter a filename ending in `.workflow.json`. Choose **New Workflow** for an empty canvas, or **Load Workflow** and **Edit Workflow** to change a file.
+2. Select **Workflow** or click the background to name the Workflow and declare typed inputs. Add a **Data** or **Wait** Step. Adding a Step after a selected Step with no routes connects them automatically. Deselect first to add an independent Step.
+3. In **Setup**, set a name, optional delay and either inline Markdown or a path to an existing Markdown file. Type `{{` or use **Insert variable** to see typed suggestions. In **Outputs**, declare result fields. In **Inputs**, map those fields to literals or references. Use JSON for non-string literals.
+4. Drag from a bottom port to a top port or click the two ports in sequence. Select a connection or open **Routes** to edit the destination, condition, fallback and priority. The service checks every path, including references that might be missing at a join.
+5. Drag cards to move them. Use the same **Group** name on multiple Steps, then use the group heading to collapse or expand them. **Arrange Steps** lays out a graph by dependency. **JSON** previews the complete draft. Use the canvas toolbar for undo, redo, zoom and fit.
+6. **Validate** checks the draft without writing it. **Save** (Ctrl+S) writes the definition. **Test run** opens the input form for the saved revision. **Start Workflow** starts a real Run with the usual service checks.
+
+The editor checks open files for external changes. A stale save leaves your draft open and the newer file untouched. Copy any changes you want to keep from **JSON** before choosing **Reload** and confirming discard. New files use create-only saves.
+
+Step positions are stored in `position.x` and `position.y`, membership in `position.editorGroup` and folded group names in `layout.collapsedGroups`. The editor computes missing coordinates for display without adding them to existing files. Grouping changes presentation only. Use the file to edit Parallel Branch internals or shared Markdown content.
+
 ## Definition contract
 
 Use the [shared JSON Schema](../workflow.schema.json) in your editor. A version 1 graph starts at the first Step. IDs are stable across edits and unique in the graph. Use the optional `layout`, Step `position` and Workflow, Step or connection `metadata` objects for presentation. The service preserves these on save.
