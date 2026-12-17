@@ -456,6 +456,10 @@ pub(crate) fn load(source: &Source) -> Result<Value> {
     )
 }
 
+// Levels of nesting, counting the root file and each Subworkflow call and
+// inline Loop body on a path. A deeper Run could not be stored and read back.
+const DEPTH: usize = 16;
+
 fn read(source: &Source, stack: &mut Vec<PathBuf>) -> Result<Snapshot> {
     let file = path(source, false)?;
     ensure!(
@@ -463,7 +467,10 @@ fn read(source: &Source, stack: &mut Vec<PathBuf>) -> Result<Snapshot> {
         "Subworkflow cycle at {}",
         source.file
     );
-    ensure!(stack.len() < 16, "Subworkflow nesting exceeds 16 levels");
+    ensure!(
+        stack.len() < DEPTH,
+        "Subworkflow nesting exceeds {DEPTH} levels"
+    );
     ensure!(file.is_file(), "Missing Workflow {}", source.file);
     let data = fs::read(&file).with_context(|| format!("Cannot load {}", source.file))?;
     let definition = serde_json::from_slice(&data)?;
@@ -520,9 +527,17 @@ fn calls(
     let mut children = std::collections::BTreeMap::new();
     for step in steps.as_array().unwrap() {
         if let Some(body) = body(step) {
+            let id = step["id"].as_str().unwrap();
+            // A body is one more level, like a call to another file.
+            ensure!(
+                stack.len() < DEPTH,
+                "Step {id}.loop: nesting exceeds {DEPTH} levels"
+            );
+            stack.push(stack.last().unwrap().clone());
             let mut child = inline(body);
             child.children = calls(source, body, stack, inline)?;
-            children.insert(step["id"].as_str().unwrap().to_string(), child);
+            stack.pop();
+            children.insert(id.to_string(), child);
             continue;
         }
         let direct = step

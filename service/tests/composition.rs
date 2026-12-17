@@ -917,3 +917,55 @@ async fn body_full_access_asks_on_every_pass_unless_remembered() {
     let remembered = request(&state, json!({"op":"decide","id":next["id"],"decision":next["authorization"]["pending"]["id"],"approve":true,"reason":"Remember","remember":true})).await;
     assert_eq!(remembered["run"]["status"], "succeeded", "{remembered}");
 }
+
+// Loops nested `depth` deep around one empty Data Step.
+fn nested(depth: usize, leaf: Value) -> Value {
+    let mut steps = json!([leaf]);
+    for level in (1..=depth).rev() {
+        steps = json!([{"id":format!("level{level}"),"loop":{"maxIterations":1,"steps":steps}}]);
+    }
+    looped(steps)
+}
+
+#[tokio::test]
+async fn nesting_counts_loop_bodies_and_calls_up_to_sixteen_levels() {
+    let state = TempDir::new().unwrap();
+    let _service = launch(&state);
+    let data = json!({"id":"leaf","result":{},"outputs":empty()});
+    let source = json!({"file":LOOPED});
+    // The file and 16 Loops are 17 levels. Neither validate, save nor load admits it.
+    let deep = nested(16, data.clone());
+    let expected = "Step level16.loop: nesting exceeds 16 levels";
+    for op in ["validateWorkflow", "saveWorkflow"] {
+        let reply = request(&state, json!({"op":op,"source":source,"definition":deep})).await;
+        let error = reply["error"].as_str().unwrap_or_default();
+        assert!(error.contains(expected), "{op}: {reply}");
+    }
+    write(&state, LOOPED, &deep);
+    let loaded = request(&state, json!({"op":"loadWorkflow","source":source})).await;
+    assert!(
+        loaded["error"]
+            .as_str()
+            .unwrap_or_default()
+            .contains(expected),
+        "{loaded}"
+    );
+    // A call to another file counts as a level too.
+    write(&state, LEAF, &leaf());
+    let call = json!({"id":"leaf","subworkflow":{"file":LEAF,"scope":"global","inputs":{"n":1}},"outputs":record()});
+    let reply = request(
+        &state,
+        json!({"op":"validateWorkflow","source":source,"definition":nested(15, call)}),
+    )
+    .await;
+    let error = reply["error"].as_str().unwrap_or_default();
+    assert!(
+        error.contains("Step leaf") && error.contains("nesting exceeds 16 levels"),
+        "{reply}"
+    );
+    // Sixteen levels run, and Watch still reads every Run.
+    let run = run_looped(&state, &nested(15, data)).await;
+    assert_eq!(run["status"], "succeeded", "{run}");
+    let frame = request(&state, json!({"op":"watch","after":0})).await;
+    assert_eq!(frame["runs"][0]["status"], "succeeded", "{frame}");
+}
