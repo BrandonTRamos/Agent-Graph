@@ -69,7 +69,7 @@ impl Fixture {
         for (id, area) in [("one", "Data isolation"), ("two", "Concurrency")] {
             reviewers.push(json!({"id":id,"area":area,"provider":"scripted","model":"fixture","effort":"high"}));
         }
-        if strategy == "adjudicated" {
+        if matches!(strategy, "adjudicated" | "sequentialAdjudicated") {
             reviewers.push(json!({"id":"judge","area":"Dispute resolution","provider":"scripted","model":"fixture","effort":"high"}));
         }
         let inputs = json!({"repository":self.repo.path(),"base":self.base,"head":self.head,"strategy":strategy,"reviewers":reviewers});
@@ -120,6 +120,14 @@ async fn overlapping_fresh_read_only_sessions_return_attributed_split_decision()
     );
     assert!(r["diff"].as_str().unwrap().contains("+key without user"));
     assert!(!r["diff"].as_str().unwrap().contains("uncommitted"));
+    for i in 0..2 {
+        let prompt = r["reviewers"][i]["prompt"].as_str().unwrap();
+        assert!(
+            prompt.contains(r["diff"].as_str().unwrap()),
+            "Same pinned diff in each Prompt"
+        );
+        assert!(!prompt.contains("Checked Concurrency"));
+    }
     f.reply(&both, 1, "approve").await;
     let partial = until(&mut c, |m| {
         round(m)["reviewers"][1]["report"]["verdict"] == "approve"
@@ -258,5 +266,43 @@ async fn moving_candidate_during_review_blocks_approval_and_new_head_needs_fresh
     assert_eq!(
         done["runs"][0]["steps"][0]["attempts"][0]["outputs"]["approved"],
         true
+    );
+}
+
+#[tokio::test]
+async fn adjudication_after_critique_preserves_both_reports_across_restart() {
+    let f = Fixture::new().await;
+    let mut c = f.start("sequentialAdjudicated").await;
+    let first = until(&mut c, |m| waiting(m, 0)).await;
+    f.reply(&first, 0, "requestChanges").await;
+    let second = until(&mut c, |m| waiting(m, 1)).await;
+    f.reply(&second, 1, "approve").await;
+    let interrupted = until(&mut c, |m| waiting(m, 2)).await;
+    let prior = &round(&interrupted)["reviewers"];
+    assert!(
+        prior[2]["prompt"]
+            .as_str()
+            .unwrap()
+            .contains("I disagree with the first report")
+    );
+    drop(f._service);
+    let _service = launch_configured(&f.state, None, true, |cmd| {
+        cmd.env_clear()
+            .env("PATH", "/usr/bin:/bin")
+            .env("AGENT_GRAPH_TEST_PROVIDER", "1");
+    });
+    let retry = request(&f.state, json!({"op":"retry","id":1})).await;
+    assert_eq!(retry["run"]["status"], "running", "{retry}");
+    let mut c = connect(&f.state, json!({"op":"watch","after":0})).await;
+    let recovered = until(&mut c, |m| waiting(m, 2)).await;
+    let rows = &round(&recovered)["reviewers"];
+    assert_eq!(rows[0], prior[0]);
+    assert_eq!(rows[1], prior[1]);
+    assert_ne!(rows[2]["session"]["id"], prior[2]["session"]["id"]);
+    let reply=request(&f.state,json!({"op":"sessionAction","id":1,"turn":rows[2]["session"]["turn"],"action":"reply","text":"approve"})).await;
+    assert!(reply["run"].is_object());
+    assert_eq!(
+        until(&mut c, finished).await["runs"][0]["status"],
+        "succeeded"
     );
 }
