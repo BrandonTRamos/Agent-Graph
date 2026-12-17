@@ -1,5 +1,6 @@
 mod check;
 pub mod parallel;
+mod prompts;
 use agent_graph_api::{Operation, Source};
 use anyhow::{Context, Result, ensure};
 pub use check::instance;
@@ -21,6 +22,7 @@ impl super::Service {
             | Operation::Access { source }
             | Operation::SetTrust { source, .. }
             | Operation::Reimport { source }
+            | Operation::Prompt { source, .. }
             | Operation::LoadWorkflow { source }
             | Operation::ValidateWorkflow { source, .. }
             | Operation::SaveWorkflow { source, .. }
@@ -59,6 +61,34 @@ impl super::Service {
                     "Workflow changed. Reload before enabling Triggers."
                 );
                 self.subscribe(snapshot, label)
+            }
+            Operation::Prompt {
+                source,
+                file,
+                text,
+                revision,
+            } => {
+                if grant.is_some()
+                    && text.is_some()
+                    && revision.is_some()
+                    && crate::approval::Policy::load(&self.store.lock().unwrap().0, &key)?.trust
+                        == agent_graph_api::Trust::Trusted
+                {
+                    ensure!(
+                        !read(&source, &mut vec![])?.has_gate(),
+                        "Trusted Workflow with gates requires owner review before editing Prompts"
+                    );
+                }
+                let projects = if source.project.is_none() {
+                    let store = self.store.lock().unwrap();
+                    let mut query = store.0.prepare("SELECT path FROM projects")?;
+                    query
+                        .query_map([], |r| r.get::<_, String>(0))?
+                        .collect::<Result<Vec<_>, _>>()?
+                } else {
+                    vec![]
+                };
+                prompts::edit(&source, &file, text, revision, grant.is_some(), projects)
             }
             Operation::LoadWorkflow { source } => load(&source),
             Operation::ValidateWorkflow { source, definition } => {
@@ -156,7 +186,8 @@ pub fn schema() -> Value {
 type Files = std::collections::BTreeMap<String, String>;
 
 pub(crate) fn executable(step: &Value) -> bool {
-    step.get("command").is_some()
+    step.get("agent").is_some()
+        || step.get("command").is_some()
         || step.get("github").is_some()
         || step.get("typescript").is_some()
 }

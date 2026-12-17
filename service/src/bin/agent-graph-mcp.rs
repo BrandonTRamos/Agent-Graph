@@ -61,6 +61,12 @@ fn tool(
 fn tools(author: bool, level: Level, loops: bool) -> Vec<Tool> {
     let mut tools = vec![
         tool(
+            "providers",
+            "Inspect provider readiness, models, efforts and supported actions.",
+            json!({}),
+            &[],
+        ),
+        tool(
             "capabilities",
             "Discover your Workflow source, grants and supported operations.",
             json!({}),
@@ -79,6 +85,7 @@ fn tools(author: bool, level: Level, loops: bool) -> Vec<Tool> {
     },"required":["file"],"additionalProperties":false});
     let revision = json!({"type":"string","description":"Revision from loadWorkflow."});
     if author {
+        tools.push(tool("prompt","Read a referenced Markdown Prompt or save text. Supply the returned revision to replace it. Shared edits require the desktop owner.",json!({"source":source,"file":{"type":"string"},"text":{"type":"string"},"revision":revision}),&["source","file"]));
         tools.push(tool(
             "loadWorkflow",
             "Read the definition, referenced files and revision.",
@@ -130,6 +137,7 @@ fn tools(author: bool, level: Level, loops: bool) -> Vec<Tool> {
         }
     }
     if level >= Level::Override {
+        tools.push(tool("sessionAction","Use the current session turn and one of its advertised actions. Reply and redirect require text. Tool consent never changes the Execution Profile.",json!({"id":id,"turn":{"type":"string"},"action":{"enum":["reply","redirect","allow","deny","interrupt"]},"text":{"type":"string"}}),&["id","turn","action"]));
         if loops {
             tools.push(tool(
                 "extendLoop",

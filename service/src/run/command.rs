@@ -86,10 +86,18 @@ impl Store {
                     .execute("UPDATE commands SET claimed=0 WHERE id=?", [id])?;
                 continue;
             }
+            let kind = if run
+                .pending_command()
+                .is_some_and(|(_, s, _)| s.get("agent").is_some())
+            {
+                "Session"
+            } else {
+                "Command"
+            };
             self.finish_command(
                 id,
                 Err(anyhow::anyhow!(
-                    "Command interrupted. Inspect the retained Workspace before retrying."
+                    "{kind} interrupted. Inspect the retained Workspace before retrying."
                 )),
             )?;
         }
@@ -100,12 +108,16 @@ impl Store {
         let mut run = self.load_run(id)?;
         let tx = self.0.transaction()?;
         tx.execute("DELETE FROM commands WHERE id=?", [id])?;
+        tx.execute("DELETE FROM session_input WHERE id=?", [id])?;
         if let Some((_, step, _)) = run.pending_command() {
+            let agent = step.get("agent").is_some();
             let at = now();
             let mut event = run.command_event("commandFinished", at);
             let github = step.get("github").is_some();
             let script = step.get("typescript").is_some();
-            if github {
+            if agent {
+                event["kind"] = json!("sessionFinished");
+            } else if github {
                 event["kind"] = json!("githubFinished");
             } else if script {
                 event["kind"] = json!("scriptFinished");
@@ -119,10 +131,13 @@ impl Store {
                             .into(),
                     )
                 }
-                Ok(Completion::Output(out)) if !script && !github => command_failure(step, out),
+                Ok(Completion::Output(out)) if !script && !github && !agent => command_failure(step, out),
                 _ => None,
             };
             let a = run.active_attempt_mut().unwrap();
+            if let Some(session) = a.session.as_mut() {
+                session["actions"] = json!([]);
+            }
             if let Some(d) = &mut a.deployment {
                 event["operation"] = d.operation.clone();
                 match &result {
@@ -150,6 +165,11 @@ impl Store {
                 }
             }
             match result {
+                Ok(Completion::Output(out)) if agent => {
+                    event["kind"] = json!("agentResult");
+                    event["result"] = out.clone();
+                    a.outputs = Some(out);
+                }
                 Ok(Completion::Output(out)) if script => a.outputs = Some(out),
                 Ok(Completion::DeploymentFailed) => {
                     a.error = Some(
@@ -256,9 +276,11 @@ impl Service {
             }
             return Ok(Completion::Output(result));
         }
-        let ws = run.workspace.as_ref().context(
-            "Register the repository and start a Project Workflow to use a Command Step or GitHub Step",
-        )?;
+        let ws = run
+            .workspace
+            .as_ref()
+            .context("Register the repository and start a Project Workflow to execute this Step")?;
+
         if step.get("github").is_some() {
             let attempt = invocation.steps[invocation.current]
                 .attempts
@@ -291,6 +313,9 @@ impl Service {
         }
         execution::resources(&step["profile"])?;
         ws.verify()?;
+        if step.get("agent").is_some() {
+            return self.agent(&run, invocation, step).map(Completion::Output);
+        }
         execution::run(
             ws,
             &step["profile"],

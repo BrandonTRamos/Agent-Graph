@@ -8,6 +8,7 @@ pub(crate) use redaction::public_data;
 mod sandbox;
 use crate::workspace::Workspace;
 use anyhow::{Result, ensure};
+pub(crate) use sandbox::controller_filter;
 use serde_json::{Value, json};
 use std::{
     io::{ErrorKind, Read},

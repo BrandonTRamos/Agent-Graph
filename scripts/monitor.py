@@ -183,4 +183,19 @@ async def monitor(app, socket_path):
         app.expect("1 / 1 active", "Waiting for base · deploymentVerified",
                    "Waiting for capacity", "pullRequestMerged", "verify")
         assert secret not in app.evaluate("return document.body.innerHTML")
+        app.click("Dashboard")
+        question = step("Inspect", "running", session=dict(
+            provider="codex", id="conversation", model="fixture", effort="high",
+            turn="turn1", actions=["reply", "interrupt"], request="Which module?"))
+        runs.append(run(188, "Relay", "Session actions", "running", [question]))
+        waiting = event(49, "Inspect", "Waiting for a reply", runId=188)
+        await ws.send(json.dumps(dict(cursor=49, runs=runs, events=[waiting])))
+        await asyncio.to_thread(app.expect, "Session actions")
+        app.click("Session actions")
+        app.expect("Which module?", "Reply", "Interrupt")
+        app.call(app.element("//textarea[@name='sessionText']") + "/value", {"text": "exports"})
+        await asyncio.to_thread(app.click, "Reply")
+        peer, action = await asyncio.wait_for(connections.get(), 5)
+        assert action == dict(op="sessionAction", id=188, turn="turn1", action="reply", text="exports"), action
+        await peer.send(json.dumps({"run": runs[-1]}))
         app.close()

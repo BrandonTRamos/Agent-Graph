@@ -117,6 +117,19 @@ pub enum Operation {
         branch: Option<String>,
     },
     Capabilities,
+    Providers,
+    Prompt {
+        source: Source,
+        file: String,
+        text: Option<String>,
+        revision: Option<String>,
+    },
+    SessionAction {
+        id: i64,
+        turn: String,
+        action: String,
+        text: Option<String>,
+    },
     WorkflowSchema,
     StartWorkflow {
         source: Source,

@@ -1,3 +1,4 @@
+import { SessionControls } from "./Session";
 import { Iterations } from "./Iterations";
 import React, { useState, useEffect, useLayoutEffect, useRef } from "react";
 import {
@@ -13,6 +14,17 @@ import { evidence, redact, restricted } from "./evidence";
 import type { Run, Activity, Step, Attempt } from "./service";
 
 const labels: Record<string, string> = {
+  sessionStarted: "Agent turn started",
+  sessionWaiting: "Waiting for a response",
+  sessionAction: "Session action",
+  sessionBusy: "Processing response",
+  sessionFinished: "Session stopped",
+  agentMessage: "Agent message",
+  agentTool: "Tool request",
+  agentTerminal: "Terminal",
+  agentChanges: "Workspace changes",
+  agentToolResult: "Tool result",
+  agentResult: "Agent result",
   callSucceeded: "Subworkflow finished",
   loopEvaluated: "Loop evaluated",
   loopExtended: "Loop extended",
@@ -215,6 +227,7 @@ function Event({ event: e }: { event: Activity }) {
         </p>
       )}
       {e.branchId && e.error && <p role="alert">{redact(e.error)}</p>}
+      {e.data !== undefined && <pre>{evidence(e.data)}</pre>}
       {e.github !== undefined && <Field label="GitHub" value={e.github} />}
       {e.operation !== undefined && (
         <Field label="Deployment operation" value={e.operation} />
@@ -349,6 +362,13 @@ function Panel({
         {stream.map((e) => (
           <Event key={e.seq} event={e} />
         ))}
+        {attempt?.session && attempt.status === "running" && (
+          <SessionControls
+            key={attempt.session.turn}
+            id={run.id}
+            session={attempt.session}
+          />
+        )}
         {!stream.length && <p>No activity recorded</p>}
         {attempt?.output != null && (
           <Field label="Output" value={attempt.output} />
@@ -381,6 +401,11 @@ function Panel({
           )}
           {tab === "Changes" && (
             <>
+              {stream
+                .filter((e) => e.kind === "agentChanges" && !restricted(e))
+                .map((e) => (
+                  <Field key={e.seq} label="Workspace" value={e.data} />
+                ))}
               <Field label="Diff" value={attempt?.diff} />
               <Field label="Artifacts" value={attempt?.artifacts} />
             </>
@@ -427,7 +452,11 @@ function Panel({
                 <Field label="Deployment" value={attempt.deployment} />
               )}
               <Field label="Nested call" value={attempt?.subworkflow} />
-              <Field label="Model" value={attempt?.model} />
+              {attempt?.session ? (
+                <Field label="Agent Session" value={attempt.session} />
+              ) : (
+                <Field label="Model" value={attempt?.model} />
+              )}
             </>
           )}
         </div>

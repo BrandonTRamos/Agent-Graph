@@ -28,13 +28,13 @@ Tool results include JSON in both structured content and text. On a tool failure
 
 | Grant | Available tools |
 | --- | --- |
-| Any valid grant | `capabilities` and `workflowSchema`, both with empty arguments. |
-| Authoring | `loadWorkflow`, `validateWorkflow`, `saveWorkflow`. |
+| Any valid grant | `capabilities`, `providers` and `workflowSchema`, all with empty arguments. |
+| Authoring | `loadWorkflow`, `validateWorkflow`, `saveWorkflow`, `prompt`. |
 | Observe | `watch` for current Runs and cursor-based activity. |
 | Operate | Observe plus `startWorkflow`, `pause`, `resume`, `cancel`, `retry`. |
-| Override | Operate plus `overrideStep` within the bounds below. |
+| Override | Operate plus `sessionAction` and `overrideStep` within the bounds below. |
 
-To edit, call `loadWorkflow` with `{"source":{"file":"review.workflow.json"}}` for the Global [example](../examples/review.workflow.json). Preserve the complete `definition`, including layout, referenced Prompt filenames and conditions. Referenced file contents appear in `files`. Edit shared Markdown on disk. Send the draft and source to `validateWorkflow`, then include the loaded `revision` with those fields in `saveWorkflow`. Omit the revision only to create. Reload and reconcile on conflict.
+To edit, call `loadWorkflow` with `{"source":{"file":"review.workflow.json"}}` for the Global [example](../examples/review.workflow.json). Preserve the complete `definition`, including layout, referenced Prompt filenames and conditions. Referenced file contents appear in `files`. Use `prompt` with `source` and a relative Markdown `file` to read a referenced Prompt. Supply `text` to create, or `text` and the Prompt revision to replace. Editing a Prompt shared across grants requires the owner in the desktop. Send the draft and source to `validateWorkflow`, then include the loaded `revision` with those fields in `saveWorkflow`. Omit the revision only to create. Reload and reconcile on conflict.
 
 To start that example, call `startWorkflow` with `{"source":{"file":"review.workflow.json"},"inputs":{"issue":14,"approved":false}}`. Optionally supply the loaded revision. Use the returned `run.id` for controls such as `pause` with `{"id":1}`. A paused Run with `authorization.pending` needs a person in the desktop. No agent can approve, authorize Full access, change trust or manage grants.
 
@@ -43,3 +43,7 @@ Call `watch` with `{"after":0}`. Each call returns one frame. Replace the Run li
 To intervene, pause while a wait Attempt is still active. Supply a reason and at least one change to `overrideStep`. For example, `{"id":1,"stepId":"review","attempt":1,"reason":"Recheck the evidence","instructions":"Check the failing assertion","outputs":{"ok":false},"branch":"fix"}`. Instructions append to the Attempt prompt. Replacement outputs must match the frozen schema. Branches must target a declared outgoing Step without an existence guard. The service records the actor and reason and leaves the snapshot unchanged. This control only accepts plain data and wait graphs without protected or external Steps. Refresh before resuming because active waits can finish while paused.
 
 On services supporting Loops, Override also offers `extendLoop`. At a Loop limit pause, send the Run `id`, the current `loopPause.id` as `decision`, a positive integer `additional` and a nonempty `reason`. The decision is single-use. A new Run still uses the saved limit.
+
+## Agent Sessions
+
+Use `providers` to discover available models, efforts, profiles and capabilities. For [Agent Steps](agents.md), `watch` exposes `attempt.session` and activity events. Use the current `session.turn` and an advertised action, for example `sessionAction` with `{"id":1,"turn":"<turn>","action":"reply","text":"Check the export module."}`. Reply and redirect require text. Allow, deny and interrupt take no text. Refresh after submitting. The service records the actor and rejects stale and unsupported requests. An Override grant can consent to a command within the approved profile. Human Approval Gates remain desktop-only.

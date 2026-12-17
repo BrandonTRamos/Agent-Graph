@@ -3,6 +3,7 @@ mod authority;
 mod execution;
 mod github;
 mod projects;
+mod provider;
 mod run;
 mod store;
 mod triggers;
