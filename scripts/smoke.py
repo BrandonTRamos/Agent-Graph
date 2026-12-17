@@ -14,6 +14,7 @@ from mcp_smoke import check_mcp
 from approvals import check_approvals
 from workflow_editor import exercise_editor
 from composition import exercise_composition
+from command_steps import exercise_commands
 from workflow_form import exercise_workflow_form
 from smoke_projects import check_projects
 
@@ -159,6 +160,7 @@ def smoke(home):
             app.click("Dashboard")
             exercise_editor(app, home)
             exercise_composition(app, home)
+            exercise_commands(app, home)
             check_mcp(app, home)
             app.close()
             service.terminate()

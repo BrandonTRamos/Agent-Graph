@@ -1,0 +1,660 @@
+mod common;
+use common::*;
+use serde_json::{Value, json};
+use std::{fs, path::Path, process::Command};
+use tempfile::TempDir;
+
+fn git(path: &Path, args: &[&str]) -> String {
+    let out = Command::new("/usr/bin/git")
+        .env_clear()
+        .env("PATH", "/usr/bin")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .current_dir(path)
+        .args(["-c", "user.name=Test", "-c", "user.email=test@example.org"])
+        .args(args)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    String::from_utf8(out.stdout).unwrap().trim().into()
+}
+
+struct Fixture {
+    state: TempDir,
+    repo: TempDir,
+    service: Service,
+}
+impl Fixture {
+    async fn new() -> Self {
+        let state = TempDir::new().unwrap();
+        let service = launch_configured(&state, None, true, |cmd| {
+            cmd.env_clear()
+                .env("PATH", "/usr/bin:/bin")
+                .env("GH_TOKEN", "synthetic-delivery-token")
+                .env("AWS_SECRET_ACCESS_KEY", "synthetic-deploy-credential")
+                .env("SSH_AUTH_SOCK", "/run/user/synthetic");
+        });
+        let repo = TempDir::new().unwrap();
+        git(repo.path(), &["init", "-b", "main", "--template="]);
+        fs::create_dir(repo.path().join("src")).unwrap();
+        fs::write(
+            repo.path().join("src/test.c"),
+            "#include <stdio.h>\nint main(){puts(\"PASS\");}",
+        )
+        .unwrap();
+        git(repo.path(), &["add", "."]);
+        git(repo.path(), &["commit", "-m", "base"]);
+        let r = request(&state, json!({"op":"registerProject","path":repo.path()})).await;
+        assert_eq!(r["project"]["id"], 1, "{r}");
+        Self {
+            state,
+            repo,
+            service,
+        }
+    }
+    async fn run(&self, steps: Value) -> Value {
+        let source = json!({"file":"test.workflow.json","project":self.repo.path()});
+        let def = json!({"version":1,"name":"Build","inputs":{"type":"object","properties":{}},"steps":steps});
+        let reply = request(
+            &self.state,
+            json!({"op":"saveWorkflow","source":source,"definition":def}),
+        )
+        .await;
+        assert!(reply["revision"].is_string(), "{reply}");
+        let start = request(
+            &self.state,
+            json!({"op":"startWorkflow","source":source,"inputs":{}}),
+        )
+        .await;
+        let run = &start["run"];
+        assert_eq!(run["authorization"]["pending"]["kind"], "start", "{start}");
+        let reply=request(&self.state,json!({"op":"decide","id":run["id"],"decision":run["authorization"]["pending"]["id"],"approve":true,"reason":"Disposable project"})).await;
+        assert!(reply["run"].is_object(), "{reply}");
+        reply["run"].clone()
+    }
+    async fn watch(&self) -> Client {
+        connect(&self.state, json!({"op":"watch","after":0})).await
+    }
+    async fn done(&self) -> Value {
+        let mut client = self.watch().await;
+        loop {
+            let msg = receive(&mut client).await;
+            let run = &msg["runs"][0];
+            if !run["finishedAt"].is_null() {
+                return run.clone();
+            }
+        }
+    }
+}
+fn step(script: &str) -> Value {
+    json!({"id":"check","profile":"readOnly","command":{"argv":["sh","-ec",script],"cwd":"src","environment":{"MODE":"unit"},"timeoutSeconds":5},
+ "outputs":{"type":"object","properties":{"stdout":{"type":"string"},"stderr":{"type":"string"},"exitCode":{"type":"integer"},"durationMs":{"type":"integer"},"timedOut":{"type":"boolean"}},"required":["stdout","stderr","exitCode","durationMs","timedOut"]}})
+}
+
+#[tokio::test]
+async fn command_streams_before_exit_and_retains_separate_typed_results() {
+    let f = Fixture::new().await;
+    f.run(json!([step(
+        "echo $MODE; echo diagnostic >&2; sleep 1; pwd"
+    )]))
+    .await;
+    let mut c = f.watch().await;
+    let msg = receive(&mut c).await;
+    let mut early = false;
+    let mut msg = msg;
+    loop {
+        let run = &msg["runs"][0];
+        if run["status"] != "running" {
+            assert_eq!(run["status"], "succeeded", "{run}");
+            break;
+        }
+        early |= msg["events"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|e| e["stdout"] == "unit\n");
+        msg = receive(&mut c).await;
+    }
+    assert!(early, "{msg}");
+    let run = f.done().await;
+    let out = &run["steps"][0]["attempts"][0]["outputs"];
+    assert_eq!(out["stdout"], "unit\n/workspace/src\n");
+    assert_eq!(out["stderr"], "diagnostic\n");
+    assert_eq!(out["exitCode"], 0);
+    assert_eq!(out["timedOut"], false);
+    assert!(out["durationMs"].as_u64().unwrap() >= 1000);
+}
+
+#[tokio::test]
+async fn exit_failure_and_timeout_are_distinct_and_only_explicit_failures_route_to_repair() {
+    let f = Fixture::new().await;
+    f.run(json!([step("echo broken >&2; exit 124")])).await;
+    let run = f.done().await;
+    assert_eq!(run["status"], "failed", "{run}");
+    let a = &run["steps"][0]["attempts"][0];
+    assert_eq!(a["outputs"]["exitCode"], 124);
+    assert_eq!(a["outputs"]["timedOut"], false);
+    assert!(a["error"].as_str().unwrap().contains("124"));
+    let f = Fixture::new().await;
+    let mut check = step("echo broken >&2; exit 17");
+    check["next"] =
+        json!([{"to":"repair","when":{"ref":"steps.check.outputs.exitCode","equals":17}}]);
+    f.run(json!([check,{"id":"repair","result":{"details":"{{steps.check.outputs.stderr}}"},"outputs":{"type":"object","properties":{"details":{"type":"string"}}}}])).await;
+    let run = f.done().await;
+    assert_eq!(run["steps"][0]["attempts"][0]["status"], "failed", "{run}");
+    assert_eq!(
+        run["steps"][1]["attempts"][0]["outputs"]["details"], "broken\n",
+        "{run}"
+    );
+    let f = Fixture::new().await;
+    let mut check = step("echo started; sleep 10");
+    check["command"]["timeoutSeconds"] = json!(1);
+    f.run(json!([check])).await;
+    let run = f.done().await;
+    assert_eq!(run["status"], "failed");
+    let a = &run["steps"][0]["attempts"][0];
+    assert_eq!(a["outputs"]["timedOut"], true);
+    assert_eq!(a["outputs"]["exitCode"], Value::Null);
+    assert!(a["error"].as_str().unwrap().contains("timed out"));
+}
+
+#[tokio::test]
+async fn developer_compiles_tests_and_commits_privately_with_no_network_or_delivery_secrets() {
+    let f = Fixture::new().await;
+    let mut command = step(
+        r#"
+   sh -ec 'test -z "$GH_TOKEN$AWS_SECRET_ACCESS_KEY$SSH_AUTH_SOCK"; test ! -e /run/user; test ! -e /home'
+   gcc test.c -o test
+   ./test
+   gcc sockets.c -o sockets
+   sh -ec ./sockets
+   echo passed > result
+   git add result
+   git commit -m tested
+ "#,
+    );
+    command["profile"] = json!("developer");
+    fs::write(
+        f.repo.path().join("src/sockets.c"),
+        r#"
+ #include <sys/socket.h>
+ #include <errno.h>
+ int main(){int families[]={AF_INET,AF_INET6,AF_UNIX};
+ for(int i=0;i<3;i++) if(socket(families[i],SOCK_STREAM,0)!=-1||errno!=EPERM)return 1;
+ return 0;}
+ "#,
+    )
+    .unwrap();
+    git(f.repo.path(), &["add", "."]);
+    git(f.repo.path(), &["commit", "-m", "probe"]);
+    f.run(json!([command])).await;
+    let run = f.done().await;
+    assert_eq!(run["status"], "succeeded", "{run}");
+    let ws = Path::new(run["workspace"]["path"].as_str().unwrap());
+    assert!(
+        run["steps"][0]["attempts"][0]["outputs"]["stdout"]
+            .as_str()
+            .unwrap()
+            .contains("PASS")
+    );
+    assert_eq!(git(ws, &["log", "-1", "--format=%s"]), "tested");
+    assert_eq!(git(ws, &["show", "HEAD:src/result"]), "passed");
+    assert!(!f.repo.path().join("src/result").exists());
+    assert_eq!(git(f.repo.path(), &["log", "-1", "--format=%s"]), "probe");
+    assert!(!f.repo.path().join("src/test").exists());
+}
+
+#[tokio::test]
+async fn synthetic_credentials_are_filtered_before_events_storage_and_reconnection() {
+    let f = Fixture::new().await;
+    let marker = "planted-opaque-credential";
+    fs::write(f.repo.path().join("src/fixture"),format!("Authorization: Bearer {marker}\nGH_TOKEN={marker}\n{{\"password\":\"{marker}\"}}\nghp_abcdefghijklmnopqrstuvwxyzABCDEF1234\n")).unwrap();
+    git(f.repo.path(), &["add", "."]);
+    git(f.repo.path(), &["commit", "-m", "fixture"]);
+    f.run(json!([step(
+        "printf 'token='; sleep 0.1; cat fixture; cat fixture >&2"
+    )]))
+    .await;
+    let mut c = f.watch().await;
+    loop {
+        let msg = receive(&mut c).await;
+        assert!(!msg.to_string().contains(marker) && !msg.to_string().contains("ghp_abc"));
+        if msg["runs"][0]["status"] == "succeeded" {
+            break;
+        }
+    }
+    drop(c);
+    drop(f.service);
+    let _s = launch(&f.state);
+    let msg = request(&f.state, json!({"op":"watch","after":0})).await;
+    assert!(!msg.to_string().contains(marker));
+    assert!(msg.to_string().contains("[Redacted]"));
+    let data = fs::read(f.state.path().join("agent-graph/state.sqlite")).unwrap();
+    assert!(!data.windows(marker.len()).any(|w| w == marker.as_bytes()));
+    let mut unsafe_step = step("env");
+    unsafe_step["command"]["environment"]["GH_TOKEN"] = json!(marker);
+    let reply=request(&f.state,json!({"op":"saveWorkflow","source":{"file":"unsafe.workflow.json"},"definition":{"version":1,"name":"Unsafe","inputs":{"type":"object","properties":{}},"steps":[unsafe_step]}})).await;
+    assert!(reply["error"].is_string() && !reply.to_string().contains(marker));
+}
+
+#[tokio::test]
+async fn custom_profile_exposes_only_selected_tools_and_no_children() {
+    let f = Fixture::new().await;
+    let mut command = step("");
+    command["profile"] = json!({"workspace":"readOnly","tools":["ls"],"subprocesses":false,"network":false,"credentials":[]});
+    command["command"]["argv"] = json!(["ls", "/bin"]);
+    f.run(json!([command])).await;
+    let run = f.done().await;
+    assert_eq!(
+        run["steps"][0]["attempts"][0]["outputs"]["stdout"], "ls\n",
+        "{run}"
+    );
+}
+
+#[tokio::test]
+async fn unsupported_profiles_and_lost_enforcement_block_before_payload() {
+    for profile in [
+        json!("maintainer"),
+        json!("deployment"),
+        json!({"workspace":"write","tools":["touch"],"subprocesses":false,"network":true,"credentials":[]}),
+    ] {
+        let f = Fixture::new().await;
+        let mut command = step("");
+        command["profile"] = profile;
+        command["command"]["argv"] = json!(["touch", "launched"]);
+        f.run(json!([command])).await;
+        let run = f.done().await;
+        let a = &run["steps"][0]["attempts"][0];
+        assert_eq!(run["status"], "failed", "{run}");
+        assert!(
+            a["error"].as_str().unwrap().contains("cannot enforce"),
+            "{a}"
+        );
+        assert!(a.get("outputs").is_none());
+        assert!(
+            !Path::new(run["workspace"]["path"].as_str().unwrap())
+                .join("src/launched")
+                .exists()
+        );
+    }
+}
+
+#[tokio::test]
+async fn reviewer_and_descendants_cannot_write_or_read_outside_workspace() {
+    let f = Fixture::new().await;
+    let marker = f.state.path().join("hidden");
+    fs::write(&marker, "planted").unwrap();
+    std::os::unix::fs::symlink(&marker, f.repo.path().join("src/link")).unwrap();
+    git(f.repo.path(), &["add", "."]);
+    git(f.repo.path(), &["commit", "-m", "link"]);
+    f.run(json!([step(
+        "sh -c 'cat link || echo denied; echo change >test.c'"
+    )]))
+    .await;
+    let run = f.done().await;
+    assert_eq!(run["status"], "failed");
+    let a = &run["steps"][0]["attempts"][0];
+    assert_eq!(a["outputs"]["stdout"], "denied\n");
+    assert!(
+        a["outputs"]["stderr"]
+            .as_str()
+            .unwrap()
+            .contains("Read-only")
+    );
+    assert_eq!(a["resources"]["network"], false);
+    assert_eq!(a["profile"], "readOnly");
+    assert_eq!(
+        fs::read(f.repo.path().join("src/test.c")).unwrap(),
+        fs::read(Path::new(run["workspace"]["path"].as_str().unwrap()).join("src/test.c")).unwrap()
+    );
+}
+
+#[tokio::test]
+async fn full_access_command_never_launches_before_a_separate_human_decision() {
+    let f = Fixture::new().await;
+    let mut command = step("echo protected");
+    command["profile"] = json!("fullAccess");
+    let run = f.run(json!([command])).await;
+    assert_eq!(run["status"], "paused");
+    assert_eq!(run["authorization"]["pending"]["kind"], "fullAccess");
+    assert_eq!(run["steps"][0]["attempts"], json!([]));
+    let denied=request(&f.state,json!({"op":"decide","id":run["id"],"decision":run["authorization"]["pending"]["id"],"approve":false,"reason":"No unrestricted access"})).await;
+    assert_eq!(denied["run"]["status"], "failed");
+    assert_eq!(denied["run"]["steps"][0]["attempts"], json!([]));
+}
+
+#[tokio::test]
+async fn cancellation_reaps_detached_descendants_before_retry_and_restart_never_repeats_work() {
+    for restart in [false, true] {
+        let f = Fixture::new().await;
+        let mut command =
+            step("echo start >> launches; setsid flock child sh -c 'echo ready; sleep 60' & wait");
+        command["profile"] = json!("developer");
+        let run = f.run(json!([command])).await;
+        let ws = Path::new(run["workspace"]["path"].as_str().unwrap()).join("src");
+        let mut c = f.watch().await;
+        loop {
+            let frame = receive(&mut c).await;
+            if frame["events"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|e| e["stdout"] == "ready\n")
+            {
+                break;
+            }
+        }
+        let lock = fs::File::open(ws.join("child")).unwrap();
+        assert!(lock.try_lock().is_err());
+        if restart {
+            drop(f.service);
+            let _s = launch(&f.state);
+            let snapshot = request(&f.state, json!({"op":"watch","after":0})).await;
+            assert_eq!(snapshot["runs"][0]["status"], "failed");
+            assert!(snapshot.to_string().contains("interrupted"));
+        } else {
+            let cancelled = request(&f.state, json!({"op":"cancel","id":run["id"]})).await;
+            assert_eq!(cancelled["run"]["status"], "cancelled");
+        }
+        lock.try_lock().expect("detached command still running");
+        assert_eq!(fs::read_to_string(ws.join("launches")).unwrap(), "start\n");
+    }
+}
+
+#[tokio::test]
+async fn kernel_denial_of_sandbox_setup_never_executes_or_routes_the_payload() {
+    use std::os::unix::process::CommandExt;
+    let mut f = Fixture::new().await;
+    drop(f.service);
+    f.service = launch_configured(&f.state, None, true, |cmd| {
+        // Deny installing a filter in this disposable service's descendants.
+        // Bubblewrap has to fail before exec. No service test switch is involved.
+        unsafe {
+            cmd.pre_exec(|| {
+                let mut insns = [
+                    libc::sock_filter {
+                        code: 0x20,
+                        jt: 0,
+                        jf: 0,
+                        k: 0,
+                    },
+                    libc::sock_filter {
+                        code: 0x15,
+                        jt: 0,
+                        jf: 1,
+                        k: libc::SYS_seccomp as u32,
+                    },
+                    libc::sock_filter {
+                        code: 6,
+                        jt: 0,
+                        jf: 0,
+                        k: libc::SECCOMP_RET_ERRNO | libc::EPERM as u32,
+                    },
+                    libc::sock_filter {
+                        code: 0x15,
+                        jt: 0,
+                        jf: 3,
+                        k: libc::SYS_prctl as u32,
+                    },
+                    libc::sock_filter {
+                        code: 0x20,
+                        jt: 0,
+                        jf: 0,
+                        k: 16,
+                    },
+                    libc::sock_filter {
+                        code: 0x15,
+                        jt: 0,
+                        jf: 1,
+                        k: libc::PR_SET_SECCOMP as u32,
+                    },
+                    libc::sock_filter {
+                        code: 6,
+                        jt: 0,
+                        jf: 0,
+                        k: libc::SECCOMP_RET_ERRNO | libc::EPERM as u32,
+                    },
+                    libc::sock_filter {
+                        code: 6,
+                        jt: 0,
+                        jf: 0,
+                        k: libc::SECCOMP_RET_ALLOW,
+                    },
+                ];
+                let prog = libc::sock_fprog {
+                    len: insns.len() as _,
+                    filter: insns.as_mut_ptr(),
+                };
+                if libc::prctl(libc::PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) < 0
+                    || libc::prctl(libc::PR_SET_SECCOMP, libc::SECCOMP_MODE_FILTER, &prog) < 0
+                {
+                    return Err(std::io::Error::last_os_error());
+                }
+                Ok(())
+            });
+        }
+    });
+    let mut command = step("echo launched > launched");
+    command["profile"] = json!("developer");
+    command["next"] =
+        json!([{"to":"repair","when":{"ref":"steps.check.outputs.exitCode","equals":1}}]);
+    f.run(json!([command,{"id":"repair","result":{},"outputs":{"type":"object","properties":{}}}]))
+        .await;
+    let run = f.done().await;
+    assert_eq!(run["status"], "failed", "{run}");
+    assert!(
+        run["steps"][0]["attempts"][0]["error"]
+            .as_str()
+            .unwrap()
+            .contains("Sandbox"),
+        "{run}"
+    );
+    assert_eq!(run["steps"][1]["attempts"], json!([]));
+    assert!(
+        !Path::new(run["workspace"]["path"].as_str().unwrap())
+            .join("src/launched")
+            .exists()
+    );
+}
+
+#[tokio::test]
+async fn writer_supplied_git_metadata_cannot_redirect_later_inspection_to_the_host() {
+    let f = Fixture::new().await;
+    let mut command = step("git status --porcelain");
+    command["profile"] = json!("developer");
+    f.run(json!([command])).await;
+    let run = f.done().await;
+    let op = json!({"op":"inspectWorkspace","id":run["id"]});
+    assert!(request(&f.state, op.clone()).await["head"].is_string());
+    let ws = Path::new(run["workspace"]["path"].as_str().unwrap());
+    fs::remove_file(ws.join(".git/config")).unwrap();
+    std::os::unix::fs::symlink(f.repo.path().join(".git/config"), ws.join(".git/config")).unwrap();
+    let reply = request(&f.state, op).await;
+    assert!(reply["error"].is_string(), "{reply}");
+}
+
+async fn run_loop(f: &Fixture, steps: Value, trust: &str) -> Value {
+    let source = json!({"file":"body.workflow.json","project":f.repo.path()});
+    let outputs =
+        json!({"type":"object","properties":{"log":{"type":"string"}},"required":["log"]});
+    let body = json!({"name":"Body","version":1,"inputs":{"type":"object","properties":{}},
+        "steps":steps,"outputs":outputs,"result":{"log":"{{ steps.check.outputs.stdout }}"}});
+    let saved = request(
+        &f.state,
+        json!({"op":"saveWorkflow","source":source,"definition":body}),
+    )
+    .await;
+    assert!(saved["revision"].is_string(), "{saved}");
+    let policy = request(
+        &f.state,
+        json!({"op":"setTrust","source":source,"trust":trust}),
+    )
+    .await;
+    assert_eq!(policy["trust"], trust);
+    f.run(json!([{"id":"repeat","outputs":outputs,
+        "subworkflow":{"scope":"project","file":"body.workflow.json","inputs":{}},
+        "loop":{"until":{"ref":"loop.index","equals":2}}}]))
+        .await
+}
+
+#[tokio::test]
+async fn loop_commands_wait_for_each_child_approval_and_share_only_the_private_workspace() {
+    let f = Fixture::new().await;
+    let mut write = step("echo pass >> log");
+    write["id"] = json!("write");
+    write["profile"] = json!("developer");
+    write["next"] = json!([{"to":"check"}]);
+    let read =
+        step(r#"test -z "$GH_TOKEN"; if (echo bad >>log) 2>/dev/null; then exit 1; fi; cat log"#);
+    let mut run = run_loop(&f, json!([write, read]), "everyRun").await;
+    let log = Path::new(run["workspace"]["path"].as_str().unwrap()).join("src/log");
+    assert!(!log.exists());
+    for i in 1..=2 {
+        let decision = &run["authorization"]["pending"];
+        assert_eq!(decision["kind"], "start", "{run}");
+        assert_eq!(decision["call"]["iteration"], i);
+        assert_eq!(decision["source"]["file"], "body.workflow.json");
+        let mut c = f.watch().await;
+        assert_eq!(receive(&mut c).await["runs"][0]["status"], "paused");
+        let reply = request(
+            &f.state,
+            json!({"op":"decide","id":run["id"],"decision":decision["id"],
+                "approve":true,"reason":"Check private build"}),
+        )
+        .await;
+        assert_eq!(reply["run"]["status"], "running", "{reply}");
+        loop {
+            run = receive(&mut c).await["runs"][0].clone();
+            if run["status"] != "running" {
+                break;
+            }
+        }
+        assert_eq!(
+            run["status"],
+            if i == 1 { "paused" } else { "succeeded" },
+            "{run}"
+        );
+        let body = &run["steps"][0]["iterations"][i - 1];
+        assert_eq!(body["outputs"]["log"], "pass\n".repeat(i));
+        assert_eq!(
+            body["steps"][1]["attempts"][0]["resources"]["workspace"],
+            "readOnly"
+        );
+        assert_eq!(fs::read_to_string(&log).unwrap(), "pass\n".repeat(i));
+    }
+    assert!(!f.repo.path().join("src/log").exists());
+    let frame = receive(&mut f.watch().await).await;
+    let events = frame["events"].as_array().unwrap();
+    for kind in ["commandFinished", "commandOutput"] {
+        assert!(
+            events.iter().any(|e| e["kind"] == kind
+                && e["stepId"] == "repeat"
+                && e["callPath"][0]["stepId"] == "check"
+                && e["callPath"][0]["iteration"] == 2),
+            "{events:?}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn nested_command_inputs_are_checked_before_saving_the_parent_or_requesting_approval() {
+    let f = Fixture::new().await;
+    let child = json!({"file":"nested.workflow.json","project":f.repo.path()});
+    let inputs =
+        json!({"type":"object","properties":{"value":{"type":"string"}},"required":["value"]});
+    let outputs = json!({"type":"object","properties":{}});
+    let body = json!({"name":"Nested","version":1,"inputs":inputs,
+        "steps":[step("pwd")],"outputs":outputs,"result":{}});
+    let reply = request(
+        &f.state,
+        json!({"op":"saveWorkflow","source":child,"definition":body}),
+    )
+    .await;
+    assert!(reply["revision"].is_string(), "{reply}");
+    let source = json!({"file":"parent.workflow.json","project":f.repo.path()});
+    let marker = "Bearer synthetic-nested-canary";
+    let mut parent = json!({"name":"Parent","version":1,"inputs":inputs,
+        "steps":[{"id":"call","outputs":outputs,"subworkflow":{"scope":"project",
+        "file":child["file"],"inputs":{"value":marker}}}]});
+    let denied = request(
+        &f.state,
+        json!({"op":"saveWorkflow","source":source,"definition":parent}),
+    )
+    .await;
+    assert!(
+        denied["error"]
+            .as_str()
+            .is_some_and(|e| e.contains("Credential"))
+    );
+    assert!(!denied.to_string().contains(marker));
+    parent["steps"][0]["subworkflow"]["inputs"]["value"] = json!("{{ inputs.value }}");
+    let saved = request(
+        &f.state,
+        json!({"op":"saveWorkflow","source":source,"definition":parent}),
+    )
+    .await;
+    assert!(saved["revision"].is_string(), "{saved}");
+    let denied = request(
+        &f.state,
+        json!({"op":"startWorkflow","source":source,"inputs":{"value":marker}}),
+    )
+    .await;
+    assert!(
+        denied["error"]
+            .as_str()
+            .is_some_and(|e| e.contains("Credential"))
+    );
+    assert!(!denied.to_string().contains(marker));
+    assert_eq!(receive(&mut f.watch().await).await["runs"], json!([]));
+}
+
+#[tokio::test]
+async fn trusted_child_cannot_launch_unapproved_or_unsupported_privileged_commands() {
+    for profile in [
+        json!("fullAccess"),
+        json!("maintainer"),
+        json!("deployment"),
+        json!({"workspace":"write","tools":["touch"],"subprocesses":false,
+               "network":false,"credentials":["delivery"]}),
+    ] {
+        let f = Fixture::new().await;
+        let mut command = step("");
+        command["command"]["argv"] = json!(["touch", "launched"]);
+        command["profile"] = profile.clone();
+        let run = run_loop(&f, json!([command]), "trusted").await;
+        let done = if profile == "fullAccess" {
+            let pending = &run["authorization"]["pending"];
+            assert_eq!(pending["kind"], "fullAccess");
+            assert_eq!(pending["source"]["file"], "body.workflow.json");
+            assert_eq!(pending["call"]["stepId"], "check");
+            let denied = request(
+                &f.state,
+                json!({"op":"decide","id":run["id"],
+                "decision":pending["id"],"approve":false,"reason":"No Host access"}),
+            )
+            .await;
+            assert_eq!(
+                denied["run"]["steps"][0]["iterations"][0]["steps"][0]["attempts"],
+                json!([])
+            );
+            denied["run"].clone()
+        } else {
+            let done = f.done().await;
+            let attempt = &done["steps"][0]["iterations"][0]["steps"][0]["attempts"][0];
+            assert!(
+                attempt["error"]
+                    .as_str()
+                    .unwrap()
+                    .contains("cannot enforce"),
+                "{attempt}"
+            );
+            assert!(attempt.get("outputs").is_none());
+            done
+        };
+        assert_eq!(done["status"], "failed");
+        assert!(
+            !Path::new(done["workspace"]["path"].as_str().unwrap())
+                .join("src/launched")
+                .exists()
+        );
+    }
+}

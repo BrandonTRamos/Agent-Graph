@@ -14,6 +14,8 @@ use tempfile::TempDir;
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Workspace {
+    #[serde(default)]
+    pub(crate) sandbox_git: bool,
     retention_days: u16,
     recovered: bool,
     pub cleaned: bool,
@@ -68,6 +70,7 @@ pub fn prepare(
     if mode == WorkspaceMode::Current {
         return Ok((
             Workspace {
+                sandbox_git: false,
                 retention_days,
                 recovered: false,
                 cleaned: false,
@@ -122,6 +125,7 @@ pub fn prepare(
     git(&path, &["reset", "--hard", &base]).context("Cannot create the isolated checkout")?;
     Ok((
         Workspace {
+            sandbox_git: false,
             retention_days,
             recovered: false,
             cleaned: false,
@@ -149,6 +153,19 @@ impl Store {
 }
 
 impl Workspace {
+    pub(crate) fn open_private(&self) -> Result<fs::File> {
+        use std::os::unix::fs::OpenOptionsExt;
+        ensure!(
+            self.mode != WorkspaceMode::Current,
+            "Command requires a private Workspace"
+        );
+        let dir = fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW)
+            .open(&self.path)?;
+        ensure!(dir.metadata()?.ino() == self.inode, "Workspace replaced");
+        Ok(dir)
+    }
     fn retain_until(&self, run: &Run) -> Option<i64> {
         if matches!(run.status, Status::Cancelled | Status::Failed)
             && self.mode == WorkspaceMode::Isolated
@@ -160,6 +177,13 @@ impl Workspace {
             None
         }
     }
+    fn git(&self, args: &[&str]) -> Result<String> {
+        if self.sandbox_git {
+            crate::execution::inspect_git(self, args)
+        } else {
+            git(&self.path, args)
+        }
+    }
     pub fn verify(&self) -> Result<()> {
         ensure!(!self.cleaned, "Workspace already cleaned");
         ensure!(
@@ -169,7 +193,7 @@ impl Workspace {
         );
         if self.mode == WorkspaceMode::Current {
             ensure!(
-                git(&self.path, &["symbolic-ref", "--short", "HEAD"])? == self.branch,
+                self.git(&["symbolic-ref", "--short", "HEAD"])? == self.branch,
                 "Current branch changed"
             );
         } else {
@@ -177,14 +201,13 @@ impl Workspace {
             ensure!(
                 meta.canonicalize()? == meta
                     && meta.is_dir()
+                    && !meta.join("config").is_symlink()
                     && !meta.join("commondir").try_exists()?,
                 "Private Git directory changed"
             );
             // Do not run status with arbitrary writer-supplied filters or includes.
-            let config = git(
-                &self.path,
-                &["config", "--no-includes", "--file", ".git/config", "--list"],
-            )?;
+            let config =
+                self.git(&["config", "--no-includes", "--file", ".git/config", "--list"])?;
             ensure!(
                 config.lines().all(|entry| matches!(
                     entry,
@@ -224,22 +247,29 @@ impl Workspace {
     }
 
     fn dirty(&self) -> Result<bool> {
-        Ok(!git(
-            &self.path,
-            &[
+        Ok(!self
+            .git(&[
                 "status",
                 "--porcelain",
                 "--ignored",
                 "-uall",
                 "--ignore-submodules=none",
-            ],
-        )?
-        .is_empty())
+            ])?
+            .is_empty())
     }
 
     fn inspect(&self, run: &Run) -> Result<Value> {
         self.verify()?;
-        let mut result = inspect(&self.path)?;
+        let mut result = if self.sandbox_git {
+            let mut details =
+                crate::projects::inspect_using(std::path::Path::new("/workspace"), |args| {
+                    self.git(args)
+                })?;
+            details["path"] = json!(self.path);
+            details
+        } else {
+            inspect(&self.path)?
+        };
         if self.mode != WorkspaceMode::Current {
             result["dirty"] = json!(self.dirty()?);
         }
@@ -252,12 +282,13 @@ impl Workspace {
         } else if self.git_busy()? {
             Some("Git operation in progress")
         } else if result["branch"] != self.branch
-            || git(&self.path, &["for-each-ref", "--format=%(refname)"])?
+            || self.git(&["for-each-ref", "--format=%(refname)"])?
                 != format!("refs/heads/{}", self.branch)
             || self.path.join(".git/worktrees").try_exists()?
         {
             Some("Branch changed, extra refs or linked worktrees")
-        } else if git(&self.path, &["ls-files", "-v", "--stage"])?
+        } else if self
+            .git(&["ls-files", "-v", "--stage"])?
             .lines()
             .any(|l| !l.starts_with("H ") || l.starts_with("H 160000"))
         {
@@ -274,11 +305,9 @@ impl Workspace {
         .is_err()
         {
             Some("Commit unmerged or target unavailable")
-        } else if !git(
-            &self.path,
-            &["fsck", "--no-progress", "--no-reflogs", "--unreachable"],
-        )?
-        .is_empty()
+        } else if !self
+            .git(&["fsck", "--no-progress", "--no-reflogs", "--unreachable"])?
+            .is_empty()
         {
             Some("Unreachable work remains in Git")
         } else {
@@ -373,8 +402,8 @@ impl Service {
             // A large history check can take time. Reject changes made during it.
             ensure!(
                 !current.git_busy()?
-                    && git(&current.path, &["rev-parse", "HEAD"])? == inspected_head
-                    && git(&current.path, &["symbolic-ref", "--short", "HEAD"])? == current.branch
+                    && current.git(&["rev-parse", "HEAD"])? == inspected_head
+                    && current.git(&["symbolic-ref", "--short", "HEAD"])? == current.branch
                     && !current.dirty()?,
                 "Workspace changed. Inspect again."
             );

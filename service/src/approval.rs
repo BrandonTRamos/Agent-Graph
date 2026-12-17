@@ -166,6 +166,9 @@ impl Authorization {
             json!({"stepId":pending.step_id,"trust":self.trust,"revision":self.revision,"inputs":inputs}),
         );
     }
+    pub(crate) fn allows_full_access(&self) -> bool {
+        self.full_access && self.pending.is_none()
+    }
     pub fn withdraw(&mut self) {
         self.gate_passed = false;
         if let Some(decision) = self.pending.take()

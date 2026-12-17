@@ -32,6 +32,9 @@ const labels: Record<string, string> = {
   branchCancelled: "Branch cancelled",
   branchSucceeded: "Branch finished",
   milestoneReached: "Milestone reached",
+  stepFailed: "Step failed · recovery route selected",
+  commandOutput: "Command output",
+  commandFinished: "Command finished",
   stepStarted: "Step started",
   stepSucceeded: "Step finished",
   routed: "Route selected",
@@ -299,6 +302,7 @@ function Panel({
             ) : (
               !step.parallel &&
               !step.iterations &&
+              !attempt.resources &&
               attempt.dueAt && (
                 <>
                   Due <Time at={attempt.dueAt} />
@@ -392,6 +396,19 @@ function Panel({
                 value={attempt?.branch ?? run.workspace?.branch}
               />
               <Field label="Execution profile" value={attempt?.profile} />
+              {attempt?.resources && (
+                <Field label="Allowed resources" value={attempt.resources} />
+              )}
+              {run.snapshot?.definition.steps?.find((s) => s.id === step.id)
+                ?.command && (
+                <Field
+                  label="Command"
+                  value={
+                    run.snapshot.definition.steps.find((s) => s.id === step.id)
+                      ?.command
+                  }
+                />
+              )}
               <Field label="Nested call" value={attempt?.subworkflow} />
               <Field label="Model" value={attempt?.model} />
             </>

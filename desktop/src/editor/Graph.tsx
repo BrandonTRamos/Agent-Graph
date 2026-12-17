@@ -12,6 +12,7 @@ import "@xyflow/react/dist/style.css";
 import {
   ChevronRight,
   ChevronDown,
+  Terminal,
   Timer,
   Braces,
   GripVertical,
@@ -29,7 +30,13 @@ function StepCard({ data: { step, active } }: NodeProps<Card>) {
         position={Position.Top}
       />
       <span className="ed-symbol">
-        {step.waitSeconds ? <Timer /> : <Braces />}
+        {step.command ? (
+          <Terminal />
+        ) : step.waitSeconds ? (
+          <Timer />
+        ) : (
+          <Braces />
+        )}
       </span>
       <div>
         <b>{step.name || step.id}</b>
@@ -38,11 +45,13 @@ function StepCard({ data: { step, active } }: NodeProps<Card>) {
             ? "Loop"
             : step.subworkflow
               ? "Subworkflow"
-              : step.parallel
-                ? "Parallel"
-                : step.waitSeconds
-                  ? step.waitSeconds + " s"
-                  : "Data"}{" "}
+              : step.command
+                ? "Command"
+                : step.parallel
+                  ? "Parallel"
+                  : step.waitSeconds
+                    ? step.waitSeconds + " s"
+                    : "Data"}{" "}
           · {step.id}
         </small>
       </div>

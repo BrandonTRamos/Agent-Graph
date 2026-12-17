@@ -1,3 +1,4 @@
+import type { Command, Profile } from "./Command";
 import type { XYPosition } from "@xyflow/react";
 
 export interface Source {
@@ -43,6 +44,8 @@ export interface Step {
     onLimit?: string;
     fallback?: string;
   };
+  command?: Command;
+  profile?: Profile;
   id: string;
   name?: string;
   position?: Partial<XYPosition> & { editorGroup?: string };

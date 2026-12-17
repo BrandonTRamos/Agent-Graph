@@ -135,6 +135,12 @@ pub fn schema() -> Value {
 type Files = std::collections::BTreeMap<String, String>;
 
 fn validate(definition: &Value, file: &std::path::Path) -> Result<Files> {
+    let commands = definition["steps"]
+        .as_array()
+        .is_some_and(|steps| steps.iter().any(|s| s.get("command").is_some()));
+    if commands {
+        crate::execution::public_data(definition)?;
+    }
     static VALIDATOR: LazyLock<jsonschema::Validator> =
         LazyLock::new(|| jsonschema::validator_for(&schema()).unwrap());
     if let Err(e) = VALIDATOR.validate(definition) {
@@ -171,7 +177,9 @@ fn validate(definition: &Value, file: &std::path::Path) -> Result<Files> {
             }
         }
     }
-
+    if commands {
+        crate::execution::public_data(&json!(files))?;
+    }
     Ok(files)
 }
 
@@ -320,7 +328,22 @@ pub struct Snapshot {
 }
 
 impl Snapshot {
+    pub(crate) fn has_command_where(&self, predicate: fn(&Value) -> bool) -> bool {
+        self.definition["steps"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|step| step.get("command").is_some() && predicate(step))
+            || self
+                .children
+                .values()
+                .any(|child| child.has_command_where(predicate))
+    }
+
     pub fn validate_inputs(&self, inputs: &Value) -> Result<()> {
+        if self.has_command_where(|_| true) {
+            crate::execution::public_data(inputs)?;
+        }
         check::instance(&self.definition["inputs"], inputs).context("inputs")?;
         parallel::check_inputs(&self.definition, inputs)
     }

@@ -1,0 +1,291 @@
+use crate::workspace::Workspace;
+use anyhow::{Context, Result, ensure};
+use serde_json::Value;
+use std::{
+    collections::BTreeSet,
+    fs::File,
+    io::{self, Seek, Write},
+    os::{fd::AsRawFd, unix::process::CommandExt},
+    path::{Component, Path},
+    process::Command,
+};
+
+// Classic BPF for seccomp_data. Reject alternate ABIs before matching syscall
+// numbers. No sockets (including Unix), async syscall submission or host tracing.
+fn filter(children: bool) -> Result<File> {
+    ensure!(
+        cfg!(target_arch = "x86_64"),
+        "Unsupported sandbox architecture"
+    );
+    let mut file = tempfile::tempfile()?;
+    let mut emit = |op: u16, yes: u8, no: u8, k: u32| -> io::Result<()> {
+        file.write_all(&op.to_ne_bytes())?;
+        file.write_all(&[yes, no])?;
+        file.write_all(&k.to_ne_bytes())
+    };
+    emit(0x20, 0, 0, 4)?; // load arch
+    emit(0x15, 1, 0, 0xc000003e)?; // AUDIT_ARCH_X86_64
+    emit(6, 0, 0, libc::SECCOMP_RET_KILL_PROCESS)?;
+    emit(0x20, 0, 0, 0)?; // load nr
+    emit(0x35, 0, 1, 0x40000000)?; // x32
+    emit(6, 0, 0, libc::SECCOMP_RET_KILL_PROCESS)?;
+    for nr in [
+        libc::SYS_socket,
+        libc::SYS_socketpair,
+        libc::SYS_io_uring_setup,
+        libc::SYS_ptrace,
+        libc::SYS_process_vm_writev,
+        libc::SYS_process_vm_readv,
+        libc::SYS_pidfd_getfd,
+        libc::SYS_keyctl,
+        libc::SYS_add_key,
+        libc::SYS_request_key,
+        libc::SYS_bpf,
+        libc::SYS_perf_event_open,
+        libc::SYS_setns,
+        libc::SYS_unshare,
+        libc::SYS_mount,
+        libc::SYS_open_by_handle_at,
+    ] {
+        emit(0x15, 0, 1, nr as u32)?;
+        emit(6, 0, 0, libc::SECCOMP_RET_ERRNO | libc::EPERM as u32)?;
+    }
+    if !children {
+        for nr in [
+            libc::SYS_clone,
+            libc::SYS_clone3,
+            libc::SYS_fork,
+            libc::SYS_vfork,
+        ] {
+            emit(0x15, 0, 1, nr as u32)?;
+            emit(6, 0, 0, libc::SECCOMP_RET_ERRNO | libc::EPERM as u32)?;
+        }
+    }
+    emit(6, 0, 0, libc::SECCOMP_RET_ALLOW)?;
+    file.rewind()?;
+    Ok(file)
+}
+
+const LOADER: &str = "/lib64/ld-linux-x86-64.so.2";
+// Resolve only our fixed distribution binaries, never a repository executable.
+fn tools(cmd: &mut Command, names: &[&str]) -> Result<()> {
+    let mut libs = BTreeSet::new();
+    for name in names {
+        let path = if name.starts_with('/') {
+            name.to_string()
+        } else {
+            format!("/usr/bin/{name}")
+        };
+        let out = Command::new(LOADER)
+            .env_clear()
+            .args(["--list", &path])
+            .output()?;
+        ensure!(out.status.success(), "Missing tool or library for {name}");
+        for line in std::str::from_utf8(&out.stdout)?.lines() {
+            if let Some(lib) = line.split_whitespace().find(|s| s.starts_with('/')) {
+                libs.insert(lib.to_owned());
+            }
+        }
+        cmd.args(["--ro-bind", &path, &path]);
+    }
+    for lib in libs {
+        cmd.args(["--ro-bind", &lib, &lib]);
+    }
+    Ok(())
+}
+
+pub(super) fn spawn(
+    ws: &Workspace,
+    profile: &Value,
+    config: &Value,
+) -> Result<(std::process::Child, io::PipeReader)> {
+    let workspace = ws.open_private()?;
+    let cwd = Path::new(config["cwd"].as_str().unwrap_or("."));
+    ensure!(
+        cwd.components()
+            .all(|c| matches!(c, Component::Normal(_) | Component::CurDir))
+            && ws
+                .path
+                .join(cwd)
+                .canonicalize()
+                .is_ok_and(|path| path == ws.path.join(cwd)),
+        "Expected an existing Workspace-relative directory without symlinks"
+    );
+    let (reaped, lifetime) = io::pipe()?;
+    let mut cmd = Command::new("/usr/bin/bwrap");
+    cmd.env_clear().args([
+        "--unshare-user",
+        "--unshare-pid",
+        "--new-session",
+        "--die-with-parent",
+        "--sync-fd",
+        &lifetime.as_raw_fd().to_string(),
+    ]);
+    let mut fds = vec![lifetime.as_raw_fd()];
+    // Full access is a separate, human-authorized plan. Keep PID supervision
+    // and a clean environment but expose the user's Host files and network.
+    let mut mounts = None;
+    if profile == "fullAccess" {
+        cmd.args([
+            "--dev-bind",
+            "/",
+            "/",
+            "--proc",
+            "/proc",
+            "--setenv",
+            "PATH",
+            "/usr/local/bin:/usr/bin:/bin",
+        ]);
+        if let Some(home) = std::env::var_os("HOME") {
+            cmd.args(["--setenv", "HOME"]).arg(home);
+        }
+        cmd.arg("--chdir").arg(ws.path.join(cwd));
+    } else {
+        let developer = profile == "developer";
+        let policy = super::resources(profile)?;
+        let writable = policy["workspace"] == "write";
+        let selected: Vec<_> = policy["tools"]
+            .as_array()
+            .context("Host cannot enforce this profile")?
+            .iter()
+            .map(|v| v.as_str().unwrap())
+            .collect();
+        if profile.is_object() {
+            ensure!(
+                selected.contains(&config["argv"][0].as_str().unwrap()),
+                "Tool not allowed by custom profile"
+            );
+            ensure!(
+                config
+                    .get("environment")
+                    .is_none_or(|v| v.as_object().is_some_and(|m| m
+                        .keys()
+                        .all(|k| k.starts_with("AG_") || k == "MODE" || k == "CI"))),
+                "Custom profile allows only AG_*, CI and MODE environment keys"
+            );
+        }
+        let filter = filter(policy["subprocesses"] == true)?;
+        fds.extend([workspace.as_raw_fd(), filter.as_raw_fd()]);
+        cmd.args([
+            "--unshare-all",
+            "--disable-userns",
+            "--assert-userns-disabled",
+            "--cap-drop",
+            "ALL",
+            "--proc",
+            "/proc",
+            "--dev",
+            "/dev",
+            "--size",
+            "67108864",
+            "--tmpfs",
+            "/tmp",
+            "--clearenv",
+            "--setenv",
+            "PATH",
+            "/bin",
+            "--setenv",
+            "HOME",
+            "/tmp",
+            if writable {
+                "--bind-fd"
+            } else {
+                "--ro-bind-fd"
+            },
+            &workspace.as_raw_fd().to_string(),
+            "/workspace",
+            "--seccomp",
+            &filter.as_raw_fd().to_string(),
+        ]);
+        cmd.args(["--symlink", "usr/bin", "/bin"]);
+        if developer {
+            for path in [
+                "/usr/include",
+                "/usr/lib/gcc/x86_64-linux-gnu/13",
+                "/usr/libexec/gcc/x86_64-linux-gnu/13/liblto_plugin.so",
+            ] {
+                cmd.args(["--ro-bind", path, path]);
+            }
+            for name in [
+                "Scrt1.o",
+                "crt1.o",
+                "crti.o",
+                "crtn.o",
+                "libc.so",
+                "libc_nonshared.a",
+                "libgcc_s.so.1",
+            ] {
+                let path = format!("/usr/lib/x86_64-linux-gnu/{name}");
+                cmd.args(["--ro-bind", &path, &path]);
+            }
+            for role in ["AUTHOR", "COMMITTER"] {
+                cmd.args([
+                    "--setenv",
+                    &format!("GIT_{role}_NAME"),
+                    "Agent Graph",
+                    "--setenv",
+                    &format!("GIT_{role}_EMAIL"),
+                    "agent-graph@localhost",
+                ]);
+            }
+        }
+        tools(&mut cmd, &selected)?;
+        cmd.args(["--remount-ro", "/", "--chdir"])
+            .arg(Path::new("/workspace").join(cwd));
+        mounts = Some((workspace, filter));
+    }
+    if let Some(env) = config["environment"].as_object() {
+        for (key, v) in env {
+            ensure!(
+                !matches!(key.as_str(), "HOME" | "PATH" | "PWD") && !key.starts_with("LD_"),
+                "Reserved environment key"
+            );
+            cmd.args(["--setenv", key, v.as_str().unwrap()]);
+        }
+    }
+    cmd.arg("--");
+    for arg in config["argv"].as_array().unwrap() {
+        cmd.arg(arg.as_str().unwrap());
+    }
+    // Only async-signal-safe system calls between fork and exec. Bubblewrap
+    // consumes the explicitly passed descriptors and closes other inherited descriptors.
+    unsafe {
+        cmd.pre_exec(move || {
+            for &fd in &fds {
+                if libc::fcntl(fd, libc::F_SETFD, 0) < 0 {
+                    return Err(io::Error::last_os_error());
+                }
+            }
+            if libc::prctl(libc::PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) < 0 {
+                return Err(io::Error::last_os_error());
+            }
+            for (resource, limit) in [
+                (libc::RLIMIT_NOFILE, 256),
+                (libc::RLIMIT_AS, 2 << 30),
+                (libc::RLIMIT_FSIZE, 256 << 20),
+                (libc::RLIMIT_CORE, 0),
+            ] {
+                if libc::setrlimit(
+                    resource,
+                    &libc::rlimit {
+                        rlim_cur: limit,
+                        rlim_max: limit,
+                    },
+                ) < 0
+                {
+                    return Err(io::Error::last_os_error());
+                }
+            }
+            Ok(())
+        });
+    }
+    use std::process::Stdio;
+    let child = cmd
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .context("Cannot start bubblewrap. Check Host isolation support")?;
+    drop(mounts);
+    Ok((child, reaped))
+}
