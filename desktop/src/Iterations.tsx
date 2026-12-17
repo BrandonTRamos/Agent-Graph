@@ -91,14 +91,25 @@ export function Iterations({
       e.iteration === index + 1 &&
       (e.callPath?.length ?? 0) === depth,
   );
+  const limit = decision?.limit ?? step.limit ?? def?.loop?.maxIterations ?? 5;
+  const remaining = decision?.remaining ?? Math.max(0, limit - index - 1);
+  const routes = events.filter(
+    (e) =>
+      !restricted(e) &&
+      e.kind === "routed" &&
+      e.callPath?.length === depth + 1 &&
+      e.callPath[depth].iteration === index + 1,
+  );
   if (!def?.subworkflow && !child) return null;
   return (
     <>
       <h3>{inner?.source?.file ?? def?.subworkflow?.file}</h3>
       {def?.loop && (
         <p>
-          Limit {step.limit ?? def.loop.maxIterations ?? 5} ·{" "}
-          {def.loop.onLimit ?? "pause"} · Stop when {evidence(def.loop.until)}
+          {child
+            ? `Iteration ${index + 1} of ${limit} · ${remaining} remaining`
+            : `Limit ${limit}`}{" "}
+          · {def.loop.onLimit ?? "pause"} · Stop when {evidence(def.loop.until)}
         </p>
       )}
       <div className="row" style={{ flexWrap: "wrap" }}>
@@ -147,6 +158,21 @@ export function Iterations({
                         Attempt {a.number} · {a.status}
                       </summary>
                       <pre>{evidence(a)}</pre>
+                      {routes
+                        .filter(
+                          (e) =>
+                            e.callPath![depth].stepId === s.id &&
+                            e.callPath![depth].attempt === a.number,
+                        )
+                        .map((e) => (
+                          <div key={e.seq}>
+                            {e.reason && <p>{redact(e.reason)}</p>}
+                            {!!e.conditions?.length && (
+                              <pre>{evidence(e.conditions)}</pre>
+                            )}
+                            <p>→ {e.to ?? "End"}</p>
+                          </div>
+                        ))}
                       {a.status === "running" && a.session && (
                         <SessionControls
                           key={a.session.turn}

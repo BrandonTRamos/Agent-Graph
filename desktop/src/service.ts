@@ -153,6 +153,7 @@ export interface Activity extends Visibility {
   timedOut?: boolean;
   outputs?: unknown;
   outcome?: string;
+  remaining?: number;
   limit?: number;
   github?: unknown;
   callPath?: {

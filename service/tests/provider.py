@@ -51,7 +51,26 @@ for line in sys.stdin:
             continue
         if prompt=="reroute":
             send(method="model/rerouted",params=scope)
-        if prompt.startswith("Review assignment\n") and json.loads(prompt.splitlines()[1])["reviewer"] in ("autoA","autoB"):
+        if prompt.startswith("Iteration ") and "#482 Prevent duplicate exports" in prompt:
+            repair=True
+            if "The key omits the user ID" in prompt:
+                body="if (!atomic_exchange(&keys[user], 1)) jobs++;"
+                isolation="request_export(1); if (jobs != 2) return 2;"
+            elif "Expected jobs.length to be 1\nReceived 2" in prompt:
+                body="if (!atomic_exchange(&keys[0], 1)) jobs++;"
+                isolation=""
+            else:
+                body="int found = keys[0]; pthread_barrier_wait(&observed); if (!found) { keys[0] = 1; jobs++; }"
+                isolation=""
+            action={"action":"workspace_shell","text":
+                    "echo 'void request_export(int user) { "+body+" }' > export.h; "+
+                    "echo '"+isolation+"' > isolation.h; git add export.h isolation.h; "+
+                    "git -c user.name=Test -c user.email=test@example.org commit -qm candidate; git rev-parse HEAD"}
+        elif "repair" in globals() and prompt.startswith("Workspace tool result"):
+            output=json.loads(prompt.split(": ",1)[1])
+            assert output["exitCode"]==0
+            action={"action":"finish","text":json.dumps({"head":output["stdout"].strip()})}
+        elif prompt.startswith("Review assignment\n") and json.loads(prompt.splitlines()[1])["reviewer"] in ("autoA","autoB"):
             assignment=json.loads(prompt.splitlines()[1])
             report={k:assignment[k] for k in ("reviewer","base","head")}
             report.update(verdict="approve",findings=[],rationale="No issues")
@@ -59,7 +78,12 @@ for line in sys.stdin:
         elif prompt.startswith("Review assignment\n"):
             assignment=json.loads(prompt.splitlines()[1])
             assert len(assignment["prior"])=={"independent":0,"critic":1,"adjudicator":2}[assignment["role"]]
-            action={"action":"workspace_shell","text":
+            if assignment["reviewer"] == "isolation":
+                action={"action":"workspace_shell","text":
+                        'test "$(git rev-parse HEAD)" = '+assignment["head"]+
+                        ' && grep atomic_exchange export.h && ! (echo forbidden > export.h)'}
+            else:
+                action={"action":"workspace_shell","text":
                     'test "$(git rev-parse HEAD)" = '+assignment["head"]+
                     ' && test "$(cat export)" = "key without user" && ! (echo forbidden > export)'}
         elif "assignment" in globals() and prompt.startswith("Workspace tool result"):
@@ -74,6 +98,9 @@ for line in sys.stdin:
                 report.update(critique="I disagree with the first report")
             if prompt=="requestChanges":
                 report["findings"]=[dict(location="export:1",severity="high",evidence="Missing user ID")]
+                if assignment["reviewer"]=="isolation":
+                    report["findings"]=[dict(location="src/export.ts:18",severity="high",
+                                             evidence="The key omits the user ID. Include it and add a two-user test.")]
             if prompt in ("stale","wrongIdentity"):
                 report.update(verdict="approve")
                 if prompt=="stale":

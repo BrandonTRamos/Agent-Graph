@@ -23,7 +23,9 @@ An example Developer Step follows. Change the model and effort if your Host list
 }
 ```
 
-Every Attempt starts fresh, including retries and Loop Iterations. To continue an earlier conversation, set `agent.resume` to the earlier Step ID, for example `"implement"`. The earlier Step must be on every incoming path in this invocation and have the same provider and profile. The service resumes only its recorded thread ID. Continuing a conversation also shares the intervening turns. Leave resume unset for independent reviews.
+By default every Attempt starts fresh, including retries and Loop Iterations. To continue an earlier conversation, set `agent.resume` to the earlier Step ID, for example `"implement"`. The earlier Step must be on every incoming path in this invocation and have the same provider and profile. The service resumes only its recorded thread ID. Continuing a conversation also shares the intervening turns. Leave resume unset for independent reviews.
+
+For a [repair Loop](reviews.md#repair-until-approved), choose **Resume this Step from the previous Iteration** or set `agent.resume` to `"loop.previous"`. The first pass starts fresh. Later passes can continue only the same Step’s successful session from the immediately preceding pass of this call. A skipped or unsuccessful Step supplies no session. The service never searches an enclosing Loop or another Run. Multi-Agent Review always starts independent sessions for new assessments.
 
 ## Follow and intervene
 
