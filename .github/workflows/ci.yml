@@ -37,6 +37,8 @@ jobs:
         run: cargo build --locked --workspace
       - name: Validate project workflow
         run: |
+          export XDG_STATE_HOME="$(mktemp -d)"
+          mkdir -m 700 "$XDG_STATE_HOME/agent-graph"
           target/debug/agent-graph-service --check-workflow "$PWD" implement-feature.workflow.json
           target/debug/agent-graph-service --check-workflow "$PWD" feature-pass.workflow.json
       - name: Run Rust tests compatible with hosted runners
