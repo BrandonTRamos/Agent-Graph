@@ -937,3 +937,14 @@ async fn only_an_explicit_continuation_uses_the_same_step_in_the_previous_iterat
 }
 #[path = "agents/writers.rs"]
 mod writers;
+
+#[tokio::test]
+async fn default_workflow_contract_excludes_simulated_providers() {
+    let state = TempDir::new().unwrap();
+    let _service = launch(&state);
+    let schema = request(&state, json!({"op":"workflowSchema"})).await;
+    assert_eq!(
+        schema["$defs"]["step"]["properties"]["agent"]["properties"]["provider"]["enum"],
+        json!(["codex", "claude", "agy"])
+    );
+}

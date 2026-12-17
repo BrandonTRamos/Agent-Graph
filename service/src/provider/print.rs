@@ -31,6 +31,7 @@ impl Cli {
         auth: ".gemini/antigravity-cli/antigravity-oauth-token",
         scripted: false,
     };
+    #[cfg(debug_assertions)]
     pub fn fixture(self) -> Self {
         Self {
             scripted: true,
@@ -68,27 +69,16 @@ impl Cli {
     fn command(&self, args: &[&str], auth: Option<&File>, history: Option<&Path>) -> Result<Child> {
         let (mut cmd, filter) = process::isolated()?;
         if self.scripted {
-            ensure!(scripted_enabled(), "Test provider disabled");
-            if std::env::var("AGENT_GRAPH_TEST_SIGNED_OUT").as_deref() == Ok(self.name) {
-                cmd.args(["--setenv", "SIGNED_OUT", "1"]);
+            #[cfg(debug_assertions)]
+            {
+                if std::env::var("AGENT_GRAPH_TEST_SIGNED_OUT").as_deref() == Ok(self.name) {
+                    cmd.args(["--setenv", "SIGNED_OUT", "1"]);
+                }
+                process::fixture(&mut cmd, include_str!("../../tests/print_provider.py"));
+                cmd.arg(self.name);
             }
-            cmd.args([
-                "--ro-bind",
-                "/usr",
-                "/usr",
-                "--symlink",
-                "usr/lib",
-                "/lib",
-                "--symlink",
-                "usr/lib64",
-                "/lib64",
-                "--",
-                "/usr/bin/python3",
-                "-I",
-                "-c",
-                include_str!("../../tests/print_provider.py"),
-                self.name,
-            ]);
+            #[cfg(not(debug_assertions))]
+            anyhow::bail!("Provider unavailable");
         } else {
             let cli = process::binary(self.name).context("Install provider CLI")?;
             cmd.arg("--ro-bind").arg(cli).arg("/cli");

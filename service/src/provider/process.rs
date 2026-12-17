@@ -22,6 +22,25 @@ pub fn binary(name: &str) -> Option<PathBuf> {
     .find(|p| p.is_absolute() && p.is_file())
 }
 
+#[cfg(debug_assertions)]
+pub(super) fn fixture(cmd: &mut Command, script: &str) {
+    cmd.args([
+        "--ro-bind",
+        "/usr",
+        "/usr",
+        "--symlink",
+        "usr/lib",
+        "/lib",
+        "--symlink",
+        "usr/lib64",
+        "/lib64",
+        "--",
+        "/usr/bin/python3",
+        "-I",
+        "-c",
+        script,
+    ]);
+}
 pub struct Peer {
     child: Child,
     frames: Receiver<Value>,
@@ -38,23 +57,10 @@ impl Peer {
     pub fn launch(scripted: bool, history: Option<&Path>) -> Result<Self> {
         let (mut cmd, filter) = isolated()?;
         if scripted {
-            ensure!(super::scripted_enabled(), "Test provider disabled");
-            cmd.args([
-                "--ro-bind",
-                "/usr",
-                "/usr",
-                "--symlink",
-                "usr/lib",
-                "/lib",
-                "--symlink",
-                "usr/lib64",
-                "/lib64",
-                "--",
-                "/usr/bin/python3",
-                "-I",
-                "-c",
-                include_str!("../../tests/provider.py"),
-            ]);
+            #[cfg(debug_assertions)]
+            fixture(&mut cmd, include_str!("../../tests/provider.py"));
+            #[cfg(not(debug_assertions))]
+            anyhow::bail!("Provider unavailable");
         } else {
             let cli = binary("codex").context("Install Codex in ~/.local/bin")?;
             let home = std::env::var_os("CODEX_HOME")

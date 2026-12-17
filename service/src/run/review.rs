@@ -6,12 +6,8 @@ use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
 use std::sync::LazyLock;
 
-pub(crate) static CONTRACT: LazyLock<Value> = LazyLock::new(|| {
-    serde_json::from_str(include_str!(
-        "../../../examples/multi-agent-review.workflow.json"
-    ))
-    .unwrap()
-});
+pub(crate) static CONTRACT: LazyLock<Value> =
+    LazyLock::new(|| serde_json::from_str(include_str!("review.contract.json")).unwrap());
 
 fn schema(assignment: &Value) -> Value {
     let text = json!({"type":"string","pattern":"\\S"});

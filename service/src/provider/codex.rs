@@ -10,7 +10,7 @@ impl Codex {
     ) -> Result<Value> {
         let config = &step["agent"];
         let (key, history) = history(resume)?;
-        let mut peer = Peer::launch(*self == Codex::Scripted, Some(&history))?;
+        let mut peer = Peer::launch(self.scripted(), Some(&history))?;
         let mut ready = json!({});
         peer.discover(&mut ready, || host.check())?;
         validate_selection(&ready, config)?;

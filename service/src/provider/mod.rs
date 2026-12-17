@@ -13,21 +13,34 @@ use std::{
     time::{Duration, Instant},
 };
 
-fn scripted_enabled() -> bool {
-    cfg!(debug_assertions) && std::env::var("AGENT_GRAPH_TEST_PROVIDER").as_deref() == Ok("1")
+#[cfg(debug_assertions)]
+pub(crate) fn scripted_enabled() -> bool {
+    std::env::var("AGENT_GRAPH_TEST_PROVIDER").as_deref() == Ok("1")
 }
-pub fn list() -> Value {
-    let mut providers = json!({"codex":Codex::Installed.readiness()});
-    for cli in [Cli::CLAUDE, Cli::AGY] {
-        providers[cli.name] = cli.readiness();
-        if scripted_enabled() {
-            providers[format!("scripted-{}", cli.name)] = cli.fixture().readiness();
-        }
-    }
+
+fn registry() -> Vec<(&'static str, Box<dyn Provider>)> {
+    let providers: Vec<(&str, Box<dyn Provider>)> = vec![
+        ("codex", Box::new(Codex::Installed)),
+        ("claude", Box::new(Cli::CLAUDE)),
+        ("agy", Box::new(Cli::AGY)),
+    ];
+    #[cfg(debug_assertions)]
     if scripted_enabled() {
-        providers["scripted"] = Codex::Scripted.readiness();
+        let mut all = providers;
+        all.push(("scripted", Box::new(Codex::Scripted)));
+        all.push(("scripted-claude", Box::new(Cli::CLAUDE.fixture())));
+        all.push(("scripted-agy", Box::new(Cli::AGY.fixture())));
+        return all;
     }
     providers
+}
+pub fn list() -> Value {
+    Value::Object(
+        registry()
+            .into_iter()
+            .map(|(name, p)| (name.to_owned(), p.readiness()))
+            .collect(),
+    )
 }
 trait Provider {
     fn run(
@@ -42,7 +55,17 @@ trait Provider {
 #[derive(PartialEq)]
 enum Codex {
     Installed,
+    #[cfg(debug_assertions)]
     Scripted,
+}
+impl Codex {
+    fn scripted(&self) -> bool {
+        match self {
+            Self::Installed => false,
+            #[cfg(debug_assertions)]
+            Self::Scripted => true,
+        }
+    }
 }
 impl Provider for Codex {
     fn run(
@@ -55,11 +78,11 @@ impl Provider for Codex {
         self.turn(host, step, prompt, resume)
     }
     fn readiness(&self) -> Value {
-        let installed = *self == Codex::Scripted || process::binary("codex").is_some();
+        let installed = self.scripted() || process::binary("codex").is_some();
         let mut ready = json!({"installed":installed,"signedIn":null,"models":[],"actions":[]});
         if !installed {
             ready["reason"] = json!("Install standalone Codex 0.178.0 in ~/.local/bin");
-        } else if let Err(e) = Peer::launch(*self == Codex::Scripted, None)
+        } else if let Err(e) = Peer::launch(self.scripted(), None)
             .and_then(|mut peer| peer.discover(&mut ready, || Ok(())))
         {
             ready["reason"] = json!(e.to_string());
@@ -160,15 +183,10 @@ pub fn execute(
     prompt: &str,
     resume: Option<&Value>,
 ) -> Result<Value> {
-    let provider: &dyn Provider = match step["agent"]["provider"].as_str() {
-        Some("claude") => &Cli::CLAUDE,
-        Some("agy") => &Cli::AGY,
-        Some("scripted-claude") if scripted_enabled() => &Cli::CLAUDE.fixture(),
-        Some("scripted-agy") if scripted_enabled() => &Cli::AGY.fixture(),
-        Some("codex") => &Codex::Installed,
-        Some("scripted") if scripted_enabled() => &Codex::Scripted,
-        _ => anyhow::bail!("Provider unavailable"),
-    };
+    let (_, provider) = registry()
+        .into_iter()
+        .find(|(name, _)| step["agent"]["provider"] == *name)
+        .context("Provider unavailable")?;
     ensure!(
         matches!(step["profile"].as_str(), Some("developer" | "readOnly")),
         "Unsupported Agent profile"

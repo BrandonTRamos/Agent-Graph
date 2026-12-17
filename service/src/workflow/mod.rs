@@ -202,7 +202,18 @@ impl super::Service {
 }
 
 pub fn schema() -> Value {
-    serde_json::from_str(include_str!("../../../workflow.schema.json")).unwrap()
+    let schema: Value =
+        serde_json::from_str(include_str!("../../../workflow.schema.json")).unwrap();
+    #[cfg(debug_assertions)]
+    if crate::provider::scripted_enabled() {
+        let mut test = schema;
+        test["$defs"]["step"]["properties"]["agent"]["properties"]["provider"]["enum"]
+            .as_array_mut()
+            .unwrap()
+            .extend(["scripted", "scripted-claude", "scripted-agy"].map(Value::from));
+        return test;
+    }
+    schema
 }
 
 type Files = std::collections::BTreeMap<String, String>;

@@ -321,7 +321,7 @@
         "agent": {
           "type":"object", "required":["provider","model","effort"], "additionalProperties":false,
           "properties":{
-            "provider":{"enum":["codex","claude","agy","scripted","scripted-claude","scripted-agy"]},
+            "provider":{"enum":["codex","claude","agy"]},
             "model":{"type":"string","minLength":1},
             "effort":{"type":"string","minLength":1},
             "confirmTools":{"type":"boolean"},
