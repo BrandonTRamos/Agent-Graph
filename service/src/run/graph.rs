@@ -17,6 +17,7 @@ impl Run {
                 id: def["id"].as_str().unwrap().to_owned(),
                 host: host.clone(),
                 attempts: vec![],
+                parallel: None,
             })
             .collect();
         let mut run = Self {
@@ -84,27 +85,48 @@ impl Run {
                     return;
                 }
             }
+            let outputs = if def.get("parallel").is_some() {
+                let event = json!({"runId":self.id,"stepId":step.id,"attempt":step.attempts.len(),"at":at,"project":self.workspace.as_ref().map(|ws|ws.project)});
+                match super::parallel::advance(
+                    step,
+                    &mut self.status,
+                    def,
+                    &mut context,
+                    at,
+                    event,
+                    events,
+                ) {
+                    Ok(Some(outputs)) => Ok(outputs),
+                    Ok(None) => return,
+                    Err(error) => Err(error),
+                }
+            } else {
+                result(def, &context)
+            };
             let attempt = step.attempts.last_mut().unwrap();
             attempt.finished_at = Some(at);
-            let outputs = crate::workflow::map_result(
-                &def["result"],
-                &def["outputs"],
-                "result",
-                &|text, _| Ok(resolve(&context, text)),
-            )
-            .expect("validated result references");
-            if let Err(error) = crate::workflow::instance(&def["outputs"], &outputs) {
-                let reason = format!("Step {}.outputs{error}", step.id);
-                attempt.status = Status::Failed;
-                attempt.error = Some(reason.clone());
+            let outputs = match outputs.and_then(|v| {
+                crate::workflow::instance(&def["outputs"], &v)?;
+                Ok(v)
+            }) {
+                Ok(v) => v,
+                Err(error) => {
+                    let reason = if def.get("parallel").is_some() {
+                        format!("Step {}.parallel: {error:#}", step.id)
+                    } else {
+                        format!("Step {}.outputs{error}", step.id)
+                    };
+                    attempt.status = Status::Failed;
+                    attempt.error = Some(reason.clone());
 
-                self.status = Status::Failed;
-                self.finished_at = Some(at);
-                let mut event = self.event("failed", at);
-                event["error"] = json!(reason);
-                events.push(event);
-                return;
-            }
+                    self.status = Status::Failed;
+                    self.finished_at = Some(at);
+                    let mut event = self.event("failed", at);
+                    event["error"] = json!(reason);
+                    events.push(event);
+                    return;
+                }
+            };
             context["steps"][&step.id] = json!({"outputs":outputs});
             attempt.outputs = Some(outputs);
             attempt.status = Status::Succeeded;
@@ -150,7 +172,13 @@ fn lookup<'a>(context: &'a Value, path: &str) -> Option<&'a Value> {
     path.split('.').try_fold(context, |v, key| v.get(key))
 }
 
-fn resolve(context: &Value, text: &str) -> Value {
+pub(super) fn result(def: &Value, context: &Value) -> anyhow::Result<Value> {
+    crate::workflow::map_result(&def["result"], &def["outputs"], "result", &|text, _| {
+        Ok(resolve(context, text))
+    })
+}
+
+pub(super) fn resolve(context: &Value, text: &str) -> Value {
     let reference = crate::workflow::Reference::parse(text).expect("validated reference");
     lookup(context, reference.path)
         .cloned()

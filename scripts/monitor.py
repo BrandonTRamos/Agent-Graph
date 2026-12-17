@@ -165,4 +165,22 @@ async def monitor(app, socket_path):
         app.expect("Dashboard")
         app.click("Route tests")
         assert app.evaluate(divider + "return divider.getAttribute('aria-valuenow')") == "46"
+        app.click("Dashboard")
+        batch = step("Delivery", "running")
+        batch["parallel"] = dict(concurrency=1, branches=[
+            dict(id="base", status="running", current=0, waitingFor=[], milestones=["pullRequestMerged"],
+                 steps=[step("verify", "running")]),
+            dict(id="child", status="blocked", current=0, milestones=[], steps=[],
+                 waitingFor=[dict(branchId="base", milestone="deploymentVerified")]),
+            dict(id="other", status="ready", current=0, waitingFor=[], milestones=[], steps=[]),
+            dict(id=secret, visibility="restricted")])
+        runs.append(run(187, "Relay", "Parallel delivery", "running", [batch]))
+        reached = event(48, "Delivery", "Milestone reached", runId=187, branchId="base",
+                        branchStepId="merge", branchAttempt=1, milestone="pullRequestMerged")
+        await ws.send(json.dumps(dict(cursor=48, runs=runs, events=[reached])))
+        await asyncio.to_thread(app.expect, "Parallel delivery")
+        app.click("Parallel delivery")
+        app.expect("1 / 1 active", "Waiting for base · deploymentVerified",
+                   "Waiting for capacity", "pullRequestMerged", "verify")
+        assert secret not in app.evaluate("return document.body.innerHTML")
         app.close()
