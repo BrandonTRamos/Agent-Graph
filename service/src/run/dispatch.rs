@@ -57,13 +57,7 @@ impl Run {
     fn operation(&self) -> &External {
         // Commands persisted before recovery support did not record a kind.
         const LEGACY: External = External::new(Kind::Command);
-        self.steps[self.current]
-            .attempts
-            .last()
-            .unwrap()
-            .external
-            .as_ref()
-            .unwrap_or(&LEGACY)
+        self.current_attempt().external.as_ref().unwrap_or(&LEGACY)
     }
 
     fn recover_operation(&mut self) -> Value {

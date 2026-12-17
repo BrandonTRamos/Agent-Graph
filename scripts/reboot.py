@@ -25,14 +25,15 @@ def before(app):
     folder = repo / ".agent-graph/workflows"
     folder.mkdir(parents=True)
     steps = [
-        dict(id="implement", waitSeconds=4, result={}, outputs=empty, next=[dict(to="review")]),
+        dict(id="implement", profile="developer", outputs=empty, next=[dict(to="review")],
+             command=dict(argv=["sh", "-ec", "sleep 3; echo isolated > proof; git add proof; git commit -m proof"])),
         dict(id="review", approval="Review this commit", prompt="Review", result={},
              outputs=dict(type="object", properties=dict(valid=dict(type="boolean")), required=["valid"]),
              recovery=dict(invalidOutput=dict(maxRetries=1, delaySeconds=45, fallback="stop"))),
         dict(id="stop", result={}, outputs=empty),
     ]
     file = "reboot.workflow.json"
-    (folder / file).write_text(json.dumps(dict(version=1, name="Recovery", inputs=empty, steps=steps)))
+    (folder / file).write_text(json.dumps(dict(version=1, name="Recovery", inputs=empty, steps=steps, notifications=dict(thresholdSeconds=1))))
     for args in [["init", "-q", "-b", "main"], ["add", "."], ["commit", "-qm", "fixture"]]:
         subprocess.run(["git", "-C", repo, "-c", "user.name=Test", "-c",
                         "user.email=test@example.org", *args], check=True)
@@ -70,12 +71,18 @@ def before(app):
     app.expect("Run #1", "Running", "Implement")
     app.close()
     # No client is connected while the service advances to the gate.
-    time.sleep(5)
-    first = watch(token)["runs"][0]
+    # Proof is created inside the private Workspace with all clients closed.
+    proof = eventually(lambda: next((home / ".local/state/agent-graph/workspaces").glob("run-*/proof"), None), seconds=20)
+    assert proof.read_text()=="isolated\n" and not (repo / "proof").exists()
+    first = eventually(lambda: next((r for r in watch(token)["runs"] if r["status"]!="running"),None))
+    assert any(e["kind"]=="thresholdExceeded" for e in watch(token)["events"])
     assert first["id"] == 1 and first["authorization"]["pending"]["kind"] == "gate"
     assert first["steps"][0]["attempts"][0]["status"] == "succeeded"
     app.launch()
     app.expect("Connected", "Recovery")
+    app.click("Notifications")
+    app.expect("Run duration threshold reached.")
+    app.click("Close notifications")
     app.click("Review gate · review")
     app.expect("Run #1", "Review this commit", "Human Approval Gate")
     fill("decisionReason", "Retry fixture")

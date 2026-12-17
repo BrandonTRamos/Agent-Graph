@@ -49,6 +49,27 @@ impl<'a> Availability<'a> {
         self.certain.retain(|key| other.certain.contains(key));
     }
 
+    fn check_mapping(&self, text: &str, target: &Value) -> Result<Value> {
+        self.check(text, Some(target))?;
+        Ok(Value::Null)
+    }
+    fn arrive(
+        self,
+        slot: &mut Option<Self>,
+        incoming: &mut usize,
+        dest: usize,
+        ready: &mut VecDeque<usize>,
+    ) {
+        if let Some(previous) = slot {
+            previous.merge(self);
+        } else {
+            *slot = Some(self);
+        }
+        *incoming -= 1;
+        if *incoming == 0 {
+            ready.push_back(dest);
+        }
+    }
     fn check(&self, text: &str, target: Option<&Value>) -> Result<()> {
         let reference = super::Reference::parse(text)?;
         let path = reference.path;
@@ -92,8 +113,7 @@ fn mapping(fields: &Availability, value: &Value, schema: &Value, label: &str) ->
         }
     }
     super::resolve_references(value, schema, label, &|text, target| {
-        fields.check(text, Some(target))?;
-        Ok(Value::Null)
+        fields.check_mapping(text, target)
     })?;
     Ok(())
 }
@@ -336,10 +356,7 @@ pub fn graph(
             &step["result"],
             &step["outputs"],
             &format!("Step {id}.result"),
-            &|text, target| {
-                fields.check(text, Some(target))?;
-                Ok(Value::Null)
-            },
+            &|text, target| fields.check_mapping(text, target),
         )?;
         if let Some(agent) = step.get("agent") {
             ensure!(
@@ -378,15 +395,7 @@ pub fn graph(
             if category != "testFailure" {
                 branch.certain.clone_from(&fields.certain);
             }
-            if let Some(previous) = &mut paths[dest] {
-                previous.merge(branch);
-            } else {
-                paths[dest] = Some(branch);
-            }
-            incoming[dest] -= 1;
-            if incoming[dest] == 0 {
-                ready.push_back(dest);
-            }
+            branch.arrive(&mut paths[dest], &mut incoming[dest], dest, &mut ready);
         }
         fields.declare(&format!("steps.{id}.outputs"), &step["outputs"]);
         if let Some(until) = step["loop"].get("until") {
@@ -452,15 +461,7 @@ pub fn graph(
                 }
             }
             let dest = ids[edge["to"].as_str().unwrap()];
-            if let Some(previous) = &mut paths[dest] {
-                previous.merge(branch);
-            } else {
-                paths[dest] = Some(branch);
-            }
-            incoming[dest] -= 1;
-            if incoming[dest] == 0 {
-                ready.push_back(dest);
-            }
+            branch.arrive(&mut paths[dest], &mut incoming[dest], dest, &mut ready);
         }
     }
     for (n, step) in steps.iter().enumerate() {
@@ -532,10 +533,7 @@ fn check_path<'a>(
             &inner["result"],
             &inner["outputs"],
             &label,
-            &|text, target| {
-                fields.check(text, Some(target))?;
-                Ok(Value::Null)
-            },
+            &|text, target| fields.check_mapping(text, target),
         )?;
         fields.declare(&format!("path.{name}.outputs"), &inner["outputs"]);
     }

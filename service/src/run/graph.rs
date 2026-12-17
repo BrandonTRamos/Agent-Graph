@@ -44,7 +44,7 @@ impl Run {
             started_at: at,
             finished_at: None,
             status: Status::Running,
-            seconds: 0,
+            sample: Default::default(),
             remaining_effects: None,
             steps,
             current: 0,

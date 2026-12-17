@@ -46,6 +46,11 @@ impl super::Service {
             .map(|g| g.authorize(&key, &op))
             .transpose()?
             .unwrap_or_else(|| "local user".into());
+        let trusted_author = || -> Result<bool> {
+            Ok(grant.is_some()
+                && crate::approval::Policy::load(self.store.lock().unwrap().db(), &key)?.trust
+                    == agent_graph_api::Trust::Trusted)
+        };
         match &op {
             Operation::Grant { .. }
             | Operation::Revoke { .. }
@@ -75,12 +80,7 @@ impl super::Service {
                 text,
                 revision,
             } => {
-                if grant.is_some()
-                    && text.is_some()
-                    && revision.is_some()
-                    && crate::approval::Policy::load(self.store.lock().unwrap().db(), &key)?.trust
-                        == agent_graph_api::Trust::Trusted
-                {
+                if text.is_some() && revision.is_some() && trusted_author()? {
                     ensure!(
                         !read(&source, &mut vec![])?.has_gate(),
                         "Trusted Workflow with gates requires owner review before editing Prompts"
@@ -99,9 +99,7 @@ impl super::Service {
             }
             Operation::LoadWorkflow { source } => load(&source),
             Operation::ValidateWorkflow { source, definition } => {
-                let files = validate(&definition, &path(&source, false)?)?;
-                let children = children(&source, &definition, &mut vec![])?;
-                check::graph(&definition, &files, &children)?;
+                checked(&source, &definition, &path(&source, false)?, &mut vec![])?;
                 Ok(json!({"valid":true}))
             }
             Operation::SaveWorkflow {
@@ -109,11 +107,7 @@ impl super::Service {
                 definition,
                 revision,
             } => {
-                if revision.is_some()
-                    && grant.is_some()
-                    && crate::approval::Policy::load(self.store.lock().unwrap().db(), &key)?.trust
-                        == agent_graph_api::Trust::Trusted
-                {
+                if revision.is_some() && trusted_author()? {
                     let before = read(&source, &mut vec![])?;
                     if before.has_gate() {
                         // An author must not remove a gate, move the protected action
@@ -417,9 +411,7 @@ fn read(source: &Source, stack: &mut Vec<PathBuf>) -> Result<Snapshot> {
     ensure!(file.is_file(), "Missing Workflow {}", source.file);
     let data = fs::read(&file).with_context(|| format!("Cannot load {}", source.file))?;
     let definition = serde_json::from_slice(&data)?;
-    let files = validate(&definition, &file)?;
-    let children = children(source, &definition, stack)?;
-    check::graph(&definition, &files, &children)?;
+    let (files, children) = checked(source, &definition, &file, stack)?;
     Ok(Snapshot {
         source: source.clone(),
         definition,
@@ -430,6 +422,17 @@ fn read(source: &Source, stack: &mut Vec<PathBuf>) -> Result<Snapshot> {
     })
 }
 
+fn checked(
+    source: &Source,
+    definition: &Value,
+    file: &std::path::Path,
+    stack: &mut Vec<PathBuf>,
+) -> Result<(Files, std::collections::BTreeMap<String, Snapshot>)> {
+    let files = validate(definition, file)?;
+    let children = children(source, definition, stack)?;
+    check::graph(definition, &files, &children)?;
+    Ok((files, children))
+}
 fn children(
     source: &Source,
     definition: &Value,
@@ -464,9 +467,7 @@ fn children(
 
 fn save(source: &Source, definition: Value, expected: Option<String>) -> Result<Value> {
     let file = path(source, true)?;
-    let files = validate(&definition, &file)?;
-    let children = children(source, &definition, &mut vec![])?;
-    check::graph(&definition, &files, &children)?;
+    let (files, _) = checked(source, &definition, &file, &mut vec![])?;
     let data = serde_json::to_string_pretty(&definition)? + "\n";
     use std::io::Write;
     let mut temp = tempfile::NamedTempFile::new_in(file.parent().unwrap())?;

@@ -67,24 +67,24 @@ pub fn prepare(
         ],
     )
     .context("Local branch unavailable")?;
+    let checkout = |path: PathBuf, branch: String| -> Result<Workspace> {
+        Ok(Workspace {
+            sandbox_git: false,
+            retention_days,
+            recovered: false,
+            cleaned: false,
+            inode: path.metadata()?.ino(),
+            project,
+            path,
+            source: source.clone(),
+            mode: mode.clone(),
+            branch,
+            target: target.clone(),
+            base: base.clone(),
+        })
+    };
     if mode == WorkspaceMode::Current {
-        return Ok((
-            Workspace {
-                sandbox_git: false,
-                retention_days,
-                recovered: false,
-                cleaned: false,
-                inode: source.metadata()?.ino(),
-                project,
-                path: source.clone(),
-                source,
-                mode,
-                branch: target.clone(),
-                target,
-                base,
-            },
-            None,
-        ));
+        return Ok((checkout(source.clone(), target.clone())?, None));
     }
     let parent = agent_graph_api::state_dir()?
         .canonicalize()?
@@ -123,23 +123,7 @@ pub fn prepare(
     )
     .context("Cannot copy the selected Git history")?;
     git(&path, &["reset", "--hard", &base]).context("Cannot create the isolated checkout")?;
-    Ok((
-        Workspace {
-            sandbox_git: false,
-            retention_days,
-            recovered: false,
-            cleaned: false,
-            inode: path.metadata()?.ino(),
-            project,
-            source,
-            path,
-            mode,
-            branch,
-            target,
-            base,
-        },
-        Some(dir),
-    ))
+    Ok((checkout(path, branch)?, Some(dir)))
 }
 
 impl Workspace {

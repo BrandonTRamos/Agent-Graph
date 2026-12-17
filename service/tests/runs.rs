@@ -30,7 +30,7 @@ async fn start_wait_run_on_local_coordinator() {
 #[tokio::test]
 async fn no_clients_needed_for_completion_and_reconnect_only_replays_missed_events() {
     let state = TempDir::new().unwrap();
-    let _service = launch(&state);
+    let service = launch_at(&state, Some(1000));
     let start = request(&state, json!({"op":"start","seconds":1})).await;
     let initial = request(&state, json!({"op":"watch","after":0})).await;
     assert_eq!(initial["runs"][0], start["run"]);
@@ -41,9 +41,11 @@ async fn no_clients_needed_for_completion_and_reconnect_only_replays_missed_even
     let due = start["run"]["steps"][0]["attempts"][0]["dueAt"]
         .as_u64()
         .unwrap();
-    let now = || std::time::UNIX_EPOCH.elapsed().unwrap().as_millis() as u64;
-    tokio::time::sleep(Duration::from_millis((due + 500).saturating_sub(now()))).await;
-    let reconnect_at = now();
+    drop(service);
+    let completed = launch_at(&state, Some(due as i64));
+    drop(completed);
+    let reconnect_at = due + 1;
+    let _restarted = launch_at(&state, Some(reconnect_at as i64));
     let restored = request(&state, json!({"op":"watch","after":cursor})).await;
     let run = &restored["runs"][0];
     assert_eq!(run["id"], start["run"]["id"]);

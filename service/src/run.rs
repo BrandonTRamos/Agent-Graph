@@ -30,7 +30,8 @@ pub struct Run {
     pub(crate) started_at: i64,
     pub finished_at: Option<i64>,
     pub status: Status,
-    seconds: u32,
+    #[serde(rename = "seconds")]
+    sample: WaitSample,
     pub remaining_effects: Option<Vec<Effect>>,
     steps: Vec<Step>,
     #[serde(default)]
@@ -125,6 +126,22 @@ impl From<Effect> for String {
     }
 }
 
+// Preserve the wait sample's serialized seconds for existing clients.
+// Zero identifies a file-backed execution, including nested invocations.
+#[derive(Serialize, Deserialize, Default)]
+#[serde(transparent)]
+struct WaitSample(u32);
+impl WaitSample {
+    fn active(&self) -> bool {
+        self.0 != 0
+    }
+    fn attempt(&self, number: usize, at: i64) -> Attempt {
+        Attempt {
+            due_at: at + i64::from(self.0) * 1000,
+            ..Attempt::new(number, at)
+        }
+    }
+}
 impl Step {
     fn new(id: &str, host: &str) -> Self {
         Self {
@@ -184,13 +201,13 @@ impl Attempt {
 }
 
 impl Run {
-    // Only the broker records a Journal Attempt. User data or a review
-    // verdict with the same JSON shape cannot authorize removal.
     pub(crate) fn adjusted(&self) -> bool {
         self.steps
             .iter()
             .any(|s| s.attempts.iter().any(|a| a.intervention.is_some()))
     }
+    // Only the broker records a Journal Attempt. User data or a review
+    // verdict with the same JSON shape cannot authorize removal.
     pub(crate) fn verified_merge(&self, head: &str, target: &str) -> bool {
         self.steps.iter().any(|step| {
             step.iterations
@@ -237,17 +254,14 @@ impl Run {
             coordinator: host.clone(),
             started_at: at,
             finished_at: None,
-            seconds,
+            sample: WaitSample(seconds),
             status: Status::Running,
             current: 0,
             snapshot: None,
             authorization: None,
             steps: vec![
                 Step {
-                    attempts: vec![Attempt {
-                        due_at: at + i64::from(seconds) * 1000,
-                        ..Attempt::new(1, at)
-                    }],
+                    attempts: vec![WaitSample(seconds).attempt(1, at)],
                     ..Step::new("wait", &host)
                 },
                 Step::new("report", &host),
@@ -278,7 +292,7 @@ impl Run {
 
     pub fn event(&self, kind: &str, at: i64) -> Value {
         let mut event = json!({"kind":kind,"at":at,"runId":self.id,"stepId":self.steps[self.current].id,"attempt":self.steps[self.current].attempts.len().max(1)});
-        if self.snapshot.is_some()
+        if !self.sample.active()
             && matches!(
                 kind,
                 "retried" | "approvalRequested" | "approved" | "rejected"
@@ -293,7 +307,7 @@ impl Run {
     }
 
     pub fn complete_wait(&mut self, db: &rusqlite::Connection, at: i64) -> Vec<Value> {
-        if self.snapshot.is_some() {
+        if !self.sample.active() {
             let mut events = vec![];
             self.advance_graph(db, None, at, &mut events);
             return events;
@@ -301,7 +315,7 @@ impl Run {
         let attempt = self.steps[self.current].attempts.last_mut().unwrap();
         attempt.status = Status::Succeeded;
         attempt.finished_at = Some(at);
-        attempt.output = Some(format!("Waited {} s", self.seconds));
+        attempt.output = Some(format!("Waited {} s", self.sample.0));
         let mut events = vec![self.event("stepSucceeded", at)];
         self.advance(db, at, &mut events);
         events
@@ -320,7 +334,7 @@ impl Run {
         {
             return;
         }
-        if self.snapshot.is_some() {
+        if !self.sample.active() {
             self.request_approval(at, events);
             if self.status == Status::Paused {
                 return;
@@ -516,11 +530,8 @@ impl Run {
                 self.remaining_effects = None;
                 self.finished_at = None;
                 let attempts = &mut self.steps[self.current].attempts;
-                if self.snapshot.is_none() && attempts.last().unwrap().status == Status::Cancelled {
-                    attempts.push(Attempt {
-                        due_at: at + i64::from(self.seconds) * 1000,
-                        ..Attempt::new(attempts.len() + 1, at)
-                    });
+                if self.sample.active() && attempts.last().unwrap().status == Status::Cancelled {
+                    attempts.push(self.sample.attempt(attempts.len() + 1, at));
                 }
                 "retried"
             }
