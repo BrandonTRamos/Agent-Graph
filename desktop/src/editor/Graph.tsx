@@ -45,17 +45,19 @@ function StepCard({ data: { step, active } }: NodeProps<Card>) {
             ? "Loop"
             : step.subworkflow
               ? "Subworkflow"
-              : step.typescript
-                ? step.profile === "deployment"
-                  ? "Deployment"
-                  : "TypeScript"
-                : step.command
-                  ? "Command"
-                  : step.parallel
-                    ? "Parallel"
-                    : step.waitSeconds
-                      ? step.waitSeconds + " s"
-                      : "Data"}{" "}
+              : step.github
+                ? "GitHub"
+                : step.typescript
+                  ? step.profile === "deployment"
+                    ? "Deployment"
+                    : "TypeScript"
+                  : step.command
+                    ? "Command"
+                    : step.parallel
+                      ? "Parallel"
+                      : step.waitSeconds
+                        ? step.waitSeconds + " s"
+                        : "Data"}{" "}
           · {step.id}
         </small>
       </div>

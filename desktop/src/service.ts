@@ -124,6 +124,7 @@ export interface Step extends Visibility, Definition {
 }
 export interface Activity extends Visibility {
   recovery?: Recovery;
+  github?: unknown;
   callPath?: {
     file: string;
     stepId: string;

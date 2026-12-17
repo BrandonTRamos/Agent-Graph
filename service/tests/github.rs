@@ -1,0 +1,621 @@
+#[allow(dead_code)]
+mod common;
+use common::*;
+use serde_json::{Value, json};
+use std::{
+    fs,
+    io::{BufRead, BufReader, Read, Write},
+    net::TcpListener,
+    os::unix::fs::PermissionsExt,
+    process::Command,
+};
+use tempfile::TempDir;
+
+struct Simulator {
+    addr: std::net::SocketAddr,
+    thread: Option<std::thread::JoinHandle<()>>,
+}
+
+impl Drop for Simulator {
+    fn drop(&mut self) {
+        // Wake accept, release the listener and propagate endpoint assertions.
+        let _ = std::net::TcpStream::connect(self.addr);
+        if !std::thread::panicking() {
+            self.thread.take().unwrap().join().unwrap();
+        }
+    }
+}
+
+struct Fixture {
+    state: TempDir,
+    repo: TempDir,
+    _service: Service,
+    _endpoint: Simulator,
+}
+fn git(dir: &TempDir, args: &[&str]) -> String {
+    let out = Command::new("/usr/bin/git")
+        .env_clear()
+        .env("PATH", "/usr/bin")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .current_dir(dir.path())
+        .args(["-c", "user.email=t@example.org", "-c", "user.name=Test"])
+        .args(args)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    String::from_utf8(out.stdout).unwrap().trim().into()
+}
+fn launch_test(state: &TempDir) -> Service {
+    launch_configured(state, None, true, |c| {
+        c.env_clear().env("PATH", "/usr/bin");
+    })
+}
+const SECRET: &str = "synthetic-private-value";
+type Response = Option<(u16, Value)>;
+fn ok(v: Value) -> Response {
+    Some((200, v))
+}
+impl Fixture {
+    async fn new(mut api: impl FnMut(&str, Value) -> Response + Send + 'static) -> Self {
+        let server = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = server.local_addr().unwrap();
+        let thread = std::thread::spawn(move || {
+            for conn in server.incoming() {
+                let mut socket = conn.unwrap();
+                let mut reader = BufReader::new(&socket);
+                let mut line = String::new();
+                if reader.read_line(&mut line).unwrap() == 0 {
+                    break;
+                }
+                let route = line.split(" HTTP").next().unwrap();
+                let mut length = 0;
+                let mut auth = false;
+                loop {
+                    let mut header = String::new();
+                    if reader.read_line(&mut header).unwrap() == 0 || header == "\r\n" {
+                        break;
+                    }
+                    let h = header.trim().to_lowercase();
+                    if let Some(n) = h.strip_prefix("content-length: ") {
+                        length = n.parse().unwrap()
+                    }
+                    auth |= h == format!("authorization: bearer {SECRET}")
+                        || (route.ends_with("git-receive-pack")
+                            && h.starts_with("authorization: basic "));
+                }
+                assert!(auth);
+                let mut buf = vec![0; length];
+                reader.read_exact(&mut buf).unwrap();
+                let data = if route.ends_with("git-receive-pack") {
+                    json!(buf)
+                } else {
+                    serde_json::from_slice(&buf).unwrap_or_default()
+                };
+                if let Some((code, data)) = api(route, data) {
+                    let data = data.to_string();
+                    let _ = write!(
+                        socket,
+                        "HTTP/1.1 {code} Test\r\nContent-Length: {}\r\nContent-Type: application/json\r\nConnection: close\r\n\r\n{data}",
+                        data.len()
+                    );
+                }
+            }
+        });
+        let state = TempDir::new().unwrap();
+        let repo = TempDir::new().unwrap();
+        git(&repo, &["init", "-b", "main", "--template="]);
+        git(&repo, &["commit", "--allow-empty", "-m", "base"]);
+        let service = launch_test(&state);
+        let file = state.path().join("agent-graph/github.json");
+        fs::write(&file,json!([{ "project":repo.path(),"repository":"test/demo","maintainer":true,"token":SECRET,"testEndpoint":addr }]).to_string()).unwrap();
+        fs::set_permissions(file, fs::Permissions::from_mode(0o600)).unwrap();
+        let r = request(&state, json!({"op":"registerProject","path":repo.path()})).await;
+        assert_eq!(r["project"]["id"], 1, "{r}");
+        Self {
+            state,
+            repo,
+            _service: service,
+            _endpoint: Simulator {
+                addr,
+                thread: Some(thread),
+            },
+        }
+    }
+    async fn start(&self, steps: Vec<Value>) {
+        let source = json!({"file":"github.workflow.json","project":self.repo.path()});
+        let def = json!({"version":1,"name":"Delivery","inputs":{"type":"object","properties":{}},"steps":steps});
+        let r = request(
+            &self.state,
+            json!({"op":"saveWorkflow","source":source,"definition":def}),
+        )
+        .await;
+        assert!(r["revision"].is_string(), "{r}");
+        let r = request(
+            &self.state,
+            json!({"op":"startWorkflow","source":source,"inputs":{}}),
+        )
+        .await;
+        let run = &r["run"];
+        assert_eq!(run["authorization"]["pending"]["kind"], "start", "{r}");
+        let r=request(&self.state,json!({"op":"decide","id":run["id"],"decision":run["authorization"]["pending"]["id"],"approve":true,"reason":"Disposable project"})).await;
+        assert!(r["run"].is_object(), "{r}");
+    }
+    async fn done(&self) -> Value {
+        let mut c = connect(&self.state, json!({"op":"watch","after":0})).await;
+        loop {
+            let msg = receive(&mut c).await;
+            assert!(!msg.to_string().contains(SECRET));
+            let run = &msg["runs"][0];
+            if run["status"] != "running" {
+                return run.clone();
+            }
+        }
+    }
+}
+fn step(id: &str, profile: &str, mut config: Value) -> Value {
+    config["repository"] = json!("test/demo");
+    json!({"id":id,"profile":profile,"github":config,"outputs":{"type":"object","properties":{}}})
+}
+#[tokio::test]
+async fn scoped_readiness_and_issue_data_are_available_without_credentials() {
+    let f=Fixture::new(|route,_|match route{
+        "GET /repos/test/demo"=>ok(json!({"full_name":"test/demo","permissions":{"push":true}})),
+        "GET /repos/test/demo/issues/9"=>ok(json!({"number":9,"title":"Fix export","body":format!("details\n{SECRET}\npassword=example"),"state":"open"})),
+        _=>panic!("{route}")
+    }).await;
+    let mut ready = step("ready", "readOnly", json!({"action":"readiness"}));
+    ready["next"] = json!([{"to":"issue"}]);
+    let mut issue = step("issue", "readOnly", json!({"action":"readIssue","issue":9}));
+    issue["outputs"] =
+        json!({"type":"object","properties":{"issue":{"type":"integer"}},"required":["issue"]});
+    f.start(vec![ready, issue]).await;
+    let run = f.done().await;
+    assert_eq!(run["status"], "succeeded", "{run}");
+    assert_eq!(run["steps"][0]["attempts"][0]["outputs"]["ready"], true);
+    let out = &run["steps"][1]["attempts"][0]["outputs"];
+    assert_eq!(out["url"], "https://github.com/test/demo/issues/9");
+    assert_eq!(out["body"], "details\n[Redacted]\n[Redacted]");
+}
+#[tokio::test]
+async fn interrupted_create_reconciles_after_restart_and_updates_same_issue() {
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+        mpsc,
+    };
+    let writes = Arc::new(AtomicUsize::new(0));
+    let count = writes.clone();
+    let (tx, rx) = mpsc::channel();
+    let (release, wait) = mpsc::channel();
+    let mut issue = json!({"number":9,"state":"open"});
+    let mut f = Fixture::new(move |route, data| match route {
+        "POST /repos/test/demo/issues" => {
+            count.fetch_add(1, Ordering::SeqCst);
+            issue["title"] = data["title"].clone();
+            issue["body"] = data["body"].clone();
+            tx.send(()).unwrap();
+            wait.recv().unwrap();
+            None
+        }
+        s if s.starts_with("GET /repos/test/demo/issues?") => ok(json!([issue])),
+        "GET /repos/test/demo/issues/9" => ok(issue.clone()),
+        "PATCH /repos/test/demo/issues/9" => {
+            issue["title"] = data["title"].clone();
+            ok(issue.clone())
+        }
+        _ => panic!("{route}"),
+    })
+    .await;
+    let mut create = step(
+        "create",
+        "maintainer",
+        json!({"action":"createIssue","title":"Bug","body":"broken export"}),
+    );
+    create["next"] = json!([{"to":"edit"}]);
+    create["outputs"] =
+        json!({"type":"object","properties":{"issue":{"type":"integer"}},"required":["issue"]});
+    f.start(vec![create,step("edit","maintainer",json!({"action":"updateIssue","issue":"{{steps.create.outputs.issue}}","title":"Fixed"}))]).await;
+    rx.recv_timeout(std::time::Duration::from_secs(4)).unwrap();
+    drop(f._service);
+    release.send(()).unwrap();
+    f._service = launch_test(&f.state);
+    let run = f.done().await;
+    assert_eq!(run["status"], "succeeded", "{run}");
+    assert_eq!(run["steps"][1]["attempts"][0]["outputs"]["title"], "Fixed");
+    assert_eq!(writes.load(Ordering::SeqCst), 1);
+}
+const HEAD: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+const BASE: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+const MERGED: &str = "cccccccccccccccccccccccccccccccccccccccc";
+fn pull(action: &str) -> Value {
+    step(
+        "deliver",
+        if action == "inspectPull" {
+            "readOnly"
+        } else {
+            "maintainer"
+        },
+        json!({"action":action,"pull":7,"issue":9,"base":BASE,"target":"main","branch":"agent-graph/test","head":HEAD,"reviewedHead":HEAD}),
+    )
+}
+fn evidence() -> Value {
+    json!({"number":7,"headRefOid":HEAD,"headRefName":"agent-graph/test","baseRefOid":BASE,"baseRefName":"main","isCrossRepository":false,"isDraft":false,"state":"OPEN","mergeStateStatus":"CLEAN","mergeable":"MERGEABLE","reviewDecision":"APPROVED",
+    "baseRef":{"branchProtectionRule":{"requiresApprovingReviews":true,"requiredApprovingReviewCount":1,"requiredStatusCheckContexts":["ci"]}},
+    "latestOpinionatedReviews":{"pageInfo":{"hasNextPage":false},"nodes":[{"author":{"login":"qa"},"authorCanPushToRepository":true,"commit":{"oid":HEAD},"state":"APPROVED","url":"https://github.com/test/demo/pull/7#pullrequestreview-1"}]},
+    "statusCheckRollup":{"commit":{"oid":HEAD},"contexts":{"pageInfo":{"hasNextPage":false},"nodes":[{"name":"ci","status":"COMPLETED","conclusion":"SUCCESS","isRequired":true,"detailsUrl":"https://github.com/test/demo/actions/runs/2/job/3"}]}}})
+}
+fn graphql(pr: &Value) -> Response {
+    ok(json!({"data":{"repository":{"pullRequest":pr}}}))
+}
+#[tokio::test]
+async fn ci_failure_exposes_current_github_evidence_and_redacted_job_log() {
+    let mut pr = evidence();
+    pr["statusCheckRollup"]["contexts"]["nodes"][0]["conclusion"] = json!("FAILURE");
+    let f = Fixture::new(move |route, data| match route {
+        "POST /graphql" => {
+            assert_eq!(data["variables"]["number"], 7);
+            graphql(&pr)
+        }
+        "GET /repos/test/demo/actions/jobs/3/logs" => {
+            ok(json!(format!("assertion failed {SECRET}")))
+        }
+        _ => panic!("{route}"),
+    })
+    .await;
+    f.start(vec![pull("inspectPull")]).await;
+    let run = f.done().await;
+    let out = &run["steps"][0]["attempts"][0]["outputs"];
+    assert_eq!(out["status"], "failed", "{run}");
+    assert_eq!(out["checks"][0]["isRequired"], true);
+    assert!(
+        out["checks"][0]["log"]
+            .as_str()
+            .unwrap()
+            .contains("assertion failed")
+    );
+    assert_eq!(out["reviews"][0]["author"]["login"], "qa");
+}
+#[tokio::test]
+async fn merge_refuses_stale_unknown_pending_failed_and_unreviewed_revisions() {
+    for (path, value, status) in [
+        ("/headRefOid", json!(MERGED), "stale"),
+        ("/statusCheckRollup/commit/oid", json!(BASE), "stale"),
+        (
+            "/latestOpinionatedReviews/nodes/0/commit/oid",
+            json!(BASE),
+            "pending",
+        ),
+        ("/reviewDecision", json!("REVIEW_REQUIRED"), "pending"),
+        (
+            "/statusCheckRollup/contexts/nodes/0/conclusion",
+            json!(null),
+            "pending",
+        ),
+        (
+            "/statusCheckRollup/contexts/nodes/0/conclusion",
+            json!("FAILURE"),
+            "failed",
+        ),
+        ("/mergeStateStatus", json!("UNKNOWN"), "unknown"),
+        (
+            "/statusCheckRollup/contexts/pageInfo/hasNextPage",
+            json!(true),
+            "unknown",
+        ),
+        ("/statusCheckRollup/contexts/nodes", json!([]), "pending"),
+    ] {
+        let mut pr = evidence();
+        *pr.pointer_mut(path).unwrap() = value;
+        let f = Fixture::new(move |route, _| match route {
+            "POST /graphql" => graphql(&pr),
+            "GET /repos/test/demo/actions/jobs/3/logs" => ok(json!("failure")),
+            _ => panic!("unsafe operation {route}"),
+        })
+        .await;
+        f.start(vec![pull("merge")]).await;
+        let run = f.done().await;
+        assert_eq!(run["status"], "failed", "{path} {run}");
+        assert_eq!(
+            run["steps"][0]["attempts"][0]["outputs"]["status"], status,
+            "{path} {run}"
+        );
+    }
+}
+#[tokio::test]
+async fn human_gate_rejection_blocks_merge_and_retry_rechecks_then_reconciles_lost_response() {
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
+    let writes = Arc::new(AtomicUsize::new(0));
+    let count = writes.clone();
+    let mut pr = evidence();
+    let f = Fixture::new(move |route, data| match route {
+        "POST /graphql" => graphql(&pr),
+        "PUT /repos/test/demo/pulls/7/merge" => {
+            assert_eq!(data["sha"], HEAD);
+            count.fetch_add(1, Ordering::SeqCst);
+            pr["state"] = json!("MERGED");
+            pr["mergeCommit"] = json!({"oid":MERGED});
+            pr["baseRefOid"] = json!(MERGED);
+            None
+        }
+        _ => panic!("{route}"),
+    })
+    .await;
+    let mut merge = pull("merge");
+    merge["approval"] = json!("Merge approved change?");
+    f.start(vec![merge]).await;
+    let run = f.done().await;
+    let decide = |run: &Value, approve: bool| json!({"op":"decide","id":run["id"],"decision":run["authorization"]["pending"]["id"],"approve":approve,"reason":"Test"});
+    let reply = request(&f.state, decide(&run, false)).await;
+    assert_eq!(reply["run"]["status"], "failed", "{reply}");
+    let reply = request(&f.state, json!({"op":"retry","id":run["id"]})).await;
+    assert_eq!(
+        reply["run"]["authorization"]["pending"]["kind"], "gate",
+        "{reply}"
+    );
+    assert_eq!(writes.load(Ordering::SeqCst), 0);
+    request(&f.state, decide(&reply["run"], true)).await;
+    let run = f.done().await;
+    assert_eq!(run["status"], "succeeded", "{run}");
+    assert_eq!(
+        run["steps"][0]["attempts"][0]["outputs"]["mergeRevision"],
+        MERGED
+    );
+    assert_eq!(writes.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn publishes_exact_private_commit_and_recovers_one_pull_after_lost_reply() {
+    let remote = TempDir::new().unwrap();
+    let server = remote.path().to_owned();
+    let mut pr = None;
+    let f=Fixture::new(move|route,data|match route{
+        "POST /test/demo.git/git-receive-pack"=>{
+            use std::process::Stdio;
+            let mut git=Command::new("/usr/bin/git").env_clear().env("PATH","/usr/bin").env("GIT_CONFIG_NOSYSTEM","1").current_dir(&server).args(["receive-pack","--stateless-rpc","."]).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+            git.stdin.take().unwrap().write_all(&serde_json::from_value::<Vec<u8>>(data).unwrap()).unwrap();
+            let result=git.wait_with_output().unwrap();
+            assert!(result.status.success(),"{result:?}");
+            None
+        }
+        s if s.starts_with("GET /repos/test/demo/git/ref/heads/")=>{
+            let branch=s.strip_prefix("GET /repos/test/demo/git/ref/heads/").unwrap();
+            let head=fs::read_to_string(server.join("refs/heads").join(branch));
+            match head{
+                Ok(h)=>ok(json!({"ref":format!("refs/heads/{branch}"),"object":{"sha":h.trim()}})),
+                Err(_)=>Some((404,json!({})))
+            }
+        }
+        s if s.starts_with("GET /repos/test/demo/pulls?")=>ok(json!(pr.iter().collect::<Vec<_>>())),
+        "POST /repos/test/demo/pulls"=>{
+            assert!(pr.is_none());
+            assert_eq!(data["head"],"agent-graph/test");
+            let read=|name:&str|fs::read_to_string(server.join("refs/heads").join(name)).unwrap().trim().to_owned();
+            pr=Some(json!({"number":7,"state":"open","title":data["title"],"body":data["body"],"head":{"sha":read("agent-graph/test"),"ref":data["head"],"repo":{"full_name":"test/demo"}},"base":{"sha":read("main"),"ref":"main"}}));
+            None
+        }
+        _=>panic!("{route}")
+    }).await;
+    let base = git(&f.repo, &["rev-parse", "HEAD"]);
+    git(&remote, &["init", "--bare", "--template="]);
+    git(&f.repo, &["push", remote.path().to_str().unwrap(), "main"]);
+    fs::write(f.repo.path().join("fix"), "reviewed").unwrap();
+    git(&f.repo, &["add", "fix"]);
+    git(&f.repo, &["commit", "-m", "tested"]);
+    let head = git(&f.repo, &["rev-parse", "HEAD"]);
+    let mut publish = pull("publish");
+    let args = &mut publish["github"];
+    args.as_object_mut().unwrap().remove("pull");
+    args["base"] = json!(base);
+    args["head"] = json!(head);
+    args["reviewedHead"] = json!(head);
+    args["title"] = json!("Fix export");
+    f.start(vec![publish]).await;
+    let run = f.done().await;
+    assert_eq!(run["status"], "succeeded", "{run}");
+    assert_eq!(run["steps"][0]["attempts"][0]["outputs"]["pull"], 7);
+    assert_eq!(
+        git(&remote, &["rev-parse", "refs/heads/agent-graph/test"]),
+        head
+    );
+    assert_eq!(git(&remote, &["show", "agent-graph/test:fix"]), "reviewed");
+}
+#[tokio::test]
+async fn updates_pinned_pull_and_reconciles_accepted_review_request() {
+    let mut pr = json!({"number":7,"title":"old","state":"open","head":{"repo":{"full_name":"test/demo"},"ref":"agent-graph/test","sha":HEAD},"base":{"sha":BASE,"ref":"main"},"requested_reviewers":[]});
+    let f = Fixture::new(move |route, data| match route {
+        "GET /repos/test/demo/pulls/7" => ok(pr.clone()),
+        "PATCH /repos/test/demo/pulls/7" => {
+            pr["title"] = data["title"].clone();
+            ok(pr.clone())
+        }
+        "POST /repos/test/demo/pulls/7/requested_reviewers" => {
+            assert_eq!(pr["title"], "Fix export");
+            assert_eq!(data, json!({"reviewers":["qa"]}));
+            assert_eq!(pr["requested_reviewers"], json!([]));
+            pr["requested_reviewers"] = json!([{"login":"qa"}]);
+            None
+        }
+        _ => panic!("{route}"),
+    })
+    .await;
+    let mut update = pull("updatePull");
+    update["id"] = json!("edit");
+    update["github"]["title"] = json!("Fix export");
+    update["next"] = json!([{"to":"deliver"}]);
+    let mut review = pull("requestReviews");
+    review["github"]["reviewers"] = json!(["qa"]);
+    f.start(vec![update, review]).await;
+    let run = f.done().await;
+    assert_eq!(run["status"], "succeeded", "{run}");
+    assert_eq!(
+        run["steps"][1]["attempts"][0]["outputs"]["reviewers"],
+        json!(["qa"])
+    );
+}
+#[tokio::test]
+async fn monitoring_keeps_pending_evidence_then_stops_on_head_change() {
+    let mut pr = evidence();
+    pr["mergeStateStatus"] = json!("BLOCKED");
+    let f = Fixture::new(move |route, _| {
+        assert_eq!(route, "POST /graphql");
+        let response = graphql(&pr);
+        pr["headRefOid"] = json!(MERGED);
+        response
+    })
+    .await;
+    let mut inspect = pull("inspectPull");
+    inspect["github"]["timeoutSeconds"] = json!(20);
+    f.start(vec![inspect]).await;
+    let mut client = connect(&f.state, json!({"op":"watch","after":0})).await;
+    let mut pending = false;
+    loop {
+        let msg = receive(&mut client).await;
+        pending |= msg["events"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|e| e["kind"] == "githubProgress" && e["github"]["status"] == "pending");
+        let run = &msg["runs"][0];
+        if run["status"] != "running" {
+            assert!(pending);
+            assert_eq!(
+                run["steps"][0]["attempts"][0]["outputs"]["status"], "stale",
+                "{run}"
+            );
+            break;
+        }
+    }
+}
+#[tokio::test]
+async fn maintainer_is_scoped_to_the_project_repository_and_never_granted_to_commands() {
+    let f = Fixture::new(|_, _| panic!("outside grant")).await;
+    let source = json!({"file":"no.workflow.json","project":f.repo.path()});
+    for profile in ["readOnly", "developer", "deployment", "fullAccess"] {
+        let edit = step(
+            "edit",
+            profile,
+            json!({"action":"createIssue","title":"Bug"}),
+        );
+        let r=request(&f.state,json!({"op":"validateWorkflow","source":source,"definition":{"version":1,"name":"Denied","inputs":{"type":"object","properties":{}},"steps":[edit]}})).await;
+        assert!(
+            r["error"]
+                .as_str()
+                .is_some_and(|e| e.contains("Maintainer")),
+            "{r}"
+        );
+    }
+    let mut edit = step(
+        "edit",
+        "maintainer",
+        json!({"action":"createIssue","title":"Bug"}),
+    );
+    edit["github"]["repository"] = json!("test/unrelated");
+    f.start(vec![edit]).await;
+    let run = f.done().await;
+    assert!(
+        run["steps"][0]["attempts"][0]["error"]
+            .as_str()
+            .unwrap()
+            .contains("not granted")
+    );
+    let f = Fixture::new(|_, _| panic!("unexpected")).await;
+    f.start(vec![json!({"id":"check","profile":"readOnly","command":{"argv":["sh","-ec","test ! -e /home && env"]},"outputs":{"type":"object","properties":{}}})]).await;
+    let run = f.done().await;
+    assert_eq!(run["status"], "succeeded", "{run}");
+}
+#[tokio::test]
+async fn dedicated_repository_contract_loads_without_touching_github() {
+    let f = Fixture::new(|_, _| panic!("unexpected")).await;
+    let definition: Value = serde_json::from_str(
+        &fs::read_to_string("../examples/github-delivery.workflow.json").unwrap(),
+    )
+    .unwrap();
+    let reply=request(&f.state,json!({"op":"saveWorkflow","source":{"project":f.repo.path(),"file":"dedicated.workflow.json"},"definition":definition})).await;
+    assert_eq!(reply["definition"], definition, "{reply}");
+}
+#[tokio::test]
+async fn uncertain_write_never_repeats_on_operator_retry() {
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
+    let writes = Arc::new(AtomicUsize::new(0));
+    let count = writes.clone();
+    let f = Fixture::new(move |route, _| match route {
+        "POST /repos/test/demo/issues" => {
+            count.fetch_add(1, Ordering::SeqCst);
+            None
+        }
+        s if s.starts_with("GET /repos/test/demo/issues?") => ok(json!([])),
+        _ => panic!("{route}"),
+    })
+    .await;
+    f.start(vec![step(
+        "create",
+        "maintainer",
+        json!({"action":"createIssue","title":"Bug"}),
+    )])
+    .await;
+    let run = f.done().await;
+    assert_eq!(run["status"], "failed", "{run}");
+    request(&f.state, json!({"op":"retry","id":run["id"]})).await;
+    let run = f.done().await;
+    assert_eq!(run["status"], "failed", "{run}");
+    assert!(
+        run["steps"][0]["attempts"][1]["error"]
+            .as_str()
+            .unwrap()
+            .contains("uncertain")
+    );
+    assert_eq!(writes.load(Ordering::SeqCst), 1);
+}
+#[tokio::test]
+async fn unknown_check_conclusion_and_missing_review_decision_cannot_pass() {
+    for path in [
+        "/statusCheckRollup/contexts/nodes/0/conclusion",
+        "/reviewDecision",
+    ] {
+        let mut pr = evidence();
+        *pr.pointer_mut(path).unwrap() = Value::Null;
+        if path == "/reviewDecision" {
+            pr["baseRef"]["branchProtectionRule"] = Value::Null;
+            pr["latestOpinionatedReviews"]["nodes"] = json!([]);
+            pr.as_object_mut().unwrap().remove("reviewDecision");
+        }
+        let f = Fixture::new(move |_, _| graphql(&pr)).await;
+        f.start(vec![pull("inspectPull")]).await;
+        let run = f.done().await;
+        assert_eq!(run["status"], "succeeded", "{run}");
+        assert_eq!(
+            run["steps"][0]["attempts"][0]["outputs"]["status"],
+            if path == "/reviewDecision" {
+                "unknown"
+            } else {
+                "pending"
+            }
+        );
+    }
+}
+#[tokio::test]
+async fn publish_fix_requires_matching_open_pull_before_touching_its_branch() {
+    let f = Fixture::new(|route, _| match route {
+        "GET /repos/test/demo/pulls/7" => ok(json!({"number":7,"state":"closed"})),
+        _ => Some((403, json!({}))),
+    })
+    .await;
+    let mut publish = pull("publish");
+    publish["github"]["title"] = json!("Retested fix");
+    publish["github"]["previousHead"] = json!(MERGED);
+    f.start(vec![publish]).await;
+    let run = f.done().await;
+    assert!(
+        run["steps"][0]["attempts"][0]["error"]
+            .as_str()
+            .unwrap()
+            .contains("Unexpected pull request"),
+        "{run}"
+    );
+}

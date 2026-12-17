@@ -1,6 +1,9 @@
 mod profile;
 pub(crate) use profile::resources;
 mod redaction;
+pub(crate) fn clean(text: &str) -> String {
+    redaction::Filter::default().clean(text.as_bytes())
+}
 pub(crate) use redaction::public_data;
 mod sandbox;
 use crate::workspace::Workspace;
@@ -155,6 +158,55 @@ pub(crate) fn inspect_git(ws: &Workspace, args: &[&str]) -> Result<String> {
         .unwrap()
         .trim_end_matches('\n')
         .to_owned())
+}
+
+// Only a binary pack crosses this boundary. Git sees no authorization,
+// remote, Host repository, or writable mount. Never interpret pack bytes as
+// commands or use the Workspace's Git configuration in the network client.
+pub(crate) fn candidate_pack(
+    ws: &Workspace,
+    head: &str,
+    base: &str,
+    previous: &str,
+) -> Result<Vec<u8>> {
+    let script = r#"
+        test "$(git rev-parse HEAD)" = "$1"
+        git merge-base --is-ancestor "$2" "$1"
+        git merge-base --is-ancestor "$3" "$1"
+        printf '%s\n^%s\n' "$1" "$2" | git pack-objects --stdout --revs
+    "#;
+    let config = json!({"argv":["sh","-ec",script,"pack",head,base,previous],
+        "environment":{"GIT_ALLOW_PROTOCOL":"","GIT_NO_REPLACE_OBJECTS":"1"}});
+    let (child, reaped) = sandbox::spawn(ws, &json!("readOnly"), &config)?;
+    let mut guard = Guard(child, reaped);
+    let mut stream = Stream::new("pack", guard.0.stdout.take().unwrap())?;
+    drop(guard.0.stderr.take());
+    let start = Instant::now();
+    let mut data = vec![];
+    let mut buf = [0; 65536];
+    loop {
+        ensure!(
+            start.elapsed() < Duration::from_secs(45),
+            "Candidate export timed out"
+        );
+        match stream.pipe.read(&mut buf) {
+            Ok(0) if guard.0.try_wait()?.is_some() => break,
+            Ok(n) if n > 0 => {
+                ensure!(data.len() + n <= 64 << 20, "Candidate pack exceeds 64 MiB");
+                data.extend_from_slice(&buf[..n]);
+                continue;
+            }
+            Ok(_) => (),
+            Err(e) if e.kind() == ErrorKind::WouldBlock => (),
+            Err(e) => return Err(e.into()),
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    ensure!(
+        guard.0.wait()?.success() && data.starts_with(b"PACK"),
+        "Cannot export candidate. Verify Workspace HEAD, base and ancestry."
+    );
+    Ok(data)
 }
 
 pub(crate) fn script(
