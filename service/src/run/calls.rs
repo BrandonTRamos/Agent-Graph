@@ -21,13 +21,8 @@ impl Run {
 }
 
 impl Step {
-    fn iteration_context(
-        &self,
-        index: usize,
-        context: &Value,
-        looping: bool,
-        defs: &Value,
-    ) -> (Value, Value) {
+    // The loop variables inside the body of pass `index`.
+    fn iteration(&self, index: usize, defs: &Value) -> Value {
         let history: Vec<_> = self.iterations[..index - 1]
             .iter()
             .enumerate()
@@ -37,18 +32,22 @@ impl Step {
                 row
             })
             .collect();
-        let iteration =
-            json!({"index":index,"previous":history.last().map(|r|&r["steps"]),"history":history});
-        // Inside the body, previous refers to individual Steps. At the
-        // call boundary only the declared return value is in scope.
+        json!({"index":index,"previous":history.last().map(|r|&r["steps"]),"history":history})
+    }
+
+    // What a Subworkflow call's input mapping and until see. Inside the body,
+    // previous refers to individual Steps. At the call boundary only the
+    // declared return value is in scope.
+    fn boundary(&self, context: &Value, iteration: &Value, looping: bool) -> Value {
         let mut view = context.clone();
         if looping {
-            view["loop"] = json!({"index":index,"history":history,"previous":{}});
-            if let Some(previous) = history.last() {
+            let history = &iteration["history"];
+            view["loop"] = json!({"index":iteration["index"],"history":history,"previous":{}});
+            if let Some(previous) = history.as_array().unwrap().last() {
                 view["loop"]["previous"][&self.id] = json!({"outputs":previous["outputs"]});
             }
         }
-        (iteration, view)
+        view
     }
 }
 
@@ -154,12 +153,13 @@ impl Call<'_> {
                 .last()
                 .is_none_or(|c| c.status == Status::Succeeded);
             let index = step.iterations.len() + usize::from(fresh);
-            let (iteration, mut view) = step.iteration_context(
-                index,
-                context,
-                def.get("loop").is_some(),
-                &snapshot.definition["steps"],
-            );
+            let iteration = step.iteration(index, &snapshot.definition["steps"]);
+            // An inline pass shares the caller's scope and has no boundary.
+            let mut view = if inline {
+                Value::Null
+            } else {
+                step.boundary(context, &iteration, def.get("loop").is_some())
+            };
             if fresh && inline {
                 if *self.status == Status::Paused {
                     return Ok(None);
