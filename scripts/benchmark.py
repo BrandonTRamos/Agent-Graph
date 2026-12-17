@@ -117,7 +117,12 @@ async def stress(app, path):
     batches = []
 
     async def watch(ws):
-        assert json.loads(await ws.recv()) == {"op": "watch", "after": 0}
+        request = json.loads(await ws.recv())
+        if request == {"op": "projects"}:
+            await ws.send(json.dumps({"projects": []}))
+            await ws.wait_closed()
+            return
+        assert request == {"op": "watch", "after": 0}
         while True:
             batch = len(batches)
             events = [event(batch*20+i+1, f"Agent {i}", f"Update {i}/{batch}", kind="agentMessage")
@@ -177,8 +182,8 @@ def benchmark(home):
         for i in range(5):
             start = time.monotonic()
             app.launch()
-            app.expect("Connected", "Dashboard", "Start Run")
-            eventually(lambda: app.evaluate("return !!document.querySelector('button.primary:enabled')"))
+            app.expect("Connected", "Dashboard", "Open Workflow")
+            eventually(lambda: app.evaluate("return !!document.querySelector('header button.btn:enabled')"))
             launches.append(time.monotonic()-start)
             if i < 4:
                 app.close()

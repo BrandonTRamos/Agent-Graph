@@ -250,7 +250,9 @@ export function Projects({
                     {p.dirty ? "Dirty" : "Clean"}
                   </span>
                   · {p.workflows?.length ?? 0}{" "}
-                  {p.workflows?.length === 1 ? "workflow" : "workflows"}
+                  {p.workflows?.length === 1
+                    ? "workflow file"
+                    : "workflow files"}
                 </div>
               )}
             </div>

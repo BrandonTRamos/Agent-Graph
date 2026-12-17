@@ -62,6 +62,7 @@ function App() {
   ].sort();
   const names = projects.map(projectName);
   const label = (path: string) => {
+    if (view === "Workflows" && path === "Local") return "Global";
     const name = projectName(path);
     return names.indexOf(name) === names.lastIndexOf(name) ? name : path;
   };
@@ -105,7 +106,7 @@ function App() {
   const source = run?.snapshot?.source;
   const settings = useLayout(live?.id);
   const { layout } = settings;
-  const pending = attentionEntries(visible).length;
+  const pending = attentionEntries(runs).length;
   const pages = {
     Dashboard: LayoutDashboard,
     Workflows: Workflow,

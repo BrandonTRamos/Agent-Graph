@@ -706,7 +706,7 @@ async fn catalog_finds_helpers_inside_parallel_paths_without_inflating_step_coun
     let call = json!({"id":"check","subworkflow":{"scope":"global","file":"helper.workflow.json"}});
     let parent = json!({"name":"Batch","steps":[
         {"id":"each","parallel":{"collection":"{{ inputs.items }}","steps":[call]}},
-        {"id":"fixed","parallel":{"branches":[{"id":"one","steps":[call]}]}}
+        {"id":"fixed","parallel":{"branches":[{"id":"one","steps":[{"id":"inner","parallel":{"steps":[call]}}]}]}}
     ]});
     fs::write(dir.join("batch.workflow.json"), parent.to_string()).unwrap();
     let reply = request(&state, json!({"op":"listWorkflows"})).await;
@@ -715,4 +715,82 @@ async fn catalog_finds_helpers_inside_parallel_paths_without_inflating_step_coun
     assert_eq!(entries[0]["subworkflows"].as_array().unwrap().len(), 2);
     assert_eq!(entries[1]["usedBy"], json!(["Batch"]));
     assert_eq!(entries[1]["isSubworkflow"], true);
+}
+
+#[tokio::test]
+async fn catalog_allows_a_symlinked_config_home_but_not_workflow_directories() {
+    use std::os::unix::fs::symlink;
+    let root = TempDir::new().unwrap();
+    let config = TempDir::new_in(root.path()).unwrap();
+    let state = TempDir::new_in(root.path()).unwrap();
+    fs::remove_dir(state.path()).unwrap();
+    symlink(config.path(), state.path()).unwrap();
+    // launch sets both XDG_CONFIG_HOME and XDG_STATE_HOME to state.path().
+    let _service = launch(&state);
+    let dir = config.path().join("agent-graph/workflows");
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(dir.join("global.workflow.json"), "{}").unwrap();
+    let list = json!({"op":"listWorkflows"});
+    let reply = request(&state, list.clone()).await;
+    assert_eq!(reply["workflows"][0]["name"], "Global", "{reply}");
+
+    let moved = config.path().join("elsewhere");
+    fs::rename(&dir, &moved).unwrap();
+    symlink(&moved, &dir).unwrap();
+    assert_eq!(request(&state, list.clone()).await, json!({"workflows":[]}));
+
+    fs::remove_file(&dir).unwrap();
+    fs::rename(&moved, &dir).unwrap();
+    let agent = config.path().join("agent-graph");
+    fs::rename(&agent, &moved).unwrap();
+    symlink(moved, agent).unwrap();
+    assert_eq!(request(&state, list).await, json!({"workflows":[]}));
+}
+
+#[tokio::test]
+async fn catalog_ignores_self_calls_and_keeps_explicit_workflows_runnable() {
+    let state = TempDir::new().unwrap();
+    let _service = launch(&state);
+    let dir = state.path().join("agent-graph/workflows");
+    fs::create_dir_all(&dir).unwrap();
+    let caller = json!({"steps":[
+        {"id":"self","subworkflow":{"scope":"global","file":"caller.workflow.json"}},
+        {"id":"other","subworkflow":{"scope":"global","file":"other.workflow.json"}}
+    ]});
+    fs::write(dir.join("caller.workflow.json"), caller.to_string()).unwrap();
+    fs::write(
+        dir.join("other.workflow.json"),
+        r#"{"metadata":{"role":"workflow"}}"#,
+    )
+    .unwrap();
+    let reply = request(&state, json!({"op":"listWorkflows"})).await;
+    let entries = &reply["workflows"];
+    assert_eq!(entries[0]["usedBy"], json!([]));
+    assert_eq!(entries[0]["isSubworkflow"], false);
+    assert_eq!(entries[1]["usedBy"], json!(["Caller"]));
+    assert_eq!(entries[1]["isSubworkflow"], false);
+}
+
+#[tokio::test]
+async fn catalog_reports_fifos_and_oversize_files_without_blocking() {
+    let state = TempDir::new().unwrap();
+    let _service = launch(&state);
+    let dir = state.path().join("agent-graph/workflows");
+    fs::create_dir_all(&dir).unwrap();
+    assert!(
+        std::process::Command::new("mkfifo")
+            .arg(dir.join("fifo.workflow.json"))
+            .status()
+            .unwrap()
+            .success()
+    );
+    let exact = String::from("{}") + &" ".repeat(1024 * 1024 - 2);
+    fs::write(dir.join("exact.workflow.json"), &exact).unwrap();
+    fs::write(dir.join("large.workflow.json"), exact + " ").unwrap();
+    let reply = request(&state, json!({"op":"listWorkflows"})).await;
+    let entries = &reply["workflows"];
+    assert_eq!(entries[0]["name"], "Exact");
+    assert!(entries[0].get("error").is_none());
+    assert_eq!(entries[1]["error"], "Expected a regular workflow file");
+    assert_eq!(entries[2]["error"], "Workflow exceeds 1 MiB");
 }

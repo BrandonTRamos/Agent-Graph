@@ -42,9 +42,12 @@ def exercise_composition(app, home):
     app.expect("Loop limit reached", "Extend Loop")
     app.click("Iterations")
     app.click("Iteration 2")
+    raw_outputs = "//div[h3='Returned outputs']/button[normalize-space(.)='Raw JSON']"
+    app.click_xpath(raw_outputs)
     app.expect('"pass": 2', 'Iteration 2 of 5 · 3 remaining', 'Attempt 1', 'Stopping condition unmet')
     fill("extensionReason", "One extra pass")
     app.click("Extend Loop")
     app.expect("Succeeded", "Iteration 6", '"pass": 2', "Iteration 2 of 5 · 3 remaining")
     app.click("Iteration 6")
+    app.click_xpath(raw_outputs)
     app.expect('"pass": 6', "Iteration 6 of 6 · 0 remaining", "Stopping condition met")

@@ -20,6 +20,30 @@ from workflow_form import exercise_workflow_form
 from smoke_projects import check_projects
 
 
+def start_wait(app, seconds):
+    app.click("Projects")
+    app.click_xpath("//summary[normalize-space(.)='Test service (Wait sample)']")
+    app.expect("Start Run")
+    app.wait_seconds(seconds)
+    app.click("Start Run")
+
+
+def check_library(app):
+    # The composition exercise saved a global loop which calls Check.
+    app.click("Dashboard")
+    app.click("Workflows")
+    app.expect("Runnable Workflows", "Global · repeat.workflow.json", "Subworkflows (1)",
+               "1 internal subworkflow hidden")
+    assert "Run directly" not in app.text()
+    app.click("example")
+    app.expect("Global · repeat.workflow.json", "example · review.workflow.json")
+    app.click("Subworkflows (1)")
+    app.expect("Reusable Subworkflows", "Global · check.workflow.json", "Run directly", "Used by")
+    app.click("Subworkflows (1)")
+    app.expect("1 internal subworkflow hidden")
+    app.click("All projects")
+
+
 def smoke(home):
     env = dict(os.environ, HOME=str(home), XDG_STATE_HOME=str(home / ".local/state"),
                XDG_DATA_HOME=str(home / ".local/share"), XDG_CONFIG_HOME=str(home / ".config"),
@@ -49,9 +73,8 @@ def smoke(home):
         try:
             app = Desktop(port, binaries / "agent-graph")
             app.launch()
-            app.expect("Connected", "Start Run")
-            app.wait_seconds(3)
-            app.click("Start Run")
+            app.expect("Connected", "Dashboard")
+            start_wait(app, 3)
             app.expect("Run #1", "Running", "Coordinator", "Host", "Attempt 1")
             app.close()
             app.launch()
@@ -63,8 +86,7 @@ def smoke(home):
             app.expect("Wait complete")
             assert app.text().count("Run succeeded") == 1
             app.click("Dashboard")
-            app.wait_seconds(30)
-            app.click("Start Run")
+            start_wait(app, 30)
             app.expect("Run #2", "Running")
             app.click("Pause")
             app.expect("Paused", "Wait still running")
@@ -81,6 +103,7 @@ def smoke(home):
             app.expect("Cancelled", "No remaining effects")
             app.click("Retry")
             app.expect("Running", "Attempt 1", "Attempt 2", "Run retried")
+            app.click("Projects")
             app.click("Dashboard")
             exercise_workflow_form(app, home)
             app.click("Dashboard")
@@ -89,13 +112,14 @@ def smoke(home):
             app.click("Dashboard")
             exercise_editor(app, home)
             exercise_composition(app, home)
+            check_library(app)
             exercise_commands(app, home)
             exercise_github(app, home)
             exercise_typescript(app, home)
             check_mcp(app, home)
             app.close()
             app.launch()
-            app.expect("Connected", "Start Run")
+            app.expect("Connected", "Open Workflow")
             exercise_triggers(app)
             disconnected_implementation(app, home)
             app.close()

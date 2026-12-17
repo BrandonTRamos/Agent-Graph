@@ -1,10 +1,11 @@
 use crate::Service;
-use anyhow::Result;
+use anyhow::{Result, ensure};
 use serde::Serialize;
 use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
+    io::Read,
     path::{Path, PathBuf},
 };
 
@@ -36,6 +37,8 @@ struct Entry {
     subworkflows: Vec<Call>,
     used_by: BTreeSet<String>,
     is_subworkflow: bool,
+    #[serde(skip)]
+    explicit_workflow: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     error: Option<String>,
 }
@@ -77,14 +80,14 @@ impl Service {
         };
         let mut entries = Vec::new();
         let global = agent_graph_api::xdg_home("XDG_CONFIG_HOME", ".config")?;
-        scan(&global.join("agent-graph/workflows"), None, &mut entries);
+        if let Ok(root) = global.canonicalize() {
+            scan(&root, None, &mut entries);
+        }
         for (id, path) in projects {
             let root = Path::new(&path);
-            scan(
-                &root.join(".agent-graph/workflows"),
-                Some((id, root)),
-                &mut entries,
-            );
+            if root.canonicalize().is_ok_and(|actual| actual == root) {
+                scan(root, Some(id), &mut entries);
+            }
         }
 
         // A project reference is relative to the caller. Only global calls cross projects.
@@ -96,6 +99,9 @@ impl Service {
                     "project" if entry.project_id.is_some() => entry.project_id,
                     _ => continue,
                 };
+                if project == entry.project_id && entry.source.file == call.file {
+                    continue;
+                }
                 parents
                     .entry((project, call.file.clone()))
                     .or_default()
@@ -105,7 +111,7 @@ impl Service {
         for entry in &mut entries {
             if let Some(names) = parents.remove(&(entry.project_id, entry.source.file.clone())) {
                 entry.used_by = names;
-                entry.is_subworkflow = true;
+                entry.is_subworkflow |= !entry.explicit_workflow;
             }
         }
         entries.sort_by(|a, b| a.sort_key().cmp(&b.sort_key()));
@@ -113,19 +119,36 @@ impl Service {
     }
 }
 
-fn scan(folder: &Path, project: Option<(i64, &Path)>, entries: &mut Vec<Entry>) {
-    if !folder.canonicalize().is_ok_and(|actual| actual == folder) {
-        return;
+fn scan(root: &Path, project_id: Option<i64>, entries: &mut Vec<Entry>) {
+    let project = project_id.map(|id| (id, root));
+    let config = if project.is_some() {
+        ".agent-graph"
+    } else {
+        "agent-graph"
+    };
+    let mut folder = root.to_owned();
+    for component in [config, "workflows"] {
+        folder.push(component);
+        if !folder.symlink_metadata().is_ok_and(|meta| meta.is_dir()) {
+            return;
+        }
     }
     let Ok(files) = fs::read_dir(folder) else {
         return;
     };
     for file in files.flatten() {
-        if file.file_type().is_ok_and(|t| t.is_file())
+        if let Ok(kind) = file.file_type()
+            && !kind.is_symlink()
+            && !kind.is_dir()
             && let Ok(name) = file.file_name().into_string()
             && let Some(stem) = name.strip_suffix(".workflow.json")
         {
-            let (definition, error) = match read_definition(&file.path()) {
+            let definition = if kind.is_file() {
+                read_definition(&file.path())
+            } else {
+                Err(anyhow::anyhow!("Expected a regular workflow file"))
+            };
+            let (definition, error) = match definition {
                 Ok(value) => (value, None),
                 Err(e) => (Value::Null, Some(e.to_string())),
             };
@@ -136,12 +159,20 @@ fn scan(folder: &Path, project: Option<(i64, &Path)>, entries: &mut Vec<Entry>) 
 
 fn read_definition(path: &Path) -> Result<Value> {
     use std::os::unix::fs::OpenOptionsExt;
+    const LIMIT: u64 = 1024 * 1024;
     // Refuse a file replaced with a symlink between enumeration and open.
     let file = fs::File::options()
         .read(true)
-        .custom_flags(libc::O_NOFOLLOW)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
         .open(path)?;
-    Ok(serde_json::from_reader(std::io::BufReader::new(file))?)
+    ensure!(
+        file.metadata()?.is_file(),
+        "Expected a regular workflow file"
+    );
+    let mut bytes = Vec::new();
+    file.take(LIMIT + 1).read_to_end(&mut bytes)?;
+    ensure!(bytes.len() as u64 <= LIMIT, "Workflow exceeds 1 MiB");
+    Ok(serde_json::from_slice(&bytes)?)
 }
 
 fn nonempty(value: &Value) -> Option<&str> {
@@ -183,17 +214,7 @@ impl Entry {
         let mut subworkflows = vec![];
         for step in def["steps"].as_array().into_iter().flatten() {
             steps.push(catalog_step(step));
-            // Branch calls also mark their targets as helpers, but the parallel
-            // step itself counts only once in the top-level outline.
-            let parallel = &step["parallel"];
-            let branch_steps = std::iter::once(parallel)
-                .chain(parallel["branches"].as_array().into_iter().flatten())
-                .flat_map(|branch| branch["steps"].as_array().into_iter().flatten());
-            subworkflows.extend(
-                std::iter::once(step)
-                    .chain(branch_steps)
-                    .filter_map(Call::from_step),
-            );
+            collect_calls(step, &mut subworkflows);
         }
         Self {
             source: CatalogSource {
@@ -224,9 +245,24 @@ impl Entry {
             trigger_count: def["triggers"].as_array().map_or(0, Vec::len),
             subworkflows,
             used_by: BTreeSet::new(),
+            explicit_workflow: def["metadata"]["role"] == "workflow",
             is_subworkflow: def["metadata"]["role"] == "subworkflow"
                 || def["metadata"]["internal"] == true,
             error,
+        }
+    }
+}
+
+// Count only top-level steps in the outline, but resolve calls at every depth.
+fn collect_calls(step: &Value, calls: &mut Vec<Call>) {
+    calls.extend(Call::from_step(step));
+    if let Some(parallel) = step.get("parallel") {
+        for branch in
+            std::iter::once(parallel).chain(parallel["branches"].as_array().into_iter().flatten())
+        {
+            for nested in branch["steps"].as_array().into_iter().flatten() {
+                collect_calls(nested, calls);
+            }
         }
     }
 }

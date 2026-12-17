@@ -286,8 +286,9 @@ export function WorkflowForm({
                 initial={workflow}
                 disabled={disabled}
                 selectedStep={directEdit?.step}
-                onExit={(saved, test) => {
-                  if (saved && saved.revision !== workflow?.revision) onSaved();
+                onExit={(saved, test, changed?: boolean) => {
+                  if (changed || saved?.revision !== workflow?.revision)
+                    onSaved?.();
                   if (saved) setMode("open");
                   setCheckout("Generated branch");
                   if (directEdit && !test) dialog.current?.close();

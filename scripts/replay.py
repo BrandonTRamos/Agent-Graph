@@ -114,6 +114,7 @@ async def exercise_replay(app, ws, runs, connect):
     record(4, "branchFailed", branchId="isolation", branchStepId="scan", branchAttempt=1,
            error="Future failure")
     await ws.send(json.dumps(dict(cursor=266, runs=runs, events=events[210:])))
+    await asyncio.to_thread(app.click, "All steps (5)")
     await asyncio.to_thread(app.click, "Evaluate reviews")
     await asyncio.to_thread(app.expect, "Future failure")
     app.click("Replay")
@@ -241,6 +242,7 @@ async def notifications(app, ws, runs):
                    kind="deploymentUnknown", operation={"id": "attempt-7"}, reason="Status unavailable")
     verified = unknown | dict(seq=278, kind="deploymentVerified", reason="Deployment complete")
     await ws.send(json.dumps(dict(cursor=278, runs=runs, events=[unknown, verified])))
+    await asyncio.to_thread(app.click, "All steps (5)")
     await asyncio.to_thread(app.click, "Evaluate reviews")
     await asyncio.to_thread(app.expect, "Deployment verified")
     app.click("Replay")

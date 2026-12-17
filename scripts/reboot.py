@@ -43,10 +43,11 @@ def before(app):
         app.call(field + "/clear", {})
         app.call(field + "/value", {"text": text})
 
-    app.call(app.element("//summary[normalize-space(.)='Projects']") + "/click", {})
+    app.click("Projects")
+    app.expect("Register Project")
     fill("repository", str(repo))
     app.click("Register")
-    app.expect("main", "Start project Run")
+    app.expect("main", str(repo), "1 workflow file")
 
     def load():
         app.click("Open Workflow")

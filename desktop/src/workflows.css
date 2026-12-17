@@ -18,9 +18,6 @@
 .library-tools [aria-pressed] {
   border-radius: 20px;
 }
-.catalog-note {
-  margin-bottom: 14px;
-}
 .workflow-card {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -35,21 +32,24 @@
 .workflow-card p:not([role]) {
   font-size: 13px;
 }
-.pipeline,
-.pipeline > div,
-.pipeline span {
+.workflow-pipeline,
+.workflow-pipeline > li,
+.workflow-pipeline span {
   display: flex;
   align-items: center;
   gap: 5px;
   min-width: 0;
 }
-.pipeline {
+.workflow-pipeline {
+  margin: 0;
+  padding: 0;
+  list-style: none;
   flex-wrap: wrap;
   font-size: 12px;
   row-gap: 7px;
 }
-.pipeline span,
-.pipeline small,
+.workflow-pipeline span,
+.workflow-pipeline small,
 .used-by,
 .helper-badge {
   border-radius: 12px;
@@ -57,19 +57,19 @@
   background: var(--raised);
   border: 1px solid var(--line);
 }
-.pipeline b,
+.workflow-pipeline b,
 .helper-badge {
   color: var(--violet);
 }
-.pipeline svg {
+.workflow-pipeline svg {
   width: 13px;
   height: 13px;
   color: var(--quiet);
 }
-.pipeline span svg {
+.workflow-pipeline span svg {
   color: var(--gold);
 }
-.pipeline small,
+.workflow-pipeline small,
 .used-by {
   background: none;
   color: var(--sub);
@@ -91,6 +91,11 @@
   color: var(--violet);
   display: inline;
   overflow-wrap: anywhere;
+}
+.workflow-links button:focus-visible,
+.workflows .empty button:focus-visible {
+  outline: 2px solid var(--violet);
+  outline-offset: 3px;
 }
 .hidden-workflows {
   margin-top: 12px;

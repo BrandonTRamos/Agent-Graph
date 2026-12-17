@@ -28,7 +28,12 @@ async def monitor(app, socket_path):
     connections = asyncio.Queue()
 
     async def watch(ws):
-        await connections.put((ws, json.loads(await ws.recv())))
+        request = json.loads(await ws.recv())
+        if request == {"op": "projects"}:
+            await ws.send(json.dumps({"projects": []}))
+            await ws.wait_closed()
+            return
+        await connections.put((ws, request))
         await ws.wait_closed()
 
     async def connect(after):
@@ -81,7 +86,8 @@ async def monitor(app, socket_path):
         app.click("Relay")
         app.expect("Fix duplicate exports", "Tracing the export key", "Checking concurrent requests")
         assert "Approve production deploy" not in app.text()
-        app.click("Claude Code")
+        assert app.evaluate("return document.querySelector('.inbox-count')?.textContent") == "1"
+        app.click_xpath("//button[@class='lane' and b='Claude Code']")
         app.expect("Run #185", "Checking concurrent requests", "Evaluate reviews")
         codex = review["steps"][1]
         codex["attempts"][0].update(status="failed", iteration=1, reason="Review interrupted")
@@ -135,7 +141,7 @@ async def monitor(app, socket_path):
                                 "Restricted")
         assert secret not in app.evaluate("return document.body.innerHTML")
         app.click("Data")
-        app.expect("Implement fix.outputs.head", "e862f10", "approved", "false", "Redacted")
+        app.expect("Implement fix.outputs.head", "e862f10", "Approved", "false", "Redacted")
         assert secret not in app.evaluate("return document.body.innerHTML")
         app.click("Changes")
         app.expect("Artifacts", "Empty", "return jobs.insertOrGet(key)")
@@ -152,6 +158,7 @@ async def monitor(app, socket_path):
         await ws.send(json.dumps(dict(cursor=47, runs=runs, events=[route])))
         app.click("Dashboard")
         app.click("Route tests")
+        app.click("All steps (3)")
         app.expect("Skipped", "steps.Check.outputs.passed", "false", "→ Repair")
         app.click("Publish")
         app.expect("Check selected Repair", "Skipped", "No activity recorded")

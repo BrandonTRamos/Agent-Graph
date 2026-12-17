@@ -13,16 +13,18 @@ def check_projects(app, home):
 
     git("init", "-q", "-b", "main")
     git("commit", "-q", "--allow-empty", "-m", "base")
-    app.expect("Projects")
-    app.call(app.element("//summary[normalize-space(.)='Projects']") + "/click", {})
+    app.click("Projects")
+    app.expect("Register Project")
     field = app.element("//input[@name='repository']")
     app.call(field + "/value", {"text": str(repo)})
     app.click("Register")
+    app.click_xpath("//summary[normalize-space(.)='Test service (Wait sample)']")
     app.expect("main", "Start project Run")
     assert app.call(app.session + "/execute/sync", {
         "script": "return document.querySelector('.projects select').selectedOptions[0].text", "args": []
     }) == str(repo)
     app.click("Start project Run")
+    app.click_xpath("//details[@class='workspace']/summary")
     app.expect("Isolated", str(repo), "agent-graph/run-", "Clean files", "Run still active")
     app.click("Cancel")
     app.expect("Recover Workspace", "Eligible for cleanup")
@@ -38,6 +40,7 @@ def check_projects(app, home):
     folder.mkdir(parents=True)
     example = Path("examples/review.workflow.json")
     (folder / example.name).write_bytes(example.read_bytes())
+    app.click("Projects")
     app.click("Dashboard")
     app.click("Open Workflow")
     app.click("Change Workflow")
@@ -54,6 +57,8 @@ def check_projects(app, home):
     app.expect("Review execution", "Execution changes")
     app.call(app.element("//input[@name='decisionReason']") + "/value", {"text": "Project checked"})
     app.click("Approve")
+    app.click_xpath("//details[@class='workspace']/summary")
+    app.click("All steps (3)")
     app.expect("Isolated", str(repo), "agent-graph/run-", "Route selected",
                "→ fix", "Skipped", "Eligible for cleanup")
     app.click("Fix")
