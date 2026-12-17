@@ -382,3 +382,27 @@ async fn retry_records_gate_decisions_against_the_new_attempt() {
         assert_eq!(event["attempt"], 2, "{event}");
     }
 }
+
+#[tokio::test]
+async fn parallel_work_waits_for_the_owners_decision_before_admitting_any_branch() {
+    let state = TempDir::new().unwrap();
+    let _service = launch_at(&state, Some(1));
+    let mut def: Value =
+        serde_json::from_str(include_str!("../../examples/parallel.workflow.json")).unwrap();
+    def["steps"][0]["approval"] = json!("Deliver these issues");
+    let mut launch = start();
+    launch["inputs"]["issues"] = def["inputs"]["properties"]["issues"]["default"].clone();
+    create(&state, def).await;
+    trust(&state, "trusted").await;
+    let waiting = request(&state, launch).await;
+    assert_eq!(
+        waiting["run"]["authorization"]["pending"]["stepId"],
+        "delivery"
+    );
+    assert!(waiting["run"]["steps"][0]["parallel"].is_null());
+    let running = request(&state, decide(&waiting["run"], true)).await;
+    let branches = &running["run"]["steps"][0]["parallel"]["branches"];
+    assert_eq!(branches[0]["status"], "running", "{running}");
+    assert_eq!(branches[1]["status"], "blocked");
+    assert_eq!(branches[2]["status"], "running");
+}
