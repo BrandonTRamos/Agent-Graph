@@ -86,10 +86,29 @@ impl Run {
                 if self.status == Status::Paused {
                     return;
                 }
+                let script_inputs = def.get("typescript").map(|config| {
+                    crate::workflow::map_result(
+                        &config["inputs"],
+                        &config["inputSchema"],
+                        "inputs",
+                        &|text, _| Ok(resolve(&context, text)),
+                    )
+                    .expect("validated TypeScript references")
+                });
+                let deployment_gate = def["typescript"]["target"].as_str().map(|target| {
+                    format!(
+                        "Deploy revision {} to {}. {}",
+                        script_inputs.as_ref().unwrap()["revision"],
+                        target,
+                        def["approval"]
+                            .as_str()
+                            .unwrap_or("Review the frozen script and target before approving.")
+                    )
+                });
                 if self
                     .authorization
                     .as_mut()
-                    .is_some_and(|auth| auth.blocks_step(self.id, def))
+                    .is_some_and(|auth| auth.blocks_step(self.id, def, deployment_gate.as_deref()))
                 {
                     self.approval_event(at, events);
                     return;
@@ -117,11 +136,19 @@ impl Run {
                     error: None,
                     prompt,
                     profile: def.get("profile").cloned(),
-                    resources: def
-                        .get("command")
-                        .and_then(|_| crate::execution::resources(&def["profile"]).ok()),
+                    deployment: None,
+                    resources: if let Some(config) = def.get("typescript") {
+                        Some(json!({
+                            "runtime":"Node 22.24.0", "inputs":script_inputs,
+                            "brokerTarget":config.get("target"), "scriptFile":def["scriptFile"],
+                            "workspace":"none", "network":false, "credentials":[], "subprocesses":false,
+                            "timeoutSeconds":config["timeoutSeconds"].as_u64().unwrap_or(300)
+                        }))
+                    } else {
+                        def.get("command").and_then(|_| crate::execution::resources(&def["profile"]).ok())
+                    },
                 });
-                if def.get("command").is_some() || due_at > at {
+                if crate::workflow::executable(def) || due_at > at {
                     events.push(self.event("stepStarted", at));
                     return;
                 }
@@ -149,7 +176,7 @@ impl Run {
                     Ok(None) => return,
                     Err(error) => Err(error),
                 }
-            } else if def.get("command").is_some() {
+            } else if crate::workflow::executable(def) {
                 let attempt = step.attempts.last().unwrap();
                 if let Some(error) = &attempt.error {
                     Err(anyhow::anyhow!("{error}"))
@@ -192,8 +219,16 @@ impl Run {
             }) {
                 Ok(v) => v,
                 Err(error) => {
-                    let reason = if def.get("command").is_some() {
-                        format!("Step {}.command: {error:#}", step.id)
+                    let reason = if crate::workflow::executable(def) {
+                        format!(
+                            "Step {}.{}: {error:#}",
+                            step.id,
+                            if def.get("typescript").is_some() {
+                                "typescript"
+                            } else {
+                                "command"
+                            }
+                        )
                     } else if def.get("parallel").is_some() {
                         format!("Step {}.parallel: {error:#}", step.id)
                     } else {

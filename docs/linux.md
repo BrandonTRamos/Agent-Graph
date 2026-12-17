@@ -4,7 +4,7 @@ The first executable Workflow waits for a chosen number of seconds, then reports
 
 ## Build
 
-Use a Linux desktop with systemd user sessions, a current stable Rust toolchain (1.100 tested), Node.js 22.12+ with npm and WebKitGTK 4.1. On Ubuntu 24.04, install these build and test dependencies as an administrator.
+Use a Linux desktop with systemd user sessions, a current stable Rust toolchain (1.100 tested), Node.js 22.24.0 with npm (also used for the isolated [TypeScript runtime](scripts.md)) and WebKitGTK 4.1. On Ubuntu 24.04, install these build and test dependencies as an administrator.
 
 ```sh
 apt-get update

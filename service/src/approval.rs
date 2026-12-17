@@ -216,8 +216,8 @@ impl Authorization {
         });
     }
 
-    pub fn blocks_step(&mut self, run: i64, def: &Value) -> bool {
-        if let Some(detail) = def["approval"].as_str()
+    pub fn blocks_step(&mut self, run: i64, def: &Value, deployment_gate: Option<&str>) -> bool {
+        if let Some(detail) = deployment_gate.or_else(|| def["approval"].as_str())
             && !self.gate_passed
         {
             self.request(run, "gate", detail, vec![]);

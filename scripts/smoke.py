@@ -15,6 +15,7 @@ from approvals import check_approvals
 from workflow_editor import exercise_editor
 from composition import exercise_composition
 from command_steps import exercise_commands
+from typescript_steps import exercise_typescript
 from workflow_form import exercise_workflow_form
 from smoke_projects import check_projects
 
@@ -168,6 +169,7 @@ def smoke(home):
             exercise_editor(app, home)
             exercise_composition(app, home)
             exercise_commands(app, home)
+            exercise_typescript(app, home)
             check_mcp(app, home)
             app.close()
             service.terminate()

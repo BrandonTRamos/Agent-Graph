@@ -53,6 +53,12 @@ export interface Step {
   prompt?: string;
   promptFile?: string;
   scriptFile?: string;
+  typescript?: {
+    inputSchema: Schema;
+    inputs: Record<string, unknown>;
+    target?: string;
+    timeoutSeconds?: number;
+  };
   result?: Record<string, unknown>;
   outputs: Schema;
   next?: Route[];
