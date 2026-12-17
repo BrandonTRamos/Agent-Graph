@@ -5,7 +5,6 @@ use serde_json::{Value, json};
 use std::{fs, path::Path};
 use tempfile::TempDir;
 
-const UNREVIEWED: &str = "0000000000000000000000000000000000000000";
 const ASSERTION: &str = "FAIL  tests/export.test.ts:42\nExpected jobs.length to be 1\nReceived 2\n";
 
 // Two requests observe the same initial state before either can insert.
@@ -138,11 +137,6 @@ impl Fixture {
                 if on_limit == "fallback" {
                     def["steps"][0]["loop"]["fallback"] = json!("stop");
                     def["steps"].as_array_mut().unwrap().push(json!({"id":"stop","result":{},"outputs":{"type":"object","properties":{}}}));
-                    // The fallback receives a pass that never reached an approval.
-                    def["result"] = json!({
-                        "approved":"{{ steps.review.outputs.approved ?? false }}",
-                        "reviewedHead":format!("{{{{ steps.review.outputs.reviewedHead ?? \"{UNREVIEWED}\" }}}}")
-                    });
                 }
             }
             let source = json!({"file":file,"project":p});
@@ -407,10 +401,34 @@ async fn overrun_never_exports_an_unapproved_head_even_when_the_fallback_succeed
         assert!(last(step(&blocked, "deliver")).is_null());
         if policy == "fallback" {
             assert_eq!(last(step(repair(&blocked), "stop"))["status"], "succeeded");
-            assert_eq!(blocked["outputs"]["reviewedHead"], UNREVIEWED);
+            // No commit was approved, so none is handed off.
+            assert_eq!(blocked["outputs"]["reviewedHead"], "");
             assert_eq!(blocked["outputs"]["approved"], false);
         } else {
             assert!(blocked["outputs"].is_null());
         }
     }
+}
+
+#[tokio::test]
+async fn a_rejected_commit_is_not_handed_off_when_the_limit_fallback_succeeds() {
+    let mut f = Fixture::start(2, "./export-test", "fallback").await;
+    let both = f.both(2).await;
+    let rejected = round(&passes(&both)[1])["head"].clone();
+    assert!(rejected.as_str().is_some_and(|head| head.len() == 40));
+    f.reply(&both, 1, "approve repair").await;
+    f.reply(&both, 0, "requestChanges").await;
+    let done = f.until(|r| r["status"] == "succeeded").await;
+    let pass = &passes(&done)[1];
+    assert_eq!(
+        last(step(pass, "review"))["outputs"]["reviewedHead"],
+        rejected
+    );
+    assert_eq!(last(step(pass, "review"))["outputs"]["approved"], false);
+    assert!(last(step(pass, "accepted")).is_null());
+    assert_eq!(last(step(repair(&done), "stop"))["status"], "succeeded");
+    assert!(last(step(repair(&done), "ready")).is_null());
+    assert!(last(step(&done, "deliver")).is_null());
+    assert_eq!(done["outputs"]["approved"], false);
+    assert_eq!(done["outputs"]["reviewedHead"], "");
 }

@@ -439,8 +439,41 @@
                 "metadata": {
                   "label": "Changes requested"
                 }
+              },
+              {
+                "to": "accepted",
+                "metadata": {
+                  "label": "Approved"
+                }
               }
             ]
+          },
+          {
+            "id": "accepted",
+            "name": "Hand off the approved commit",
+            "position": {
+              "editorGroup": "2. Multi-Agent Review"
+            },
+            "metadata": {
+              "summary": "Record the commit the reviewers approved. Only an approving pass reaches this Step, so a Loop that stops without approval hands off no commit.",
+              "internal": false
+            },
+            "result": {
+              "reviewedHead": "{{ steps.review.outputs.reviewedHead }}"
+            },
+            "outputs": {
+              "type": "object",
+              "properties": {
+                "reviewedHead": {
+                  "type": "string",
+                  "pattern": "^([0-9a-f]{40})?$"
+                }
+              },
+              "required": [
+                "reviewedHead"
+              ],
+              "additionalProperties": false
+            }
           }
         ]
       },
@@ -471,7 +504,7 @@
           "test \"$(git rev-parse HEAD)\" = \"$AG_HEAD\" || { echo 'Candidate HEAD changed' >&2; exit 1; }\nstatus=$(git --no-optional-locks status --porcelain)\ntest -z \"$status\" || { echo 'Commit or remove uncommitted changes' >&2; exit 1; }"
         ],
         "environment": {
-          "AG_HEAD": "{{ steps.review.outputs.reviewedHead }}"
+          "AG_HEAD": "{{ steps.accepted.outputs.reviewedHead }}"
         },
         "resolveEnvironment": true
       },
@@ -523,7 +556,7 @@
     "additionalProperties": false
   },
   "result": {
-    "approved": "{{ steps.review.outputs.approved }}",
-    "reviewedHead": "{{ steps.review.outputs.reviewedHead }}"
+    "approved": "{{ steps.review.outputs.approved ?? false }}",
+    "reviewedHead": "{{ steps.accepted.outputs.reviewedHead ?? \"\" }}"
   }
 }
