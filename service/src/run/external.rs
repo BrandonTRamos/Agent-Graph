@@ -58,6 +58,7 @@ impl std::fmt::Display for Failure {
             }
             Self::Interrupted => "Command interrupted. Inspect the retained Workspace before retrying.",
             Self::Unknown => "Outcome unknown. Inspect the external system before resuming.",
+            Self::Refused{status:200}=>"GitHub rejected the push. Check branch rules and permissions before retrying.",
             Self::Refused{status}=>return write!(f,"GitHub refused this write (HTTP {status}). Check permissions and requirements before retrying."),
             Self::Absent => "Verification confirmed that the write did not occur.",
             Self::Authentication => "Authentication failed. Sign in again.",

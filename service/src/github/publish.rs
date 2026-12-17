@@ -86,10 +86,26 @@ impl Github {
             .header("Content-Type", "application/x-git-receive-pack-request")
             .header("Authorization", format!("Basic {basic}"))
             .send(&data[..]);
-        if let Ok(response) = response
-            && let status @ (401 | 403 | 405 | 422) = response.status().as_u16()
-        {
-            journal.refused("push", status)?;
+        if let Ok(mut response) = response {
+            match response.status().as_u16() {
+                status @ (401 | 403 | 404 | 405 | 409 | 422) => journal.refused("push", status)?,
+                200 if response
+                    .headers()
+                    .get("content-type")
+                    .is_some_and(|t| t == "application/x-git-receive-pack-result") =>
+                {
+                    if let Ok(body) = response
+                        .body_mut()
+                        .with_config()
+                        .limit(128 * 1024)
+                        .read_to_vec()
+                        && rejected_ref(&body, branch).is_some()
+                    {
+                        journal.refused("push", 200)?;
+                    }
+                }
+                _ => {}
+            }
         }
         ensure!(
             self.remote_head(branch)?.as_deref() == Some(head),
@@ -215,4 +231,27 @@ impl Github {
         }
         Ok(out)
     }
+}
+
+// We request plain report-status for exactly one ref. Only accept a complete
+// pair of pkt-lines and flush. Never show remote hook text to the operator.
+fn rejected_ref(mut body: &[u8], branch: &str) -> Option<()> {
+    fn line<'a>(body: &mut &'a [u8]) -> Option<&'a str> {
+        let header = body.get(..4)?;
+        if !header.iter().all(u8::is_ascii_hexdigit) {
+            return None;
+        }
+        let n = usize::from_str_radix(std::str::from_utf8(header).ok()?, 16).ok()?;
+        let packet = std::str::from_utf8(body.get(4..n)?)
+            .ok()?
+            .strip_suffix('\n')?;
+        if packet.contains(['\n', '\r', '\0']) {
+            return None;
+        }
+        *body = &body[n..];
+        Some(packet)
+    }
+    let unpack = line(&mut body)?.strip_prefix("unpack ")?;
+    let reason = line(&mut body)?.strip_prefix(&format!("ng refs/heads/{branch} "))?;
+    (!unpack.is_empty() && !reason.is_empty() && body == b"0000").then_some(())
 }

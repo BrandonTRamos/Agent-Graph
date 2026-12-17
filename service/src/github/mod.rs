@@ -348,7 +348,9 @@ impl Github {
                     .unwrap_or(now + 60_000);
                 return Err(Failure::RateLimit { reset_at }.into());
             }
-            status @ (401 | 403 | 405 | 422) if method != "GET" && path != "/graphql" => {
+            status @ (401 | 403 | 404 | 405 | 409 | 422)
+                if method != "GET" && path != "/graphql" =>
+            {
                 return Err(Failure::Refused { status }.into());
             }
             401 | 403 => return Err(Failure::Authentication.into()),
@@ -376,10 +378,12 @@ pub fn execute(ws: &Workspace, args: &Value, profile: &Value, journal: Journal) 
     let service = journal.service;
     let prefix = format!("{}-*", journal.identity);
     let result = execute_inner(ws, args, profile, journal);
-    if result
-        .as_ref()
-        .is_err_and(|e| matches!(e.downcast_ref::<Failure>(), Some(Failure::Refused { .. })))
+    if let Err(err) = &result
+        && let Some(Failure::Refused { status }) = err.downcast_ref()
     {
+        if *status == 401 {
+            return Err(Failure::Authentication.into());
+        }
         return result;
     }
     if result.as_ref().is_ok_and(|v| v["status"] != "uncertain") {

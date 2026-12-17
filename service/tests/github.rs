@@ -84,10 +84,17 @@ impl Fixture {
                     serde_json::from_slice(&buf).unwrap_or_default()
                 };
                 if let Some((code, data)) = api(route, data) {
-                    let data = data.to_string();
+                    let (mime, data) = if route.ends_with("git-receive-pack") && data.is_string() {
+                        (
+                            "application/x-git-receive-pack-result",
+                            data.as_str().unwrap().to_owned(),
+                        )
+                    } else {
+                        ("application/json", data.to_string())
+                    };
                     let _ = write!(
                         socket,
-                        "HTTP/1.1 {code} Test\r\nX-RateLimit-Reset: 2000000000\r\nContent-Length: {}\r\nContent-Type: application/json\r\nConnection: close\r\n\r\n{data}",
+                        "HTTP/1.1 {code} Test\r\nX-RateLimit-Reset: 2000000000\r\nContent-Length: {}\r\nContent-Type: {mime}\r\nConnection: close\r\n\r\n{data}",
                         data.len()
                     );
                 }
@@ -370,7 +377,8 @@ async fn publishes_exact_private_commit_and_recovers_one_pull_after_lost_reply()
     let mut pr = None;
     let f=Fixture::new(move|route,data|match route{
         "POST /test/demo.git/git-receive-pack"=>{
-            receive_pack(&server,data);
+            let report=receive_pack(&server,data);
+            if report.contains("ng refs/heads/agent-graph/test ") { return ok(json!(report)); }
             None
         }
         s if s.starts_with("GET /repos/test/demo/git/ref/heads/")=>{
@@ -405,10 +413,22 @@ async fn publishes_exact_private_commit_and_recovers_one_pull_after_lost_reply()
     args["head"] = json!(head);
     args["reviewedHead"] = json!(head);
     args["title"] = json!("Fix export");
+    let hook = remote.path().join("hooks/pre-receive");
+    fs::create_dir_all(hook.parent().unwrap()).unwrap();
+    fs::write(&hook, "#!/bin/sh\nexit 1\n").unwrap();
+    fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).unwrap();
     f.start(vec![publish]).await;
+    let rejected = f.done().await;
+    assert_eq!(rejected["status"], "failed", "{rejected}");
+    assert_eq!(
+        rejected["steps"][0]["attempts"][0]["recovery"]["category"],
+        "refused"
+    );
+    fs::remove_file(hook).unwrap();
+    request(&f.state, json!({"op":"retry","id":rejected["id"]})).await;
     let run = f.done().await;
     assert_eq!(run["status"], "succeeded", "{run}");
-    assert_eq!(run["steps"][0]["attempts"][0]["outputs"]["pull"], 7);
+    assert_eq!(run["steps"][0]["attempts"][1]["outputs"]["pull"], 7);
     assert_eq!(
         git(&remote, &["rev-parse", "refs/heads/agent-graph/test"]),
         head
@@ -974,7 +994,7 @@ async fn deployment_failure_unknown_and_timeout_never_complete_delivery() {
     }
 }
 
-fn receive_pack(server: &std::path::Path, data: Value) {
+fn receive_pack(server: &std::path::Path, data: Value) -> String {
     use std::process::Stdio;
     let mut git = Command::new("/usr/bin/git")
         .env_clear()
@@ -993,35 +1013,51 @@ fn receive_pack(server: &std::path::Path, data: Value) {
         .unwrap();
     let result = git.wait_with_output().unwrap();
     assert!(result.status.success(), "{result:?}");
+    String::from_utf8(result.stdout).unwrap()
 }
 
 #[tokio::test]
 async fn definitive_refusal_allows_a_guarded_new_attempt() {
-    let mut first = true;
-    let f = Fixture::new(move |route, _| {
-        assert_eq!(route, "POST /repos/test/demo/issues");
-        if std::mem::take(&mut first) {
-            Some((422, json!({"message":"Validation Failed"})))
-        } else {
-            ok(json!({"number":32,"title":"Bug","body":"","state":"open"}))
-        }
-    })
-    .await;
-    f.start(vec![step(
-        "create",
-        "maintainer",
-        json!({"action":"createIssue","title":"Bug"}),
-    )])
-    .await;
-    let run = f.done().await;
-    assert_eq!(run["status"], "failed", "{run}");
-    let retry = request(&f.state, json!({"op":"retry","id":run["id"]})).await;
-    assert!(retry["run"].is_object(), "{retry}");
-    let run = f.done().await;
-    assert_eq!(
-        run["steps"][0]["attempts"][1]["outputs"]["issue"], 32,
-        "{run}"
-    );
+    for status in [401, 403, 404, 405, 409, 422] {
+        let mut first = true;
+        let f = Fixture::new(move |route, _| {
+            assert_eq!(route, "POST /repos/test/demo/issues");
+            if std::mem::take(&mut first) {
+                Some((status, json!({"message":"Validation Failed"})))
+            } else {
+                ok(json!({"number":32,"title":"Bug","body":"","state":"open"}))
+            }
+        })
+        .await;
+        f.start(vec![step(
+            "create",
+            "maintainer",
+            json!({"action":"createIssue","title":"Bug"}),
+        )])
+        .await;
+        let run = f.done().await;
+        let login = status == 401;
+        assert_eq!(
+            run["status"],
+            if login { "paused" } else { "failed" },
+            "{run}"
+        );
+        assert_eq!(
+            run["steps"][0]["attempts"][0]["recovery"]["category"],
+            if login { "authentication" } else { "refused" }
+        );
+        let retry = request(
+            &f.state,
+            json!({"op":if login {"resume"} else {"retry"},"id":run["id"]}),
+        )
+        .await;
+        assert!(retry["run"].is_object(), "{retry}");
+        let run = f.done().await;
+        assert_eq!(
+            run["steps"][0]["attempts"][1]["outputs"]["issue"], 32,
+            "{run}"
+        );
+    }
 }
 
 #[tokio::test]
