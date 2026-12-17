@@ -11,9 +11,13 @@ export function restricted(value: Visibility) {
 
 export function redact(value: string) {
   return value
+    .replace(
+      /(?:gh[pousr]_|github_pat_|sk-|xox[baprs]-)[a-z0-9_-]{8,}|(?:AKIA|ASIA)[A-Z0-9]{16}/gi,
+      "[Redacted]",
+    )
     .replace(/\b(Bearer|Basic)\s+[^\s"',]+/gi, "$1 [Redacted]")
     .replace(
-      /\b(token|password|secret|api[_-]?key|authorization)(["']?\s*[:=]\s*["']?)[^\s"',]+/gi,
+      /\b(token|password|secret|api[_-]?key|authorization|credential|private[_-]?key|access[_-]?key|cookie)(["']?\s*[:=]\s*["']?)[^\s"',]+/gi,
       "$1$2[Redacted]",
     );
 }
@@ -28,7 +32,9 @@ export function evidence(data: unknown) {
     data,
     (key, value) => {
       if (
-        /password|secret|token|api[_-]?key|authorization|credential/i.test(key)
+        /password|secret|token|api[_-]?key|authorization|credential|private[_-]?key|access[_-]?key|cookie/i.test(
+          key,
+        )
       )
         return "[Redacted]";
       if (value && typeof value === "object" && restricted(value))

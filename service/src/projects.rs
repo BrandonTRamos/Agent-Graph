@@ -62,7 +62,7 @@ impl Service {
         let paths = {
             let store = self.store.lock().unwrap();
             let mut query = store
-                .0
+                .db()
                 .prepare("SELECT id,path FROM projects ORDER BY id")?;
             query
                 .query_map([], |r| {
@@ -100,7 +100,7 @@ impl Service {
                 );
                 let mut project = inspect(&path)?;
                 let store = self.store.lock().unwrap();
-                let id: i64 = store.0.query_row(
+                let id: i64 = store.db().query_row(
                     "INSERT INTO projects(path) VALUES (?)
                      ON CONFLICT(path) DO UPDATE SET path=excluded.path RETURNING id",
                     [path.to_str().context("Expected UTF-8 path")?],
@@ -114,7 +114,7 @@ impl Service {
                     .store
                     .lock()
                     .unwrap()
-                    .0
+                    .db()
                     .query_row("SELECT path FROM projects WHERE id=?", [project], |row| {
                         row.get(0)
                     })
@@ -137,7 +137,7 @@ impl Service {
                     .store
                     .lock()
                     .unwrap()
-                    .0
+                    .db()
                     .query_row("SELECT path FROM projects WHERE id=?", [project], |row| {
                         row.get(0)
                     })
@@ -154,7 +154,7 @@ impl Service {
             Operation::InspectWorkspace { id }
             | Operation::RecoverWorkspace { id }
             | Operation::CleanWorkspace { id } => self.workspace_action(id, op),
-            _ => unreachable!(),
+            _ => anyhow::bail!("Operation unavailable in this context"),
         }
     }
 

@@ -206,11 +206,15 @@ async fn developer_compiles_tests_and_commits_privately_with_no_network_or_deliv
 async fn synthetic_credentials_are_filtered_before_events_storage_and_reconnection() {
     let f = Fixture::new().await;
     let marker = "planted-opaque-credential";
-    fs::write(f.repo.path().join("src/fixture"),format!("Authorization: Bearer {marker}\nGH_TOKEN={marker}\n{{\"password\":\"{marker}\"}}\nghp_abcdefghijklmnopqrstuvwxyzABCDEF1234\n")).unwrap();
+    // Assemble the marker only inside the sandbox. The retained Git files
+    // can then be included in the scan without a planted false positive.
+    fs::write(f.repo.path().join("src/fixture"),r#"marker=planted-opaque-
+marker=${marker}credential
+printf 'Authorization: Bearer %s\nGH_TOKEN=%s\n{"password":"%s"}\nghp_abcdefghijklmnopqrstuvwxyzABCDEF1234\n' "$marker" "$marker" "$marker""#).unwrap();
     git(f.repo.path(), &["add", "."]);
     git(f.repo.path(), &["commit", "-m", "fixture"]);
     f.run(json!([step(
-        "printf 'token='; sleep 0.1; cat fixture; cat fixture >&2"
+        "printf 'token='; sleep 0.1; . ./fixture; . ./fixture >&2"
     )]))
     .await;
     let mut c = f.watch().await;
@@ -227,8 +231,19 @@ async fn synthetic_credentials_are_filtered_before_events_storage_and_reconnecti
     let msg = request(&f.state, json!({"op":"watch","after":0})).await;
     assert!(!msg.to_string().contains(marker));
     assert!(msg.to_string().contains("[Redacted]"));
-    let data = fs::read(f.state.path().join("agent-graph/state.sqlite")).unwrap();
-    assert!(!data.windows(marker.len()).any(|w| w == marker.as_bytes()));
+    fn scan(path: &Path, marker: &str) {
+        for item in fs::read_dir(path).unwrap() {
+            let item = item.unwrap();
+            let kind = item.file_type().unwrap();
+            if kind.is_dir() {
+                scan(&item.path(), marker);
+            } else if kind.is_file() {
+                let data = fs::read(item.path()).unwrap();
+                assert!(!data.windows(marker.len()).any(|w| w == marker.as_bytes()));
+            }
+        }
+    }
+    scan(f.state.path(), marker);
     let mut unsafe_step = step("env");
     unsafe_step["command"]["environment"]["GH_TOKEN"] = json!(marker);
     let reply=request(&f.state,json!({"op":"saveWorkflow","source":{"file":"unsafe.workflow.json"},"definition":{"version":1,"name":"Unsafe","inputs":{"type":"object","properties":{}},"steps":[unsafe_step]}})).await;

@@ -22,7 +22,7 @@ impl Store {
             ..
         } = op
         else {
-            unreachable!()
+            anyhow::bail!("Operation unavailable in this context")
         };
         let mut run = self.load_run(id)?;
         ensure!(run.status == Status::Paused, "Pause this Run first");
@@ -127,7 +127,7 @@ impl Store {
         if branch.is_some() {
             adjustment.branch = branch;
         }
-        let tx = self.0.transaction()?;
+        let tx = self.transaction()?;
         Self::save(&tx, &run, vec![event])?;
         tx.commit()?;
         Ok(json!({"run":run}))

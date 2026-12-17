@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { invoke } from "@tauri-apps/api/core";
+import { invokeOperation as invoke } from "../service";
 import { Fields, Mapping, parseValue, variables } from "./Fields";
 import type { Definition, Step, Schema, Workflow } from "./definition";
 

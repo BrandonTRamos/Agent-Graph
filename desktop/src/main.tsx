@@ -38,9 +38,11 @@ const actions: Partial<Record<Run["status"], Action[]>> = {
 };
 
 function interrupted(run: Run): boolean {
-  const step = run.steps[(run as Run & { current?: number }).current ?? 0];
+  const step = run.steps[run.current ?? 0];
   const child = step?.iterations?.at(-1);
-  return child ? interrupted(child) : step?.attempts.at(-1)?.recovery?.category === "sessionUnavailable";
+  return child
+    ? interrupted(child)
+    : step?.attempts.at(-1)?.recovery?.category === "sessionUnavailable";
 }
 
 function App() {
@@ -153,7 +155,10 @@ function App() {
             </div>
             <Status value={run.status} />
             {!replaying &&
-              (run.status === "paused" && interrupted(run) ? (["retry","cancel"] as Action[]) : actions[run.status])
+              (run.status === "paused" && interrupted(run)
+                ? (["retry", "cancel"] as Action[])
+                : actions[run.status]
+              )
                 ?.filter(
                   (op) =>
                     op !== "resume" ||

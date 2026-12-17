@@ -6,7 +6,7 @@ use anyhow::{Context, Result, ensure};
 pub use check::instance;
 use rusqlite::OptionalExtension;
 use serde_json::{Value, json};
-use std::{env, fs, path::PathBuf, sync::LazyLock};
+use std::{fs, path::PathBuf, sync::LazyLock};
 
 #[derive(Default, serde::Serialize, serde::Deserialize)]
 pub(crate) struct WorkspaceChoice {
@@ -34,7 +34,7 @@ impl super::Service {
             | Operation::ValidateWorkflow { source, .. }
             | Operation::SaveWorkflow { source, .. }
             | Operation::StartWorkflow { source, .. } => source,
-            _ => unreachable!(),
+            _ => anyhow::bail!("Operation unavailable in this context"),
         };
         if let Some(project) = &mut source.project {
             ensure!(project.is_absolute(), "Expected absolute project directory");
@@ -78,7 +78,7 @@ impl super::Service {
                 if grant.is_some()
                     && text.is_some()
                     && revision.is_some()
-                    && crate::approval::Policy::load(&self.store.lock().unwrap().0, &key)?.trust
+                    && crate::approval::Policy::load(self.store.lock().unwrap().db(), &key)?.trust
                         == agent_graph_api::Trust::Trusted
                 {
                     ensure!(
@@ -88,7 +88,7 @@ impl super::Service {
                 }
                 let projects = if source.project.is_none() {
                     let store = self.store.lock().unwrap();
-                    let mut query = store.0.prepare("SELECT path FROM projects")?;
+                    let mut query = store.db().prepare("SELECT path FROM projects")?;
                     query
                         .query_map([], |r| r.get::<_, String>(0))?
                         .collect::<Result<Vec<_>, _>>()?
@@ -111,7 +111,7 @@ impl super::Service {
             } => {
                 if revision.is_some()
                     && grant.is_some()
-                    && crate::approval::Policy::load(&self.store.lock().unwrap().0, &key)?.trust
+                    && crate::approval::Policy::load(self.store.lock().unwrap().db(), &key)?.trust
                         == agent_graph_api::Trust::Trusted
                 {
                     let before = read(&source, &mut vec![])?;
@@ -186,7 +186,7 @@ impl super::Service {
                     },
                 )
             }
-            _ => unreachable!(),
+            _ => anyhow::bail!("Operation unavailable in this context"),
         }
     }
     pub(crate) fn launch(
@@ -202,7 +202,7 @@ impl super::Service {
                 .store
                 .lock()
                 .unwrap()
-                .0
+                .db()
                 .query_row(
                     "SELECT id FROM projects WHERE path=?",
                     [path.to_str().context("Expected UTF-8 path")?],
@@ -382,11 +382,7 @@ fn path(source: &Source, create: bool) -> Result<PathBuf> {
         );
         (root, ".agent-graph")
     } else {
-        let root = env::var_os("XDG_CONFIG_HOME")
-            .map(PathBuf::from)
-            .filter(|p| p.is_absolute())
-            .or_else(|| env::var_os("HOME").map(|p| PathBuf::from(p).join(".config")))
-            .context("Set HOME or XDG_CONFIG_HOME")?;
+        let root = agent_graph_api::xdg_home("XDG_CONFIG_HOME", ".config")?;
         (root, "agent-graph")
     };
     for component in [folder, "workflows"] {

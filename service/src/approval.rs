@@ -289,11 +289,11 @@ impl Store {
             remember,
         } = op
         else {
-            unreachable!()
+            anyhow::bail!("Operation unavailable in this context")
         };
         ensure!(!reason.trim().is_empty(), "Explain the decision");
         let mut run = self.load_run(id)?;
-        let tx = self.0.transaction()?;
+        let tx = self.transaction()?;
         let auth = run.authorization.as_mut().context("No decision pending")?;
         let pending = auth
             .pending

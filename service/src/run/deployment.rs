@@ -74,7 +74,7 @@ impl Store {
             run.status == super::Status::Running && run.work_pending(),
             "Deployment stopped before dispatch. Retry after reviewing the Run."
         );
-        let tx = self.0.transaction()?;
+        let tx = self.transaction()?;
         let key: String = tx.query_row("SELECT lower(hex(randomblob(16)))", [], |r| r.get(0))?;
         let mut event = run.work_event("deploymentRequested", now());
         let operation = json!({"key":key,"target":target,"revision":revision});
@@ -231,9 +231,7 @@ impl Broker {
                 ensure!(run.work_pending(), "Cancelled");
                 let mut event = run.work_event("deploymentChecking", now());
                 event["operation"] = d.operation.clone();
-                store
-                    .0
-                    .execute("INSERT INTO events(event) VALUES (?)", [event.to_string()])?;
+                store.publish(&event)?;
                 service.changes.send_replace(());
             }
             outcome = check(false);

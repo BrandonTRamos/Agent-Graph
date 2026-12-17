@@ -5,35 +5,8 @@ import { redact, restricted, visibleActivity } from "./evidence";
 import { projectOf, workflowOf, Time } from "./presentation";
 import type { Run, Activity } from "./service";
 
-const labels = {
-  decisions: "Decisions",
-  questions: "Questions",
-  completed: "Completion",
-  failures: "Failures",
-  deployments: "Deployments",
-  rates: "Rate limits",
-  auth: "Authentication",
-  stalls: "Stalls",
-  thresholds: "Thresholds",
-};
-type Category = keyof typeof labels;
-const kinds: Record<string, Category> = {
-  approvalRequested: "decisions",
-
-  sessionWaiting: "questions",
-  succeeded: "completed",
-  rejected: "failures",
-  failed: "failures",
-  stepFailed: "failures",
-  branchFailed: "failures",
-
-  deploymentFailed: "deployments",
-  deploymentUnknown: "deployments",
-  deploymentVerified: "deployments",
-
-  stalled: "stalls",
-  thresholdExceeded: "thresholds",
-};
+import { categories as labels, categoryOf, type Category } from "./activity";
+import { invokeOperation } from "./service";
 interface Preferences {
   native?: boolean;
   group: boolean;
@@ -63,20 +36,11 @@ interface Alert {
   step: string;
   event?: Activity;
 }
-function categoryOf(e:Activity):Category|undefined {
-  if(e.recovery?.category==="rateLimit")return "rates";
-  if(e.recovery?.category==="authentication")return "auth";
-  if(e.kind==="githubFinished" && e.github && typeof e.github==="object" && "environment" in e.github)return "deployments";
-  if(e.timedOut)return "failures";
-  if(e.outcome==="pause")return "decisions";
-  if(e.milestone==="deploymentVerified")return "deployments";
-  return Object.hasOwn(kinds,e.kind)?kinds[e.kind]:undefined;
-}
 function collect(runs: Run[], events: Activity[]) {
   const alerts: Alert[] = [];
   const byRun = new Map<number, Activity[]>();
   for (const e of events) {
-    if (restricted(e)||!categoryOf(e))continue;
+    if (restricted(e) || !categoryOf(e)) continue;
     const list = byRun.get(e.runId) ?? [];
     list.push(e);
     byRun.set(e.runId, list);
@@ -85,7 +49,7 @@ function collect(runs: Run[], events: Activity[]) {
     const pending = run.authorization?.pending ?? run.loopPause;
     const list = visibleActivity(run, byRun.get(run.id) ?? []);
     for (const event of list) {
-      const category=categoryOf(event)!;
+      const category = categoryOf(event)!;
       if (
         category === "decisions" &&
         (!pending || (event.decision && event.decision !== pending.id))
@@ -234,9 +198,20 @@ export function Notifications({
     const next = { ...rules, [workflow]: { ...prefs, ...patch } };
     localStorage.setItem("notifications", JSON.stringify(next));
     set(next);
-    const selected=workflows.get(workflow);
-    const p=next[workflow];
-    if(selected?.snapshot?.source?.file) void invoke("act",{operation:{op:"setNotifications",id:selected.id,native:!!p.native,group:p.group,muted:p.muted,from:p.quiet?p.from:undefined,until:p.quiet?p.until:undefined}}).catch(()=>failed(true));
+    const selected = workflows.get(workflow);
+    const p = next[workflow];
+    if (selected?.snapshot?.source?.file)
+      void invokeOperation("act", {
+        operation: {
+          op: "setNotifications",
+          id: selected.id,
+          native: !!p.native,
+          group: p.group,
+          muted: p.muted,
+          from: p.quiet ? p.from : undefined,
+          until: p.quiet ? p.until : undefined,
+        },
+      }).catch(() => failed(true));
   }
   if (replaying) return null;
   return (

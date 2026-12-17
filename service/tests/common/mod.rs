@@ -112,3 +112,10 @@ pub fn git(path: impl AsRef<std::path::Path>, args: &[&str]) -> String {
     assert!(out.status.success(), "{out:?}");
     String::from_utf8(out.stdout).unwrap().trim().into()
 }
+
+#[allow(dead_code)]
+pub async fn approve(state: &TempDir, run: &Value) -> Value {
+    let reply=request(state,serde_json::json!({"op":"decide","id":run["id"],"decision":run["authorization"]["pending"]["id"],"approve":true,"reason":"Test fixture"})).await;
+    assert!(reply["run"].is_object(), "{reply}");
+    reply["run"].clone()
+}

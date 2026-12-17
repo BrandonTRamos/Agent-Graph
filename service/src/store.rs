@@ -1,11 +1,11 @@
 use super::{Operation, Run, now};
-use anyhow::Result;
+use anyhow::{Context, Result};
 use rusqlite::OptionalExtension;
 use rusqlite::{Connection, Transaction};
 use serde_json::{Value, json};
 use std::path::Path;
 
-pub struct Store(pub(crate) Connection);
+pub struct Store(Connection);
 
 impl Store {
     pub(crate) fn append_event(db: &Connection, event: &Value) -> Result<()> {
@@ -46,7 +46,7 @@ impl Store {
             tx.execute("DELETE FROM commands WHERE id=? AND claimed=0", [run.id])?;
         }
         for event in &events {
-            tx.execute("INSERT INTO events(event) VALUES (?)", [event.to_string()])?;
+            Self::append_event(tx, event)?;
         }
         if matches!(
             run.status,
@@ -230,5 +230,59 @@ impl Store {
             events.push(event);
         }
         Ok(json!({"cursor":cursor,"runs":runs,"events":events}))
+    }
+}
+
+impl Store {
+    pub fn load_run(&self, id: i64) -> Result<Run> {
+        let state: String = self
+            .0
+            .query_row("SELECT state FROM runs WHERE id=?", [id], |row| row.get(0))
+            .context("Unknown Run")?;
+        Ok(serde_json::from_str(&state)?)
+    }
+}
+
+impl Store {
+    pub(crate) fn transaction(&mut self) -> rusqlite::Result<Transaction<'_>> {
+        self.0.transaction()
+    }
+    pub(crate) fn db(&self) -> &Connection {
+        &self.0
+    }
+    pub(crate) fn publish(&self, event: &Value) -> Result<()> {
+        Self::append_event(&self.0, event)
+    }
+    pub(crate) fn has_intent(&self, key: &str) -> Result<bool> {
+        Ok(self.0.query_row(
+            "SELECT EXISTS(SELECT 1 FROM github_writes WHERE key GLOB ?)",
+            [key],
+            |row| row.get(0),
+        )?)
+    }
+    pub(crate) fn release_refused(&self, key: &str) -> Result<()> {
+        self.0
+            .execute("DELETE FROM github_writes WHERE key=?", [key])?;
+        Ok(())
+    }
+    pub(crate) fn begin_intent(&self, id: i64, key: &str) -> Result<bool> {
+        anyhow::ensure!(
+            self.load_run(id)?.status == crate::run::Status::Running,
+            "GitHub write stopped. Inspect remote state."
+        );
+        Ok(self
+            .0
+            .execute("INSERT OR IGNORE INTO github_writes(key) VALUES (?)", [key])?
+            == 1)
+    }
+    pub(crate) fn claim_work(&self) -> Result<Vec<i64>> {
+        // Reserve worker capacity for control requests.
+        let mut q = self.0.prepare(
+            "UPDATE commands SET claimed=1 WHERE id IN (
+                    SELECT id FROM commands WHERE claimed=0 ORDER BY id
+                    LIMIT (SELECT max(0,8-count(*)) FROM commands WHERE claimed=1)
+                ) RETURNING id",
+        )?;
+        Ok(q.query_map([], |r| r.get(0))?.collect::<Result<_, _>>()?)
     }
 }

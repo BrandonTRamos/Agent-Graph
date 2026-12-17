@@ -88,7 +88,7 @@ impl Grant {
 
 impl Store {
     pub fn access(&mut self, key: &str, op: Operation) -> Result<Value> {
-        let tx = self.0.transaction()?;
+        let tx = self.transaction()?;
         let mut policy = Policy::load(&tx, key)?;
         let mut token = None;
         match op {
@@ -133,7 +133,7 @@ impl Store {
                 )?;
             }
             Operation::Access { .. } => {}
-            _ => unreachable!(),
+            _ => anyhow::bail!("Operation unavailable in this context"),
         }
         policy.save(&tx, key)?;
         let mut grants = vec![];
@@ -159,7 +159,7 @@ impl Store {
 
     pub(crate) fn grant(&self, hash: &str) -> Result<Grant> {
         let (source, data): (String, String) = self
-            .0
+            .db()
             .query_row(
                 "SELECT source,grant_json FROM grants WHERE digest=?",
                 [hash],
@@ -168,7 +168,7 @@ impl Store {
             .optional()?
             .context("Invalid or revoked agent credential")?;
         let mut grant: Grant = serde_json::from_str(&data)?;
-        grant.generation = Policy::load(&self.0, &source)?.generation;
+        grant.generation = Policy::load(self.db(), &source)?.generation;
         grant.source = source;
         grant.digest = hash.into();
         Ok(grant)

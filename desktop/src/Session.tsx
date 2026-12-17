@@ -1,4 +1,4 @@
-import { invoke } from "@tauri-apps/api/core";
+import { invokeOperation as invoke } from "./service";
 import { useState } from "react";
 import { redact } from "./evidence";
 

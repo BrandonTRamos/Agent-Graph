@@ -77,7 +77,7 @@ impl Service {
             *round = data.clone();
         }
         event["data"] = data.clone();
-        let tx = store.0.transaction()?;
+        let tx = store.transaction()?;
         Store::save(&tx, &current, vec![event])?;
         tx.commit()?;
         self.changes.send_replace(());

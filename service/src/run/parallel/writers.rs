@@ -128,7 +128,7 @@ impl Service {
         }
         let mut event = run.work_event(kind, now());
         update(run.batch_mut()?, &mut event);
-        let tx = store.0.transaction()?;
+        let tx = store.transaction()?;
         Store::save(&tx, &run, vec![event])?;
         tx.commit()?;
         self.changes.send_replace(());
@@ -522,7 +522,7 @@ impl Service {
                     b.branches[focus.index].workspace = Some(ws.clone());
                     let mut event = latest.work_event("branchWorkspace", now());
                     event["workspace"] = json!(ws);
-                    let tx = store.0.transaction()?;
+                    let tx = store.transaction()?;
                     Store::save(&tx, &latest, vec![event])?;
                     tx.commit()?;
                     let _ = guard.keep();

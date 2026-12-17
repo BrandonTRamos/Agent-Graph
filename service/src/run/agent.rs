@@ -14,7 +14,7 @@ pub(super) struct ToolContext<'a> {
 }
 impl provider::Host for ToolContext<'_> {
     fn check(&self) -> Result<()> {
-        let (active,interrupted):(bool,bool)=self.service.store.lock().unwrap().0.query_row(
+        let (active,interrupted):(bool,bool)=self.service.store.lock().unwrap().db().query_row(
             "SELECT json_extract(state,'$.status') IN ('running','paused'),
              EXISTS(SELECT 1 FROM session_input WHERE id=?1 AND reviewer=?2 AND json_extract(input,'$.action')='interrupt')
              FROM runs WHERE id=?1",
@@ -36,7 +36,7 @@ impl provider::Host for ToolContext<'_> {
             .store
             .lock()
             .unwrap()
-            .0
+            .db()
             .query_row(
                 "DELETE FROM session_input WHERE id=?1 AND reviewer=?2 RETURNING input",
                 (self.run.id, slot(self.reviewer)),
@@ -79,7 +79,7 @@ impl provider::Host for ToolContext<'_> {
                 matches!(run.status, super::Status::Running | super::Status::Paused),
                 "Session cancelled"
             );
-            let tx = store.0.transaction()?;
+            let tx = store.transaction()?;
             let attempt = run.active_attempt_mut().context("Missing active Attempt")?;
             if let Some(index) = self.reviewer {
                 attempt.resources.as_mut().unwrap()["round"]["reviewers"][index]["session"] =
@@ -90,9 +90,7 @@ impl provider::Host for ToolContext<'_> {
             Store::save(&tx, &run, vec![event])?;
             tx.commit()?;
         } else {
-            store
-                .0
-                .execute("INSERT INTO events(event) VALUES (?)", [event.to_string()])?;
+            store.publish(&event)?;
         }
         self.service.changes.send_replace(());
         Ok(())
@@ -194,7 +192,7 @@ impl Store {
             text,
         } = op
         else {
-            unreachable!()
+            anyhow::bail!("Operation unavailable in this context")
         };
         let mut run = self.load_run(id)?;
         ensure!(
@@ -248,7 +246,7 @@ impl Store {
             event["reviewerIndex"] = json!(index);
         }
         event["data"] = input.clone();
-        let tx = self.0.transaction()?;
+        let tx = self.transaction()?;
         tx.execute(
             "INSERT INTO session_input VALUES (?,?,?)",
             (id, slot(reviewer), input.to_string()),

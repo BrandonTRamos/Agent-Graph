@@ -142,16 +142,6 @@ pub fn prepare(
     ))
 }
 
-impl Store {
-    pub fn load_run(&self, id: i64) -> Result<Run> {
-        let state: String = self
-            .0
-            .query_row("SELECT state FROM runs WHERE id=?", [id], |row| row.get(0))
-            .context("Unknown Run")?;
-        Ok(serde_json::from_str(&state)?)
-    }
-}
-
 impl Workspace {
     // Never mount a writer's checkout, index, refs, hooks or uncommitted
     // files in a reviewer session. Import only pinned objects in isolation.
@@ -383,7 +373,7 @@ impl Service {
     pub fn sweep_workspaces(&self) -> Result<()> {
         let ids = {
             let store = self.store.lock().unwrap();
-            let mut query=store.0.prepare("SELECT id FROM runs WHERE json_extract(state,'$.workspace.mode')='isolated'
+            let mut query=store.db().prepare("SELECT id FROM runs WHERE json_extract(state,'$.workspace.mode')='isolated'
                 AND json_extract(state,'$.workspace.cleaned')=0 AND json_extract(state,'$.workspace.recovered')=0
                 AND json_extract(state,'$.status') IN ('cancelled','failed','succeeded') ORDER BY id")?;
             query
@@ -439,12 +429,12 @@ impl Service {
             );
             fs::remove_dir_all(&child.path)?;
             child.cleaned = true;
-            removed.push(format!("Workspace retained at {}", child.path.display()));
+            removed.push(crate::run::Effect::Retained(child.path.clone()));
         }
         if let Some(effects) = &mut latest.remaining_effects {
             effects.retain(|line| !removed.contains(line));
         }
-        let tx = store.0.transaction()?;
+        let tx = store.transaction()?;
         Store::save(
             &tx,
             &latest,
@@ -540,12 +530,12 @@ impl Service {
             current.cleaned = true;
             if let Some(effects) = &mut latest.remaining_effects {
                 effects.retain(|effect| {
-                    effect != &format!("Workspace retained at {}", current.path.display())
+                    !matches!(effect,crate::run::Effect::Retained(path) if path==&current.path)
                 });
             }
             "workspaceCleaned"
         };
-        let tx = store.0.transaction()?;
+        let tx = store.transaction()?;
         Store::save(&tx, &latest, vec![latest.event(kind, crate::now())])?;
         tx.commit()?;
         Ok(json!({"run":latest}))

@@ -46,7 +46,7 @@ impl Store {
     }
 
     fn matching(&self, snapshot: &Snapshot) -> Result<Vec<i64>> {
-        let mut q = self.0.prepare(
+        let mut q = self.db().prepare(
             "SELECT id,state FROM runs WHERE json_extract(state,'$.status') IN ('running','paused')
              OR id IN (SELECT id FROM commands)",
         )?;
@@ -112,7 +112,7 @@ fn record(db: &Connection, id: i64, status: &str, reason: &str, run: Option<i64>
     info["reason"] = json!(reason);
     info["runId"] = json!(run);
     let event = json!({"at":now(),"kind":"trigger","request":info});
-    db.execute("INSERT INTO events(event) VALUES (?)", [event.to_string()])?;
+    Store::append_event(db, &event)?;
     Ok(json!({"request":info}))
 }
 
@@ -146,7 +146,7 @@ impl Service {
         crate::execution::reject_credentials(&snapshot.inputs)?;
         let id = {
             let mut store = self.store.lock().unwrap();
-            let tx = store.0.transaction()?;
+            let tx = store.transaction()?;
             let id = enqueue(
                 &tx,
                 &Request {
@@ -169,7 +169,7 @@ impl Service {
         let result = self.try_request(id, snapshot);
         if let Err(error) = result {
             let mut store = self.store.lock().unwrap();
-            let tx = store.0.transaction()?;
+            let tx = store.transaction()?;
             let reply = finish(&tx, id, "failed", &error.to_string(), None)?;
             tx.commit()?;
             Ok(reply)
@@ -179,14 +179,14 @@ impl Service {
     }
 
     fn try_request(&self, id: i64, snapshot: Option<Snapshot>) -> Result<Value> {
-        let request = pending(&self.store.lock().unwrap().0, id)?;
+        let request = pending(self.store.lock().unwrap().db(), id)?;
         let source: agent_graph_api::Source =
             serde_json::from_value(request.info["source"].clone())?;
         let key = serde_json::to_string(&source)?;
         {
             let store = self.store.lock().unwrap();
             ensure!(
-                request.info["generation"] == Policy::load(&store.0, &key)?.generation,
+                request.info["generation"] == Policy::load(store.db(), &key)?.generation,
                 "Workflow reimported"
             );
             if let Some(digest) = &request.digest {
@@ -211,7 +211,7 @@ impl Service {
             })?,
         };
         if let Some(sub) = request.subscription {
-            rules::check(&self.store.lock().unwrap().0, sub, &snapshot)?;
+            rules::check(self.store.lock().unwrap().db(), sub, &snapshot)?;
         }
         let policy = &snapshot.definition["overlap"]["policy"];
         if policy != "parallel" && !policy.is_null() {
@@ -219,12 +219,12 @@ impl Service {
             let active = store.matching(&snapshot)?;
             let previous = {
                 let mut stmt = store
-                    .0
+                    .db()
                     .prepare("SELECT id FROM requests WHERE id<? ORDER BY id")?;
                 let mut previous = vec![];
                 for row in stmt.query_map([id], |r| r.get::<_, i64>(0))? {
                     let prior = row?;
-                    let p = pending(&store.0, prior)?;
+                    let p = pending(store.db(), prior)?;
                     if p.info["source"] == request.info["source"]
                         && group(&snapshot.definition, &p.inputs)
                             == group(&snapshot.definition, &snapshot.inputs)
@@ -247,7 +247,7 @@ impl Service {
                     unresolved |= run.uncertain_effect();
                 }
                 if unresolved {
-                    let tx = store.0.transaction()?;
+                    let tx = store.transaction()?;
                     for prior in previous {
                         finish(
                             &tx,
@@ -290,7 +290,7 @@ impl Service {
                         );
                     }
                 }
-                let tx = store.0.transaction()?;
+                let tx = store.transaction()?;
                 for &prior in &previous {
                     finish(
                         &tx,
@@ -309,7 +309,7 @@ impl Service {
                 }
             }
             if !active.is_empty() || !previous.is_empty() {
-                let tx = store.0.transaction()?;
+                let tx = store.transaction()?;
                 let reason = active.first().map_or_else(
                     || "Earlier request pending".into(),
                     |id| format!("Matching Run {id} is active or stopping"),
@@ -338,7 +338,7 @@ impl Service {
         self.poll_repositories()?;
         let ids = {
             let store = self.store.lock().unwrap();
-            let mut q = store.0.prepare("SELECT id FROM requests ORDER BY id")?;
+            let mut q = store.db().prepare("SELECT id FROM requests ORDER BY id")?;
             q.query_map([], |r| r.get::<_, i64>(0))?
                 .collect::<Result<Vec<_>, _>>()?
         };
@@ -365,7 +365,7 @@ impl Service {
                 .store
                 .lock()
                 .unwrap()
-                .0
+                .db()
                 .query_row("SELECT min(due) FROM subscriptions", [], |r| r.get(0))
                 .unwrap_or(None);
             let delay = due.map_or(30000, |d| (d - now()).clamp(10, 30000)) as u64;

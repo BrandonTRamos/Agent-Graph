@@ -153,7 +153,7 @@ impl Service {
     pub(crate) fn subscribe(&self, snapshot: Snapshot, label: Option<String>) -> Result<Value> {
         let mut store = self.store.lock().unwrap();
         let key = snapshot.key();
-        let tx = store.0.transaction()?;
+        let tx = store.transaction()?;
         tx.execute("DELETE FROM subscriptions WHERE source=?", [&key])?;
         if let Some(label) = &label {
             let (digest, grant): (String, String) = tx
@@ -215,7 +215,7 @@ impl Service {
     pub(super) fn schedules(&self) -> Result<()> {
         let mut store = self.store.lock().unwrap();
         let at = now();
-        let tx = store.0.transaction()?;
+        let tx = store.transaction()?;
         let due = tx
             .prepare("SELECT id,data,due FROM subscriptions WHERE due<=? AND json_extract(data,'$.rule.kind')='schedule' ORDER BY due,id")?
             .query_map([at], |r| {

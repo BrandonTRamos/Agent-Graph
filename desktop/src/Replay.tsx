@@ -1,3 +1,4 @@
+import { pausesRun } from "./activity";
 import { History } from "lucide-react";
 import { restricted } from "./evidence";
 import { Time } from "./presentation";
@@ -56,15 +57,7 @@ export function atEvent(source: Run, events: Activity[]): Run {
     if (restricted(e)) continue;
     const step = steps.get(e.stepId);
     if (!step) continue;
-    if (
-      e.kind === "approvalRequested" ||
-      e.kind === "paused" ||
-      e.kind === "integrationPaused" ||
-      e.kind === "deploymentUnknown" ||
-      e.kind === "interventionRequired" ||
-      e.outcome === "pause"
-    )
-      run.status = "paused";
+    if (pausesRun(e)) run.status = "paused";
     if (e.kind === "resumed" && blocked) {
       blocked.status = "running";
       blocked.error = undefined;
@@ -167,7 +160,14 @@ export function atEvent(source: Run, events: Activity[]): Run {
         run.status = "running";
       }
       a.deployment = {
-        status: e.kind.slice("deployment".length).toLowerCase(),
+        status:
+          e.kind === "deploymentVerified"
+            ? "succeeded"
+            : e.kind === "deploymentFailed"
+              ? "failed"
+              : e.kind === "deploymentAbsent"
+                ? "absent"
+                : "pending",
         operation: e.operation,
       };
     }
@@ -221,7 +221,10 @@ export function atEvent(source: Run, events: Activity[]): Run {
       }
       continue;
     }
-    if(e.kind==="workspaceChanges"){a.diff=e.diff;a.artifacts=e.artifacts;}
+    if (e.kind === "workspaceChanges") {
+      a.diff = e.diff;
+      a.artifacts = e.artifacts;
+    }
     const phase = integrationPhase.get(e.kind);
     if (phase) {
       const batch = (current.parallel ??= {

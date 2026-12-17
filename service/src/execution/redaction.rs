@@ -3,19 +3,10 @@ use regex::Regex;
 use serde_json::Value;
 use std::sync::LazyLock;
 
-static KEY: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?i)token|password|secret|api[_-]?key|authorization|credential|private[_-]?key|access[_-]?key|cookie").unwrap()
-});
-static CREDENTIAL: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r#"(?ix)
-    (?:bearer|basic)\s+[^\s"']+
-    | (?:token|password|secret|api[_-]?key|authorization|credential|private[_-]?key|access[_-]?key|cookie)["']?\s*[:=]\s*["']?[^\s"';]+
-    | (?:gh[pousr]_|github_pat_|sk-|xox[baprs]-)[a-z0-9_-]{8,}
-    | (?:AKIA|ASIA)[A-Z0-9]{16}
-    | ://[^/\s]+:[^/\s]+@
-    | -----BEGIN\s+.*PRIVATE\s+KEY-----
-"#).unwrap()
-});
+static KEY: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(&format!("(?i){}", agent_graph_api::SECRET_KEY)).unwrap());
+static CREDENTIAL: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(&agent_graph_api::credential_pattern(false)).unwrap());
 
 // Reject credential-bearing literals before validation errors, approval diffs,
 // immutable snapshots or file saves can reproduce them.

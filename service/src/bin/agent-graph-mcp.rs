@@ -30,15 +30,7 @@ impl Bridge {
         // Fail closed instead of returning a partially redacted definition that
         // an author could save over the original. Check both directions.
         static CREDENTIAL: LazyLock<regex::Regex> = LazyLock::new(|| {
-            regex::Regex::new(r#"(?ix)
-                \bbearer\s+[^\s"']+ | \bbasic\s+[a-z0-9+/]{12,}={0,2}
-                | (?:token|password|secret|api[_-]?key|authorization|credential|private[_-]?key|access[_-]?key|cookie)
-                  (?: "\s*:\s*"[^"]+ | \s*[:=]\s*[^\s"']+ )
-                | \b(?:gh[pousr]_|github_pat_|sk-|xox[baprs]-)[a-z0-9_-]{8,}
-                | (?:AKIA|ASIA)[A-Z0-9]{16}
-                | ://[^/\s]+:[^/\s]+@
-                | -----BEGIN\s+.*PRIVATE\s+KEY-----
-            "#).unwrap()
+            regex::Regex::new(&agent_graph_api::credential_pattern(true)).unwrap()
         });
         anyhow::ensure!(
             !text.contains(&self.token) && !CREDENTIAL.is_match(text),

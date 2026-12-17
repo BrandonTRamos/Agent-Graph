@@ -105,12 +105,12 @@ impl Store {
             .snapshot
             .context("Select a Workflow")?
             .key();
-        self.0.execute("INSERT OR REPLACE INTO notifications VALUES(?,?,(SELECT coalesce(max(seq),0) FROM events))",(source,prefs.to_string()))?;
+        self.db().execute("INSERT OR REPLACE INTO notifications VALUES(?,?,(SELECT coalesce(max(seq),0) FROM events))",(source,prefs.to_string()))?;
         Ok(json!({"saved":true}))
     }
 
     fn messages(&self, desktop: bool) -> Result<Vec<String>> {
-        let mut query=self.0.prepare("SELECT e.event,n.settings,strftime('%H:%M','now','localtime') FROM notifications n JOIN events e ON e.seq>n.cursor JOIN runs r ON r.id=json_extract(e.event,'$.runId') WHERE json_extract(n.source,'$.file')=json_extract(r.state,'$.snapshot.source.file') AND json_extract(n.source,'$.project') IS json_extract(r.state,'$.snapshot.source.project') ORDER BY e.seq")?;
+        let mut query=self.db().prepare("SELECT e.event,n.settings,strftime('%H:%M','now','localtime') FROM notifications n JOIN events e ON e.seq>n.cursor JOIN runs r ON r.id=json_extract(e.event,'$.runId') WHERE json_extract(n.source,'$.file')=json_extract(r.state,'$.snapshot.source.file') AND json_extract(n.source,'$.project') IS json_extract(r.state,'$.snapshot.source.project') ORDER BY e.seq")?;
         let mut messages = vec![];
         if !desktop {
             for row in query.query_map([], |r| {
@@ -150,7 +150,7 @@ impl Store {
                 }
             }
         }
-        self.0.execute("UPDATE notifications SET cursor=(SELECT max(seq) FROM events) WHERE cursor<(SELECT max(seq) FROM events)",[])?;
+        self.db().execute("UPDATE notifications SET cursor=(SELECT max(seq) FROM events) WHERE cursor<(SELECT max(seq) FROM events)",[])?;
         Ok(messages)
     }
 }

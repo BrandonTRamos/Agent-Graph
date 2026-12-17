@@ -185,14 +185,15 @@ pub enum Operation {
     },
 }
 
-pub fn state_dir() -> Result<PathBuf> {
-    let dir = env::var_os("XDG_STATE_HOME")
+pub fn xdg_home(variable: &str, default: &str) -> Result<PathBuf> {
+    env::var_os(variable)
         .map(PathBuf::from)
         .filter(|p| p.is_absolute())
-        .or_else(|| env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/state")))
-        .context("Set HOME or XDG_STATE_HOME")?
-        .join("agent-graph");
-    Ok(dir)
+        .or_else(|| env::var_os("HOME").map(|p| PathBuf::from(p).join(default)))
+        .with_context(|| format!("Set HOME or {variable}"))
+}
+pub fn state_dir() -> Result<PathBuf> {
+    Ok(xdg_home("XDG_STATE_HOME", ".local/state")?.join("agent-graph"))
 }
 
 pub struct Replies(WebSocketStream<UnixStream>);
@@ -225,4 +226,27 @@ impl Replies {
         }
         Ok(reply)
     }
+}
+
+/// Shared detection patterns. The MCP envelope may contain structured
+/// authorization objects, unlike shell output, so only match scalar secrets.
+pub const SECRET_KEY: &str = r"token|password|secret|api[_-]?key|authorization|credential|private[_-]?key|access[_-]?key|cookie";
+pub fn credential_pattern(envelope: bool) -> String {
+    let assignment = if envelope {
+        r#"(?: "\s*:\s*"[^"]+ | \s*[:=]\s*[^\s"']+ )"#
+    } else {
+        r#"["']?\s*[:=]\s*["']?[^\s"';]+"#
+    };
+    let scheme = if envelope {
+        r#"\bbearer\s+[^\s"']+ | \bbasic\s+[a-z0-9+/]{12,}={0,2}"#
+    } else {
+        r#"(?:bearer|basic)\s+[^\s"']+"#
+    };
+    format!(
+        r#"(?ix) {scheme} | (?:{SECRET_KEY}){assignment}
+        | (?:gh[pousr]_|github_pat_|sk-|xox[baprs]-)[a-z0-9_-]{{8,}}
+        | (?:AKIA|ASIA)[A-Z0-9]{{16}}
+        | ://[^/\s]+:[^/\s]+@
+        | -----BEGIN\s+.*PRIVATE\s+KEY-----"#
+    )
 }

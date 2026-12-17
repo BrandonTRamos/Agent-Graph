@@ -245,10 +245,12 @@ impl Github {
             if journal.progress["github"] != out {
                 journal.progress["at"] = json!(now);
                 journal.progress["github"] = out;
-                journal.service.store.lock().unwrap().0.execute(
-                    "INSERT INTO events(event) VALUES (?)",
-                    [journal.progress.to_string()],
-                )?;
+                journal
+                    .service
+                    .store
+                    .lock()
+                    .unwrap()
+                    .publish(&journal.progress)?;
                 journal.service.changes.send_replace(());
             }
             for _ in 0..(delay * 4).min((remaining + 249) / 250) {

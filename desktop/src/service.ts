@@ -24,7 +24,10 @@ export interface Attempt extends Visibility {
   workspace?: string;
   profile?: import("./editor/Command").Profile;
   resources?: Record<string, unknown>;
-  deployment?: { status: string; operation: unknown };
+  deployment?: {
+    status: "pending" | "absent" | "unknown" | "succeeded" | "failed";
+    operation: unknown;
+  };
   branch?: string;
   subworkflow?: string;
   model?: string;
@@ -83,6 +86,7 @@ export interface Run extends Visibility {
     };
   };
   id: number;
+  current?: number;
   seconds?: number;
   title?: string;
   project?: string;
@@ -129,13 +133,21 @@ export interface TriggerActivity {
   trigger?: string;
   sourceKind: string;
   source: { file: string; project?: string };
-  status: string;
+  status:
+    | "requested"
+    | "queued"
+    | "skipped"
+    | "started"
+    | "failed"
+    | "listening"
+    | "ignored";
   reason: string;
   runId?: number;
 }
 
 export interface Activity extends Visibility {
-  diff?:string; artifacts?:string;
+  diff?: string;
+  artifacts?: string;
   recovery?: Recovery;
   reviewerIndex?: number;
   request?: TriggerActivity;
@@ -191,7 +203,7 @@ export interface Activity extends Visibility {
   runId: number;
   stepId: string;
   attempt: number;
-  kind: string;
+  kind: import("./activity").ActivityKind;
   remainingEffects?: string[];
 }
 interface Snapshot {
@@ -200,11 +212,74 @@ interface Snapshot {
   events: Activity[];
 }
 export type Action = "pause" | "resume" | "cancel" | "retry";
+export type ProjectOp =
+  | "projects"
+  | "registerProject"
+  | "inspectWorkspace"
+  | "recoverWorkspace"
+  | "cleanWorkspace"
+  | "startProject"
+  | "githubReadiness"
+  | "providers";
+export type AccessOp =
+  "access" | "setTriggers" | "setTrust" | "grant" | "revoke" | "reimport";
+type Source = import("./editor/definition").Source;
 type Operation =
   | Extension
   | DecisionAction
   | { op: "start"; seconds: number }
   | { op: Action; id: number };
+
+type DesktopOperation =
+  | Operation
+  | { op: ProjectOp; [field: string]: unknown }
+  | { op: AccessOp; source: Source; [field: string]: unknown }
+  | { op: "loadWorkflow"; source: Source }
+  | {
+      op: "saveWorkflow" | "validateWorkflow";
+      source: Source;
+      definition: unknown;
+      revision?: string;
+    }
+  | {
+      op: "startWorkflow";
+      source: Source;
+      inputs: unknown;
+      revision?: string;
+      mode: string;
+      retentionDays?: number;
+      branch?: string;
+      trigger?: string;
+    }
+  | {
+      op: "prompt";
+      source: Source;
+      file: string;
+      text?: string;
+      revision?: string;
+    }
+  | {
+      op: "sessionAction";
+      id: number;
+      turn: string;
+      action: string;
+      text?: string;
+    }
+  | {
+      op: "setNotifications";
+      id: number;
+      native: boolean;
+      group: boolean;
+      muted: string[];
+      from?: string;
+      until?: string;
+    };
+export function invokeOperation<T>(
+  command: "act",
+  args: { operation: DesktopOperation },
+) {
+  return invoke<T>(command, args);
+}
 
 export function useService() {
   const [connected, setConnected] = useState(false);
@@ -273,7 +348,7 @@ export function useService() {
     setBusy(true);
     setError("");
     try {
-      const { run } = await invoke<{ run: Run }>("act", { operation });
+      const { run } = await invokeOperation<{ run: Run }>("act", { operation });
       return run.id;
     } catch (e) {
       setError(String(e));

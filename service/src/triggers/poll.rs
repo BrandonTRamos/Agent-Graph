@@ -5,7 +5,7 @@ impl Service {
     pub(super) fn poll_repositories(self: &Arc<Self>) -> Result<()> {
         let store = self.store.lock().unwrap();
         let at = now();
-        let mut q=store.0.prepare("UPDATE subscriptions SET due=? WHERE due<=? AND json_extract(data,'$.rule.kind')='github' RETURNING id,data")?;
+        let mut q=store.db().prepare("UPDATE subscriptions SET due=? WHERE due<=? AND json_extract(data,'$.rule.kind')='github' RETURNING id,data")?;
         for row in q.query_map((at + 60_000, at), |r| {
             Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))
         })? {
@@ -26,7 +26,7 @@ impl Service {
         let events = grant
             .and_then(|_| crate::github::events(sub.source.project.as_ref().unwrap(), &sub.rule));
         let mut store = self.store.lock().unwrap();
-        let tx = store.0.transaction()?;
+        let tx = store.transaction()?;
         if !tx.query_row(
             "SELECT EXISTS(SELECT 1 FROM subscriptions WHERE id=?)",
             [id],
@@ -61,7 +61,7 @@ impl Service {
             }
         }
         let event = json!({"at":now(),"kind":"githubPolled","request":info});
-        tx.execute("INSERT INTO events(event) VALUES (?)", [event.to_string()])?;
+        Store::append_event(&tx, &event)?;
         tx.commit()?;
         self.changes.send_replace(());
         Ok(())

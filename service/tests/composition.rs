@@ -50,11 +50,6 @@ async fn direct_and_indirect_cycles_rejected_before_run_creation() {
     );
 }
 
-async fn approve(state: &TempDir, run: &Value) -> Value {
-    let reply=request(state,json!({"op":"decide","id":run["id"],"decision":run["authorization"]["pending"]["id"],"approve":true,"reason":"Reviewed frozen files"})).await;
-    assert!(reply.get("error").is_none(), "{reply}");
-    reply["run"].clone()
-}
 #[tokio::test]
 async fn project_calls_global_through_a_frozen_child_and_reviews_nested_changes_after_restart() {
     let state = TempDir::new().unwrap();

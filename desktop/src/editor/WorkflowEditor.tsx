@@ -3,7 +3,7 @@ import { agentStep } from "./Agent";
 import { githubStep } from "./GitHub";
 import { commandStep } from "./Command";
 import { useState, useEffect, useRef } from "react";
-import { invoke } from "@tauri-apps/api/core";
+import { invokeOperation as invoke } from "../service";
 import {
   Play,
   Workflow as CanvasIcon,

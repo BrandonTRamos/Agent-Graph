@@ -31,7 +31,7 @@ pub struct Run {
     pub finished_at: Option<i64>,
     pub status: Status,
     seconds: u32,
-    pub remaining_effects: Option<Vec<String>>,
+    pub remaining_effects: Option<Vec<Effect>>,
     steps: Vec<Step>,
     #[serde(default)]
     current: usize,
@@ -97,6 +97,32 @@ struct Attempt {
     external: Option<external::External>,
     #[serde(skip_serializing_if = "Option::is_none")]
     deployment: Option<deployment::Deployment>,
+}
+
+// Preserve the original wire representation and decode older persisted
+// messages at the boundary. Cleanup operates on paths, never UI copy.
+#[derive(Clone, Serialize, Deserialize, PartialEq)]
+#[serde(from = "String", into = "String")]
+pub enum Effect {
+    Retained(std::path::PathBuf),
+    Notice(String),
+}
+impl From<String> for Effect {
+    fn from(value: String) -> Self {
+        if let Some(path) = value.strip_prefix("Workspace retained at ") {
+            Self::Retained(path.into())
+        } else {
+            Self::Notice(value)
+        }
+    }
+}
+impl From<Effect> for String {
+    fn from(effect: Effect) -> Self {
+        match effect {
+            Effect::Retained(path) => format!("Workspace retained at {}", path.display()),
+            Effect::Notice(text) => text,
+        }
+    }
 }
 
 impl Step {
@@ -433,12 +459,12 @@ impl Run {
                 let retained: Vec<_> = self
                     .parallel_workspaces()
                     .into_iter()
-                    .map(|w| format!("Workspace retained at {}", w.path.display()))
+                    .map(|w| Effect::Retained(w.path.clone()))
                     .collect();
                 self.remaining_effects = Some(
                     self.workspace
                         .iter()
-                        .map(|ws| format!("Workspace retained at {}", ws.path.display()))
+                        .map(|ws| Effect::Retained(ws.path.clone()))
                         .chain(retained)
                         .collect(),
                 );
@@ -446,7 +472,9 @@ impl Run {
                     self.remaining_effects
                         .as_mut()
                         .unwrap()
-                        .push("External effect may remain. Inspect the remote system.".into());
+                        .push(Effect::Notice(
+                            "External effect may remain. Inspect the remote system.".into(),
+                        ));
                 }
                 if let Some(a) = self.unresolved_deployment() {
                     let d = a.deployment.as_mut().unwrap();
@@ -455,7 +483,10 @@ impl Run {
                         "Verify deployment {}. Cancellation cannot undo the request.",
                         d.operation
                     );
-                    self.remaining_effects.as_mut().unwrap().push(effect);
+                    self.remaining_effects
+                        .as_mut()
+                        .unwrap()
+                        .push(Effect::Notice(effect));
                 }
                 "cancelled"
             }

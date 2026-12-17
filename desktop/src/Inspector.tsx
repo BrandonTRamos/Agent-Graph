@@ -18,65 +18,7 @@ import { RunGraph, skipReason } from "./RunGraph";
 import { evidence, redact, restricted } from "./evidence";
 import type { Run, Activity, Step, Attempt } from "./service";
 
-const labels: Record<string, string> = {
-  sessionStarted: "Agent turn started",
-  sessionWaiting: "Waiting for a response",
-  sessionAction: "Session action",
-  sessionBusy: "Processing response",
-  sessionFinished: "Session stopped",
-  agentMessage: "Agent message",
-  agentTool: "Tool request",
-  agentTerminal: "Terminal",
-  agentChanges: "Workspace changes",
-  agentToolResult: "Tool result",
-  agentResult: "Agent result",
-  callSucceeded: "Subworkflow finished",
-  loopEvaluated: "Loop evaluated",
-  loopExtended: "Loop extended",
-  approvalRequested: "Approval requested",
-  approved: "Approved",
-  rejected: "Rejected",
-  workspaceCleaned: "Workspace cleaned",
-  workspaceRecovered: "Workspace recovered",
-  paused: "Run paused",
-  resumed: "Run resumed",
-  cancelled: "Run cancelled",
-  retried: "Run retried",
-  started: "Run started",
-  branchStepStarted: "Parallel Branch Step started",
-  branchStepSucceeded: "Parallel Branch Step finished",
-  branchFailed: "Parallel Branch failed",
-  branchCancelled: "Parallel Branch cancelled",
-  branchSucceeded: "Parallel Branch finished",
-  milestoneReached: "Milestone reached",
-  stepFailed: "Step failed · recovery route selected",
-  workspaceChanges: "Workspace changes",
-  command: "Command output",
-  githubProgress: "GitHub requirements updated",
-  githubFinished: "GitHub operation finished",
-  scriptFinished: "TypeScript finished",
-  deploymentAbsent: "Deployment confirmed absent",
-  deploymentChecking: "Checking deployment status",
-  deploymentVerified: "Deployment verified",
-  deploymentRequested: "Deployment requested",
-  deploymentFailed: "Deployment failed",
-  deploymentUnknown: "Deployment outcome unknown",
-  commandOutput: "Command output",
-  retryScheduled: "Retry scheduled",
-  interventionRequired: "Human intervention required",
-  verifyingWrite: "Checking remote outcome",
-  writeConfirmed: "Remote write confirmed",
-  reattachingSession: "Reconnecting to session",
-  sessionReattached: "Session reconnected",
-  operationRecovered: "Resuming read",
-  operationFinished: "Operation finished",
-  commandFinished: "Command finished",
-  stepStarted: "Step started",
-  stepSucceeded: "Step finished",
-  routed: "Route selected",
-  failed: "Step failed",
-  succeeded: "Run succeeded",
-};
+import { labels } from "./activity";
 export default function Inspector({
   run,
   events,
@@ -441,9 +383,7 @@ function Panel({
     ...tabs,
     ...(step.iterations ? ["Iterations"] : []),
   ];
-  const script = run.snapshot?.definition.steps?.find(
-    (s) => s.id === step.id,
-  );
+  const script = run.snapshot?.definition.steps?.find((s) => s.id === step.id);
   const timeline = useRef<HTMLDivElement>(null);
   const id = attempt && attemptId(attempt);
   useLayoutEffect(() => {
@@ -607,8 +547,15 @@ function Panel({
                 .map((e) => (
                   <Field key={e.seq} label="Workspace" value={e.data} />
                 ))}
-              {attempt?.diff != null && <Field label="Diff summary" value={attempt.diff} />}
-              {attempt?.artifacts != null && <Field label="Artifacts and working tree" value={attempt.artifacts} />}
+              {attempt?.diff != null && (
+                <Field label="Diff summary" value={attempt.diff} />
+              )}
+              {attempt?.artifacts != null && (
+                <Field
+                  label="Artifacts and working tree"
+                  value={attempt.artifacts}
+                />
+              )}
             </>
           )}
           {tab === "Details" && (
@@ -627,7 +574,9 @@ function Panel({
               {attempt?.resources && (
                 <Field label="Allowed resources" value={attempt.resources} />
               )}
-              {script?.command && <Field label="Command" value={script.command}/>}
+              {script?.command && (
+                <Field label="Command" value={script.command} />
+              )}
               {script?.scriptFile && (
                 <>
                   <Field

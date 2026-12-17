@@ -138,7 +138,7 @@ async fn receive(service: Arc<Service>, routes: &[Route], req: Request<Incoming>
 
 fn deliver(service: &Service, route: Route, key: String, event: Value) -> Result<Code> {
     let _read = service.permissions.read().unwrap();
-    let (id,data):(i64,String)=service.store.lock().unwrap().0.query_row(
+    let (id,data):(i64,String)=service.store.lock().unwrap().db().query_row(
         "SELECT id,data FROM subscriptions WHERE source=? AND json_extract(data,'$.rule.kind')='webhook' AND json_extract(data,'$.rule.id')=?",
         (serde_json::to_string(&route.source)?,route.trigger),|r|Ok((r.get(0)?,r.get(1)?))).context("Route disabled")?;
     let sub: Subscription = serde_json::from_str(&data)?;
@@ -147,7 +147,7 @@ fn deliver(service: &Service, route: Route, key: String, event: Value) -> Result
     };
     let snapshot = workflow::capture(route.source, inputs, None)?;
     let mut store = service.store.lock().unwrap();
-    let tx = store.0.transaction()?;
+    let tx = store.transaction()?;
     rules::check(&tx, id, &snapshot)?;
     if tx.execute("INSERT OR IGNORE INTO deliveries VALUES (?,?)", (id, key))? == 0 {
         return Ok(Code::NO_CONTENT);

@@ -1,6 +1,6 @@
 import type { Workflow } from "./editor/definition";
 import { useState } from "react";
-import { invoke } from "@tauri-apps/api/core";
+import { invokeOperation as invoke } from "./service";
 import { ShieldCheck } from "lucide-react";
 import { trustNames } from "./Approval";
 
@@ -33,7 +33,10 @@ export function WorkflowAccess({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [confirm, setConfirm] = useState(false);
-  async function action(op: string, fields: Record<string, unknown> = {}) {
+  async function action(
+    op: import("./service").AccessOp,
+    fields: Record<string, unknown> = {},
+  ) {
     setBusy(true);
     setError("");
     setConfirm(false);

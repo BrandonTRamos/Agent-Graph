@@ -65,19 +65,20 @@ impl Journal<'_> {
     // Commit intent before network I/O. Even an explicit Retry can only
     // observe the outcome of an uncertain write, never blindly repeat it.
     fn attempted(&self, operation: &str) -> Result<bool> {
-        Ok(self.service.store.lock().unwrap().0.query_row(
-            "SELECT EXISTS(SELECT 1 FROM github_writes WHERE key=?)",
-            [format!("{}-{operation}", self.identity)],
-            |row| row.get(0),
-        )?)
+        self.service
+            .store
+            .lock()
+            .unwrap()
+            .has_intent(&format!("{}-{operation}", self.identity))
     }
     // Only a direct refusal of this exact mutation can release its intent.
     // Transport errors, invalid replies and negative observations leave it intact.
     fn refused(&self, operation: &str, status: u16) -> Result<()> {
-        self.service.store.lock().unwrap().0.execute(
-            "DELETE FROM github_writes WHERE key=?",
-            [format!("{}-{operation}", self.identity)],
-        )?;
+        self.service
+            .store
+            .lock()
+            .unwrap()
+            .release_refused(&format!("{}-{operation}", self.identity))?;
         Err(Failure::Refused { status }.into())
     }
     fn write(
@@ -97,15 +98,11 @@ impl Journal<'_> {
         Ok(result.ok())
     }
     fn begin(&self, operation: &str) -> Result<bool> {
-        let store = self.service.store.lock().unwrap();
-        ensure!(
-            store.load_run(self.id)?.status == crate::run::Status::Running,
-            "GitHub write stopped. Inspect remote state."
-        );
-        Ok(store.0.execute(
-            "INSERT OR IGNORE INTO github_writes(key) VALUES (?)",
-            [format!("{}-{operation}", self.identity)],
-        )? == 1)
+        self.service
+            .store
+            .lock()
+            .unwrap()
+            .begin_intent(self.id, &format!("{}-{operation}", self.identity))
     }
 }
 // Display only the scoped repository, PR number and pinned SHA. Issue text
@@ -390,11 +387,7 @@ pub fn execute(ws: &Workspace, args: &Value, profile: &Value, journal: Journal) 
     }
     // Once a mutation was dispatched, a failed status lookup cannot prove
     // absence. Keep its journal and the same Attempt for human rechecking.
-    let attempted: bool = service.store.lock().unwrap().0.query_row(
-        "SELECT EXISTS(SELECT 1 FROM github_writes WHERE key GLOB ?)",
-        [prefix],
-        |row| row.get(0),
-    )?;
+    let attempted = service.store.lock().unwrap().has_intent(&prefix)?;
     if attempted {
         return Err(Failure::Unknown)
             .context("GitHub write uncertain. Inspect GitHub and resume to check again.");

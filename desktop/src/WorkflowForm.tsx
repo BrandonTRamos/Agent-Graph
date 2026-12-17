@@ -3,7 +3,7 @@ import { createPortal } from "react-dom";
 import { useImperativeHandle, type Ref } from "react";
 import { WorkflowAccess } from "./Access";
 import { lazy, Suspense, useRef, useState } from "react";
-import { invoke } from "@tauri-apps/api/core";
+import { invokeOperation as invoke } from "./service";
 import { FolderOpen, Play } from "lucide-react";
 import "./workflow.css";
 
@@ -142,11 +142,15 @@ export function WorkflowForm({
     try {
       if (workflow && schema) {
         const operation = {
-          op: "startWorkflow",
-          mode: new FormData(form).get("workspace-mode") ?? "isolated",
-          branch: new FormData(form).get("workspace-branch") || undefined,
-          retentionDays: new FormData(form).get("workspace-days") ? Number(new FormData(form).get("workspace-days")) : undefined,
-          source,
+          op: "startWorkflow" as const,
+          mode: String(new FormData(form).get("workspace-mode") ?? "isolated"),
+          branch:
+            String(new FormData(form).get("workspace-branch") ?? "") ||
+            undefined,
+          retentionDays: new FormData(form).get("workspace-days")
+            ? Number(new FormData(form).get("workspace-days"))
+            : undefined,
+          source: source!,
           revision: workflow.revision,
           trigger: trigger || undefined,
           inputs: trigger
@@ -346,29 +350,96 @@ export function WorkflowForm({
                       </small>
                     </>
                   )}
-                  {workflow && source?.project && schema?.properties.repository && schema.properties.base && schema.properties.target && <button type="button" className="btn" onClick={async e=>{
-                    const form=e.currentTarget.form!;
-                    try{
-                      const {projects}=await invoke<{projects:{id:number;path:string;head:string;branch:string}[]}>("act",{operation:{op:"projects"}});
-                      const project=projects.find(p=>p.path===source.project);
-                      if(!project?.head || !project.branch) throw Error("Register a Project with a checked-out branch first");
-                      const fill=(key:string,value:string)=>{ const input=form.elements.namedItem(key); if(input instanceof HTMLInputElement)input.value=value; };
-                      fill("base",project.head); fill("target",project.branch);fill("branch","agent-graph/"+crypto.randomUUID());
-                      const {repositories}=await invoke<{repositories:{repository:string}[]}>("act",{operation:{op:"githubReadiness",project:project.id}});
-                      if(repositories.length!==1)throw Error("Choose a granted repository in Projects and enter its name here");
-                      fill("repository",repositories[0].repository);setError("");
-                    }catch(e){setError(String(e))}
-                  }}>Fill from Project</button>}
-                  {workflow && source?.project && <fieldset>
-                    <legend>Workspace</legend>
-                    <label>Checkout<select name="workspace-mode">
-                    <option value="isolated">Generated branch</option>
-                    <option value="existing">Existing branch in a private copy</option>
-                    <option value="current">Current checkout (read-only)</option>
-                    </select></label>
-                    <label>Local branch (leave blank for current)<input name="workspace-branch"/></label>
-                    <label>Retention days<input type="number" name="workspace-days" placeholder="7" min="0" max="65535"/></label>
-                  </fieldset>}
+                  {workflow &&
+                    source?.project &&
+                    schema?.properties.repository &&
+                    schema.properties.base &&
+                    schema.properties.target && (
+                      <button
+                        type="button"
+                        className="btn"
+                        onClick={async (e) => {
+                          const form = e.currentTarget.form!;
+                          try {
+                            const { projects } = await invoke<{
+                              projects: {
+                                id: number;
+                                path: string;
+                                head: string;
+                                branch: string;
+                              }[];
+                            }>("act", { operation: { op: "projects" } });
+                            const project = projects.find(
+                              (p) => p.path === source.project,
+                            );
+                            if (!project?.head || !project.branch)
+                              throw Error(
+                                "Register a Project with a checked-out branch first",
+                              );
+                            const fill = (key: string, value: string) => {
+                              const input = form.elements.namedItem(key);
+                              if (input instanceof HTMLInputElement)
+                                input.value = value;
+                            };
+                            fill("base", project.head);
+                            fill("target", project.branch);
+                            fill(
+                              "branch",
+                              "agent-graph/" + crypto.randomUUID(),
+                            );
+                            const { repositories } = await invoke<{
+                              repositories: { repository: string }[];
+                            }>("act", {
+                              operation: {
+                                op: "githubReadiness",
+                                project: project.id,
+                              },
+                            });
+                            if (repositories.length !== 1)
+                              throw Error(
+                                "Choose a granted repository in Projects and enter its name here",
+                              );
+                            fill("repository", repositories[0].repository);
+                            setError("");
+                          } catch (e) {
+                            setError(String(e));
+                          }
+                        }}
+                      >
+                        Fill from Project
+                      </button>
+                    )}
+                  {workflow && source?.project && (
+                    <fieldset>
+                      <legend>Workspace</legend>
+                      <label>
+                        Checkout
+                        <select name="workspace-mode">
+                          <option value="isolated">Generated branch</option>
+                          <option value="existing">
+                            Existing branch in a private copy
+                          </option>
+                          <option value="current">
+                            Current checkout (read-only)
+                          </option>
+                        </select>
+                      </label>
+                      <label>
+                        Local branch (leave blank for current)
+                        <input name="workspace-branch" />
+                      </label>
+                      <label>
+                        Retention days
+                        <input
+                          type="number"
+                          name="workspace-days"
+                          placeholder="7"
+                          min="0"
+                          max="65535"
+                        />
+                      </label>
+                    </fieldset>
+                  )}
                   {workflow && (
                     <button
                       type="button"

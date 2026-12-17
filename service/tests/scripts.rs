@@ -50,11 +50,7 @@ async fn start(state: &TempDir) -> Value {
     assert!(msg["run"].is_object(), "{msg}");
     msg["run"].clone()
 }
-async fn approve(state: &TempDir, run: &Value) -> Value {
-    let msg=request(state,json!({"op":"decide","id":run["id"],"decision":run["authorization"]["pending"]["id"],"approve":true,"reason":"Disposable"})).await;
-    assert!(msg["run"].is_object(), "{msg}");
-    msg["run"].clone()
-}
+
 async fn save(state: &TempDir, def: Value) {
     let msg = request(
         state,

@@ -1,4 +1,4 @@
-import { invoke } from "@tauri-apps/api/core";
+import { invokeOperation as invoke } from "./service";
 import { useEffect, useState } from "react";
 import { GitBranch } from "lucide-react";
 import type { Run } from "./service";
@@ -34,24 +34,69 @@ interface Inspection {
   blocked: string | null;
 }
 
-function request<T>(op: string, fields: object = {}) {
+function request<T>(op: import("./service").ProjectOp, fields: object = {}) {
   return invoke<T>("act", { operation: { op, ...fields } });
 }
 
-function Readiness({project}:{project:number}){
- const [result,show]=useState<string[]>([]);
- async function check(){
-   show(["Checking…"]);
-   const [providers,github]=await Promise.allSettled([
-     request<Record<string,{installed:boolean;signedIn?:boolean;reason?:string}>>("providers"),
-     request<{repositories:{repository:string;ready:boolean;canPush:boolean}[]}>("githubReadiness",{project})
-   ]);
-   show([
-    ...(providers.status==="fulfilled"?Object.entries(providers.value).map(([name,p])=>name+" · "+(p.reason??(!p.installed?"Missing CLI":p.signedIn?"Signed in":"Sign in required"))):["Provider check unavailable"]),
-    ...(github.status==="fulfilled" && github.value.repositories.length?github.value.repositories.map(r=>r.repository+" · "+(r.ready?r.canPush?"GitHub push available":"GitHub read access":"Check GitHub sign-in")):["Configure private github.json for this Project"])
-   ]);
- }
- return <><button type="button" onClick={()=>void check()}>Check providers and GitHub</button><div aria-live="polite">{result.map(line=><p key={line}>{line}</p>)}</div></>
+function Readiness({ project }: { project: number }) {
+  const [result, show] = useState<string[]>([]);
+  async function check() {
+    show(["Checking…"]);
+    const [providers, github] = await Promise.allSettled([
+      request<
+        Record<
+          string,
+          { installed: boolean; signedIn?: boolean; reason?: string }
+        >
+      >("providers"),
+      request<{
+        repositories: {
+          repository: string;
+          ready: boolean;
+          canPush: boolean;
+        }[];
+      }>("githubReadiness", { project }),
+    ]);
+    show([
+      ...(providers.status === "fulfilled"
+        ? Object.entries(providers.value).map(
+            ([name, p]) =>
+              name +
+              " · " +
+              (p.reason ??
+                (!p.installed
+                  ? "Missing CLI"
+                  : p.signedIn
+                    ? "Signed in"
+                    : "Sign in required")),
+          )
+        : ["Provider check unavailable"]),
+      ...(github.status === "fulfilled" && github.value.repositories.length
+        ? github.value.repositories.map(
+            (r) =>
+              r.repository +
+              " · " +
+              (r.ready
+                ? r.canPush
+                  ? "GitHub push available"
+                  : "GitHub read access"
+                : "Check GitHub sign-in"),
+          )
+        : ["Configure private github.json for this Project"]),
+    ]);
+  }
+  return (
+    <>
+      <button type="button" onClick={() => void check()}>
+        Check providers and GitHub
+      </button>
+      <div aria-live="polite">
+        {result.map((line) => (
+          <p key={line}>{line}</p>
+        ))}
+      </div>
+    </>
+  );
 }
 export function Projects({
   connected,
@@ -166,7 +211,7 @@ export function Projects({
                   {project.head.slice(0, 12)} ·{" "}
                   {project.dirty ? "Uncommitted changes" : "Clean files"}
                 </p>
-                <Readiness key={project.id} project={project.id}/>
+                <Readiness key={project.id} project={project.id} />
                 <form
                   key={project.id}
                   onSubmit={(e) => {
@@ -296,7 +341,7 @@ export function WorkspacePanel({
     };
   }, [run.id, run.status, ws?.cleaned, ws?.recovered, connected, refresh]);
   if (!ws) return null;
-  async function change(op: string) {
+  async function change(op: import("./service").ProjectOp) {
     setBusy(true);
     setError("");
     setConfirm(false);

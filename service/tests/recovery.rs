@@ -21,11 +21,7 @@ async fn start(state: &TempDir, steps: Value) -> Value {
     .await;
     approve(state, &reply["run"]).await
 }
-async fn approve(state: &TempDir, run: &Value) -> Value {
-    let reply=request(state,json!({"op":"decide","id":run["id"],"decision":run["authorization"]["pending"]["id"],"approve":true,"reason":"Test fixture"})).await;
-    assert!(reply["run"].is_object(), "{reply}");
-    reply["run"].clone()
-}
+
 async fn frame(state: &TempDir) -> Value {
     request(state, json!({"op":"watch","after":0})).await
 }

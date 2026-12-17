@@ -172,7 +172,7 @@ async fn websocket_keepalive_preserves_live_activity() {
 #[tokio::test]
 async fn expired_wait_recovers_before_reconnect_without_repeating_finished_steps() {
     let state = TempDir::new().unwrap();
-    let service = launch(&state);
+    let service = launch_at(&state, Some(1000));
     for _ in 0..5 {
         request(&state, json!({"op":"start","seconds":1})).await;
     }
@@ -184,9 +184,7 @@ async fn expired_wait_recovers_before_reconnect_without_repeating_finished_steps
     let deadline = paused["run"]["steps"][0]["attempts"][0]["dueAt"]
         .as_u64()
         .unwrap();
-    let now = std::time::UNIX_EPOCH.elapsed().unwrap().as_millis() as u64;
-    tokio::time::sleep(Duration::from_millis(deadline.saturating_sub(now))).await;
-    let _restarted = launch(&state);
+    let _restarted = launch_at(&state, Some(deadline as i64));
     let recovered = request(&state, json!({"op":"watch","after":0})).await;
     assert_eq!(recovered["runs"][1]["id"], other["run"]["id"]);
     for previous in &recovered["runs"].as_array().unwrap()[1..] {

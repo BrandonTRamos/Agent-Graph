@@ -123,7 +123,7 @@ impl Run {
 
 impl Store {
     pub(crate) fn has_work(&self, id: i64) -> Result<bool> {
-        Ok(self.0.query_row(
+        Ok(self.db().query_row(
             "SELECT EXISTS(SELECT 1 FROM commands WHERE id=?)",
             [id],
             |r| r.get(0),
@@ -131,7 +131,7 @@ impl Store {
     }
     pub fn recover_work(&mut self) -> Result<()> {
         let ids = self
-            .0
+            .db()
             .prepare("SELECT id FROM commands WHERE claimed=1")?
             .query_map([], |r| r.get(0))?
             .collect::<Result<Vec<i64>, _>>()?;
@@ -146,7 +146,7 @@ impl Store {
                         .is_some_and(|a| a.deployment.is_some())
             {
                 // Deployment records and GitHub write intents allow safe reconciliation.
-                self.0
+                self.db()
                     .execute("UPDATE commands SET claimed=0 WHERE id=?", [id])?;
                 continue;
             }
@@ -157,7 +157,7 @@ impl Store {
                 )
             {
                 let event = run.recover_operation();
-                let tx = self.0.transaction()?;
+                let tx = self.transaction()?;
                 tx.execute("UPDATE commands SET claimed=0 WHERE id=?", [id])?;
                 Self::save(&tx, &run, vec![event])?;
                 tx.commit()?;
@@ -180,7 +180,7 @@ impl Store {
 
     fn finish_work(&mut self, id: i64, result: Result<Completion>) -> Result<()> {
         let mut run = self.load_run(id)?;
-        let tx = self.0.transaction()?;
+        let tx = self.transaction()?;
         tx.execute("DELETE FROM commands WHERE id=?", [id])?;
         tx.execute("DELETE FROM session_input WHERE id=?", [id])?;
         if let Some((invocation, step, _)) = run.pending_work() {
@@ -343,18 +343,7 @@ impl Store {
 impl Service {
     // Only dispatch after the transaction recording the Attempt has committed.
     pub fn dispatch_work(self: &Arc<Self>) -> Result<()> {
-        let ids = {
-            let store = self.store.lock().unwrap();
-            // Leave capacity for control requests, especially cancellation.
-            let mut q = store.0.prepare(
-                "UPDATE commands SET claimed=1 WHERE id IN (
-                    SELECT id FROM commands WHERE claimed=0 ORDER BY id
-                    LIMIT (SELECT max(0,8-count(*)) FROM commands WHERE claimed=1)
-                ) RETURNING id",
-            )?;
-            q.query_map([], |r| r.get(0))?
-                .collect::<Result<Vec<i64>, _>>()?
-        };
+        let ids = self.store.lock().unwrap().claim_work()?;
         for id in ids {
             let service = self.clone();
             tokio::task::spawn_blocking(move || {
@@ -415,7 +404,7 @@ impl Service {
                 let a = latest.active_attempt_mut().context("Missing Attempt")?;
                 a.diff = diff;
                 a.artifacts = artifacts;
-                let tx = store.0.transaction()?;
+                let tx = store.transaction()?;
                 Store::save(&tx, &latest, vec![event])?;
                 tx.commit()?;
             }
@@ -559,7 +548,7 @@ impl Service {
 
     pub(super) fn check_work(&self, id: i64, chunk: Option<(&str, &str)>, run: &Run) -> Result<()> {
         let store = self.store.lock().unwrap();
-        let active: bool = store.0.query_row(
+        let active: bool = store.db().query_row(
             "SELECT json_extract(state,'$.status') IN ('running','paused') FROM runs WHERE id=?",
             [id],
             |r| r.get(0),
@@ -568,9 +557,7 @@ impl Service {
         if let Some((channel, data)) = chunk {
             let mut event = run.work_event("commandOutput", now());
             event[channel] = json!(data);
-            store
-                .0
-                .execute("INSERT INTO events(event) VALUES (?)", [event.to_string()])?;
+            store.publish(&event)?;
             self.changes.send_replace(());
         }
         Ok(())
