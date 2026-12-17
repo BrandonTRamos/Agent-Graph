@@ -58,6 +58,11 @@ pub enum Operation {
     Access {
         source: Source,
     },
+    SetTriggers {
+        source: Source,
+        revision: String,
+        label: Option<String>,
+    },
     SetTrust {
         source: Source,
         trust: Trust,

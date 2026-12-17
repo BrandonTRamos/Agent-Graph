@@ -15,6 +15,14 @@
     "layout": { "type": "object" },
     "metadata": { "type": "object" },
     "inputs": { "$ref": "#/$defs/record" },
+    "triggers": { "type": "array", "maxItems": 64, "items": { "$ref": "#/$defs/trigger" } },
+    "overlap": {
+      "type": "object", "additionalProperties": false, "required": ["policy"],
+      "properties": {
+        "policy": { "enum": ["parallel", "skip", "queue", "replace"] },
+        "groupBy": { "type": "array", "uniqueItems": true, "items": { "$ref": "#/$defs/id" } }
+      }
+    },
     "steps": {
       "type": "array",
       "minItems": 1,
@@ -23,6 +31,23 @@
   },
   "$defs": {
     "id": { "type": "string", "pattern": "^[a-zA-Z_][a-zA-Z0-9_-]*$" },
+    "trigger": {
+      "type": "object", "additionalProperties": false, "required": ["id", "kind", "inputs"],
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "kind": { "enum": ["schedule", "github", "workflow", "webhook", "manual", "agent"] },
+        "inputs": { "type": "object", "propertyNames": { "$ref": "#/$defs/id" } },
+        "filter": { "type": "object", "propertyNames": { "pattern": "^[a-zA-Z0-9_-]+(\\.[a-zA-Z0-9_-]+)*$" } },
+        "everySeconds": { "type": "integer", "minimum": 1, "maximum": 31536000 },
+        "repository": { "type": "string", "pattern": "^[A-Za-z0-9_-]+/[A-Za-z0-9_-][A-Za-z0-9_.-]*$" },
+        "file": { "type": "string", "pattern": "^[^/]+\\.workflow\\.json$" }
+      },
+      "allOf": [
+        { "if": { "properties": { "kind": { "const": "schedule" } } }, "then": { "required": ["everySeconds"] }, "else": { "not": { "required": ["everySeconds"] } } },
+        { "if": { "properties": { "kind": { "const": "github" } } }, "then": { "required": ["repository"] }, "else": { "not": { "required": ["repository"] } } },
+        { "if": { "properties": { "kind": { "const": "workflow" } } }, "then": { "required": ["file"] }, "else": { "not": { "required": ["file"] } } }
+      ]
+    },
     "record": {
       "type": "object",
       "required": ["type", "properties"],

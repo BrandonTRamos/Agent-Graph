@@ -18,6 +18,8 @@ impl Store {
             CREATE INDEX IF NOT EXISTS scheduled ON runs(due) WHERE due IS NOT NULL;
             CREATE TABLE IF NOT EXISTS github_writes(key TEXT PRIMARY KEY);
             CREATE TABLE IF NOT EXISTS commands(id INTEGER PRIMARY KEY, claimed INTEGER NOT NULL DEFAULT 0);
+            CREATE TABLE IF NOT EXISTS subscriptions(id INTEGER PRIMARY KEY AUTOINCREMENT, source TEXT NOT NULL, data TEXT NOT NULL, due INTEGER);
+            CREATE TABLE IF NOT EXISTS requests(id INTEGER PRIMARY KEY AUTOINCREMENT, data TEXT NOT NULL, queued INTEGER DEFAULT 0);
             CREATE TABLE IF NOT EXISTS events (seq INTEGER PRIMARY KEY, event TEXT NOT NULL);
         ")?;
         Ok(Self(db))
@@ -33,6 +35,17 @@ impl Store {
             tx.execute("INSERT OR IGNORE INTO commands(id) VALUES (?)", [run.id])?;
         } else if run.status == crate::run::Status::Cancelled {
             tx.execute("DELETE FROM commands WHERE id=? AND claimed=0", [run.id])?;
+        }
+        if matches!(
+            run.status,
+            crate::run::Status::Succeeded | crate::run::Status::Failed
+        ) && events.iter().any(|e| {
+            matches!(
+                e["kind"].as_str(),
+                Some("succeeded" | "failed" | "rejected")
+            )
+        }) {
+            crate::triggers::workflow_finished(tx, run)?;
         }
         for event in events {
             tx.execute("INSERT INTO events(event) VALUES (?)", [event.to_string()])?;
@@ -64,7 +77,7 @@ impl Store {
                 json!({"error":"Checkout in use by another Run. Choose an isolated Workspace."}),
             );
         }
-        self.create(|_, id, host, at| {
+        self.create(None, |_, id, host, at| {
             let mut run = Run::start(id, host, at, seconds);
             run.workspace = workspace;
             let events = vec![run.event("started", at)];
@@ -76,11 +89,12 @@ impl Store {
         &mut self,
         snapshot: crate::workflow::Snapshot,
         actor: &str,
+        request: Option<i64>,
         workspace: Option<crate::workspace::Workspace>,
     ) -> Result<Value> {
         let policy = crate::approval::Policy::load(&self.0, &snapshot.key())?;
         let authorization = crate::approval::Authorization::new(&snapshot, policy);
-        self.create(|db, id, host, at| {
+        self.create(request, |db, id, host, at| {
             let (run, mut events) =
                 Run::workflow(db, id, host, at, snapshot, workspace, authorization);
             events[0]["actor"] = json!(actor);
@@ -90,6 +104,7 @@ impl Store {
 
     fn create(
         &mut self,
+        request: Option<i64>,
         start: impl FnOnce(&Connection, i64, String, i64) -> (Run, Vec<Value>),
     ) -> Result<Value> {
         let tx = self.0.transaction()?;
@@ -101,6 +116,15 @@ impl Store {
             hostname::get()?.to_string_lossy().into(),
             at,
         );
+        if let Some(id) = request {
+            crate::triggers::finish(
+                &tx,
+                id,
+                "started",
+                "Inputs validated. Workflow trust applies.",
+                Some(run.id),
+            )?;
+        }
         Self::save(&tx, &run, events)?;
         tx.commit()?;
         Ok(json!({"run":run}))

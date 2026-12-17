@@ -17,7 +17,7 @@ pub struct Run {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     inputs: Option<Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    outputs: Option<Value>,
+    pub(crate) outputs: Option<Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub workspace: Option<crate::workspace::Workspace>,
     coordinator: String,

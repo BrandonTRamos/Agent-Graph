@@ -42,6 +42,9 @@ pub(super) struct Deployment {
 pub(super) const UNKNOWN: &str = "Deployment outcome unknown. Resume to check status only. Cancelling will not undo the operation.";
 
 impl Run {
+    pub(crate) fn uncertain_effect(&mut self) -> bool {
+        self.unresolved_deployment().is_some()
+    }
     pub(super) fn unresolved_deployment(&mut self) -> Option<&mut Attempt> {
         self.active_attempt_mut().filter(|a| {
             a.deployment
