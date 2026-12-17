@@ -13,7 +13,7 @@ export function sessions(events: Activity[]) {
   let head: string | undefined;
   for (const e of events) {
     if (restricted(e)) continue;
-    if (e.kind === "reviewStarted") {
+    if (e.kind === "reviewStarted" && e.head) {
       if (head !== e.head) {
         lanes.clear();
         head = e.head;

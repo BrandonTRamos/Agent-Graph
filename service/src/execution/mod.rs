@@ -184,7 +184,16 @@ pub(crate) fn candidate_pack(
     "#;
     let config = json!({"argv":["sh","-ec",script,"pack",head,base,previous],
         "environment":{"GIT_ALLOW_PROTOCOL":"","GIT_NO_REPLACE_OBJECTS":"1"}});
-    let mut guard = sandbox::spawn(ws, &json!("readOnly"), &config)?;
+    export_pack(ws, &config)
+}
+pub(crate) fn review_pack(ws: &Workspace, head: &str) -> Result<Vec<u8>> {
+    let config = json!({"argv":["sh","-ec",r#"test "$(git rev-parse HEAD)" = "$1"
+        printf '%s\n' "$1" | git pack-objects --stdout --revs"#,"review",head],
+        "environment":{"GIT_ALLOW_PROTOCOL":"","GIT_NO_REPLACE_OBJECTS":"1"}});
+    export_pack(ws, &config)
+}
+fn export_pack(ws: &Workspace, config: &Value) -> Result<Vec<u8>> {
+    let mut guard = sandbox::spawn(ws, &json!("readOnly"), config)?;
     let mut stream = Stream::new("pack", guard.0.stdout.take().unwrap())?;
     drop(guard.0.stderr.take());
     let start = Instant::now();

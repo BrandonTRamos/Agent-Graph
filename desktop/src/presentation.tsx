@@ -20,6 +20,27 @@ export function Time({ at }: { at: number }) {
     </time>
   );
 }
+export function Recovery({ value }: { value?: Attempt["recovery"] }) {
+  if (!value || restricted(value)) return null;
+  return (
+    <p>
+      {redact(value.category)} · {redact(value.nextAction)}
+      {value.retryAt == null && value.resetAt != null && (
+        <>
+          {" "}
+          · Reset <Time at={value.resetAt} />
+        </>
+      )}
+      {value.retryAt != null && (
+        <>
+          {" "}
+          · Retry scheduled for <Time at={value.retryAt} />
+        </>
+      )}
+    </p>
+  );
+}
+
 export function Status({ value }: { value: string }) {
   return (
     <span className={"status " + value}>

@@ -167,6 +167,9 @@ impl Run {
                             "workspace":"none", "network":false, "credentials":[], "subprocesses":false,
                             "timeoutSeconds":config["timeoutSeconds"].as_u64().unwrap_or(300)
                         }))
+                    } else if let Some(config) = def.get("review") {
+                        let args=crate::workflow::map_result(config,&super::review::CONTRACT["inputs"],"review",&|text,_| Ok(resolve(&context,text))).expect("validated review references");
+                        Some(json!({"review":args}))
                     } else if let Some(config) = def.get("github") {
                         Some(
                             crate::workflow::map_result(
@@ -261,7 +264,9 @@ impl Run {
                         format!(
                             "Step {}.{}: {error:#}",
                             step.id,
-                            if def.get("github").is_some() {
+                            if def.get("review").is_some() {
+                                "review"
+                            } else if def.get("github").is_some() {
                                 "github"
                             } else if def.get("typescript").is_some() {
                                 "typescript"

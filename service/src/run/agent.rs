@@ -4,18 +4,20 @@ use anyhow::{Context, Result, ensure};
 use rusqlite::OptionalExtension;
 use serde_json::{Value, json};
 
-struct Host<'a> {
-    service: &'a Service,
-    run: &'a Run,
-    profile: &'a Value,
+pub(super) struct Host<'a> {
+    pub reviewer: Option<usize>,
+    pub workspace: &'a crate::workspace::Workspace,
+    pub service: &'a Service,
+    pub run: &'a Run,
+    pub profile: &'a Value,
 }
 impl provider::Host for Host<'_> {
     fn check(&self) -> Result<()> {
         let (active,interrupted):(bool,bool)=self.service.store.lock().unwrap().0.query_row(
             "SELECT json_extract(state,'$.status') IN ('running','paused'),
-             EXISTS(SELECT 1 FROM session_input WHERE id=?1 AND json_extract(input,'$.action')='interrupt')
+             EXISTS(SELECT 1 FROM session_input WHERE id=?1 AND reviewer=?2 AND json_extract(input,'$.action')='interrupt')
              FROM runs WHERE id=?1",
-            [self.run.id],|r|Ok((r.get(0)?,r.get(1)?)),
+            (self.run.id,slot(self.reviewer)),|r|Ok((r.get(0)?,r.get(1)?)),
         )?;
         ensure!(active, "Session cancelled");
         ensure!(
@@ -32,8 +34,8 @@ impl provider::Host for Host<'_> {
             .unwrap()
             .0
             .query_row(
-                "DELETE FROM session_input WHERE id=? RETURNING input",
-                [self.run.id],
+                "DELETE FROM session_input WHERE id=?1 AND reviewer=?2 RETURNING input",
+                (self.run.id, slot(self.reviewer)),
                 |r| r.get(0),
             )
             .optional()?;
@@ -49,6 +51,9 @@ impl provider::Host for Host<'_> {
         let mut store = self.service.store.lock().unwrap();
         let mut event = self.run.command_event(kind, now());
         event["data"] = data;
+        if let Some(index) = self.reviewer {
+            event["reviewerIndex"] = json!(index);
+        }
         if matches!(kind, "sessionStarted" | "sessionWaiting" | "sessionBusy") {
             let mut run = store.load_run(self.run.id)?;
             ensure!(
@@ -56,9 +61,13 @@ impl provider::Host for Host<'_> {
                 "Session cancelled"
             );
             let tx = store.0.transaction()?;
-            run.active_attempt_mut()
-                .context("Missing active Attempt")?
-                .session = Some(event["data"].clone());
+            let attempt = run.active_attempt_mut().context("Missing active Attempt")?;
+            if let Some(index) = self.reviewer {
+                attempt.resources.as_mut().unwrap()["round"]["reviewers"][index]["session"] =
+                    event["data"].clone();
+            } else {
+                attempt.session = Some(event["data"].clone());
+            }
             Store::save(&tx, &run, vec![event])?;
             tx.commit()?;
         } else {
@@ -75,7 +84,7 @@ impl provider::Host for Host<'_> {
             "Invalid tool request"
         );
         self.event("agentTool", json!({"command":command}))?;
-        let ws = self.run.workspace.as_ref().unwrap();
+        let ws = self.workspace;
         let result = execution::run(
             ws,
             self.profile,
@@ -120,6 +129,8 @@ impl Service {
             })
             .transpose()?;
         let host = Host {
+            reviewer: None,
+            workspace: run.workspace.as_ref().unwrap(),
             service: self,
             run,
             profile: &step["profile"],
@@ -150,12 +161,27 @@ impl Store {
                 && self.has_command(id)?,
             "No active Agent Session"
         );
-        let session = run
-            .active_attempt_mut()
-            .context("Missing active Attempt")?
-            .session
-            .as_mut()
-            .context("No active Agent Session")?;
+        let attempt = run.active_attempt_mut().context("Missing active Attempt")?;
+        let (reviewer, session) =
+            if let Some(rows) = attempt.resources.as_mut().and_then(|r| r.get_mut("round")) {
+                let mut matches = rows["reviewers"]
+                    .as_array_mut()
+                    .unwrap()
+                    .iter_mut()
+                    .enumerate()
+                    .filter(|(_, r)| r["session"]["turn"] == turn);
+                let (index, row) = matches.next().context("Unknown reviewer turn")?;
+                ensure!(matches.next().is_none(), "Ambiguous turn");
+                (Some(index), &mut row["session"])
+            } else {
+                (
+                    None,
+                    attempt
+                        .session
+                        .as_mut()
+                        .context("No active Agent Session")?,
+                )
+            };
         ensure!(
             session["turn"] == turn
                 && session["actions"]
@@ -177,15 +203,21 @@ impl Store {
         session["actions"] = json!([]);
         let mut event = run.command_event("sessionAction", now());
         event["actor"] = json!(actor);
+        if let Some(index) = reviewer {
+            event["reviewerIndex"] = json!(index);
+        }
         event["data"] = input.clone();
         let tx = self.0.transaction()?;
         tx.execute(
-            "INSERT INTO session_input VALUES (?,?)",
-            (id, input.to_string()),
+            "INSERT INTO session_input VALUES (?,?,?)",
+            (id, slot(reviewer), input.to_string()),
         )
         .context("Session already has a pending action")?;
         Self::save(&tx, &run, vec![event])?;
         tx.commit()?;
         Ok(json!({"run":run}))
     }
+}
+fn slot(index: Option<usize>) -> i64 {
+    index.map_or(-1, |i| i as i64)
 }

@@ -1,5 +1,7 @@
 # Run a conditional Workflow
 
+For independent review of a Git commit, use [Multi-Agent Review](reviews.md).
+
 Copy the [example](../examples/review.workflow.json) to one of these locations.
 
 | Scope | Directory |

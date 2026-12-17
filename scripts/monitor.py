@@ -188,6 +188,8 @@ async def monitor(app, socket_path):
         ws = await exercise_replay(app, ws, runs, connect)
         app.click("Dashboard")
         await exercise_session(app, ws, runs, connections)
+        from review_inspector import exercise_reviews
+        await exercise_reviews(app, ws, runs, 311)
         app.close()
 
 

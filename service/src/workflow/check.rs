@@ -185,6 +185,18 @@ pub fn graph(
         let step = &steps[index];
         let id = step["id"].as_str().unwrap();
         let mut fields = paths[index].take().unwrap();
+        if let Some(config) = step.get("review") {
+            mapping(
+                &fields,
+                config,
+                &crate::run::review::CONTRACT["inputs"],
+                &format!("Step {id}.review"),
+            )?;
+            ensure!(
+                step["outputs"] == crate::run::review::CONTRACT["outputs"],
+                "Step {id}: use the Multi-Agent Review output schema"
+            );
+        }
         if let Some(config) = step.get("github") {
             crate::github::validate(config, &step["profile"], |text, kind| {
                 fields.check(text, Some(&serde_json::json!({"type":kind})))

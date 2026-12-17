@@ -1,3 +1,4 @@
+import { ReviewRound, reviews } from "./ReviewRound";
 import { SessionControls } from "./Session";
 import { Columns2, X } from "lucide-react";
 import { sessions, Reviews } from "./Reviews";
@@ -5,6 +6,7 @@ import { Iterations } from "./Iterations";
 import React, { useState, useEffect, useLayoutEffect, useRef } from "react";
 import {
   Time,
+  Recovery,
   Status,
   capitalize,
   stateOf,
@@ -234,6 +236,7 @@ export default function Inspector({
             <Reviews lanes={lanes} select={select} />
           ) : (
             <Panel
+              replay={!!cursor}
               split={!secondary ? () => split(step.id) : undefined}
               compare={
                 lanes.length > 1 &&
@@ -250,6 +253,7 @@ export default function Inspector({
           )}
           {secondary && (
             <Panel
+              replay={!!cursor}
               key={"pin-" + secondary.id}
               step={secondary}
               events={events}
@@ -270,27 +274,6 @@ function Field({ label, value }: { label: string; value: unknown }) {
       <h3>{label}</h3>
       <pre>{evidence(value)}</pre>
     </div>
-  );
-}
-
-function Recovery({ value }: { value?: Attempt["recovery"] }) {
-  if (!value || restricted(value)) return null;
-  return (
-    <p>
-      {redact(value.category)} · {redact(value.nextAction)}
-      {value.retryAt == null && value.resetAt != null && (
-        <>
-          {" "}
-          · Reset <Time at={value.resetAt} />
-        </>
-      )}
-      {value.retryAt != null && (
-        <>
-          {" "}
-          · Retry scheduled for <Time at={value.retryAt} />
-        </>
-      )}
-    </p>
   );
 }
 
@@ -362,6 +345,7 @@ function Event({ event: e }: { event: Activity }) {
 const tabs = ["Activity", "Data", "Changes", "Details"];
 
 function Panel({
+  replay,
   compare,
   split,
   close,
@@ -375,10 +359,11 @@ function Panel({
   split?: () => void;
   close?: () => void;
   focus?: Activity;
+  replay: boolean;
   compare?: () => void;
   events: Activity[];
 }) {
-  const [tab, show] = useState("Activity");
+  const [chosenTab, show] = useState<string>();
   const [selected, choose] = useState<string | undefined>(
     focus?.stepId === step.id
       ? [focus.iteration ?? 1, focus.attempt].join("/")
@@ -403,6 +388,16 @@ function Panel({
           ["approvalRequested", "rejected", "approved"].includes(e.kind))) &&
       (step.iterations || (e.iteration ?? 1) === (attempt?.iteration ?? 1)),
   );
+  const hasReviews = reviews(stream).length > 0;
+  const tab =
+    chosenTab === "Reviews" && !hasReviews
+      ? "Activity"
+      : (chosenTab ?? (hasReviews ? "Reviews" : "Activity"));
+  const panelTabs = [
+    ...(hasReviews ? ["Reviews"] : []),
+    ...tabs,
+    ...(step.iterations ? ["Iterations"] : []),
+  ];
   const script = run.snapshot?.definition.steps?.find(
     (s) => s.id === step.id && s.typescript,
   );
@@ -482,7 +477,7 @@ function Panel({
           (!attempt && skipReason(run, step, events))}
       </div>
       <div className="tabs row">
-        {(step.iterations ? [...tabs, "Iterations"] : tabs).map((name) => (
+        {panelTabs.map((name) => (
           <button
             aria-pressed={tab === name}
             key={name}
@@ -525,7 +520,19 @@ function Panel({
           <Field label="Output" value={attempt.output} />
         )}
       </div>
-      {tab !== "Activity" && (
+      {tab === "Reviews" && (
+        <ReviewRound
+          key={id}
+          stream={stream}
+          run={run}
+          live={
+            !replay &&
+            attempt === attempts.at(-1) &&
+            attempt?.status === "running"
+          }
+        />
+      )}
+      {tab !== "Activity" && tab !== "Reviews" && (
         <div key={tab} className="content">
           {tab === "Iterations" && (
             <Iterations

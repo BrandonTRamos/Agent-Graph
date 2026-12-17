@@ -126,6 +126,7 @@ export interface Step extends Visibility, Definition {
 }
 export interface Activity extends Visibility {
   recovery?: Recovery;
+  reviewerIndex?: number;
   data?: Visibility & {
     request?: string;
     stdout?: string;

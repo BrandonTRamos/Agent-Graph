@@ -1,3 +1,4 @@
+import { ReviewGraph } from "./ReviewRound";
 import { Canvas } from "./Canvas";
 import { arrange } from "./editor/definition";
 import {
@@ -196,6 +197,7 @@ export function RunGraph({
         edges={edges}
         nodeTypes={nodeTypes}
       />
+      <ReviewGraph stream={events.filter((e) => e.stepId === selected)} />
       {batch && !restricted(batch) && (
         <ParallelBranches batch={batch} status={run.status} />
       )}
