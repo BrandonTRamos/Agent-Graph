@@ -1,5 +1,7 @@
+mod writers;
 use super::{Attempt, Status, Step, graph};
 use crate::workflow::parallel::{Dependency, dependencies, path};
+use crate::workspace::Workspace;
 use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -8,6 +10,10 @@ use std::collections::{BTreeSet, HashMap};
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct Batch {
+    #[serde(default)]
+    pub(super) dispatch: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    integration: Option<writers::Integration>,
     failure_policy: String,
     concurrency: usize,
     branches: Vec<Branch>,
@@ -25,6 +31,8 @@ enum State {
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Branch {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    workspace: Option<Workspace>,
     waiting_for: Vec<Dependency>,
     milestones: Vec<String>,
     id: String,
@@ -77,6 +85,7 @@ pub(super) fn advance(
     let batch = step.parallel.as_mut().unwrap();
     // Only branch progress is durable. Rebuild the queues on each wake so a
     // restart and an ordinary timer tick make exactly the same decisions.
+    let mut agents = 0;
     let mut ready = BTreeSet::new();
     let mut timers = BTreeSet::new();
     let mut waiting = HashMap::<String, Vec<usize>>::new();
@@ -154,7 +163,7 @@ pub(super) fn advance(
             }
             continue;
         }
-        if *status == Status::Paused || timers.len() >= batch.concurrency {
+        if *status == Status::Paused || timers.len() + agents >= batch.concurrency {
             return Ok(None);
         }
         let Some(index) = ready.pop_first() else {
@@ -162,19 +171,38 @@ pub(super) fn advance(
         };
         let branch = &mut batch.branches[index];
         let def = &path(config, &items[index])["steps"][branch.current];
-        let due = branch.start(def, at);
-        timers.insert((due, index));
+        if collection.is_some() {
+            context["item"] = items[index].clone();
+        }
+        let due = branch.start(def, context, at)?;
+        if def.get("agent").is_some() {
+            agents += 1;
+            batch.dispatch = true;
+        } else {
+            timers.insert((due, index));
+        }
         events.push(branch.event(&event, "branchStepStarted"));
     }
-    if !timers.is_empty() {
+    if batch.dispatch || !timers.is_empty() {
         return Ok(None);
     }
-    batch.join().map(Some)
+    let output = batch.join()?;
+    if config.get("integration").is_some() && !batch.branches.is_empty() {
+        let integration = batch.integration.get_or_insert_default();
+        if integration.status != "integrated" {
+            integration.status = "queued".into();
+            batch.dispatch = true;
+            return Ok(None);
+        }
+    }
+    Ok(Some(output))
 }
 
 impl Batch {
     fn new(config: &Value, host: &str, items: &[Value], plan: Vec<Vec<Dependency>>) -> Self {
         Self {
+            dispatch: false,
+            integration: None,
             failure_policy: config["failurePolicy"]
                 .as_str()
                 .unwrap_or("continueIndependent")
@@ -184,6 +212,7 @@ impl Batch {
                 .iter()
                 .zip(plan)
                 .map(|(branch, waiting_for)| Branch {
+                    workspace: None,
                     milestones: vec![],
                     id: branch["id"].as_str().unwrap().into(),
                     status: if waiting_for.is_empty() {
@@ -211,6 +240,7 @@ impl Batch {
         }
     }
     pub(super) fn cancel(&mut self, at: i64, event: &Value, events: &mut Vec<Value>) {
+        self.dispatch = false;
         for branch in &mut self.branches {
             if branch.status == State::Running {
                 let attempt = branch.steps[branch.current].attempts.last_mut().unwrap();
@@ -227,7 +257,16 @@ impl Batch {
         }
         for branch in &mut self.branches {
             if matches!(branch.status, State::Failed | State::Cancelled) {
-                branch.status = State::Ready;
+                let attempt = branch.steps[branch.current].attempts.last_mut().unwrap();
+                // A sibling can be cancelled between the durable provider
+                // result and the scheduler's milestone/row validation.
+                if branch.status == State::Cancelled && attempt.outputs.is_some() {
+                    branch.status = State::Running;
+                    attempt.status = Status::Running;
+                    attempt.finished_at = None;
+                } else {
+                    branch.status = State::Ready;
+                }
             }
         }
     }
@@ -255,7 +294,26 @@ impl Batch {
 }
 
 impl Branch {
-    fn start(&mut self, def: &Value, at: i64) -> i64 {
+    fn scope(&self, context: &mut Value, number: usize) {
+        context["path"] = json!({});
+        for prior in &self.steps[..self.current] {
+            context["path"][&prior.id] = json!({"outputs":prior.attempts.last().unwrap().outputs});
+        }
+        context["branch"] = json!({"attempt":number,"id":self.id});
+    }
+    fn start(&mut self, def: &Value, context: &mut Value, at: i64) -> Result<i64> {
+        let prompt = if let Some(text) = def["prompt"].as_str() {
+            self.scope(context, self.steps[self.current].attempts.len() + 1);
+            Some(crate::workflow::interpolate(text, |key| {
+                let value = graph::resolve(context, key);
+                Ok(value
+                    .as_str()
+                    .map(String::from)
+                    .unwrap_or_else(|| value.to_string()))
+            })?)
+        } else {
+            None
+        };
         let attempts = &mut self.steps[self.current].attempts;
         attempts.push(Attempt {
             number: attempts.len() + 1,
@@ -268,16 +326,18 @@ impl Branch {
             intervention: None,
             session: None,
             error: None,
-            prompt: None,
-            profile: None,
             recovery: None,
             external: None,
-            resources: None,
+            prompt,
+            profile: def.get("profile").cloned(),
+            resources: def
+                .get("profile")
+                .and_then(|p| crate::execution::resources(p).ok()),
             deployment: None,
         });
 
         self.status = State::Running;
-        attempts.last().unwrap().due_at
+        Ok(attempts.last().unwrap().due_at)
     }
 
     fn finish(
@@ -287,15 +347,18 @@ impl Branch {
         row_schema: Option<&Value>,
         at: i64,
     ) -> Result<()> {
-        context["path"] = json!({});
-        for prior in &self.steps[..self.current] {
-            context["path"][&prior.id] = json!({"outputs":prior.attempts.last().unwrap().outputs});
-        }
+        self.scope(context, self.steps[self.current].attempts.len());
         let last = self.current + 1 == self.steps.len();
         let attempt = self.steps[self.current].attempts.last_mut().unwrap();
         attempt.finished_at = Some(at);
-        context["branch"] = json!({"attempt":attempt.number,"id":self.id});
-        let result = graph::result(def, context).and_then(|outputs| {
+        let result = if let Some(error) = &attempt.error {
+            Err(anyhow::anyhow!("{error}"))
+        } else if def.get("agent").is_some() {
+            attempt.outputs.take().context("Missing branch result")
+        } else {
+            graph::result(def, context)
+        }
+        .and_then(|outputs| {
             crate::workflow::instance(&def["outputs"], &outputs)?;
             if last && let Some(schema) = row_schema {
                 crate::workflow::instance(schema, &json!({"id":self.id,"outputs":outputs}))?;

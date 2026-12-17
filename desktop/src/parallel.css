@@ -29,3 +29,17 @@
 .branch-list details > div {
   margin: 8px 16px;
 }
+.branch-list .integration {
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+.branch-list .integration p {
+  margin: 5px 0;
+}
+.branch-list .integration [role="alert"] {
+  color: var(--gold);
+}
+.branch-list pre {
+  white-space: pre-wrap;
+}

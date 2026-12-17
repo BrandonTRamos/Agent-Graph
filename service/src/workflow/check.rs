@@ -255,6 +255,11 @@ pub fn graph(
             mapping(&fields, &config["inputs"], &config["inputSchema"], &label)?;
         }
         if let Some(config) = step.get("parallel") {
+            let writes = super::parallel::agents(step).any(|s| s["profile"] == "developer");
+            ensure!(
+                writes == config.get("integration").is_some(),
+                "Step {id}.parallel: configure integration.validation exactly when there are writers"
+            );
             let results = &step["outputs"]["properties"]["results"];
             ensure!(
                 results["type"] == "array"
@@ -464,6 +469,13 @@ fn check_path<'a>(branch: &'a Value, label: &str, mut fields: Availability<'a>) 
                 milestones.insert(milestone),
                 "{label}: duplicate milestone {milestone}"
             );
+        }
+        if let Some(prompt) = inner["prompt"].as_str() {
+            super::interpolate(prompt, |reference| {
+                fields.check(reference, None)?;
+                Ok(String::new())
+            })
+            .with_context(|| format!("{label}.prompt"))?;
         }
         record(&inner["outputs"]).context(label.clone())?;
         super::map_result(

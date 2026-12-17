@@ -10,6 +10,7 @@ pub(super) struct Host<'a> {
     pub service: &'a Service,
     pub run: &'a Run,
     pub profile: &'a Value,
+    pub scope: Option<Value>,
 }
 impl provider::Host for Host<'_> {
     fn check(&self) -> Result<()> {
@@ -27,6 +28,9 @@ impl provider::Host for Host<'_> {
         Ok(())
     }
     fn input(&self) -> Result<Option<Value>> {
+        if self.scope.is_some() {
+            return Ok(None);
+        }
         let input: Option<String> = self
             .service
             .store
@@ -54,7 +58,22 @@ impl provider::Host for Host<'_> {
         if let Some(index) = self.reviewer {
             event["reviewerIndex"] = json!(index);
         }
-        if matches!(kind, "sessionStarted" | "sessionWaiting" | "sessionBusy") {
+        if let Some(scope) = &self.scope {
+            ensure!(
+                kind != "sessionWaiting",
+                "Parallel session needs operator input. Inspect the Workspace before retrying."
+            );
+            event
+                .as_object_mut()
+                .unwrap()
+                .extend(scope.as_object().unwrap().clone());
+            if let Some(data) = event["data"].as_object_mut() {
+                data.remove("actions");
+            }
+        }
+        if self.scope.is_none()
+            && matches!(kind, "sessionStarted" | "sessionWaiting" | "sessionBusy")
+        {
             let mut run = store.load_run(self.run.id)?;
             ensure!(
                 matches!(run.status, super::Status::Running | super::Status::Paused),
@@ -148,6 +167,7 @@ impl Service {
         let host = Host {
             reviewer: None,
             workspace: run.workspace.as_ref().unwrap(),
+            scope: None,
             service: self,
             run,
             profile: &step["profile"],

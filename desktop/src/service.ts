@@ -138,6 +138,8 @@ export interface Activity extends Visibility {
   recovery?: Recovery;
   reviewerIndex?: number;
   request?: TriggerActivity;
+  workspace?: import("./ParallelBranches").BranchWorkspace;
+  resolutionAttempt?: number;
   data?: Visibility & {
     request?: string;
     stdout?: string;

@@ -935,3 +935,5 @@ async fn only_an_explicit_continuation_uses_the_same_step_in_the_previous_iterat
     assert!(id(3, 1).is_string());
     assert_ne!(id(3, 1), id(1, 1));
 }
+#[path = "agents/writers.rs"]
+mod writers;

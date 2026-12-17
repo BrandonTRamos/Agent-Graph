@@ -175,6 +175,8 @@ async def monitor(app, socket_path):
                  waitingFor=[dict(branchId="base", milestone="deploymentVerified")]),
             dict(id="other", status="ready", current=0, waitingFor=[], milestones=[], steps=[]),
             dict(id=secret, visibility="restricted")])
+        batch["parallel"]["branches"][0]["workspace"] = dict(branch="agent-graph/writer-1", path="/private/one")
+        batch["parallel"]["integration"] = dict(status="merging", workspace=dict(branch="agent-graph/join", path="/private/join"))
         runs.append(run(187, "Relay", "Parallel delivery", "running", [batch]))
         reached = event(48, "Delivery", "Milestone reached", runId=187, branchId="base",
                         branchStepId="merge", branchAttempt=1, milestone="pullRequestMerged")
@@ -182,14 +184,16 @@ async def monitor(app, socket_path):
         await asyncio.to_thread(app.expect, "Parallel delivery")
         app.click("Parallel delivery")
         app.expect("1 / 1 active", "Waiting for base · deploymentVerified",
-                   "Waiting for capacity", "pullRequestMerged", "verify")
+                   "Waiting for capacity", "pullRequestMerged", "verify",
+                   "agent-graph/writer-1", "Integration · merging", "/private/join")
         assert secret not in app.evaluate("return document.body.innerHTML")
         app.click("Dashboard")
         ws = await exercise_replay(app, ws, runs, connect)
         app.click("Dashboard")
         await exercise_session(app, ws, runs, connections)
         from review_inspector import exercise_reviews
-        await exercise_reviews(app, ws, runs, 311)
+        await exercise_integration_replay(app, ws, runs)
+        await exercise_reviews(app, ws, runs, 317)
         app.close()
 
 
@@ -339,3 +343,44 @@ async def exercise_interventions(app, ws, runs):
         app.click("Previous event")
     app.expect("Paused", "Sign in again", "Authentication failed")
     assert "Failed" in app.evaluate(pane) and "Attempt 2" not in app.text()
+
+
+async def exercise_integration_replay(app, ws, runs):
+    app.click("Dashboard")
+    writer = dict(branch="agent-graph/writer", path="/private/writer")
+    candidate = dict(branch="agent-graph/candidate", path="/private/candidate")
+    validation = dict(exitCode=0, stdout="combined checks passed")
+    batch = step("Implement", "succeeded")
+    batch["parallel"] = dict(concurrency=1, branches=[
+        dict(id="api", status="succeeded", workspace=writer, current=0,
+             waitingFor=[], milestones=[], steps=[step("edit", "succeeded")])],
+        integration=dict(status="integrated", workspace=candidate, head="abcd1234", validation=validation))
+    runs.insert(0, run(194, "Relay", "Writer integration", "succeeded", [batch]))
+    history = [
+        dict(kind="branchWorkspace", branchId="api", workspace=writer),
+        dict(kind="branchSucceeded", branchId="api", branchStepId="edit", branchAttempt=1),
+        dict(kind="integrationStarted", workspace=candidate),
+        dict(kind="validationStarted", head="abcd1234"),
+        dict(kind="validationFinished", result=validation),
+        dict(kind="integrated", head="abcd1234"),
+    ]
+    events = [dict(seq=312+i, at=START, runId=194, stepId="Implement", attempt=1, **e)
+              for i, e in enumerate(history)]
+    await ws.send(json.dumps(dict(cursor=317, runs=runs, events=events)))
+    await asyncio.to_thread(app.expect, "Writer integration")
+    app.click("Writer integration")
+    app.click("Replay")
+    app.expect("Integration · integrated", "Validation result", "/private/writer", "/private/candidate")
+    app.click("Previous event")
+    app.expect("Integration · validating", "Validation result")
+    app.click_xpath("//summary[normalize-space(.)='Validation result']")
+    app.expect("combined checks passed")
+    app.click("Previous event")
+    app.expect("4 / 6", "abcd1234")
+    assert "Validation result" not in app.text() and "combined checks passed" not in app.text()
+    app.click("Previous event")
+    app.expect("Integration · merging")
+    assert "abcd1234" not in app.text()
+    app.click("Previous event")
+    app.expect("2 / 6", "/private/writer")
+    assert "/private/candidate" not in app.text()

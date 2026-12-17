@@ -186,6 +186,31 @@ pub(crate) fn candidate_pack(
         "environment":{"GIT_ALLOW_PROTOCOL":"","GIT_NO_REPLACE_OBJECTS":"1"}});
     export_pack(ws, &config)
 }
+
+pub(crate) fn history(ws: &Workspace, head: &str) -> Result<Vec<u8>> {
+    export_pack(
+        ws,
+        &json!({"argv":["sh","-ec",r#"printf '%s\n' "$1" | git pack-objects --stdout --revs"#,"export",head],
+        "environment":{"GIT_ALLOW_PROTOCOL":"","GIT_NO_REPLACE_OBJECTS":"1"}}),
+    )
+}
+
+pub(crate) fn import_pack(ws: &Workspace, bytes: &[u8]) -> Result<()> {
+    use std::io::{Seek, Write};
+    let mut pack = tempfile::tempfile()?;
+    pack.write_all(bytes)?;
+    pack.rewind()?;
+    let config = json!({"argv":["sh","-ec","git index-pack --strict --stdin < /candidate.pack"],
+        "environment":{"GIT_NO_REPLACE_OBJECTS":"1","GIT_ALLOW_PROTOCOL":""},"timeoutSeconds":45});
+    let guard = sandbox::spawn_with_pack(ws, &json!("developer"), &config, Some(&pack))?;
+    let out = supervise(guard, &config, |_| Ok(()))?;
+    ensure!(
+        out["exitCode"] == 0,
+        "Cannot import Git history. Check candidate integrity."
+    );
+    Ok(())
+}
+
 pub(crate) fn review_pack(ws: &Workspace, head: &str) -> Result<Vec<u8>> {
     let config = json!({"argv":["sh","-ec",r#"test "$(git rev-parse HEAD)" = "$1"
         printf '%s\n' "$1" | git pack-objects --stdout --revs"#,"review",head],

@@ -121,6 +121,7 @@ impl Service {
         let step = json!({"id":row["id"],"profile":"readOnly","prompt":prompt,"agent":{"provider":row["provider"],"model":row["model"],"effort":row["effort"]},"outputs":schema(&assignment)});
         self.review_update(run, "reviewerStarted", Some(i), &json!({"prompt":prompt}))?;
         let host = Host {
+            scope: None,
             service: self,
             run,
             profile: &step["profile"],

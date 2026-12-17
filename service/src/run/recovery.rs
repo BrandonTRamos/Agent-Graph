@@ -21,13 +21,11 @@ impl Run {
         events: &mut Vec<Value>,
     ) -> bool {
         let def = &self.snapshot.as_ref().unwrap().definition["steps"][self.current];
-        let operation = self.steps[self.current]
-            .attempts
-            .last()
-            .unwrap()
-            .external
-            .as_ref();
-        let failure = operation.and_then(|op| op.failure);
+        let step = &self.steps[self.current];
+        let operation = step.attempts.last().unwrap().external.as_ref();
+        let failure = operation
+            .and_then(|op| op.failure)
+            .or_else(|| step.parallel.as_ref()?.failure());
         let (category, reset_at, default_limit) = match failure {
             Some(Failure::Interrupted) => ("interrupted", None, 0),
             Some(Failure::InvalidOutput) => ("invalidOutput", None, 1),

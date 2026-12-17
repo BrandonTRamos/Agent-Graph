@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 use std::{fs, os::unix::fs::MetadataExt, path::PathBuf};
 use tempfile::TempDir;
 
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Workspace {
     #[serde(default)]
@@ -24,9 +24,9 @@ pub struct Workspace {
     pub(crate) source: PathBuf,
     pub path: PathBuf,
     mode: WorkspaceMode,
-    branch: String,
+    pub(crate) branch: String,
     target: String,
-    base: String,
+    pub(crate) base: String,
 }
 
 // Keep the disposable directory guard until the Run and its start event commit.
@@ -264,7 +264,7 @@ impl Workspace {
         Ok(())
     }
 
-    fn git_busy(&self) -> Result<bool> {
+    pub(crate) fn git_busy(&self) -> Result<bool> {
         let meta = self.path.join(".git");
         for marker in [
             "index.lock",
@@ -287,7 +287,7 @@ impl Workspace {
             .try_exists()?)
     }
 
-    fn dirty(&self) -> Result<bool> {
+    pub(crate) fn dirty(&self) -> Result<bool> {
         Ok(!self
             .git(&[
                 "status",
@@ -299,7 +299,31 @@ impl Workspace {
             .is_empty())
     }
 
-    fn inspect(&self, run: &Run) -> Result<Value> {
+    fn merged(&self, head: &str, parent: Option<&Workspace>) -> bool {
+        if let Some(parent) = parent {
+            parent
+                .git(&[
+                    "merge-base",
+                    "--is-ancestor",
+                    head,
+                    &format!("refs/heads/{}", parent.branch),
+                ])
+                .is_ok()
+        } else {
+            git(
+                &self.source,
+                &[
+                    "merge-base",
+                    "--is-ancestor",
+                    head,
+                    &format!("refs/heads/{}", self.target),
+                ],
+            )
+            .is_ok()
+        }
+    }
+
+    fn inspect(&self, run: &Run, parent: Option<&Workspace>) -> Result<Value> {
         self.verify()?;
         let mut result = if self.sandbox_git {
             let mut details =
@@ -334,17 +358,7 @@ impl Workspace {
             .any(|l| !l.starts_with("H ") || l.starts_with("H 160000"))
         {
             Some("Hidden index changes or submodules")
-        } else if git(
-            &self.source,
-            &[
-                "merge-base",
-                "--is-ancestor",
-                result["head"].as_str().unwrap(),
-                &format!("refs/heads/{}", self.target),
-            ],
-        )
-        .is_err()
-        {
+        } else if !self.merged(result["head"].as_str().context("Missing commit")?, parent) {
             Some("Commit unmerged or target unavailable")
         } else if !self
             .git(&["fsck", "--no-progress", "--no-reflogs", "--unreachable"])?
@@ -387,8 +401,62 @@ impl Service {
         self.apply_workspace_action(id, op, false)
     }
 
+    fn clean_parallel(&self, run: &Run, parent: &Workspace, children: &[Workspace]) -> Result<()> {
+        ensure!(run.finished_at.is_some(), "Run still active");
+        parent.verify()?;
+        for child in children {
+            let info = child
+                .inspect(run, Some(parent))
+                .context("Parallel Workspace requires inspection")?;
+            ensure!(
+                info["blocked"].is_null(),
+                "Parallel Workspace retained: {}",
+                info["blocked"]
+            );
+        }
+        let mut store = self.store.lock().unwrap();
+        let mut latest = store.load_run(run.id)?;
+        ensure!(
+            latest.finished_at == run.finished_at
+                && !store.has_command(run.id)?
+                && latest
+                    .workspace
+                    .as_ref()
+                    .is_some_and(|w| !w.cleaned && w.recovered == parent.recovered),
+            "Run active or changed"
+        );
+        let mut removed = vec![];
+        for child in latest.parallel_workspaces() {
+            let head = child.clean_head()?;
+            ensure!(
+                child.merged(&head, Some(parent)),
+                "Parallel commit unmerged"
+            );
+            fs::remove_dir_all(&child.path)?;
+            child.cleaned = true;
+            removed.push(format!("Workspace retained at {}", child.path.display()));
+        }
+        if let Some(effects) = &mut latest.remaining_effects {
+            effects.retain(|line| !removed.contains(line));
+        }
+        let tx = store.0.transaction()?;
+        Store::save(
+            &tx,
+            &latest,
+            vec![latest.event("parallelWorkspacesCleaned", crate::now())],
+        )?;
+        tx.commit()?;
+        self.changes.send_replace(());
+        Ok(())
+    }
+
     fn apply_workspace_action(&self, id: i64, op: Operation, automatic: bool) -> Result<Value> {
-        let run = self.store.lock().unwrap().load_run(id)?;
+        let mut run = self.store.lock().unwrap().load_run(id)?;
+        let children: Vec<_> = run
+            .parallel_workspaces()
+            .into_iter()
+            .map(|w| w.clone())
+            .collect();
         let ws = run.workspace.as_ref().context("Run has no Workspace")?;
         if automatic {
             ensure!(
@@ -400,7 +468,22 @@ impl Service {
         }
         let recover = matches!(op, Operation::RecoverWorkspace { .. });
         let inspected_head = if !recover {
-            let info = ws.inspect(&run)?;
+            if !children.is_empty() && matches!(op, Operation::CleanWorkspace { .. }) {
+                self.clean_parallel(&run, ws, &children)?;
+            }
+            let mut info = ws.inspect(&run, None)?;
+            if !children.is_empty() && matches!(op, Operation::InspectWorkspace { .. }) {
+                info["parallel"] = json!(children);
+                if info["blocked"].is_null()
+                    && children.iter().any(|w| {
+                        w.inspect(&run, Some(ws))
+                            .map_or(true, |v| !v["blocked"].is_null())
+                    })
+                {
+                    info["blocked"] =
+                        json!("Parallel Workspace retained. Inspect changes before cleanup.");
+                }
+            }
             if automatic && run.status == Status::Succeeded {
                 ensure!(info["head"] != ws.base, "No new commit to merge");
             }
@@ -461,5 +544,105 @@ impl Service {
         Store::save(&tx, &latest, vec![latest.event(kind, crate::now())])?;
         tx.commit()?;
         Ok(json!({"run":latest}))
+    }
+}
+
+// Only verified object data enters the new checkout. No writable metadata,
+// alternates, remotes or paths from another writer are shared with its tools.
+impl Workspace {
+    pub(crate) fn fork(&self, base: &str, history: &[u8]) -> Result<(Self, TempDir)> {
+        self.open_private()?;
+        let dir = tempfile::Builder::new()
+            .prefix("branch-")
+            .rand_bytes(16)
+            .tempdir_in(self.path.parent().context("Missing Workspace root")?)?;
+        let path = dir.path().to_owned();
+        let branch = format!(
+            "agent-graph/{}",
+            path.file_name().unwrap().to_string_lossy()
+        );
+        git(&path, &["init", "--template=", "-b", &branch])?;
+        let child = Self {
+            inode: path.metadata()?.ino(),
+            path,
+            branch,
+            base: base.to_owned(),
+            sandbox_git: true,
+            mode: WorkspaceMode::Isolated,
+            ..self.clone()
+        };
+        crate::execution::import_pack(&child, history)?;
+        child.update_git(&["reset", "--hard", base])?;
+        Ok((child, dir))
+    }
+
+    pub(crate) fn update_git(&self, args: &[&str]) -> Result<()> {
+        let mut argv = vec![
+            "git",
+            "-c",
+            "core.hooksPath=/dev/null",
+            "-c",
+            "core.fsmonitor=false",
+            "-c",
+            "gc.auto=0",
+        ];
+        argv.extend_from_slice(args);
+        let out = crate::execution::run(
+            self,
+            &json!("developer"),
+            &json!({"argv":argv,"timeoutSeconds":45,
+            "environment":{"GIT_ALLOW_PROTOCOL":"","GIT_NO_REPLACE_OBJECTS":"1"}}),
+            None,
+            |_| Ok(()),
+        )?;
+        ensure!(
+            out["exitCode"] == 0,
+            "Git {} failed. Inspect retained Workspace.",
+            args[0]
+        );
+        Ok(())
+    }
+
+    pub(crate) fn clean_head(&self) -> Result<String> {
+        self.verify()?;
+        ensure!(
+            !self.git_busy()?,
+            "Finish the pending Git operation before integration"
+        );
+        // Inspect all entries inside the sandbox, including ignored files and
+        // index flags which can make a changed checkout appear clean.
+        let script = r#"
+            test ! -e .git/info/grafts
+            test ! -e .git/objects/info/alternates
+            test ! -e .git/shallow
+            test "$(git symbolic-ref --short HEAD)" = "$1"
+            git -c core.fsmonitor=false status --porcelain --ignored -uall --ignore-submodules=none > /tmp/status
+            test ! -s /tmp/status
+            git ls-files -v --stage > /tmp/index
+            grep -v '^H 100[67].. \|^H 120000 ' /tmp/index > /dev/null && exit 1
+            head=$(git rev-parse --verify HEAD^{commit})
+            git merge-base --is-ancestor "$2" "$head"
+            echo "$head"
+        "#;
+        let out = crate::execution::run(
+            self,
+            &json!("readOnly"),
+            &json!({
+                "argv":["sh","-ec",script,"inspect",self.branch,self.base],"timeoutSeconds":15,
+                "environment":{"GIT_ALLOW_PROTOCOL":"","GIT_NO_REPLACE_OBJECTS":"1"}
+            }),
+            None,
+            |_| Ok(()),
+        )?;
+        ensure!(
+            out["exitCode"] == 0,
+            "Check the assigned branch, index and history. Commit all changes before integration."
+        );
+        let head = out["stdout"].as_str().unwrap().trim().to_owned();
+        ensure!(
+            head.len() == 40 && head.bytes().all(|b| b.is_ascii_hexdigit()),
+            "Invalid commit"
+        );
+        Ok(head)
     }
 }

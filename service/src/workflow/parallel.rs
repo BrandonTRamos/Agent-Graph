@@ -109,3 +109,11 @@ pub(super) fn check_inputs(definition: &Value, inputs: &Value) -> Result<()> {
     }
     Ok(())
 }
+
+pub fn agents(step: &Value) -> impl Iterator<Item = &Value> {
+    let config = &step["parallel"];
+    std::iter::once(config)
+        .chain(config["branches"].as_array().into_iter().flatten())
+        .flat_map(|path| path["steps"].as_array().into_iter().flatten())
+        .filter(|s| s.get("agent").is_some())
+}

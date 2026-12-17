@@ -4,7 +4,13 @@ import type { Visibility } from "./evidence";
 import type { Step, Run } from "./service";
 import "./parallel.css";
 
+export interface BranchWorkspace extends Visibility {
+  branch: string;
+  path: string;
+  cleaned?: boolean;
+}
 interface Branch extends Visibility {
+  workspace?: BranchWorkspace;
   id: string;
   status:
     "ready" | "blocked" | "running" | "succeeded" | "failed" | "cancelled";
@@ -15,6 +21,14 @@ interface Branch extends Visibility {
 }
 
 export interface Batch extends Visibility {
+  integration?: Visibility & {
+    workspace?: BranchWorkspace;
+    status: string;
+    attempts?: number;
+    head?: string;
+    error?: string;
+    validation?: unknown;
+  };
   concurrency: number;
   branches: Branch[];
 }
@@ -52,12 +66,39 @@ export function ParallelBranches({
   batch: Batch;
   status: Run["status"];
 }) {
+  const join = batch.integration;
   return (
     <section className="branch-list" aria-label="Parallel Branches">
       <div className="row">
         <h3 className="copy">Parallel Branches</h3>
         <small>{capacity(batch)}</small>
       </div>
+      {join && !restricted(join) && (
+        <div className="integration">
+          <strong>Integration · {redact(join.status)}</strong>
+          {join.workspace && !restricted(join.workspace) && (
+            <p>
+              {redact(join.workspace.branch)} ·{" "}
+              {join.workspace.cleaned ? "Cleaned" : redact(join.workspace.path)}
+            </p>
+          )}
+          {join.attempts != null && (
+            <small>Resolution attempts · {join.attempts}</small>
+          )}
+          {join.error && <p role="alert">{redact(join.error)}</p>}
+          {join.head && (
+            <p>
+              Candidate · <code>{redact(join.head)}</code>
+            </p>
+          )}
+          {join.validation != null && (
+            <details>
+              <summary>Validation result</summary>
+              <pre>{evidence(join.validation)}</pre>
+            </details>
+          )}
+        </div>
+      )}
       {batch.branches
         .filter((b) => !restricted(b))
         .map((branch) => (
@@ -66,6 +107,14 @@ export function ParallelBranches({
               <Status value={branch.status} />
               <b>{redact(branch.id)}</b>
               <small>{action(branch, status)}</small>
+              {branch.workspace && !restricted(branch.workspace) && (
+                <small>
+                  {redact(branch.workspace.branch)} ·{" "}
+                  {branch.workspace.cleaned
+                    ? "Cleaned"
+                    : redact(branch.workspace.path)}
+                </small>
+              )}
             </summary>
             {branch.milestones.length > 0 && (
               <p>Reached · {branch.milestones.map(redact).join(", ")}</p>

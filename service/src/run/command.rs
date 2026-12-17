@@ -39,8 +39,10 @@ impl Run {
                 run = child;
             } else {
                 let def = &snapshot.definition["steps"][run.current];
-                return (attempt.external.is_some() || crate::workflow::executable(def))
-                    .then_some((run, def, snapshot));
+                return (attempt.external.is_some()
+                    || crate::workflow::executable(def)
+                    || step.parallel.as_ref().is_some_and(|b| b.dispatch))
+                .then_some((run, def, snapshot));
             }
         }
     }
@@ -171,6 +173,14 @@ impl Store {
         tx.execute("DELETE FROM commands WHERE id=?", [id])?;
         tx.execute("DELETE FROM session_input WHERE id=?", [id])?;
         if let Some((invocation, step, _)) = run.pending_command() {
+            if step.get("parallel").is_some() {
+                let mut events = Vec::new();
+                run.complete_batch(result.err(), &mut events)?;
+                run.advance_graph(&tx, None, now(), &mut events);
+                Self::save(&tx, &run, events)?;
+                tx.commit()?;
+                return Ok(());
+            }
             let op = invocation.operation();
             let remote = op.kind != Kind::Command;
             let Some(result) = op.outcome(result, &step["outputs"]) else {
@@ -351,6 +361,10 @@ impl Service {
     fn execute(&self, id: i64) -> Result<Completion> {
         let run = self.store.lock().unwrap().load_run(id)?;
         let (invocation, step, snapshot) = run.pending_command().context("Command unavailable")?;
+        if let Some(config) = step.get("parallel") {
+            self.execute_batch(&run, invocation, config)?;
+            return Ok(Completion::Output(Value::Null));
+        }
         if let Some(config) = step.get("typescript") {
             let attempt = invocation.steps[invocation.current]
                 .attempts
@@ -475,7 +489,12 @@ impl Service {
         .map(Completion::Output)
     }
 
-    fn check_command(&self, id: i64, chunk: Option<(&str, &str)>, run: &Run) -> Result<()> {
+    pub(super) fn check_command(
+        &self,
+        id: i64,
+        chunk: Option<(&str, &str)>,
+        run: &Run,
+    ) -> Result<()> {
         let store = self.store.lock().unwrap();
         let active: bool = store.0.query_row(
             "SELECT json_extract(state,'$.status') IN ('running','paused') FROM runs WHERE id=?",
