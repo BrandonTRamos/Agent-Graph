@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import select
 import subprocess
+import time
 
 
 def call(home, token, name, arguments):
@@ -66,14 +67,26 @@ def check_mcp(app, home):
     app.click("Load Workflow")
     app.expect("Issue number", "Edit Workflow")
     token = grant()
+    start = time.monotonic()
     app.click("Edit Workflow")
-    app.expect("Review decision")
+    app.expect("Review decision", "Canvas", "Test run")
+    opened = time.monotonic()
     fill("workflowName", "From the desktop")
+    saving = time.monotonic()
     app.click("Save")
     app.expect("Saved")
+    saved = time.monotonic()
     definition["name"] = "From the desktop"
     path = home / ".config/agent-graph/workflows" / source["file"]
     assert json.loads(path.read_text()) == definition
     definition["description"] = "From disk"
+    changed = time.monotonic()
     path.write_text(json.dumps(definition))
     assert call(home, token, "loadWorkflow", {"source": source})["definition"] == definition
+    app.expect("Changed on disk")
+    observed = time.monotonic()
+    app.click("Reload")
+    app.click("JSON")
+    app.expect("From disk")
+    assert json.loads(app.evaluate("return document.querySelector('.ed-source').textContent")) == definition
+    print("Editor seconds", dict(open=opened-start, save=saved-saving, disk=observed-changed), flush=True)

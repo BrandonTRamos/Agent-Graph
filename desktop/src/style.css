@@ -629,3 +629,6 @@ header .workflow select {
     margin-left: auto;
   }
 }
+.canvas .react-flow__viewport {
+  will-change: transform;
+}

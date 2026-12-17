@@ -83,7 +83,51 @@ async fn open_actions_run(owner: String, repository: String, id: String) -> Resu
     .map_err(|_| ())?
 }
 
+// X servers without DRI3 cannot import WebKit's DMA-BUF frames. Avoid
+// allocating that renderer on a software display. Never probe Wayland.
+#[cfg(target_os = "linux")]
+fn x11_without_dri3() -> bool {
+    use std::env;
+    use x11::xlib;
+    if env::var_os("WEBKIT_DISABLE_DMABUF_RENDERER").is_some()
+        || env::var_os("DISPLAY").is_none()
+        || env::var_os("WAYLAND_DISPLAY").is_some()
+        || env::var_os("WAYLAND_SOCKET").is_some()
+        || env::var_os("GDK_BACKEND").is_some_and(|name| name != "x11")
+    {
+        return false;
+    }
+
+    // SAFETY: Initialize Xlib threading before its first call. Use a private
+    // connection only during this query, with three writable output slots.
+    unsafe {
+        if xlib::XInitThreads() == 0 {
+            return false;
+        }
+        let display = xlib::XOpenDisplay(std::ptr::null());
+        if display.is_null() {
+            return false;
+        }
+        let (mut opcode, mut event, mut error) = (0, 0, 0);
+        let available = xlib::XQueryExtension(
+            display,
+            c"DRI3".as_ptr(),
+            &mut opcode,
+            &mut event,
+            &mut error,
+        );
+        xlib::XCloseDisplay(display);
+        available == 0
+    }
+}
+
 fn main() {
+    #[cfg(target_os = "linux")]
+    if x11_without_dri3() {
+        // SAFETY: Startup is single-threaded, before Tauri, GTK or Tokio.
+        unsafe { std::env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "1") };
+    }
+
     tauri::Builder::default()
         .invoke_handler(tauri::generate_handler![
             watch,

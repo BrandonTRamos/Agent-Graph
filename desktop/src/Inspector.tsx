@@ -112,10 +112,10 @@ export default function Inspector({
       run.steps.find((s) => latest(s)?.status === "running")?.id ??
       run.steps[0]?.id,
   );
-  function select(id: string) {
+  const select = React.useCallback((id: string) => {
     compare(false);
     chooseStep(id);
-  }
+  }, []);
   const [lastCursor, remember] = useState(cursor?.seq);
   if (cursor?.seq !== lastCursor) {
     remember(cursor?.seq);
@@ -312,7 +312,7 @@ function ActionsLink({ data }: { data: unknown }) {
   );
 }
 
-function Event({ event: e }: { event: Activity }) {
+const Event = React.memo(function Event({ event: e }: { event: Activity }) {
   if (restricted(e)) return <article>Restricted</article>;
   return (
     <article data-seq={e.seq}>
@@ -382,7 +382,7 @@ function Event({ event: e }: { event: Activity }) {
       )}
     </article>
   );
-}
+});
 
 const tabs = ["Activity", "Data", "Changes", "Details"];
 

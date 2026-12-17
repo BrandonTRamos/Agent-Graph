@@ -1,3 +1,4 @@
+import { createContext, memo, useContext } from "react";
 import { ReviewGraph } from "./ReviewRound";
 import { Canvas } from "./Canvas";
 import { arrange } from "./editor/definition";
@@ -60,13 +61,14 @@ export function skipReason(run: Run, step: Step, events: Activity[]) {
     : "Waiting to start";
 }
 
+const SelectedStep = createContext("");
+
 type Card = Node<
   {
     name: string;
     status: string;
     detail?: string;
-    active: boolean;
-    select: () => void;
+    select: (id: string) => void;
   },
   "step"
 >;
@@ -77,8 +79,8 @@ function StepCard({ data, id }: NodeProps<Card>) {
       <button
         className="step nodrag"
         aria-label={data.name}
-        aria-current={data.active}
-        onClick={data.select}
+        aria-current={useContext(SelectedStep) === id}
+        onClick={() => data.select(id)}
       >
         <span className="symbol">
           {id === "wait" ? <Timer /> : <Terminal />}
@@ -94,6 +96,46 @@ function StepCard({ data, id }: NodeProps<Card>) {
   );
 }
 const nodeTypes = { step: StepCard };
+
+// Watch replaces the entire Run even for a single line of terminal output.
+// Compare only what we draw so that these messages do not remeasure the graph.
+const ExecutionCanvas = memo(
+  function ExecutionCanvas(props: {
+    runId: number;
+    nodes: Card[];
+    edges: Edge[];
+  }) {
+    return (
+      <Canvas
+        {...props}
+        nodeTypes={nodeTypes}
+        onlyRenderVisibleElements={props.nodes.length > 100}
+      />
+    );
+  },
+  (a, b) =>
+    a.runId === b.runId &&
+    a.nodes.length === b.nodes.length &&
+    a.edges.length === b.edges.length &&
+    a.nodes.every((node, i) => {
+      const other = b.nodes[i];
+      return (
+        node.id === other.id &&
+        node.width === other.width &&
+        node.position.x === other.position.x &&
+        node.position.y === other.position.y &&
+        node.data.name === other.data.name &&
+        node.data.status === other.data.status &&
+        node.data.detail === other.data.detail &&
+        node.data.select === other.data.select
+      );
+    }) &&
+    a.edges.every(
+      (edge, i) =>
+        edge.id === b.edges[i].id &&
+        edge.style?.stroke === b.edges[i].style?.stroke,
+    ),
+);
 
 export function RunGraph({
   run,
@@ -174,8 +216,7 @@ export function RunGraph({
           (step.parallel && !restricted(step.parallel)
             ? capacity(step.parallel)
             : undefined),
-        active: step.id === selected,
-        select: () => select(step.id),
+        select,
       },
     };
   });
@@ -191,12 +232,9 @@ export function RunGraph({
           {run.steps.length} complete
         </small>
       </div>
-      <Canvas
-        runId={run.id}
-        nodes={nodes}
-        edges={edges}
-        nodeTypes={nodeTypes}
-      />
+      <SelectedStep.Provider value={selected}>
+        <ExecutionCanvas runId={run.id} nodes={nodes} edges={edges} />
+      </SelectedStep.Provider>
       <ReviewGraph stream={events.filter((e) => e.stepId === selected)} />
       {batch && !restricted(batch) && (
         <ParallelBranches batch={batch} status={run.status} />
