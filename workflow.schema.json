@@ -266,12 +266,7 @@
       "type": "object",
       "required": ["id"],
       "oneOf": [
-        { "required": ["loop"], "properties": { "loop": { "required": ["steps"] } }, "not": { "anyOf": [
-          { "required": ["outputs"] }, { "required": ["result"] }, { "required": ["subworkflow"] }, { "required": ["review"] },
-          { "required": ["agent"] }, { "required": ["typescript"] }, { "required": ["github"] }, { "required": ["command"] },
-          { "required": ["parallel"] }, { "required": ["waitSeconds"] }, { "required": ["profile"] }, { "required": ["prompt"] },
-          { "required": ["promptFile"] }, { "required": ["scriptFile"] }, { "required": ["recovery"] }
-        ] } },
+        { "required": ["loop"], "properties": { "loop": { "required": ["steps"] } } },
         { "required": ["review", "profile"], "properties": { "profile": { "const": "readOnly" } } },
         { "required": ["agent", "profile"], "anyOf": [{"required":["prompt"]},{"required":["promptFile"]}],
           "properties":{"profile":{"enum":["readOnly","developer"]}} },
@@ -305,6 +300,7 @@
       ],
       "allOf": [{
         "if": { "required": ["loop"], "properties": { "loop": { "required": ["steps"] } } },
+        "then": { "propertyNames": { "enum": ["id", "name", "position", "metadata", "approval", "loop", "next"] } },
         "else": { "required": ["outputs"] }
       }, {
         "if": { "required": ["loop"], "properties": { "loop": { "required": ["until"] } } },

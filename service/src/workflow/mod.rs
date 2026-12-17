@@ -341,6 +341,11 @@ fn step_at<'a>(definition: &'a Value, path: &str) -> Option<&'a str> {
     id
 }
 
+// The only fields of a Step whose Loop holds its body. The schema says the same.
+const INLINE_FIELDS: [&str; 7] = [
+    "id", "name", "position", "metadata", "approval", "loop", "next",
+];
+
 // Explain the inline Loop rules before the schema reports a mismatch.
 fn check_inline(steps: &Value) -> Result<()> {
     for step in all_steps(steps) {
@@ -352,10 +357,11 @@ fn check_inline(steps: &Value) -> Result<()> {
             step["loop"].get("until").is_none(),
             "Step {id}.loop: an inline Loop has no until. Route back to {id} to request another pass."
         );
-        for field in ["subworkflow", "outputs", "result"] {
+        // The body does the work. The Loop Step only names, places and routes it.
+        for field in step.as_object().unwrap().keys() {
             ensure!(
-                step.get(field).is_none(),
-                "Step {id}.{field}: an inline Loop declares no {field}. Later Steps read its body Steps directly."
+                INLINE_FIELDS.contains(&field.as_str()),
+                "Step {id}.{field}: an inline Loop declares no {field}. Its body Steps do the work and later Steps read them directly."
             );
         }
     }
@@ -701,5 +707,37 @@ pub fn resolve_references(
             map(text, schema).with_context(|| path.to_owned())
         }
         other => Ok(other.clone()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    // The schema alone, as an editor or another tool would apply it.
+    #[test]
+    fn the_schema_admits_nothing_beside_an_inline_body() {
+        let validator = jsonschema::validator_for(&super::schema()).unwrap();
+        let record = json!({"type":"object","properties":{}});
+        let body = json!([{"id":"tick","result":{},"outputs":record}]);
+        let workflow = |extra: serde_json::Value| {
+            let mut step = json!({"id":"spin","loop":{"steps":body}});
+            step.as_object_mut()
+                .unwrap()
+                .extend(extra.as_object().unwrap().clone());
+            json!({"name":"Looped","version":1,"inputs":record,"steps":[step]})
+        };
+        assert!(validator.is_valid(&workflow(json!({"approval":"Check","next":[]}))));
+        for extra in [
+            json!({"command":{"argv":["true"]},"profile":"developer"}),
+            json!({"agent":{"provider":"codex","model":"m","effort":"low"},"profile":"readOnly","prompt":"Go"}),
+            json!({"subworkflow":{"file":"a.workflow.json","scope":"global","inputs":{}},"outputs":record}),
+            json!({"parallel":{"steps":[{"id":"b","subworkflow":{"file":"a.workflow.json","scope":"global","inputs":{}},"outputs":record}]}}),
+            json!({"result":{},"outputs":record}),
+            json!({"waitSeconds":5}),
+            json!({"recovery":{}}),
+        ] {
+            assert!(!validator.is_valid(&workflow(extra.clone())), "{extra}");
+        }
     }
 }

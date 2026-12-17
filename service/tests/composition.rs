@@ -851,6 +851,33 @@ async fn inline_loop_rules_are_enforced_with_the_step_named() {
         let error = reply["error"].as_str().unwrap_or_default();
         assert!(error.contains(expected), "{path}: {reply}");
     }
+    // Another kind of work beside a body would run in its place.
+    let branch = json!({"id":"branch","subworkflow":{"file":CHILD,"scope":"global","inputs":{}},"outputs":empty()});
+    for (field, extra) in [
+        (
+            "command",
+            json!({"command":{"argv":["true"]},"profile":"developer"}),
+        ),
+        (
+            "agent",
+            json!({"agent":{"provider":"codex","model":"m","effort":"low"},"profile":"readOnly","prompt":"Go"}),
+        ),
+        ("parallel", json!({"parallel":{"steps":[branch]}})),
+    ] {
+        let mut def = base();
+        def["steps"][1]
+            .as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        let reply = request(
+            &state,
+            json!({"op":"validateWorkflow","source":{"file":LOOPED},"definition":def}),
+        )
+        .await;
+        let expected = format!("Step spin.{field}: an inline Loop declares no {field}");
+        let error = reply["error"].as_str().unwrap_or_default();
+        assert!(error.contains(&expected), "{field}: {reply}");
+    }
 }
 
 #[tokio::test]
