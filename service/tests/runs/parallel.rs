@@ -387,3 +387,124 @@ async fn cancelling_parallel_waits_removes_all_deadlines_until_retry() {
         ["running", "blocked", "running", "ready"]
     );
 }
+
+#[tokio::test]
+async fn malformed_item_result_cannot_release_a_milestone_or_reach_consumers() {
+    let state = TempDir::new().unwrap();
+    let service = launch_at(&state, Some(0));
+    let mut base = path("base", 1, 1);
+    base["steps"][0]["milestone"] = json!("approved");
+    let mut next = path("next", 1, 2);
+    next["dependsOn"] = dependent("next", "approved")["dependsOn"].clone();
+    let mut def = workflow(json!({"concurrency":1,"branches":[base,next]}));
+    def["steps"][0]["outputs"]["properties"]["results"]["items"]["properties"]["outputs"]["properties"] =
+        json!({"value":{"type":"integer","minimum":2}});
+    start(&state, def, json!({})).await;
+    drop(service);
+    let _service = launch_at(&state, Some(1000));
+    let view = watch(&state).await;
+    let run = &view["runs"][0];
+    assert_eq!(states(run), ["failed", "blocked"]);
+    assert_eq!(run["status"], "failed");
+    assert_eq!(run["steps"][1]["attempts"], json!([]));
+    assert!(
+        !view["events"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|e| e["kind"] == "milestoneReached")
+    );
+}
+
+#[tokio::test]
+async fn reject_ambiguous_parallel_steps_and_invalid_collection_contracts() {
+    let state = TempDir::new().unwrap();
+    let _service = launch_at(&state, Some(0));
+    let source = json!({"file":"batch.workflow.json"});
+    let mut mixed = dynamic();
+    mixed["steps"][1]["result"] = json!({});
+    mixed["steps"][1]["waitSeconds"] = json!(1);
+    let mut cap = dynamic();
+    cap["steps"][1]["parallel"]["concurrency"] = json!(0);
+    let mut cross = dynamic();
+    cross["steps"][1]["parallel"]["steps"][0]["result"]["value"] =
+        json!("{{ path.report.outputs.value }}");
+    let mut typed = dynamic();
+    typed["steps"][1]["parallel"]["steps"][1]["result"]["value"] = json!("{{ item.id }}");
+    let mut rows = dynamic();
+    rows["steps"][1]["outputs"]["properties"]["results"]["items"] = json!({"type":"string"});
+    for definition in [mixed, cap, cross, typed, rows] {
+        let saved = request(
+            &state,
+            json!({"op":"saveWorkflow","source":source,"definition":definition}),
+        )
+        .await;
+        assert!(
+            saved["error"].as_str().is_some_and(|e| e.contains("batch")),
+            "{saved}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn manual_resume_does_not_retry_a_failure_under_continue_independent() {
+    let state = TempDir::new().unwrap();
+    let service = launch_at(&state, Some(0));
+    start(&state, recovery(), json!({})).await;
+    drop(service);
+    drop(launch_at(&state, Some(1000)));
+    let service = launch_at(&state, Some(2000));
+    let paused = request(&state, json!({"op":"pause","id":1})).await;
+    assert_eq!(paused["run"]["status"], "paused");
+    drop(service);
+    let _service = launch_at(&state, Some(3000));
+    let resumed = request(&state, json!({"op":"resume","id":1})).await;
+    assert_eq!(resumed["run"]["status"], "failed");
+    assert_eq!(
+        states(&resumed["run"]),
+        ["failed", "blocked", "succeeded", "succeeded"]
+    );
+}
+
+#[tokio::test]
+async fn example_keeps_ui_blocked_through_merge_and_joins_in_issue_order() {
+    let state = TempDir::new().unwrap();
+    let service = launch_at(&state, Some(0));
+    let def: Value =
+        serde_json::from_str(include_str!("../../../examples/parallel.workflow.json")).unwrap();
+    let inputs = json!({"issues":def["inputs"]["properties"]["issues"]["default"]});
+    let started = start(&state, def, inputs).await;
+    assert_eq!(states(&started["run"]), ["running", "blocked", "running"]);
+    drop(service);
+    drop(launch_at(&state, Some(2000)));
+    let service = launch_at(&state, Some(4000));
+    let merged = watch(&state).await;
+    assert_eq!(
+        states(&merged["runs"][0]),
+        ["running", "blocked", "running"]
+    );
+    assert_eq!(
+        merged["runs"][0]["steps"][0]["parallel"]["branches"][0]["milestones"],
+        json!(["implementationCompleted", "pullRequestMerged"])
+    );
+    drop(service);
+    for time in [8000, 10000, 12000] {
+        let _service = launch_at(&state, Some(time));
+        assert_eq!(
+            states(&watch(&state).await["runs"][0]),
+            ["succeeded", "running", "succeeded"]
+        );
+    }
+    let _service = launch_at(&state, Some(16000));
+    let view = watch(&state).await;
+    let run = &view["runs"][0];
+    assert_eq!(run["status"], "succeeded");
+    assert_eq!(
+        run["steps"][0]["attempts"][0]["outputs"]["results"],
+        json!([
+            {"id":"api","outputs":{"verifiedTicket":10}},
+            {"id":"ui","outputs":{"verifiedTicket":11}},
+            {"id":"docs","outputs":{"verifiedTicket":12}}
+        ])
+    );
+}

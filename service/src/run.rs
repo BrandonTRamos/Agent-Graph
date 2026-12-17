@@ -215,7 +215,7 @@ impl Run {
         if matches!(kind, "retried" | "resumed")
             && let Some(batch) = &mut self.steps[self.current].parallel
         {
-            batch.recover();
+            batch.recover(kind == "retried");
         }
         let mut event = self.event(kind, at);
         if kind == "retried" && self.snapshot.is_some() {

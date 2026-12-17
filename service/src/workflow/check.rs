@@ -125,6 +125,13 @@ pub fn graph(definition: &Value, files: &super::Files) -> Result<()> {
                         .is_some_and(|r| r.iter().any(|v| v == "results")),
                 "Step {id}: require an outputs.results array"
             );
+            let row = &results["items"];
+            ensure!(
+                row["type"] == "object"
+                    && row["properties"]["id"]["type"] == "string"
+                    && row["properties"]["outputs"]["type"] == "object",
+                "Step {id}: outputs.results.items must declare a string id and object outputs"
+            );
             if let Some(collection) = config["collection"].as_str() {
                 fields
                     .check(collection, None)

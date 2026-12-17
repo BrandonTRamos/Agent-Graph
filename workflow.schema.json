@@ -113,7 +113,7 @@
       "type": "object",
       "required": ["id", "outputs"],
       "oneOf": [
-        { "required": ["result"] },
+        { "required": ["result"], "not": { "required": ["parallel"] } },
         { "required": ["parallel"], "not": { "anyOf": [
           { "required": ["waitSeconds"] }, { "required": ["prompt"] },
           { "required": ["promptFile"] }, { "required": ["scriptFile"] }

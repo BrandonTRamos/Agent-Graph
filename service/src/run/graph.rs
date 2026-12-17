@@ -85,12 +85,12 @@ impl Run {
                     return;
                 }
             }
-            let outputs = if let Some(config) = def.get("parallel") {
+            let outputs = if def.get("parallel").is_some() {
                 let event = json!({"runId":self.id,"stepId":step.id,"attempt":step.attempts.len(),"at":at,"project":self.workspace.as_ref().map(|ws|ws.project)});
                 match super::parallel::advance(
                     step,
                     &mut self.status,
-                    config,
+                    def,
                     &mut context,
                     at,
                     event,
@@ -111,7 +111,11 @@ impl Run {
             }) {
                 Ok(v) => v,
                 Err(error) => {
-                    let reason = format!("Step {}.outputs{error}", step.id);
+                    let reason = if def.get("parallel").is_some() {
+                        format!("Step {}.parallel: {error:#}", step.id)
+                    } else {
+                        format!("Step {}.outputs{error}", step.id)
+                    };
                     attempt.status = Status::Failed;
                     attempt.error = Some(reason.clone());
 

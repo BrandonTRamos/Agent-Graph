@@ -33,3 +33,50 @@ Use the [local WebSocket](linux.md#public-local-protocol). A Global source is `{
 | `startWorkflow` | Pass `source` and `inputs`. Include the loaded `revision` to reject a stale form. A new Run reads the current files. The response includes `run.snapshot`. |
 | `watch` | Each `routed` event records `stepId`, the evaluated `conditions` with rules, values and matches, and `to` (null for an exit). Validated outputs appear on Attempts. |
 | `retry` | Retry a failed or cancelled Run by ID. The Run reuses its original snapshot and completed Steps across service restarts. Start a new Run to apply edits. |
+
+## Parallel Branches
+
+Load [the delivery simulation](../examples/parallel.workflow.json) and start with the form defaults. Select **Delivery** on the execution graph. The API and docs branches run together. The UI branch waits through the API merge until `deploymentVerified`. Expand a branch for its reached milestones, Steps, Attempts and validated outputs. The example uses local timers and data. It performs no GitHub or deployment operations.
+
+A parallel Step declares `parallel` in place of `result`. Supply a positive integer `concurrency` and one of two configurations.
+
+- **Collection.** Use `collection` to reference a typed array from inputs or an earlier Step, such as `{{ steps.discover.outputs.issues }}`. Declare one list of `steps` shared by all items. Each item has a unique string `id` and optional `dependsOn`. Reference typed fields with `{{ item.ticket }}`. An empty collection joins immediately.
+- **Fixed paths.** Supply `branches` instead. Each has an `id`, optional `dependsOn` and its own list of `steps`. For example, replace the example's entire `parallel` object with the following.
+
+```json
+{
+  "concurrency": 2,
+  "branches": [
+    {
+      "id": "api",
+      "steps": [{
+        "id": "verify", "waitSeconds": 3, "milestone": "deploymentVerified",
+        "result": { "verifiedTicket": 10 },
+        "outputs": { "type": "object", "properties": { "verifiedTicket": { "type": "integer" } } }
+      }]
+    },
+    {
+      "id": "ui",
+      "dependsOn": [{ "branchId": "api", "milestone": "deploymentVerified" }],
+      "steps": [{
+        "id": "verify", "result": { "verifiedTicket": 11 },
+        "outputs": { "type": "object", "properties": { "verifiedTicket": { "type": "integer" } } }
+      }]
+    }
+  ]
+}
+```
+
+Each path runs data and wait Steps in list order. Use `{{ path.implement.outputs.ticket }}` for earlier results in the same path, `{{ branch.id }}` for identity and `{{ branch.attempt }}` for the current Step's one-based Attempt number. Outer inputs and preceding Workflow Step outputs remain available.
+
+A Step publishes its named milestone once its output passes validation. All dependencies must match exactly. Missing producers, missing milestones and cycles fail validation as soon as the items are known. Blocked branches consume no capacity. A ready branch starts when capacity permits.
+
+The final Step of each path also validates against the join's `outputs.properties.results.items` schema as a row containing a string `id` and object `outputs`. The join publishes `{{ steps.delivery.outputs.results }}` in declaration or input order once all branches succeed. A partial batch never routes downstream.
+
+| `failurePolicy` | On failure | Recovery |
+| --- | --- | --- |
+| `continueIndependent` (default) | Keep eligible branches moving. Block only unmet dependencies. Fail the Run after active and eligible work drains. | Retry failed paths. |
+| `failFast` | Cancel active waits and stop scheduling immediately. | Retry failed and cancelled work. |
+| `pauseAll` | Pause admission. Active waits may finish. | Resume to retry failed work and admit ready paths. |
+
+Watch exposes `steps[].parallel.branches[]` with stable IDs, status, current Step index, Attempts, reached `milestones` and outstanding `waitingFor` pairs. Branch events carry `branchId`, `branchStepId` and `branchAttempt` alongside the parent Step and Attempt. A `milestoneReached` event identifies the milestone. Recovery preserves successful Steps and their milestones, including those in a partially completed path.
