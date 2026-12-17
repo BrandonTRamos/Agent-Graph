@@ -170,6 +170,42 @@ Inside the child, `steps.check.outputs.pass` only reads the current pass. Use `{
 
 Watch exposes `steps[].iterations[]` with inputs, Steps, Attempts and outputs. Nested events retain a `callPath`. Each `loopEvaluated` event reports the rule, value, limit, outcome and reason. A paused Run exposes `loopPause`. To extend, send `{"op":"extendLoop","id":42,"decision":"42-loop-3","additional":1,"reason":"Verify the repair"}` using the actual Run and pause IDs. Only the desktop or an Override grant for this Run can extend it. The service records the actor, reason and new limit and resumes this Run with the same snapshot. Resume, retry and extension cannot satisfy pending human decisions.
 
+### Inline Loops
+
+A Loop Step can hold its body in `loop.steps` instead of calling another file. [Repair until approved](../examples/repair-loop.workflow.json) is one file this way.
+
+```json
+{
+  "id": "fix",
+  "loop": {
+    "maxIterations": 5,
+    "onLimit": "pause",
+    "steps": [
+      { "id": "implement", "…": "…", "next": [{ "to": "test" }] },
+      { "id": "test", "…": "…", "recovery": { "testFailure": { "fallback": "fix" } }, "next": [{ "to": "review" }] },
+      { "id": "review", "…": "…", "next": [{ "to": "fix", "when": { "ref": "steps.review.outputs.approved", "equals": false } }] }
+    ]
+  },
+  "next": [{ "to": "pr" }]
+}
+```
+
+A pass starts at the first body Step and follows routes among body Steps. A route or recovery fallback to the Loop's own ID ends the pass and requests another. A pass that ends any other way exits the Loop. There is no `until`. A counted Loop routes back while `loop.index` is below its count. A requested pass beyond `maxIterations` applies `onLimit` as above, and `extendLoop` works the same way. The `loop.fallback` route receives a final pass that asked for another.
+
+Body Steps read `inputs`, outputs of Steps before the Loop, earlier body Steps of the same pass, `loop.index`, `loop.previous.<bodyStepId>.outputs` and `loop.history`. There is no input mapping. Steps after the Loop read body Steps directly, such as `steps.review.outputs.reviewedHead`, and receive the final pass's values. A body Step skipped in the final pass has no outputs, so a later reference needs a guard or fallback unless every exit passes through it. The Loop Step declares no `outputs`, `result`, `subworkflow` or `recovery`.
+
+Step IDs are unique across the whole file, bodies included. Loops may nest, and `loop.*` always refers to the innermost Loop. A body Step routes only to Steps of the same body or to its Loop's ID. A Step outside a body routes to the Loop, never into it. Validation names the Step for each of these rules.
+
+The file has one execution revision and one start review. Its approval diff includes body Steps, and presentation fields in a body need no review. A Human Approval Gate or Full access request on a body Step asks on every pass that reaches it. A remembered Full access decision still applies.
+
+The service runs each pass as an anonymous child keyed by the Loop Step's ID, so `snapshot.children.<loopId>` holds the body and `steps[].iterations[]` holds the passes with their Steps and Attempts. Compared with a Subworkflow Loop:
+
+- A pass has no `inputs` or `outputs`. A pass that requested another has `"repeat": true`. Rows in `loop.history` have `outputs: null`.
+- The Loop Step's own Attempt returns `{}`.
+- `loopEvaluated` has no `rule` or `value`. Its `reason` is "Pass routed back for another" or "Pass ended without routing back", or the usual limit reason.
+- `loopPause.until` is `null`.
+- `callPath` frames name the same file. The `routed` event that ends a pass has `to` set to the Loop's ID.
+
 ### Parallel calls
 
 A Parallel Branch Step can use the normal `subworkflow` object and the child's declared output schema. Bind inputs from `item`, `branch.id`, `branch.attempt` and earlier `path.<id>.outputs`. The two reference roots distinguish the Parallel Branch identity from its Step outputs. Both are preserved for existing files. A milestone on the call is released only after child success and result validation. Use separate calls for merge and deployment verification. Milestone names alone confer no broker permission.

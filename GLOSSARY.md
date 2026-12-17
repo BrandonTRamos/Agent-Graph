@@ -106,7 +106,10 @@ A **Step** that returns a typed result from literals and references.
 A **Step** that schedules **Parallel Branches** and joins their results.
 
 **Loop Step**:
-A calling **Step** that repeats its **Subworkflow** according to a **Loop**.
+A **Step** that repeats a group of **Steps** as a **Loop**. The group is either its **Loop Body** or a **Subworkflow** it calls.
+
+**Loop Body**:
+The **Steps** a **Loop Step** holds inline in the same **Workflow** file. They share the file's **Step** IDs and data. A route back to the **Loop Step** ends the **Iteration** and requests another. Any other ending leaves the **Loop**, and later **Steps** read the outputs of the final **Iteration**.
 
 **Deployment Step**:
 A **Step** that uses an approved deployment broker or verifies a deployment.
