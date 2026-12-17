@@ -1,5 +1,6 @@
 mod calls;
 mod command;
+mod deployment;
 pub(crate) mod external;
 mod graph;
 mod intervention;
@@ -86,6 +87,8 @@ struct Attempt {
     recovery: Option<Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
     external: Option<external::External>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    deployment: Option<deployment::Deployment>,
 }
 
 impl Run {
@@ -128,6 +131,7 @@ impl Run {
                         recovery: None,
                         external: None,
                         resources: None,
+                        deployment: None,
                     }],
                 },
                 Step {
@@ -231,6 +235,7 @@ impl Run {
             recovery: None,
             external: None,
             resources: None,
+            deployment: None,
         });
         events.push(
             json!({"kind":"succeeded","at":at,"runId":self.id,"stepId":"report","attempt":1}),
@@ -275,12 +280,14 @@ impl Run {
             Some("authentication" | "unknown" | "sessionUnavailable")
         );
         let uncertain = last.is_some_and(|a| {
-            a.external.as_ref().is_some_and(|op| {
-                matches!(op.kind, external::Kind::Session | external::Kind::Write)
-            }) && matches!(
-                a.status,
-                Status::Running | Status::Paused | Status::Cancelled
-            )
+            a.deployment.is_none()
+                && a.external.as_ref().is_some_and(|op| {
+                    matches!(op.kind, external::Kind::Session | external::Kind::Write)
+                })
+                && matches!(
+                    a.status,
+                    Status::Running | Status::Paused | Status::Cancelled
+                )
         });
         if uncertain && matches!(op, Operation::Retry { .. }) {
             return Err("Cannot repeat an unresolved external operation");
@@ -309,11 +316,17 @@ impl Run {
                     return Err("Extend the Loop or cancel this Run");
                 }
                 if matches!(category, Some("unknown" | "sessionUnavailable")) {
-                    let a = self.active_attempt_mut();
+                    let a = self.active_attempt_mut().unwrap();
                     a.status = Status::Running;
                     a.error = None;
                     a.recovery = None;
-                    a.external.as_mut().unwrap().failure = None;
+                    if let Some(op) = a.external.as_mut() {
+                        op.failure = None;
+                    }
+                }
+                if let Some(a) = self.unresolved_deployment() {
+                    a.status = Status::Running;
+                    a.output = None;
                 }
                 self.status = Status::Running;
                 "resumed"
@@ -343,11 +356,34 @@ impl Run {
                         .unwrap()
                         .push("External effect may remain. Inspect the remote system.".into());
                 }
+                if let Some(a) = self.unresolved_deployment() {
+                    let d = a.deployment.as_mut().unwrap();
+                    d.status = deployment::State::Unknown;
+                    let effect = format!(
+                        "Verify deployment {}. Cancellation cannot undo the request.",
+                        d.operation
+                    );
+                    self.remaining_effects.as_mut().unwrap().push(effect);
+                }
                 "cancelled"
             }
             Operation::Retry { .. }
                 if matches!(self.status, Status::Failed | Status::Cancelled) =>
             {
+                if self
+                    .active_attempt_mut()
+                    .and_then(|a| a.deployment.as_ref())
+                    .is_some_and(|d| d.status == deployment::State::Succeeded)
+                {
+                    return Err(
+                        "Deployment already verified. Inspect the Workflow output mapping before starting a new Run.",
+                    );
+                }
+                if self.unresolved_deployment().is_some() {
+                    return Err(
+                        "Verify the outstanding deployment on the target. Retry cannot safely repeat this request.",
+                    );
+                }
                 self.status = Status::Running;
                 self.remaining_effects = None;
                 self.finished_at = None;
@@ -368,6 +404,7 @@ impl Run {
                         recovery: None,
                         external: None,
                         resources: None,
+                        deployment: None,
                     });
                 }
                 "retried"

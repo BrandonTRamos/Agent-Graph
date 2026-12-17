@@ -200,6 +200,18 @@ pub fn graph(
                 &format!("{label}.inputs"),
             )?;
         }
+        if let Some(config) = step.get("typescript") {
+            let label = format!("Step {id}.typescript.inputs");
+            if config.get("target").is_some() {
+                ensure!(
+                    config["inputSchema"]["properties"]["revision"]["type"] == "string"
+                        && config["inputs"]["revision"].is_string(),
+                    "{label}: map a string revision for Deployment"
+                );
+            }
+            record(&config["inputSchema"]).context(label.clone())?;
+            mapping(&fields, &config["inputs"], &config["inputSchema"], &label)?;
+        }
         if let Some(config) = step.get("parallel") {
             let results = &step["outputs"]["properties"]["results"];
             ensure!(

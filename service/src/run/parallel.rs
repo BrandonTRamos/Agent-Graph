@@ -272,6 +272,7 @@ impl Branch {
             recovery: None,
             external: None,
             resources: None,
+            deployment: None,
         });
 
         self.status = State::Running;

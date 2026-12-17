@@ -1,6 +1,6 @@
 //! The worker returns typed failures. Never infer a retryable failure from
 //! command output, a prompt, or text in an upstream error.
-use super::Run;
+use super::{Run, deployment::Completion};
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -91,7 +91,14 @@ impl External {
     }
     // Only a definitive refusal guarantees a write was never accepted.
     // Even an invalid success response may represent an applied mutation.
-    pub(super) fn outcome(&self, result: Result<Value>, schema: &Value) -> Option<Result<Value>> {
+    pub(super) fn outcome(
+        &self,
+        result: Result<Completion>,
+        schema: &Value,
+    ) -> Option<Result<Completion>> {
+        if matches!(result, Ok(Completion::DeploymentFailed)) {
+            return Some(result);
+        }
         let failure = result
             .as_ref()
             .err()
@@ -112,7 +119,7 @@ impl External {
         }
         if result
             .as_ref()
-            .is_ok_and(|v| crate::workflow::instance(schema, v).is_ok())
+            .is_ok_and(|v| matches!(v,Completion::Output(output) if crate::workflow::instance(schema,output).is_ok()))
         {
             return Some(result);
         }

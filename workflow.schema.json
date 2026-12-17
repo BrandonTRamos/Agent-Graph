@@ -181,11 +181,28 @@
         }
       }
     },
+    "typescript": {
+      "type": "object", "additionalProperties": false, "required": ["inputSchema", "inputs"],
+      "properties": {
+        "target": { "$ref": "#/$defs/id" },
+        "inputSchema": { "$ref": "#/$defs/record" },
+        "inputs": { "type": "object" },
+        "timeoutSeconds": { "type": "integer", "minimum": 1, "maximum": 86400, "default": 300 }
+      }
+    },
     "step": {
       "type": "object",
       "required": ["id", "outputs"],
       "oneOf": [
-        { "required": ["result"], "not": { "anyOf": [{ "required": ["command"] }, { "required": ["parallel"] }, { "required": ["subworkflow"] }] } },
+        { "required": ["typescript", "profile", "scriptFile"], "if": { "properties": { "profile": { "const": "deployment" } } },
+          "then": { "properties": { "typescript": { "required": ["target"] } } },
+          "else": { "properties": { "profile": { "const": "readOnly" }, "typescript": { "not": { "required": ["target"] } } } },
+          "not": { "anyOf": [
+            { "required": ["subworkflow"] }, { "required": ["result"] }, { "required": ["parallel"] },
+            { "required": ["waitSeconds"] }, { "required": ["command"] }, { "required": ["prompt"] }, { "required": ["promptFile"] }
+          ] }
+        },
+        { "required": ["result"], "not": { "anyOf": [{ "required": ["typescript"] }, { "required": ["command"] }, { "required": ["parallel"] }, { "required": ["subworkflow"] }] } },
         { "required": ["subworkflow"], "not": { "anyOf": [
           { "required": ["result"] }, { "required": ["command"] }, { "required": ["waitSeconds"] }, { "required": ["prompt"] },
           { "required": ["promptFile"] }, { "required": ["scriptFile"] }
@@ -200,7 +217,7 @@
           { "required": ["promptFile"] }, { "required": ["scriptFile"] }
         ] } }
       ],
-      "dependentRequired": { "loop": ["subworkflow"] },
+      "dependentRequired": { "loop": ["subworkflow"], "typescript": ["scriptFile", "profile"] },
       "not": { "required": ["prompt", "promptFile"] },
       "additionalProperties": false,
       "properties": {
@@ -216,6 +233,7 @@
         "prompt": { "type": "string" },
         "promptFile": { "type": "string" },
         "scriptFile": { "type": "string" },
+        "typescript": { "$ref": "#/$defs/typescript" },
         "loop": { "$ref": "#/$defs/loop" },
         "subworkflow": { "$ref": "#/$defs/subworkflow" },
         "parallel": { "$ref": "#/$defs/parallel" },

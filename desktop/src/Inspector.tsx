@@ -33,6 +33,13 @@ const labels: Record<string, string> = {
   branchSucceeded: "Branch finished",
   milestoneReached: "Milestone reached",
   stepFailed: "Step failed · recovery route selected",
+  scriptFinished: "TypeScript finished",
+  deploymentAbsent: "Deployment confirmed absent",
+  deploymentChecking: "Checking deployment status",
+  deploymentVerified: "Deployment verified",
+  deploymentRequested: "Deployment requested",
+  deploymentFailed: "Deployment failed",
+  deploymentUnknown: "Deployment outcome unknown",
   commandOutput: "Command output",
   retryScheduled: "Retry scheduled",
   interventionRequired: "Human intervention required",
@@ -100,15 +107,21 @@ export default function Inspector({
         !run.loopPause &&
         (run.snapshot || !!run.seconds) && (
           <p className="notice">
-            {run.steps.some((s) =>
-              s.parallel
-                ? !restricted(s.parallel) &&
-                  s.parallel.branches.some(
-                    (b) => !restricted(b) && b.status === "running",
-                  )
-                : latest(s)?.status === "running",
-            ) && "Wait still running. "}
-            Check the current Step before resuming.
+            {events.at(-1)?.kind === "deploymentUnknown" ? (
+              "Deployment outcome unknown. Resume to check status only."
+            ) : (
+              <>
+                {run.steps.some((s) =>
+                  s.parallel
+                    ? !restricted(s.parallel) &&
+                      s.parallel.branches.some(
+                        (b) => !restricted(b) && b.status === "running",
+                      )
+                    : latest(s)?.status === "running",
+                ) && "Wait still running. "}
+                Check the current Step before resuming.
+              </>
+            )}
           </p>
         )}
       {run.remainingEffects && (
@@ -225,6 +238,10 @@ function Event({ event: e }: { event: Activity }) {
       )}
       {e.error && <p role="alert">{redact(e.error)}</p>}
       {e.callPath && <Recovery value={e.recovery} />}
+      {e.operation !== undefined && (
+        <Field label="Deployment operation" value={e.operation} />
+      )}
+      {e.kind === "deploymentUnknown" && <p>{redact(e.reason ?? "")}</p>}
       {e.tool && <p>{redact(e.tool)}</p>}
       {e.arguments !== undefined && (
         <Field label="Arguments" value={e.arguments} />
@@ -268,6 +285,9 @@ function Panel({
           e.attempt > step.attempts.length &&
           ["approvalRequested", "rejected", "approved"].includes(e.kind))) &&
       (step.iterations || (e.iteration ?? 1) === (attempt?.iteration ?? 1)),
+  );
+  const script = run.snapshot?.definition.steps?.find(
+    (s) => s.id === step.id && s.typescript,
   );
   const timeline = useRef<HTMLDivElement>(null);
   const id = attempt && attemptId(attempt);
@@ -373,7 +393,7 @@ function Panel({
             <>
               <Field
                 label="Resolved inputs and sources"
-                value={attempt?.inputs}
+                value={attempt?.inputs ?? attempt?.resources?.inputs}
               />
               <Field label="Run inputs" value={run.snapshot?.inputs} />
               <Field label="Prompt" value={attempt?.prompt} />
@@ -414,6 +434,21 @@ function Panel({
                       ?.command
                   }
                 />
+              )}
+              {script?.scriptFile && (
+                <>
+                  <Field
+                    label="Input mapping"
+                    value={script.typescript?.inputs}
+                  />
+                  <Field
+                    label={script.scriptFile}
+                    value={run.snapshot?.files?.[script.scriptFile]}
+                  />
+                </>
+              )}
+              {attempt?.deployment && (
+                <Field label="Deployment" value={attempt.deployment} />
               )}
               <Field label="Nested call" value={attempt?.subworkflow} />
               <Field label="Model" value={attempt?.model} />
