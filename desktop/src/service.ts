@@ -38,7 +38,7 @@ export interface Run extends Visibility {
   title?: string;
   project?: string;
   workflow?: string;
-  decisions?: { title: string; stepId: string }[];
+  decisions?: (Visibility & { title: string; stepId: string })[];
   workspace?: import("./Projects").Workspace;
   snapshot?: {
     source?: { project?: string };
@@ -119,6 +119,13 @@ export function useService() {
             .map((run) => ({
               ...run,
               steps: run.steps.filter((step) => !restricted(step)),
+              decisions: run.decisions?.filter(
+                (decision) =>
+                  !restricted(decision) &&
+                  run.steps.some(
+                    (step) => step.id === decision.stepId && !restricted(step),
+                  ),
+              ),
             })),
           events: [...previous.events, ...events],
         }));

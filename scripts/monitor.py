@@ -41,7 +41,9 @@ async def monitor(app, socket_path):
     failed = run(184, "Relay", "Prevent duplicate exports", "failed", steps)
     deploy = run(183, "FilmHub", "Deploy & verify", "paused", [
         step("Build", "succeeded"), step("Approval", "waiting", reason="Awaiting owner approval")])
-    deploy["decisions"] = [dict(stepId="Approval", title="Approve production deploy")]
+    secret = "NEVER_SHOW_THIS"
+    deploy["decisions"] = [dict(stepId="Approval", title="Approve production deploy"),
+                           dict(stepId="Approval", title=secret, visibility="restricted")]
     review = run(185, "Relay", "Fix duplicate exports", "running", [
         step("Run tests", "succeeded"),
         step("Codex", "running", reason="Tracing the export key"),
@@ -66,6 +68,7 @@ async def monitor(app, socket_path):
         await ws.send(json.dumps(dict(cursor=1, runs=runs, events=[assertion])))
         await asyncio.to_thread(app.expect, "Needs attention", "Active runs", "Recent runs",
                                 "Prevent duplicate exports", "Failed", "Relay")
+        assert secret not in app.evaluate("return document.body.innerHTML")
         app.click("Prevent duplicate exports")
         app.expect("Implement fix", "Run tests", "Concurrent requests failed",
                    "Exit code 1 routes back to Implement fix", "tests/export.test.ts:42",
@@ -115,7 +118,6 @@ async def monitor(app, socket_path):
         app.click("Iteration 2 · Attempt 1")
         app.expect("Recheck export")
         assert "Inspect file 41" not in app.text()
-        secret = "NEVER_SHOW_THIS"
         codex["attempts"][-1].update(
             workspace="/work/relay", branch="fix/482", profile="Read-only", subworkflow="Multi-Agent Review",
             inputs=[dict(value="e862f10", source="Implement fix.outputs.head"),
