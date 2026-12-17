@@ -789,6 +789,16 @@ async fn print_sessions_retain_only_explicit_context_and_broker_tools() {
             );
         }
         assert!(!frame.to_string().contains("synthetic-delivery"));
+        assert!(!frame.to_string().contains("private@example.org"));
+        assert!(
+            frame["events"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|e| e["kind"] == "agentMessage"
+                    && e["data"]["turnNumber"] == 2
+                    && e["data"]["provider"] == provider)
+        );
     }
 }
 

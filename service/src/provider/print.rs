@@ -318,7 +318,7 @@ impl Provider for Cli {
         let (deadline, turns) = budget(config);
         let mut input = prompt.to_owned();
         let schema = action_schema().to_string();
-        for _ in 0..turns {
+        for turn in 1..=turns {
             host.check()?;
             let mut args = self.args.to_vec();
             args.extend([
@@ -384,7 +384,7 @@ impl Provider for Cli {
                         activity = true;
                         host.event(
                             "agentMessage",
-                            json!({"text":"Receiving structured response."}),
+                            json!({"provider":self.name,"turnNumber":turn,"text":format!("{} · Turn {turn} of {turns} · Receiving structured response",self.name)}),
                         )?;
                     }
                     Event::Result(actual, action) => {
