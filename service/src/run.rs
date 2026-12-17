@@ -112,6 +112,35 @@ impl Attempt {
 }
 
 impl Run {
+    // Only the broker records a Journal Attempt. User data or a review
+    // verdict with the same JSON shape cannot authorize removal.
+    pub(crate) fn verified_merge(&self, head: &str, target: &str) -> bool {
+        self.steps.iter().any(|step| {
+            step.iterations
+                .iter()
+                .any(|child| child.verified_merge(head, target))
+                || step.attempts.iter().any(|a| {
+                    let (Some(args), Some(result)) = (&a.resources, &a.outputs) else {
+                        return false;
+                    };
+                    a.status == Status::Succeeded
+                        && a.intervention.is_none()
+                        && a.external
+                            .as_ref()
+                            .is_some_and(|op| op.kind == external::Kind::Journal)
+                        && args["action"] == "merge"
+                        && args["head"] == head
+                        && args["reviewedHead"] == head
+                        && args["target"] == target
+                        && result["head"] == head
+                        && result["target"] == target
+                        && result["repository"] == args["repository"]
+                        && result["status"] == "merged"
+                        && result["mergeRevision"].is_string()
+                })
+        })
+    }
+
     pub(crate) fn uncertain_effect(&mut self) -> bool {
         self.unresolved_deployment().is_some()
             || self

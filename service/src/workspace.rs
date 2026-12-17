@@ -194,10 +194,10 @@ impl Workspace {
         );
         Ok((checkout, dir))
     }
-    pub(crate) fn open_private(&self) -> Result<fs::File> {
+    pub(crate) fn open_for_step(&self, read_only: bool) -> Result<fs::File> {
         use std::os::unix::fs::OpenOptionsExt;
         ensure!(
-            self.mode != WorkspaceMode::Current,
+            read_only || self.mode != WorkspaceMode::Current,
             "Command requires a private Workspace"
         );
         let dir = fs::OpenOptions::new()
@@ -299,7 +299,7 @@ impl Workspace {
             .is_empty())
     }
 
-    fn merged(&self, head: &str, parent: Option<&Workspace>) -> bool {
+    fn merged(&self, head: &str, parent: Option<&Workspace>, run: &Run) -> bool {
         if let Some(parent) = parent {
             parent
                 .git(&[
@@ -310,16 +310,17 @@ impl Workspace {
                 ])
                 .is_ok()
         } else {
-            git(
-                &self.source,
-                &[
-                    "merge-base",
-                    "--is-ancestor",
-                    head,
-                    &format!("refs/heads/{}", self.target),
-                ],
-            )
-            .is_ok()
+            run.verified_merge(head, &self.target)
+                || git(
+                    &self.source,
+                    &[
+                        "merge-base",
+                        "--is-ancestor",
+                        head,
+                        &format!("refs/heads/{}", self.target),
+                    ],
+                )
+                .is_ok()
         }
     }
 
@@ -358,7 +359,11 @@ impl Workspace {
             .any(|l| !l.starts_with("H ") || l.starts_with("H 160000"))
         {
             Some("Hidden index changes or submodules")
-        } else if !self.merged(result["head"].as_str().context("Missing commit")?, parent) {
+        } else if !self.merged(
+            result["head"].as_str().context("Missing commit")?,
+            parent,
+            run,
+        ) {
             Some("Commit unmerged or target unavailable")
         } else if !self
             .git(&["fsck", "--no-progress", "--no-reflogs", "--unreachable"])?
@@ -429,7 +434,7 @@ impl Service {
         for child in latest.parallel_workspaces() {
             let head = child.clean_head()?;
             ensure!(
-                child.merged(&head, Some(parent)),
+                child.merged(&head, Some(parent), run),
                 "Parallel commit unmerged"
             );
             fs::remove_dir_all(&child.path)?;
@@ -551,7 +556,7 @@ impl Service {
 // alternates, remotes or paths from another writer are shared with its tools.
 impl Workspace {
     pub(crate) fn fork(&self, base: &str, history: &[u8]) -> Result<(Self, TempDir)> {
-        self.open_private()?;
+        self.open_for_step(false)?;
         let dir = tempfile::Builder::new()
             .prefix("branch-")
             .rand_bytes(16)

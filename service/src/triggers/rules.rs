@@ -124,6 +124,7 @@ impl Subscription {
             db,
             &Request {
                 subscription: Some(id),
+                workspace: Default::default(),
                 info,
                 inputs: inputs
                     .as_ref()

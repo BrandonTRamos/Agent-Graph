@@ -136,7 +136,7 @@ pub(super) fn spawn_with_pack(
     config: &Value,
     pack: Option<&File>,
 ) -> Result<super::Guard> {
-    let workspace = ws.open_private()?;
+    let workspace = ws.open_for_step(profile == "readOnly")?;
     let info = super::teardown::record()?;
     let cwd = Path::new(config["cwd"].as_str().unwrap_or("."));
     ensure!(

@@ -780,3 +780,31 @@ async fn developer_runs_host_selected_python_without_host_home() {
         "{run}"
     );
 }
+
+#[tokio::test]
+async fn project_workflow_checkout_choice_survives_trigger_admission() {
+    for mode in ["current", "existing"] {
+        let f = Fixture::new().await;
+        fs::write(f.repo.path().join("src/local"), "uncommitted").unwrap();
+        let source = json!({"file":"test.workflow.json","project":f.repo.path()});
+        let check = step(if mode == "current" {
+            "cat local; test ! -w local"
+        } else {
+            "test ! -e local"
+        });
+        let def = json!({"version":1,"name":"Build","overlap":{"policy":"queue"},"inputs":{"type":"object","properties":{}},"steps":[check]});
+        let saved = request(
+            &f.state,
+            json!({"op":"saveWorkflow","source":source,"definition":def}),
+        )
+        .await;
+        assert!(saved["revision"].is_string(), "{saved}");
+        let reply=request(&f.state,json!({"op":"startWorkflow","source":source,"inputs":{},"mode":mode,"branch":(mode=="existing").then_some("main"),"retentionDays":17})).await;
+        let run = &reply["run"];
+        assert_eq!(run["workspace"]["mode"], mode, "{reply}");
+        assert_eq!(run["workspace"]["retentionDays"], 17);
+        request(&f.state,json!({"op":"decide","id":run["id"],"decision":run["authorization"]["pending"]["id"],"approve":true,"reason":"Disposable project"})).await;
+        let done = f.done().await;
+        assert_eq!(done["status"], "succeeded", "{done}");
+    }
+}

@@ -8,6 +8,13 @@ use rusqlite::OptionalExtension;
 use serde_json::{Value, json};
 use std::{env, fs, path::PathBuf, sync::LazyLock};
 
+#[derive(Default, serde::Serialize, serde::Deserialize)]
+pub(crate) struct WorkspaceChoice {
+    mode: agent_graph_api::WorkspaceMode,
+    branch: Option<String>,
+    retention_days: Option<u16>,
+}
+
 impl super::Service {
     // File access and schema validation must not hold the scheduler's store lock.
     pub fn workflow_action(
@@ -130,6 +137,9 @@ impl super::Service {
                 Ok(reply)
             }
             Operation::StartWorkflow {
+                mode,
+                branch,
+                retention_days,
                 trigger,
                 source,
                 inputs,
@@ -157,7 +167,24 @@ impl super::Service {
                 } else {
                     capture(source, inputs, revision)?
                 };
-                self.admit(snapshot, &actor, grant, trigger)
+                let custom = mode != agent_graph_api::WorkspaceMode::Isolated
+                    || branch.is_some()
+                    || retention_days.is_some();
+                ensure!(
+                    !custom || (grant.is_none() && snapshot.source.project.is_some()),
+                    "Workspace selection requires a person and a registered Project"
+                );
+                self.admit(
+                    snapshot,
+                    &actor,
+                    grant,
+                    trigger,
+                    WorkspaceChoice {
+                        mode,
+                        branch,
+                        retention_days,
+                    },
+                )
             }
             _ => unreachable!(),
         }
@@ -167,6 +194,7 @@ impl super::Service {
         snapshot: Snapshot,
         actor: &str,
         request: Option<i64>,
+        choice: WorkspaceChoice,
     ) -> Result<Value> {
         if let Some(path) = &snapshot.source.project {
             let path = path.canonicalize()?;
@@ -182,18 +210,30 @@ impl super::Service {
                 )
                 .optional()?;
             if let Some(project) = project {
+                if choice.mode == agent_graph_api::WorkspaceMode::Current {
+                    ensure!(
+                        !snapshot.has_command_where(|s| s["profile"] != "readOnly"),
+                        "Current checkout is read-only. Select a private Workspace for writers."
+                    );
+                }
                 return self.start_in_workspace(
                     project,
                     path,
-                    agent_graph_api::WorkspaceMode::Isolated,
-                    None,
-                    None,
+                    choice.mode,
+                    choice.branch,
+                    choice.retention_days,
                     |store, workspace| {
                         store.start_workflow(snapshot, actor, request, Some(workspace))
                     },
                 );
             }
         }
+        ensure!(
+            choice.mode == agent_graph_api::WorkspaceMode::Isolated
+                && choice.branch.is_none()
+                && choice.retention_days.is_none(),
+            "Register the Project first"
+        );
         self.store
             .lock()
             .unwrap()

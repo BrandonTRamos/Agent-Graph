@@ -94,6 +94,12 @@ impl Store {
         request: Option<i64>,
         workspace: Option<crate::workspace::Workspace>,
     ) -> Result<Value> {
+        if let Some(ws) = &workspace {
+            anyhow::ensure!(
+                !Self::occupied(&self.0, 0, ws)?,
+                "Checkout in use by another Run"
+            );
+        }
         let policy = crate::approval::Policy::load(&self.0, &snapshot.key())?;
         let authorization = crate::approval::Authorization::new(&snapshot, policy);
         self.create(request, |db, id, host, at| {

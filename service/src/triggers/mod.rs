@@ -72,6 +72,8 @@ use std::sync::Arc;
 
 #[derive(Serialize, Deserialize)]
 struct Request {
+    #[serde(default)]
+    workspace: workflow::WorkspaceChoice,
     info: Value,
     inputs: Value,
     actor: String,
@@ -133,12 +135,13 @@ impl Service {
         actor: &str,
         grant: Option<&Grant>,
         trigger: Option<String>,
+        workspace: workflow::WorkspaceChoice,
     ) -> Result<Value> {
         let _guard = self.admission.lock().unwrap();
         if snapshot.definition.get("overlap").is_none()
             && snapshot.definition.get("triggers").is_none()
         {
-            return self.launch(snapshot, actor, None);
+            return self.launch(snapshot, actor, None, workspace);
         }
         crate::execution::public_data(&snapshot.inputs)?;
         let id = {
@@ -149,6 +152,7 @@ impl Service {
                 &Request {
                     info: json!({"trigger":trigger,"source":snapshot.source,"generation":Policy::load(&tx,&snapshot.key())?.generation,"sourceKind":if grant.is_some(){"agent"}else{"manual"}}),
                     subscription: None,
+                    workspace,
                     actor: actor.into(),
                     inputs: snapshot.inputs.clone(),
                     revision: Some(snapshot.revision.clone()),
@@ -190,6 +194,9 @@ impl Service {
                     &key,
                     &Operation::StartWorkflow {
                         trigger: None,
+                        mode: Default::default(),
+                        branch: None,
+                        retention_days: None,
                         source: source.clone(),
                         inputs: request.inputs.clone(),
                         revision: None,
@@ -298,7 +305,7 @@ impl Service {
                 // queued until its command claim is gone, including after restart.
                 if store.matching(&snapshot)?.is_empty() {
                     drop(store);
-                    return self.launch(snapshot, &request.actor, Some(id));
+                    return self.launch(snapshot, &request.actor, Some(id), request.workspace);
                 }
             }
             if !active.is_empty() || !previous.is_empty() {
@@ -321,7 +328,7 @@ impl Service {
                 return Ok(reply);
             }
         }
-        self.launch(snapshot, &request.actor, Some(id))
+        self.launch(snapshot, &request.actor, Some(id), request.workspace)
     }
 
     fn drain_requests(self: &Arc<Self>) -> Result<()> {

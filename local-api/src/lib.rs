@@ -132,6 +132,11 @@ pub enum Operation {
     },
     WorkflowSchema,
     StartWorkflow {
+        #[serde(default)]
+        mode: WorkspaceMode,
+        branch: Option<String>,
+        #[serde(rename = "retentionDays")]
+        retention_days: Option<u16>,
         trigger: Option<String>,
         source: Source,
         inputs: Value,

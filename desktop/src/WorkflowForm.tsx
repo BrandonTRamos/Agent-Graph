@@ -143,6 +143,9 @@ export function WorkflowForm({
       if (workflow && schema) {
         const operation = {
           op: "startWorkflow",
+          mode: new FormData(form).get("workspace-mode") ?? "isolated",
+          branch: new FormData(form).get("workspace-branch") || undefined,
+          retentionDays: new FormData(form).get("workspace-days") ? Number(new FormData(form).get("workspace-days")) : undefined,
           source,
           revision: workflow.revision,
           trigger: trigger || undefined,
@@ -343,6 +346,16 @@ export function WorkflowForm({
                       </small>
                     </>
                   )}
+                  {workflow && source?.project && <fieldset>
+                    <legend>Workspace</legend>
+                    <label>Checkout<select name="workspace-mode">
+                    <option value="isolated">Generated branch</option>
+                    <option value="existing">Existing branch in a private copy</option>
+                    <option value="current">Current checkout (read-only)</option>
+                    </select></label>
+                    <label>Local branch (leave blank for current)<input name="workspace-branch"/></label>
+                    <label>Retention days<input type="number" name="workspace-days" placeholder="7" min="0" max="65535"/></label>
+                  </fieldset>}
                   {workflow && (
                     <button
                       type="button"

@@ -30,3 +30,5 @@ Use the [local socket and event cursor](linux.md#public-local-protocol). Run IDs
 | `{"op":"inspectWorkspace","id":1}` | Live Git details, `retainUntil` in Unix milliseconds when applicable and a `blocked` reason or null. |
 | `{"op":"recoverWorkspace","id":1}` | Updated `run` with automatic removal disabled. |
 | `{"op":"cleanWorkspace","id":1}` | Updated `run` if the private copy was safely removed. |
+
+Open a registered Project Workflow to choose the checkout and retention days. These options travel with a queued manual request. Current checkout exposes local changes read-only and cannot be selected by an agent. Use Existing branch for a private writable copy. A verified GitHub merge for the exact reviewed head and target can also establish merge status. See [ADR 0015](adr/0015-run-workspaces.md).
