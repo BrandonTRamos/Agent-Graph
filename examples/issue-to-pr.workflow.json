@@ -1,6 +1,10 @@
 {
   "version": 1,
   "name": "Issue to PR",
+  "description": "Read a GitHub issue, implement and review the fix, then open or update a PR until checks and reviews pass. Ask before merging and verify deployment of the merge commit.",
+  "metadata": {
+    "role": "workflow"
+  },
   "inputs": {
     "type": "object",
     "properties": {
@@ -53,6 +57,14 @@
   "steps": [
     {
       "id": "readiness",
+      "name": "Check GitHub access",
+      "position": {
+        "editorGroup": "1. Preflight"
+      },
+      "metadata": {
+        "summary": "Check permissions for the selected repository.",
+        "internal": false
+      },
       "profile": "readOnly",
       "github": {
         "action": "readiness",
@@ -76,12 +88,23 @@
       },
       "next": [
         {
-          "to": "issue"
+          "to": "issue",
+          "metadata": {
+            "label": "Access checked"
+          }
         }
       ]
     },
     {
       "id": "issue",
+      "name": "Read the GitHub issue",
+      "position": {
+        "editorGroup": "1. Preflight"
+      },
+      "metadata": {
+        "summary": "Fetch the title and description to guide implementation.",
+        "internal": false
+      },
       "profile": "readOnly",
       "github": {
         "action": "readIssue",
@@ -118,12 +141,23 @@
       },
       "next": [
         {
-          "to": "preflight"
+          "to": "preflight",
+          "metadata": {
+            "label": "Issue loaded"
+          }
         }
       ]
     },
     {
       "id": "preflight",
+      "name": "Verify the starting commit",
+      "position": {
+        "editorGroup": "1. Preflight"
+      },
+      "metadata": {
+        "summary": "Stop if the checkout differs from the selected base commit.",
+        "internal": true
+      },
       "profile": "readOnly",
       "command": {
         "argv": [
@@ -166,12 +200,23 @@
       },
       "next": [
         {
-          "to": "delivery"
+          "to": "delivery",
+          "metadata": {
+            "label": "Base confirmed"
+          }
         }
       ]
     },
     {
       "id": "delivery",
+      "name": "Deliver the fix for review",
+      "position": {
+        "editorGroup": "2. Deliver the Fix"
+      },
+      "metadata": {
+        "summary": "Try up to five delivery passes, using failed CI checks to guide repairs to the same PR.",
+        "internal": false
+      },
       "subworkflow": {
         "scope": "project",
         "file": "delivery-pass.workflow.json",
@@ -213,7 +258,10 @@
       },
       "next": [
         {
-          "to": "merge"
+          "to": "merge",
+          "metadata": {
+            "label": "Checks and reviews passed"
+          }
         }
       ],
       "loop": {
@@ -227,6 +275,14 @@
     },
     {
       "id": "merge",
+      "name": "Approve and merge the PR",
+      "position": {
+        "editorGroup": "3. Merge & Verify"
+      },
+      "metadata": {
+        "summary": "Ask for human approval to merge the reviewed commit after GitHub checks and reviews pass.",
+        "internal": false
+      },
       "profile": "maintainer",
       "github": {
         "action": "merge",
@@ -256,13 +312,24 @@
       },
       "next": [
         {
-          "to": "verify"
+          "to": "verify",
+          "metadata": {
+            "label": "PR merged"
+          }
         }
       ],
       "approval": "Merge this reviewed head after checking the required CI and GitHub reviews?"
     },
     {
       "id": "verify",
+      "name": "Verify deployment",
+      "position": {
+        "editorGroup": "3. Merge & Verify"
+      },
+      "metadata": {
+        "summary": "Confirm that the merge commit deployed to the requested environment and return the deployment URL.",
+        "internal": false
+      },
       "profile": "readOnly",
       "github": {
         "action": "verifyDeployment",

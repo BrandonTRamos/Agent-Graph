@@ -98,7 +98,12 @@ export interface Run extends Visibility {
     source?: { project?: string; file?: string };
     inputs?: unknown;
     children?: Record<string, Run["snapshot"]>;
-    definition: { name: string; steps?: Definition[] };
+    definition: {
+      name: string;
+      description?: string;
+      metadata?: Record<string, unknown>;
+      steps?: Definition[];
+    };
   };
   status: Status;
   coordinator: string;
@@ -116,8 +121,27 @@ export interface Definition {
   command?: import("./editor/Command").Command;
   id: string;
   name?: string;
-  position?: { x: number; y: number };
-  next?: { to: string }[];
+  description?: string;
+  metadata?: Record<string, unknown>;
+  agent?: { provider: string; model: string; effort: string };
+  github?: { action: string; repository: string; [key: string]: unknown };
+  review?: { repository: string; strategy: string; [key: string]: unknown };
+  approval?: string;
+  profile?: unknown;
+  waitSeconds?: number;
+  parallel?: unknown;
+  result?: Record<string, unknown>;
+  position?: { x?: number; y?: number; editorGroup?: string };
+  next?: {
+    to: string;
+    when?: {
+      ref: string;
+      exists?: boolean;
+      equals?: unknown;
+      fallback?: unknown;
+    };
+    metadata?: Record<string, unknown>;
+  }[];
 }
 export interface Step extends Visibility, Definition {
   iterations?: Run[];
@@ -224,6 +248,61 @@ export type ProjectOp =
 export type AccessOp =
   "access" | "setTriggers" | "setTrust" | "grant" | "revoke" | "reimport";
 type Source = import("./editor/definition").Source;
+type WorkflowScope = "global" | "project";
+
+export interface WorkflowCatalogStep {
+  id: string;
+  name?: string;
+  kind:
+    | "agent"
+    | "review"
+    | "command"
+    | "github"
+    | "typescript"
+    | "deployment"
+    | "subworkflow"
+    | "loop"
+    | "parallel"
+    | "wait"
+    | "data";
+  group?: string;
+  internal: boolean;
+  summary?: string;
+  approval: boolean;
+  subworkflowFile?: string;
+  subworkflowScope?: WorkflowScope;
+  loopMaxIterations?: number;
+}
+
+export interface WorkflowCatalogEntry {
+  source: Source;
+  scope: WorkflowScope;
+  projectId?: number;
+  projectName?: string;
+  name: string;
+  description?: string;
+  steps: WorkflowCatalogStep[];
+  stepCount: number;
+  keyStepCount: number;
+  inputCount: number;
+  triggerCount: number;
+  hasApprovals: boolean;
+  subworkflows: {
+    stepId: string;
+    stepName?: string;
+    file: string;
+    scope: WorkflowScope;
+    isLoop: boolean;
+  }[];
+  usedBy: string[];
+  isSubworkflow: boolean;
+  error?: string;
+}
+
+export interface WorkflowCatalogResponse {
+  workflows: WorkflowCatalogEntry[];
+}
+
 type Operation =
   | Extension
   | DecisionAction
@@ -234,6 +313,7 @@ type DesktopOperation =
   | Operation
   | { op: ProjectOp; [field: string]: unknown }
   | { op: AccessOp; source: Source; [field: string]: unknown }
+  | { op: "listWorkflows" }
   | { op: "loadWorkflow"; source: Source }
   | {
       op: "saveWorkflow" | "validateWorkflow";

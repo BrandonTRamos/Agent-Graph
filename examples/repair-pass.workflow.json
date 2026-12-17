@@ -1,6 +1,11 @@
 {
   "version": 1,
   "name": "Implement, test and review",
+  "description": "Try one fix for the issue. Build and test the new commit, then send it for independent review. Return the approved commit or feedback for another attempt.",
+  "metadata": {
+    "role": "subworkflow",
+    "internal": true
+  },
   "inputs": {
     "type": "object",
     "properties": {
@@ -43,6 +48,14 @@
   "steps": [
     {
       "id": "implement",
+      "name": "Implement or repair the fix",
+      "position": {
+        "editorGroup": "1. Implement & Test"
+      },
+      "metadata": {
+        "summary": "Astra commits a new revision using the issue, CI failures and feedback from earlier attempts.",
+        "internal": false
+      },
       "profile": "developer",
       "agent": {
         "provider": "codex",
@@ -66,12 +79,23 @@
       },
       "next": [
         {
-          "to": "candidate"
+          "to": "candidate",
+          "metadata": {
+            "label": "Fix committed"
+          }
         }
       ]
     },
     {
       "id": "candidate",
+      "name": "Check the new commit",
+      "position": {
+        "editorGroup": "1. Implement & Test"
+      },
+      "metadata": {
+        "summary": "Confirm the reported commit is checked out, differs from the base and previous attempt, and has no uncommitted changes.",
+        "internal": true
+      },
       "profile": "readOnly",
       "command": {
         "argv": [
@@ -116,12 +140,23 @@
       },
       "next": [
         {
-          "to": "build"
+          "to": "build",
+          "metadata": {
+            "label": "New commit confirmed"
+          }
         }
       ]
     },
     {
       "id": "build",
+      "name": "Build the project",
+      "position": {
+        "editorGroup": "1. Implement & Test"
+      },
+      "metadata": {
+        "summary": "Run the supplied build command and send failures back for repair.",
+        "internal": false
+      },
       "profile": "developer",
       "command": {
         "argv": [
@@ -169,12 +204,23 @@
       },
       "next": [
         {
-          "to": "test"
+          "to": "test",
+          "metadata": {
+            "label": "Build passed"
+          }
         }
       ]
     },
     {
       "id": "test",
+      "name": "Run the project tests",
+      "position": {
+        "editorGroup": "1. Implement & Test"
+      },
+      "metadata": {
+        "summary": "Run the supplied test command and keep the results for the next attempt.",
+        "internal": false
+      },
       "profile": "developer",
       "command": {
         "argv": [
@@ -222,12 +268,23 @@
       },
       "next": [
         {
-          "to": "verify"
+          "to": "verify",
+          "metadata": {
+            "label": "Tests passed"
+          }
         }
       ]
     },
     {
       "id": "verify",
+      "name": "Recheck the checkout",
+      "position": {
+        "editorGroup": "1. Implement & Test"
+      },
+      "metadata": {
+        "summary": "Confirm the build and tests left the same commit checked out and the working tree clean.",
+        "internal": true
+      },
       "profile": "readOnly",
       "command": {
         "argv": [
@@ -270,12 +327,23 @@
       },
       "next": [
         {
-          "to": "review"
+          "to": "review",
+          "metadata": {
+            "label": "Commit unchanged"
+          }
         }
       ]
     },
     {
       "id": "review",
+      "name": "Review the tested commit",
+      "position": {
+        "editorGroup": "2. Multi-Agent Review"
+      },
+      "metadata": {
+        "summary": "Ask specialist reviewers to inspect the change against the base commit and explain their verdict.",
+        "internal": false
+      },
       "subworkflow": {
         "scope": "project",
         "file": "multi-agent-review.workflow.json",
@@ -356,15 +424,29 @@
           "when": {
             "ref": "steps.review.outputs.approved",
             "equals": false
+          },
+          "metadata": {
+            "label": "Changes requested"
           }
         },
         {
-          "to": "accepted"
+          "to": "accepted",
+          "metadata": {
+            "label": "Approved"
+          }
         }
       ]
     },
     {
       "id": "repair",
+      "name": "Request another pass",
+      "position": {
+        "editorGroup": "2. Multi-Agent Review"
+      },
+      "metadata": {
+        "summary": "Return a failed build, test failure or review finding to the next implementation pass.",
+        "internal": true
+      },
       "result": {
         "retry": true
       },
@@ -383,6 +465,14 @@
     },
     {
       "id": "accepted",
+      "name": "Record the approved commit",
+      "position": {
+        "editorGroup": "2. Multi-Agent Review"
+      },
+      "metadata": {
+        "summary": "Keep the exact commit the reviewers approved for publication.",
+        "internal": true
+      },
       "result": {
         "reviewedHead": "{{ steps.review.outputs.reviewedHead }}"
       },
