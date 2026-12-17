@@ -842,11 +842,30 @@ async fn parallel_subworkflow_writers_integrate_only_after_validation() {
     assert!(saved["revision"].is_string(), "{saved}");
     request(
         &f.state,
-        json!({"op":"setTrust","source":source,"trust":"trusted"}),
+        json!({"op":"setTrust","source":source,"trust":"everyRun"}),
     )
     .await;
     let branches=["a","b"].map(|id| json!({"id":id,"steps":[{"id":"write","subworkflow":{"scope":"project","file":"write.workflow.json","inputs":{"name":"{{ branch.id }}"}},"outputs":schema,"milestone":"tested"}]}));
-    f.run(json!([{"id":"batch","parallel":{"concurrency":2,"branches":branches,"integration":{"validation":{"argv":["sh","-ec","test -f src/a && test -f src/b"]}}},"outputs":{"type":"object","properties":{"results":{"type":"array","items":{"type":"object","properties":{"id":{"type":"string"},"outputs":{"type":"object"}}}}},"required":["results"]}}])).await;
+    let first=f.run(json!([{"id":"batch","parallel":{"concurrency":2,"branches":branches,"integration":{"validation":{"argv":["sh","-ec","test -f src/a && test -f src/b"]}}},"outputs":{"type":"object","properties":{"results":{"type":"array","items":{"type":"object","properties":{"id":{"type":"string"},"outputs":{"type":"object"}}}}},"required":["results"]}}])).await;
+    let gate = |r: &Value| r["authorization"]["pending"].clone();
+    assert_eq!(gate(&first)["kind"], "start", "{first}");
+    let second = approve(&f.state, &first).await;
+    assert_eq!(gate(&second)["kind"], "start", "{second}");
+    assert_ne!(gate(&first)["id"], gate(&second)["id"]);
+    assert_eq!(
+        gate(&first)["call"]["inputs"]["name"],
+        "a",
+        "{}",
+        gate(&first)
+    );
+    assert_eq!(
+        gate(&second)["call"]["inputs"]["name"],
+        "b",
+        "{}",
+        gate(&second)
+    );
+    let running = approve(&f.state, &second).await;
+    assert_eq!(running["status"], "running", "{running}");
     let mut watch = f.watch().await;
     let mut ready = std::collections::HashSet::new();
     loop {
