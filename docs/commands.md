@@ -1,0 +1,59 @@
+# Run a Command Step
+
+Register a Git checkout in **Projects**. Create a Project Workflow for that directory. Select **Command** in the visual editor, then choose an Execution Profile, executable, individual arguments, working directory, public environment variables and timeout. Save and use **Test run**. Review the frozen execution and approve only the intended work.
+
+A Command needs a registered Project Workflow. The service runs it in the Run’s generated private Workspace. The default directory is its root. Use a relative directory without symlinks or parent traversal. An executable receives its arguments literally. The editor starts with `sh`, `-ec` and `pwd` as three separate fields. Replace the last field to write a shell script, or change the executable and arguments to run a tool directly.
+
+Each Attempt shows live standard output and standard error in **Activity**, the selected profile, command and allowed resources in **Details**, and the result in **Data**. The service continues while the app is closed. Cancellation waits for sandbox teardown. An interrupted command fails after service restart. Inspect the retained Workspace before retrying. A retry starts another Attempt in the same Workspace and can repeat effects.
+
+## Example Step
+
+This example requires a committed `src/test.c` with a C entry point. The generated binary remains in the private Workspace.
+
+```json
+{
+  "id": "check",
+  "profile": "developer",
+  "command": {
+    "argv": ["sh", "-ec", "gcc test.c -o test && ./test"],
+    "cwd": "src",
+    "environment": { "MODE": "unit" },
+    "timeoutSeconds": 60
+  },
+  "outputs": {
+    "type": "object",
+    "properties": {
+      "stdout": { "type": "string" },
+      "stderr": { "type": "string" },
+      "exitCode": { "type": "integer" },
+      "durationMs": { "type": "integer" },
+      "timedOut": { "type": "boolean" }
+    },
+    "required": ["stdout", "stderr", "exitCode", "durationMs", "timedOut"]
+  }
+}
+```
+
+A nonzero exit fails the Attempt. To route a known error to a repair Step, put an explicit exit-code condition first in **Routes**, for example `{"to":"repair","when":{"ref":"steps.check.outputs.exitCode","equals":1}}`. Multiple leading exit-code equality rules are supported. The repair Step can reference `{{ steps.check.outputs.stderr }}`. An unmatched failure stops the Run even if it has a default success route. A timeout records `timedOut: true`, a null exit code and partial diagnostics. It stops before output consumption. A program returning 124 has a real exit code and is distinct from a timeout.
+
+## Host support
+
+Restricted profiles use bubblewrap, private namespaces, no inherited environment, a pinned Workspace directory, selected system executables and libraries, private temporary storage and a seccomp filter inherited by descendants. There is no network, Unix socket access, credential injection or mounting of the Host home. Read-only and Developer can run repository code, including shell programs, within these same restrictions. Their tool lists describe the Host binaries exposed. Source files and Git history inside the Workspace are readable. Keep secrets out of repositories.
+
+| Profile | Access |
+| --- | --- |
+| Read-only | Read private files and Git history. Run shell commands, Git and basic analysis tools. Writes are confined to scratch space. |
+| Developer | Also write the private checkout and Git metadata, compile C with GCC 13, test and commit. No original checkout, remote or shared refs. |
+| Custom | Choose read-only or writable Workspace access and one or more of `cat`, `ls`, `grep`, `sleep`, `wc`, `mkdir`, `cp` and `touch`. Select a listed executable directly. Child creation is denied. |
+| Maintainer and Deployment | Blocked before payload execution. This Host has no broker for scoped delivery or infrastructure access. |
+| Full access | Can reach Host files, credentials and network outside Workflow controls. Requires a separate human decision even under Trusted. Applies to the Run unless remembered for the exact execution revision. |
+
+For a custom profile set `profile` to an object such as `{"workspace":"readOnly","tools":["ls"],"subprocesses":false,"network":false,"credentials":[]}`. Custom grants of subprocesses, other tools, network or credentials are unsupported. The service rejects unsupported combinations and missing enforcement without fallback.
+
+Environment names use uppercase letters, digits and underscores. `HOME`, `PWD`, `PATH` and `LD_*` are reserved. Custom profiles allow only `MODE`, `CI` and `AG_*`. Command settings and inputs are public Run data. Recognizable credential literals are rejected. The service filters credential-bearing lines before publishing or retaining output. Arbitrary unlabeled or encoded values cannot be recognized reliably. Never pass a secret as a public value.
+
+Output is streamed by complete lines, plus any final fragment. Each stream has a 256 KiB limit. The timeout defaults to 300 seconds and accepts 1 through 86400. Limits apply to file size, address space and open descriptors. These controls do not provide aggregate CPU, memory, disk or process quotas.
+
+## Reusing the execution boundary
+
+The service entry point is `execution::run`. Pass a verified private Workspace, the frozen profile, a validated command object, the Run's authorization and a cancellation/output callback. The callback receives `None` at cancellation checkpoints or a channel and filtered text. Returning an error terminates the sandbox. The result carries both streams, duration, timeout and exit status. Keep authorization and validation in the coordinator. A provider or script requiring additional runtimes, interactive input, trusted credential access or network mediation needs separate support before launch. Never fall back to a direct Host process.
