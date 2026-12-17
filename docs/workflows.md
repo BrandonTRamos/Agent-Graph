@@ -11,7 +11,7 @@ Copy the [example](../examples/review.workflow.json) to one of these locations.
 
 Choose **Open Workflow**, select the scope, enter the absolute repository directory for Project, and enter `review.workflow.json`. Select **Load Workflow**, fill in the issue number and approval, and select **Start Workflow**. On first launch inspect the execution changes, enter a reason and choose **Approve**. The review waits two seconds. True selects `ready`, false selects `fix`. This example uses local data and performs no delivery actions.
 
-For a [registered repository](workspaces.md), use the same checkout root in the Project form. Each Run captures the current Workflow files, including uncommitted edits, and creates a private Workspace from the checked-out local branch tip. Retry keeps both the snapshot and the Workspace. The Projects panel's branch and retention controls apply to **Start project Run** only. Global Workflows and unregistered directories still support data and wait Steps without a Workspace. Managed Workspaces cannot serve as Project directories.
+For a [registered repository](workspaces.md), use the same checkout root in the Project form. Each Run captures the current Workflow files, including uncommitted edits, and creates a private Workspace from the checked-out local branch tip. Retry keeps both the snapshot and the Workspace. Use the Projects panel for the Wait sample or the Open Workflow dialog for a Project Workflow to choose a checkout and retention. Global Workflows and unregistered directories still support data and wait Steps without a Workspace. Managed Workspaces cannot serve as Project directories.
 
 See [Triggers and overlap policies](triggers.md) to schedule Runs, map events and inspect queued requests.
 
