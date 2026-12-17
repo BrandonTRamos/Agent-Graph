@@ -63,6 +63,8 @@ By default, the service limits each Attempt to 64 turns with a 30-minute deadlin
 
 ## Contract evidence
 
+The separate [live delivery exercise](acceptance.md#live-github-delivery) used Codex for a real repair and two independent Claude Code sessions for read-only review. Both reviewers selected `claude-fable-5-2` with high effort requested.
+
 On 2026-12-17 UTC, all four opt-in tests passed on `b0816f4b6c9ee8defce4ce13a4f546c21e8e0228` using the installed sign-ins. Each workflow ran through the service in a separate disposable repository. No review or delivery operation was requested.
 
 `live_readiness` confirmed Codex sign-in. `live_codex` used Codex 0.178.0 with `gpt-6.3-astra` and `high` effort. Watch streamed a tool request, terminal output, tool completion, Workspace status and a validated result of `{"answer":"42"}`. The test read `42` from the new `answer` file in the private Developer Workspace and verified the original repository had no such file. The service cancelled the Run when Watch reported the same session ID on the resumed Step.

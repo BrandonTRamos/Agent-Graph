@@ -2,7 +2,7 @@
 
 [Issue to PR](../examples/issue-to-pr.workflow.json) finishes when GitHub Actions successfully deploys the **merge revision** to the **selected environment**. It never starts a deployment. The repository's push Workflow owns that action.
 
-**Live evidence pending.** The dedicated test repository and environment await approval. There is no live PR, check, review, merge or deployment evidence for this example yet. The procedure below makes real writes and uses provider subscriptions. Run it only in an approved disposable repository.
+**[Live Run 1 passed](acceptance.md#live-github-delivery)** with the [single-owner configuration](#single-owner-live-exercise). This exercise makes real writes and uses provider subscriptions. Run it only in an approved disposable repository.
 
 ## Verify offline
 
@@ -47,11 +47,19 @@ The GitHub suite runs the example against a local HTTP simulator and a temporary
    | [Repair Loop](../examples/repair-loop.workflow.json) and [repair pass](../examples/repair-pass.workflow.json) | Implementation, build, test and repair. Choose Codex, Claude Code or Antigravity CLI on `implement` with a supported model and effort. |
    | [Multi-Agent Review](../examples/multi-agent-review.workflow.json) | Independent read-only sessions. The repair pass assigns Codex to data isolation and Claude Code to concurrency. |
 
+## Single-owner live exercise
+
+On 17 December 2026 the private [test issue](https://github.com/BrandonTRamos/Agent-Graph-Test/issues/1) led to [PR #2](https://github.com/BrandonTRamos/Agent-Graph-Test/pull/2) and a [successful deployment](https://github.com/BrandonTRamos/Agent-Graph-Test/actions/runs/50054489157) to `ag-test`. See the [Run record](acceptance.md#live-github-delivery) for exact revisions, gate decisions, provider versions and limits. The saved copies differed from the example as follows.
+
+- The owner was the only collaborator and the plan did not support private branch protection. In the delivery pass, remove `request`, route `pull` directly to `inspect`, omit `waitForReview` and use a 240-second inspection timeout. Set deployment verification to 300 seconds. Keep both publication and merge gates. Never remove repository rules to run this variant.
+- Keep `gpt-6.3-astra` at high effort. Limit implementation to eight turns and 360 seconds. Constrain the Prompt to inspect the fixture, change only `sum.c`, test, commit and report HEAD. In the repair pass, use two specialized `claude-fable-5-2` reviewers at high effort. Assign functional correctness to one and C safety, portability and test integrity to the other.
+- Ignore `.agent-graph/` and `sum-test`. Use `gcc -std=c11 -Wall -Wextra -Werror sum.c test.c -o sum-test` and `./sum-test` locally and in the read-only PR job on the exact head. Verify that `ci` completed successfully for that head before releasing the merge gate. There were no required GitHub reviews. The two internal reports remained mandatory.
+
 ## Run and retain evidence
 
 1. Open **Issue to PR** on desktop or use MCP `loadWorkflow` and `startWorkflow` with the saved revision. Use **Fill from Project** to suggest the registered HEAD, target, new branch and granted repository. Review the values. Supply the repository, target branch, numeric issue, full lowercase base SHA, unused branch such as `agent-graph/issue-482`, trusted offline build and test commands, and `ag-test`. For example, use `make clean all` and `make test` for a compatible fixture. For Rust or npm, first provision the [offline SDK](commands.md#offline-sdk-export) and vendored dependencies. Git must ignore generated files.
 2. Review the frozen execution, inputs and isolated Workspace. Inspect each reached child before approving its execution. The readiness Step requires push access and the issue must be open. Compare the tested commit with both reports under **Iterations** and **Reviews**. The repair Loop must return `approved: true` and a full `reviewedHead`. A split decision or failed test returns evidence to the implementer. Each Loop pauses at five unsuccessful passes by default.
 3. Review the exact SHA before approving publication. A CI failure feeds filtered checks and job logs to a new repair Loop. Compare the freshly reviewed head at the next publication gate. The update must fast-forward the previous head on the same open PR. Pending GitHub reviews continue polling with capped backoff. Changes requested enter the repair Loop. A stale ref or unavailable checks stop delivery for inspection. Resolve the cause before retrying. A different candidate needs fresh tests and reviews.
-4. Have the collaborator review the final commit on GitHub. Compare its required checks, review decision and SHA with the merge gate. On approval the service rechecks the PR and sends that SHA. For an uncertain write inspect GitHub, then **Resume** to reconcile. Never start another Run to repeat a pending write.
+4. For the collaborator configuration, have the collaborator review the final commit on GitHub. Compare its required checks, review decision and SHA with the merge gate. On approval the service rechecks the PR and sends that SHA. For an uncertain write inspect GitHub, then **Resume** to reconcile. Never start another Run to repeat a pending write.
 5. Follow **verify** in Activity or MCP `watch`. Compare the deployment ID, exact environment and Actions revision with the resulting merge SHA. Use **Open Actions run** to inspect the evidence. If deployment fails, repair it separately and retry verification for the same revision. A retry here only reads GitHub.
 6. Retain the Run ID, issue and PR URLs, base, each reviewed and published SHA, check names, conclusions and links, review decisions, gate outcomes, merge SHA, deployment ID, environment, Actions URL and final status. Compare against GitHub before marking the live exercise complete. Exclude raw logs, credentials and signed URLs. Remove the disposable grant afterward.

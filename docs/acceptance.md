@@ -1,6 +1,6 @@
 # Linux MVP1 acceptance · 17 December 2026 UTC
 
-**Release remains blocked on live GitHub evidence.** The offline checks cover A01–A13. The Ubuntu guest ran the installed production desktop, service and MCP adapter without WebDriver. The separate installed smoke exercise uses a test desktop for automated WebDriver coverage. Live provider contracts are from the earlier revision identified below.
+**[Live issue-to-deployment delivery passed](#live-github-delivery) in the private test repository.** The offline checks cover A01–A13. The Ubuntu guest ran the installed production desktop, service and MCP adapter without WebDriver. The separate installed smoke exercise uses a test desktop for automated WebDriver coverage. The original offline suite, installed checks, provider contracts and live delivery used the revisions identified below.
 
 ## Reproduction
 
@@ -57,7 +57,24 @@ These results use the [MVP1 scenario definitions](specs/mvp1.md#release-acceptan
 
 **Prior evidence.** The four opt-in tests passed on `b0816f4b6c9ee8defce4ce13a4f546c21e8e0228` on 17 December 2026 UTC. The [provider contracts](agents.md#contract-evidence) checked Codex readiness and ran one disposable workflow per installed CLI with its existing sign-in. Codex 0.178.0 (`gpt-6.3-astra`, high), Claude Code 2.1.351 (`claude-haiku-5-5`, low) and Antigravity 1.5.32 (`gemini-4-hydrogen-low`, low) each returned `{"answer":"42"}`, resumed the same session and accepted Run cancellation. Codex streamed tool activity and wrote a file only in the private Workspace. Claude and Antigravity each asked for confirmation of 42 on resume. The current offline run did not repeat any paid sessions. These short checks did not exercise unattended token refresh, quota errors, expired sign-in or the Interrupt action.
 
-**Live delivery remains unverified.** No approved test repository or environment was available. No live issue, PR, checks, reviews, merge revision or deployment were produced. Follow [the dedicated repository procedure](issue-to-pr.md) once authorized. Offline results cannot establish live delivery.
+### Live GitHub delivery
+
+**Run 1 succeeded on 17 December 2026, 12:34:08–12:37:29 UTC.** The edited [Issue to PR example](issue-to-pr.md#single-owner-live-exercise) ran against a private, initially empty repository. The frozen root Workflow revision was `df06f62b1945d87d9889f96e3b791d23ca676a225bfc175d08f40a69dcdb8b26`. Evidence links require repository access.
+
+| Checkpoint | Observed evidence |
+| --- | --- |
+| Input | [Issue #1](https://github.com/BrandonTRamos/Agent-Graph-Test/issues/1), open at lookup. Base `main` at `5ff5759b54c9e41c959f8d35d38e5dd9692d0302`. The mixed-sign assertion failed at `test.c:9` before repair. |
+| Implementation | Codex 0.178.0, `gpt-6.3-astra`, high. Changed only `sum.c` in the isolated Workspace. Build and regression test both exited 0. Clean candidate `734a1058b4ebaf866120a6d83f6970cc4cc7317f`. |
+| Internal review | Claude Code 2.1.351, `claude-fable-5-2`, high requested. Watch showed two distinct, overlapping read-only sessions. Both reports pinned the base and candidate above. Correctness and C safety each returned `approve` with no findings. Combined `approved: true` on the first pass. |
+| Publication and CI | [PR #2](https://github.com/BrandonTRamos/Agent-Graph-Test/pull/2), `agent-graph/issue-1` into `main`. Published head and check rollup matched the reviewed commit. [ci](https://github.com/BrandonTRamos/Agent-Graph-Test/actions/runs/50054407472/job/154308787753) completed with `SUCCESS`. Merge recheck saw `CLEAN`, no reviews, null review decision and no required checks. |
+| Merge | One guarded merge. [4dcd6fd8655e8fd5657359b9d50474d7dec67468](https://github.com/BrandonTRamos/Agent-Graph-Test/commit/4dcd6fd8655e8fd5657359b9d50474d7dec67468) had the recorded base and reviewed head as parents. GitHub confirmed the PR merged and issue closed. |
+| Verification | [Actions run 50054489157](https://github.com/BrandonTRamos/Agent-Graph-Test/actions/runs/50054489157) on push to `main` completed successfully at the merge SHA. [Deploy job 154309061972](https://github.com/BrandonTRamos/Agent-Graph-Test/actions/runs/50054489157/job/154309061972) matched deployment `8632085267` in `ag-test`. Watch reported pending, then `succeeded` with `state: success`, `conclusion: success` and `timedOut: false`. |
+
+**Scope.** A temporary desktop test peer used the release service’s public socket. It simulated the five execution decisions and the publish and merge gates. No person approved these individual decisions. GitHub denied branch protection on this private plan (403). The sole collaborator was the owner. No reviewer was requested, no GitHub approval was submitted and `ci` was optional on GitHub. The test operator checked its success before releasing the simulated merge gate. Required-review enforcement, stale-head races and CI repair retain offline coverage. The deployment wrote and verified a runner-local release marker only. The Host scoped existing GitHub authentication to the disposable checkout and repository. The temporary grant and private memory-backed state were removed.
+
+**Service revisions.** Run 1 started at `a82be22d4e058f3d4768a749589c4e1def666183`. The bootstrap deployment revealed that GitHub attributed the status to the owner and the deployment to Actions. A regression reproduced the previous unknown result. At the publication gate the isolated service restarted on `c1c7d6d1033354c73c74cea8bd965af2de3a33ca` with identical Watch evidence. The same Run published, merged and [verified the linked check](github.md#verify-an-actions-deployment). The bootstrap deployment did not count.
+
+The confirmed merge returned the correct revision and `status: merged` alongside the pre-merge `state: OPEN`. Revision `2b3f731cfa6d57ce18b0267060977b86686b7465` corrects that field to `MERGED`. Verified offline without repeating the live merge. On that revision, 27 GitHub, 4 repair and 10 Trigger tests passed, including rejection of a different deployment ID and a failed check on the same SHA. Rust formatting and service Clippy with warnings denied passed.
 
 ## Installed checks and reboot
 
