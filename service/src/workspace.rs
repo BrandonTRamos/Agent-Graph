@@ -1,0 +1,395 @@
+use crate::{
+    Operation, Run, Service,
+    projects::{git, inspect},
+    run::Status,
+    store::Store,
+};
+use agent_graph_api::WorkspaceMode;
+use anyhow::{Context, Result, ensure};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::{fs, os::unix::fs::MetadataExt, path::PathBuf};
+use tempfile::TempDir;
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Workspace {
+    retention_days: u16,
+    recovered: bool,
+    pub cleaned: bool,
+    inode: u64,
+    pub project: i64,
+    source: PathBuf,
+    pub path: PathBuf,
+    mode: WorkspaceMode,
+    branch: String,
+    target: String,
+    base: String,
+}
+
+// Keep the disposable directory guard until the Run and its start event commit.
+pub fn prepare(
+    project: i64,
+    source: PathBuf,
+    mode: WorkspaceMode,
+    requested: Option<String>,
+    retention_days: u16,
+) -> Result<(Workspace, Option<TempDir>)> {
+    let repo = inspect(&source)?;
+    ensure!(
+        mode != WorkspaceMode::Current || requested.is_none(),
+        "Current checkout uses its checked out branch"
+    );
+    ensure!(
+        mode != WorkspaceMode::Existing || requested.is_some(),
+        "Choose an existing local branch"
+    );
+    let target = requested
+        .or_else(|| repo["branch"].as_str().map(str::to_owned))
+        .context("Select a local branch")?;
+    ensure!(
+        !target.starts_with('-')
+            && repo["branches"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|b| b == &target),
+        "Local branch unavailable. Refresh the project and select an existing branch."
+    );
+    let base = git(
+        &source,
+        &[
+            "rev-parse",
+            "--verify",
+            &format!("refs/heads/{target}^{{commit}}"),
+        ],
+    )
+    .context("Local branch unavailable")?;
+    if mode == WorkspaceMode::Current {
+        return Ok((
+            Workspace {
+                retention_days,
+                recovered: false,
+                cleaned: false,
+                inode: source.metadata()?.ino(),
+                project,
+                path: source.clone(),
+                source,
+                mode,
+                branch: target.clone(),
+                target,
+                base,
+            },
+            None,
+        ));
+    }
+    let parent = agent_graph_api::state_dir()?
+        .canonicalize()?
+        .join("workspaces");
+    fs::create_dir_all(&parent)?;
+    ensure!(
+        parent.canonicalize()? == parent,
+        "Workspace directory replaced"
+    );
+    let dir = tempfile::Builder::new()
+        .prefix("run-")
+        .rand_bytes(16)
+        .tempdir_in(parent)?;
+    let path = dir.path().to_path_buf();
+    let branch = if mode == WorkspaceMode::Existing {
+        target.clone()
+    } else {
+        format!(
+            "agent-graph/{}",
+            path.file_name().unwrap().to_string_lossy()
+        )
+    };
+    // A linked worktree would need write access to the source repository's metadata.
+    // Fetch only this pinned history, without sharing objects or inheriting a remote.
+    git(&path, &["init", "--template=", "-b", &branch])?;
+    git(
+        &path,
+        &[
+            "fetch",
+            "--no-tags",
+            "--no-write-fetch-head",
+            "--",
+            source.to_str().unwrap(),
+            &base,
+        ],
+    )
+    .context("Cannot copy the selected Git history")?;
+    git(&path, &["reset", "--hard", &base]).context("Cannot create the isolated checkout")?;
+    Ok((
+        Workspace {
+            retention_days,
+            recovered: false,
+            cleaned: false,
+            inode: path.metadata()?.ino(),
+            project,
+            source,
+            path,
+            mode,
+            branch,
+            target,
+            base,
+        },
+        Some(dir),
+    ))
+}
+
+impl Store {
+    pub fn load_run(&self, id: i64) -> Result<Run> {
+        let state: String = self
+            .0
+            .query_row("SELECT state FROM runs WHERE id=?", [id], |row| row.get(0))
+            .context("Unknown Run")?;
+        Ok(serde_json::from_str(&state)?)
+    }
+}
+
+impl Workspace {
+    fn retain_until(&self, run: &Run) -> Option<i64> {
+        if matches!(run.status, Status::Cancelled | Status::Failed)
+            && self.mode == WorkspaceMode::Isolated
+            && !self.recovered
+        {
+            run.finished_at
+                .map(|t| t + i64::from(self.retention_days) * 86_400_000)
+        } else {
+            None
+        }
+    }
+    pub fn verify(&self) -> Result<()> {
+        ensure!(!self.cleaned, "Workspace already cleaned");
+        ensure!(
+            self.path.canonicalize().ok().as_ref() == Some(&self.path)
+                && self.path.metadata()?.ino() == self.inode,
+            "Workspace missing or replaced"
+        );
+        if self.mode == WorkspaceMode::Current {
+            ensure!(
+                git(&self.path, &["symbolic-ref", "--short", "HEAD"])? == self.branch,
+                "Current branch changed"
+            );
+        } else {
+            let meta = self.path.join(".git");
+            ensure!(
+                meta.canonicalize()? == meta
+                    && meta.is_dir()
+                    && !meta.join("commondir").try_exists()?,
+                "Private Git directory changed"
+            );
+            // Do not run status with arbitrary writer-supplied filters or includes.
+            let config = git(
+                &self.path,
+                &["config", "--no-includes", "--file", ".git/config", "--list"],
+            )?;
+            ensure!(
+                config.lines().all(|entry| matches!(
+                    entry,
+                    "core.repositoryformatversion=0"
+                        | "core.filemode=true"
+                        | "core.logallrefupdates=true"
+                        | "core.bare=false"
+                ) || entry.starts_with("user.name=")
+                    || entry.starts_with("user.email=")),
+                "Private Git configuration changed. Recover and inspect manually."
+            );
+        }
+        Ok(())
+    }
+
+    fn git_busy(&self) -> Result<bool> {
+        let meta = self.path.join(".git");
+        for marker in [
+            "index.lock",
+            "HEAD.lock",
+            "packed-refs.lock",
+            "MERGE_HEAD",
+            "CHERRY_PICK_HEAD",
+            "REVERT_HEAD",
+            "rebase-apply",
+            "rebase-merge",
+            "sequencer",
+            "BISECT_START",
+        ] {
+            if meta.join(marker).try_exists()? {
+                return Ok(true);
+            }
+        }
+        Ok(meta
+            .join(format!("refs/heads/{}.lock", self.branch))
+            .try_exists()?)
+    }
+
+    fn dirty(&self) -> Result<bool> {
+        Ok(!git(
+            &self.path,
+            &[
+                "status",
+                "--porcelain",
+                "--ignored",
+                "-uall",
+                "--ignore-submodules=none",
+            ],
+        )?
+        .is_empty())
+    }
+
+    fn inspect(&self, run: &Run) -> Result<Value> {
+        self.verify()?;
+        let mut result = inspect(&self.path)?;
+        if self.mode != WorkspaceMode::Current {
+            result["dirty"] = json!(self.dirty()?);
+        }
+        let blocked = if self.mode == WorkspaceMode::Current {
+            Some("Pre-existing checkout")
+        } else if run.finished_at.is_none() {
+            Some("Run still active")
+        } else if result["dirty"] == true {
+            Some("Uncommitted changes")
+        } else if self.git_busy()? {
+            Some("Git operation in progress")
+        } else if result["branch"] != self.branch
+            || git(&self.path, &["for-each-ref", "--format=%(refname)"])?
+                != format!("refs/heads/{}", self.branch)
+            || self.path.join(".git/worktrees").try_exists()?
+        {
+            Some("Branch changed, extra refs or linked worktrees")
+        } else if git(&self.path, &["ls-files", "-v", "--stage"])?
+            .lines()
+            .any(|l| !l.starts_with("H ") || l.starts_with("H 160000"))
+        {
+            Some("Hidden index changes or submodules")
+        } else if git(
+            &self.source,
+            &[
+                "merge-base",
+                "--is-ancestor",
+                result["head"].as_str().unwrap(),
+                &format!("refs/heads/{}", self.target),
+            ],
+        )
+        .is_err()
+        {
+            Some("Commit unmerged or target unavailable")
+        } else if !git(
+            &self.path,
+            &["fsck", "--no-progress", "--no-reflogs", "--unreachable"],
+        )?
+        .is_empty()
+        {
+            Some("Unreachable work remains in Git")
+        } else {
+            None
+        };
+        result["blocked"] = json!(blocked);
+        result["retainUntil"] = json!(self.retain_until(run));
+        Ok(result)
+    }
+}
+
+impl Service {
+    pub fn sweep_workspaces(&self) -> Result<()> {
+        let ids = {
+            let store = self.store.lock().unwrap();
+            let mut query=store.0.prepare("SELECT id FROM runs WHERE json_extract(state,'$.workspace.mode')='isolated'
+                AND json_extract(state,'$.workspace.cleaned')=0 AND json_extract(state,'$.workspace.recovered')=0
+                AND json_extract(state,'$.status') IN ('cancelled','failed','succeeded') ORDER BY id")?;
+            query
+                .query_map([], |row| row.get(0))?
+                .collect::<Result<Vec<i64>, _>>()?
+        };
+        for id in ids {
+            // A missing project or uncertain Git result must not skip other Runs.
+            if self
+                .apply_workspace_action(id, Operation::CleanWorkspace { id }, true)
+                .is_ok()
+            {
+                self.changes.send_replace(());
+            }
+        }
+        Ok(())
+    }
+
+    pub fn workspace_action(&self, id: i64, op: Operation) -> Result<Value> {
+        self.apply_workspace_action(id, op, false)
+    }
+
+    fn apply_workspace_action(&self, id: i64, op: Operation, automatic: bool) -> Result<Value> {
+        let run = self.store.lock().unwrap().load_run(id)?;
+        let ws = run.workspace.as_ref().context("Run has no Workspace")?;
+        if automatic {
+            ensure!(
+                !ws.recovered
+                    && (run.status == Status::Succeeded
+                        || ws.retain_until(&run).is_some_and(|due| due <= crate::now())),
+                "Retention still active"
+            );
+        }
+        let recover = matches!(op, Operation::RecoverWorkspace { .. });
+        let inspected_head = if !recover {
+            let info = ws.inspect(&run)?;
+            if automatic && run.status == Status::Succeeded {
+                ensure!(info["head"] != ws.base, "No new commit to merge");
+            }
+            if matches!(op, Operation::InspectWorkspace { .. }) {
+                return Ok(info);
+            }
+            if let Some(reason) = info["blocked"].as_str() {
+                anyhow::bail!("{reason}")
+            }
+            info["head"]
+                .as_str()
+                .context("Missing Workspace commit")?
+                .to_string()
+        } else {
+            String::new()
+        };
+        // Git inspection runs outside the scheduler lock. Recheck ownership and
+        // lifecycle under lock so a retry or recovery cannot race removal.
+        let mut store = self.store.lock().unwrap();
+        let mut latest = store.load_run(id)?;
+        ensure!(
+            latest.finished_at.is_some() && latest.finished_at == run.finished_at,
+            "Run active or changed"
+        );
+        let current = latest.workspace.as_mut().context("Run has no Workspace")?;
+        ensure!(
+            current.mode != WorkspaceMode::Current,
+            "Pre-existing checkout"
+        );
+        ensure!(
+            !current.cleaned && current.recovered == ws.recovered,
+            "Workspace changed"
+        );
+        let kind = if recover {
+            ensure!(!current.recovered, "Already recovered");
+            current.recovered = true;
+            "workspaceRecovered"
+        } else {
+            current.verify()?;
+            // A large history check can take time. Reject changes made during it.
+            ensure!(
+                !current.git_busy()?
+                    && git(&current.path, &["rev-parse", "HEAD"])? == inspected_head
+                    && git(&current.path, &["symbolic-ref", "--short", "HEAD"])? == current.branch
+                    && !current.dirty()?,
+                "Workspace changed. Inspect again."
+            );
+            fs::remove_dir_all(&current.path).context("Could not remove the Workspace")?;
+            current.cleaned = true;
+            if let Some(effects) = &mut latest.remaining_effects {
+                effects.retain(|effect| {
+                    effect != &format!("Workspace retained at {}", current.path.display())
+                });
+            }
+            "workspaceCleaned"
+        };
+        let tx = store.0.transaction()?;
+        Store::save(&tx, &latest, vec![latest.event(kind, crate::now())])?;
+        tx.commit()?;
+        Ok(json!({"run":latest}))
+    }
+}

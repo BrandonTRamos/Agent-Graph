@@ -8,7 +8,7 @@ Use a Linux desktop with systemd user sessions, a current stable Rust toolchain 
 
 ```sh
 apt-get update
-apt-get install -y build-essential pkg-config libwebkit2gtk-4.1-dev libgtk-3-dev \
+apt-get install -y git build-essential pkg-config libwebkit2gtk-4.1-dev libgtk-3-dev \
   libssl-dev librsvg2-dev xvfb xauth dbus-daemon webkit2gtk-driver desktop-file-utils python3 python3-websockets
 ```
 
@@ -42,6 +42,8 @@ The installer copies both executables into `~/.local/bin`, registers a desktop l
 4. To verify boot recovery, start a longer wait, reboot, then inspect `journalctl --user -b -u agent-graph.service` and reopen the desktop. Verify the same deadline and Attempt. An overdue wait completes after service startup. A paused Run still needs **Resume**.
 
 For diagnosis, use `journalctl --user -u agent-graph.service`. Check that the app and service use the same absolute `XDG_STATE_HOME` (default `~/.local/state`). Stop and disable the service with `systemctl --user disable --now agent-graph.service`. This leaves history in place.
+
+See [Projects and Git Workspaces](workspaces.md) to register repositories, choose a Workspace and recover retained work.
 
 ## Public local protocol
 

@@ -1,0 +1,398 @@
+mod common;
+use common::*;
+use serde_json::{Value, json};
+use std::{fs, path::Path, process::Command};
+use tempfile::TempDir;
+
+fn git(path: &Path, args: &[&str]) -> String {
+    let output = Command::new("git")
+        .current_dir(path)
+        .args([
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=test@example.com",
+            "-c",
+            "commit.gpgsign=false",
+        ])
+        .args(args)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{args:?} {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    String::from_utf8(output.stdout).unwrap().trim().to_string()
+}
+fn repo() -> TempDir {
+    let dir = TempDir::new().unwrap();
+    git(dir.path(), &["init", "-b", "main"]);
+    fs::write(dir.path().join("file"), "committed").unwrap();
+    git(dir.path(), &["add", "."]);
+    git(dir.path(), &["commit", "-m", "base"]);
+    dir
+}
+async fn register(state: &TempDir, repo: &TempDir) -> Value {
+    let reply = request(state, json!({"op":"registerProject","path":repo.path()})).await;
+    assert!(reply["project"]["id"].is_number(), "{reply}");
+    reply["project"].clone()
+}
+#[tokio::test]
+async fn inspect_multiple_projects_after_restart_without_changing_checkouts() {
+    let state = TempDir::new().unwrap();
+    let service = launch(&state);
+    let a = repo();
+    let b = repo();
+    git(a.path(), &["branch", "other"]);
+    fs::write(a.path().join("file"), "unfinished").unwrap();
+    let first = register(&state, &a).await;
+    assert_eq!(first["branches"], json!(["main", "other"]));
+    assert_eq!(first["branch"], "main");
+    assert_eq!(first["dirty"], true);
+    assert_eq!(first, register(&state, &a).await);
+    let second = register(&state, &b).await;
+    assert_ne!(first["id"], second["id"]);
+    let invalid = request(&state, json!({"op":"registerProject","path":state.path()})).await;
+    assert!(invalid["error"].as_str().unwrap().contains("Git"));
+    drop(service);
+    let _restart = launch(&state);
+    let projects = request(&state, json!({"op":"projects"})).await;
+    assert_eq!(projects["projects"], json!([first, second]));
+    assert_eq!(
+        fs::read_to_string(a.path().join("file")).unwrap(),
+        "unfinished"
+    );
+}
+
+fn start(project: &Value) -> Value {
+    json!({"op":"startProject","project":project["id"],"seconds":60})
+}
+fn path(ws: &Value) -> &Path {
+    Path::new(ws["path"].as_str().unwrap())
+}
+
+#[tokio::test]
+async fn concurrent_runs_share_only_their_own_workspace_across_steps() {
+    let state = TempDir::new().unwrap();
+    let _service = launch(&state);
+    let repo = repo();
+    fs::write(repo.path().join("file"), "user draft").unwrap();
+    let p = register(&state, &repo).await;
+    let (a, b) = tokio::join!(request(&state, start(&p)), request(&state, start(&p)));
+    let one = &a["run"]["workspace"];
+    let two = &b["run"]["workspace"];
+    assert_eq!(one["mode"], "isolated", "{a}");
+    assert_eq!(one["base"], p["head"]);
+    assert_eq!(one["project"], p["id"]);
+    assert_ne!(one["branch"], two["branch"]);
+    assert_ne!(path(one), path(two));
+    for ws in [one, two] {
+        assert_eq!(git(path(ws), &["branch", "--show-current"]), ws["branch"]);
+        assert_eq!(git(path(ws), &["rev-parse", "HEAD"]), p["head"]);
+        assert_eq!(git(path(ws), &["remote"]), "");
+        assert!(path(ws).join(".git").is_dir());
+        assert!(!path(ws).join(".git/objects/info/alternates").exists());
+    }
+    fs::write(path(one).join("file"), "writer").unwrap();
+    git(path(one), &["commit", "-am", "candidate"]);
+    assert_eq!(
+        fs::read_to_string(path(two).join("file")).unwrap(),
+        "committed"
+    );
+    assert_eq!(git(repo.path(), &["branch", "--list"]), "* main");
+    assert_eq!(
+        fs::read_to_string(repo.path().join("file")).unwrap(),
+        "user draft"
+    );
+    let snapshot = request(&state, json!({"op":"watch","after":0})).await;
+    assert_eq!(snapshot["runs"].as_array().unwrap().len(), 2);
+    for event in snapshot["events"].as_array().unwrap() {
+        assert_eq!(event["kind"], "started");
+        assert_eq!(event["project"], p["id"]);
+    }
+}
+
+#[tokio::test]
+async fn explicitly_continue_a_branch_or_use_the_current_checkout() {
+    let state = TempDir::new().unwrap();
+    let _service = launch(&state);
+    let repo = repo();
+    git(repo.path(), &["branch", "topic"]);
+    git(repo.path(), &["commit", "--allow-empty", "-m", "ahead"]);
+    fs::write(repo.path().join("file"), "user draft").unwrap();
+    let p = register(&state, &repo).await;
+    let mut op = start(&p);
+    op["mode"] = json!("existing");
+    for missing in ["absent", "main~1", "--help", "refs/heads/main", ""] {
+        op["branch"] = json!(missing);
+        let reply = request(&state, op.clone()).await;
+        assert!(
+            reply["error"].as_str().unwrap().contains("branch"),
+            "{reply}"
+        );
+    }
+    op["branch"] = json!("topic");
+    let reply = request(&state, op).await;
+    let ws = &reply["run"]["workspace"];
+    assert_eq!(ws["branch"], "topic");
+    assert_eq!(
+        git(path(ws), &["rev-parse", "HEAD"]),
+        git(repo.path(), &["rev-parse", "topic"])
+    );
+    assert_ne!(path(ws), repo.path());
+    let mut op = start(&p);
+    op["mode"] = json!("current");
+    let checkout = request(&state, op.clone()).await;
+    assert_eq!(path(&checkout["run"]["workspace"]), repo.path());
+    assert!(request(&state, op).await["error"].is_string());
+    assert_eq!(git(repo.path(), &["branch", "--show-current"]), "main");
+    assert_eq!(
+        fs::read_to_string(repo.path().join("file")).unwrap(),
+        "user draft"
+    );
+}
+
+#[tokio::test]
+async fn aborted_copy_leaves_no_workspace_run_or_checkout_changes() {
+    let state = TempDir::new().unwrap();
+    let _service = launch(&state);
+    let repo = repo();
+    let p = register(&state, &repo).await;
+    // Damage an object in this fixture so Git fails after creating the destination.
+    let blob = git(repo.path(), &["rev-parse", "HEAD:file"]);
+    fs::remove_file(
+        repo.path()
+            .join(".git/objects")
+            .join(&blob[..2])
+            .join(&blob[2..]),
+    )
+    .unwrap();
+    let reply = request(&state, start(&p)).await;
+    assert!(reply["error"].is_string(), "{reply}");
+    assert_eq!(
+        request(&state, json!({"op":"watch","after":0})).await["cursor"],
+        0
+    );
+    assert_eq!(
+        fs::read_dir(state.path().join("agent-graph/workspaces"))
+            .unwrap()
+            .count(),
+        0
+    );
+    assert_eq!(git(repo.path(), &["branch", "--list"]), "* main");
+    assert_eq!(
+        fs::read_to_string(repo.path().join("file")).unwrap(),
+        "committed"
+    );
+}
+async fn action(state: &TempDir, run: &Value, op: &str) -> Value {
+    request(state, json!({"op":op,"id":run["id"]})).await
+}
+
+#[tokio::test]
+async fn dirty_cancellation_reports_retention_and_can_be_recovered_after_restart() {
+    let state = TempDir::new().unwrap();
+    let service = launch(&state);
+    let repo = repo();
+    let p = register(&state, &repo).await;
+    let run = &request(&state, start(&p)).await["run"];
+    let draft = path(&run["workspace"]).join("draft");
+    fs::write(&draft, "precious").unwrap();
+    let cancelled = action(&state, run, "cancel").await;
+    let inspection = action(&state, run, "inspectWorkspace").await;
+    assert_eq!(inspection["dirty"], true, "{inspection}");
+    assert_eq!(
+        inspection["retainUntil"].as_i64().unwrap()
+            - cancelled["run"]["finishedAt"].as_i64().unwrap(),
+        7 * 86400000
+    );
+    assert!(inspection["blocked"].as_str().unwrap().contains("changes"));
+    assert!(action(&state, run, "cleanWorkspace").await["error"].is_string());
+    let result = action(&state, run, "recoverWorkspace").await;
+    assert_eq!(result["run"]["workspace"]["recovered"], true, "{result}");
+    drop(service);
+    let _restart = launch(&state);
+    let snapshot = request(&state, json!({"op":"watch","after":0})).await;
+    assert_eq!(snapshot["events"][2]["kind"], "workspaceRecovered");
+    assert_eq!(snapshot["runs"][0]["workspace"]["recovered"], true);
+    assert_eq!(fs::read_to_string(draft).unwrap(), "precious");
+}
+
+#[tokio::test]
+async fn cleanup_requires_proof_of_ownership_clean_files_and_merged_history() {
+    let state = TempDir::new().unwrap();
+    let _service = launch(&state);
+    let repo = repo();
+    let p = register(&state, &repo).await;
+    let run = &request(&state, start(&p)).await["run"];
+    let work = path(&run["workspace"]);
+    assert!(action(&state, run, "cleanWorkspace").await["error"].is_string());
+    fs::write(work.join("file"), "change").unwrap();
+    fs::write(work.join(".gitignore"), "ignored").unwrap();
+    git(work, &["add", "."]);
+    git(work, &["commit", "-m", "candidate"]);
+    action(&state, run, "cancel").await;
+    let blocked = action(&state, run, "cleanWorkspace").await;
+    assert!(
+        blocked["error"].as_str().unwrap().contains("unmerged"),
+        "{blocked}"
+    );
+    git(repo.path(), &["fetch", work.to_str().unwrap(), "HEAD"]);
+    git(repo.path(), &["merge", "--ff-only", "FETCH_HEAD"]);
+    fs::write(work.join("ignored"), "new").unwrap();
+    assert!(action(&state, run, "cleanWorkspace").await["error"].is_string());
+    assert_eq!(fs::read_to_string(work.join("ignored")).unwrap(), "new");
+    fs::remove_file(work.join("ignored")).unwrap();
+    git(work, &["update-index", "--assume-unchanged", "file"]);
+    fs::write(work.join("file"), "hidden").unwrap();
+    assert!(action(&state, run, "cleanWorkspace").await["error"].is_string());
+    git(work, &["update-index", "--no-assume-unchanged", "file"]);
+    git(work, &["restore", "file"]);
+    let inspection = action(&state, run, "inspectWorkspace").await;
+    assert_eq!(inspection["blocked"], Value::Null, "{inspection}");
+    let result = action(&state, run, "cleanWorkspace").await;
+    assert_eq!(result["run"]["workspace"]["cleaned"], true, "{result}");
+    assert!(!work.exists());
+    assert!(action(&state, run, "retry").await["error"].is_string());
+    assert_eq!(
+        fs::read_to_string(repo.path().join("file")).unwrap(),
+        "change"
+    );
+}
+
+#[cfg(debug_assertions)]
+#[tokio::test]
+async fn elapsed_retention_removes_only_safe_generated_work() {
+    const DAY: i64 = 86_400_000;
+    let state = TempDir::new().unwrap();
+    let service = launch_at(&state, Some(10 * DAY));
+    let repo = repo();
+    let p = register(&state, &repo).await;
+    let mut runs = vec![];
+    for case in [
+        "dirty",
+        "unmerged",
+        "recovered",
+        "current",
+        "existing",
+        "default",
+        "short",
+    ] {
+        let mut op = start(&p);
+        match case {
+            "current" => op["mode"] = json!("current"),
+            "existing" => {
+                op["mode"] = json!("existing");
+                op["branch"] = json!("main");
+            }
+            "short" => op["retentionDays"] = json!(2),
+            _ => {}
+        }
+        let run = request(&state, op).await["run"].clone();
+        let work = path(&run["workspace"]);
+        if case == "dirty" {
+            fs::write(work.join("draft"), "keep").unwrap();
+        }
+        if case == "unmerged" {
+            git(work, &["commit", "--allow-empty", "-m", "keep"]);
+        }
+        action(&state, &run, "cancel").await;
+        if case == "recovered" {
+            action(&state, &run, "recoverWorkspace").await;
+        }
+        runs.push(run);
+    }
+    drop(service);
+    for (at, removed) in [(12 * DAY, 6), (17 * DAY, 5)] {
+        let _restart = launch_at(&state, Some(at));
+        let mut live = connect(&state, json!({"op":"watch","after":0})).await;
+        loop {
+            let frame = receive(&mut live).await;
+            if frame["events"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|e| e["kind"] == "workspaceCleaned" && e["runId"] == runs[removed]["id"])
+            {
+                break;
+            }
+        }
+        for (i, run) in runs.iter().enumerate() {
+            assert_eq!(path(&run["workspace"]).exists(), i < removed, "Run {run}");
+        }
+    }
+    assert_eq!(git(repo.path(), &["branch", "--list"]), "* main");
+    assert_eq!(
+        fs::read_to_string(path(&runs[0]["workspace"]).join("draft")).unwrap(),
+        "keep"
+    );
+}
+
+#[cfg(debug_assertions)]
+#[tokio::test]
+async fn completed_run_is_cleaned_after_merge_into_the_selected_target() {
+    let state = TempDir::new().unwrap();
+    let service = launch_at(&state, Some(1000));
+    let repo = repo();
+    let p = register(&state, &repo).await;
+    let run = &request(&state, start(&p)).await["run"];
+    let work = path(&run["workspace"]);
+    git(work, &["commit", "--allow-empty", "-m", "candidate"]);
+    git(repo.path(), &["fetch", work.to_str().unwrap(), "HEAD"]);
+    git(repo.path(), &["merge", "--ff-only", "FETCH_HEAD"]);
+    drop(service);
+    let _restart = launch_at(&state, Some(61000));
+    let mut live = connect(&state, json!({"op":"watch","after":0})).await;
+    loop {
+        let frame = receive(&mut live).await;
+        let restored = &frame["runs"][0];
+        assert_eq!(restored["status"], "succeeded");
+        assert_eq!(restored["workspace"]["path"], run["workspace"]["path"]);
+        assert_eq!(restored["steps"][1]["attempts"][0]["status"], "succeeded");
+        if restored["workspace"]["cleaned"] == true {
+            break;
+        }
+    }
+    assert!(!work.exists());
+    assert_eq!(git(repo.path(), &["log", "-1", "--format=%s"]), "candidate");
+}
+
+#[tokio::test]
+async fn managed_workspaces_cannot_be_reused_as_projects_or_replaced() {
+    let state = TempDir::new().unwrap();
+    let _service = launch(&state);
+    let repo = repo();
+    let p = register(&state, &repo).await;
+    let run = &request(&state, start(&p)).await["run"];
+    let work = path(&run["workspace"]);
+    let reply = request(&state, json!({"op":"registerProject","path":work})).await;
+    assert!(reply["error"].is_string(), "{reply}");
+    action(&state, run, "cancel").await;
+    fs::rename(work, work.with_extension("kept")).unwrap();
+    std::os::unix::fs::symlink(repo.path(), work).unwrap();
+    assert!(action(&state, run, "cleanWorkspace").await["error"].is_string());
+    assert!(action(&state, run, "retry").await["error"].is_string());
+    assert_eq!(git(repo.path(), &["branch", "--list"]), "* main");
+}
+
+#[tokio::test]
+async fn cleanup_rechecks_git_activity_and_preserves_work_after_a_branch_reset() {
+    let state = TempDir::new().unwrap();
+    let _service = launch(&state);
+    let repo = repo();
+    let p = register(&state, &repo).await;
+    let run = &request(&state, start(&p)).await["run"];
+    let work = path(&run["workspace"]);
+    action(&state, run, "cancel").await;
+    assert!(action(&state, run, "inspectWorkspace").await["blocked"].is_null());
+    let lock = work.join(".git/index.lock");
+    fs::write(&lock, "in progress").unwrap();
+    assert!(action(&state, run, "cleanWorkspace").await["error"].is_string());
+    fs::remove_file(lock).unwrap();
+    git(work, &["commit", "--allow-empty", "-m", "keep"]);
+    let candidate = git(work, &["rev-parse", "HEAD"]);
+    git(work, &["reset", "--hard", "HEAD~"]);
+    assert!(action(&state, run, "cleanWorkspace").await["error"].is_string());
+    assert_eq!(git(work, &["log", "-1", "--format=%s", &candidate]), "keep");
+}

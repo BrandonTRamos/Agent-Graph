@@ -11,6 +11,7 @@ type Status =
   | "waiting"
   | "skipped";
 export interface Attempt extends Visibility {
+  workspace?: string;
   profile?: string;
   branch?: string;
   subworkflow?: string;
@@ -38,7 +39,7 @@ export interface Run extends Visibility {
   project?: string;
   workflow?: string;
   decisions?: { title: string; stepId: string }[];
-  workspace?: { source: string; path: string; branch: string };
+  workspace?: import("./Projects").Workspace;
   snapshot?: {
     source?: { project?: string };
     inputs?: unknown;

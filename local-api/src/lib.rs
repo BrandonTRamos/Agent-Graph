@@ -7,15 +7,58 @@ use std::{env, path::PathBuf};
 use tokio::net::UnixStream;
 use tokio_tungstenite::{WebSocketStream, client_async, tungstenite::Message};
 
+#[derive(Deserialize, Serialize, Default, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub enum WorkspaceMode {
+    #[default]
+    Isolated,
+    Existing,
+    Current,
+}
+
 #[derive(Deserialize, Serialize)]
 #[serde(tag = "op", rename_all = "camelCase", deny_unknown_fields)]
 pub enum Operation {
-    Start { seconds: u32 },
-    Watch { after: i64 },
-    Pause { id: i64 },
-    Cancel { id: i64 },
-    Retry { id: i64 },
-    Resume { id: i64 },
+    RegisterProject {
+        path: PathBuf,
+    },
+    Projects,
+    InspectWorkspace {
+        id: i64,
+    },
+    RecoverWorkspace {
+        id: i64,
+    },
+    CleanWorkspace {
+        id: i64,
+    },
+    StartProject {
+        project: i64,
+        seconds: u32,
+        #[serde(default)]
+        mode: WorkspaceMode,
+        branch: Option<String>,
+        #[serde(rename = "retentionDays")]
+        retention_days: Option<u16>,
+    },
+    Start {
+        seconds: u32,
+    },
+    Watch {
+        after: i64,
+    },
+    Pause {
+        id: i64,
+    },
+    Cancel {
+        id: i64,
+    },
+    Retry {
+        id: i64,
+    },
+    Resume {
+        id: i64,
+    },
 }
 
 pub fn state_dir() -> Result<PathBuf> {

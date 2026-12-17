@@ -9,7 +9,8 @@ import {
   ArrowLeft,
 } from "lucide-react";
 import { useService, type Run, type Action } from "./service";
-import { Inspector } from "./Inspector";
+import { Projects, WorkspacePanel } from "./Projects";
+const Inspector = React.lazy(() => import("./Inspector"));
 import {
   Status,
   Time,
@@ -100,16 +101,18 @@ function App() {
             </div>
             <Status value={run.status} />
             {!!run.seconds &&
-              actions[run.status]?.map((op) => (
-                <button
-                  className={"btn " + op}
-                  key={op}
-                  disabled={disabled}
-                  onClick={() => act({ op, id: run.id })}
-                >
-                  {capitalize(op)}
-                </button>
-              ))}
+              actions[run.status]
+                ?.filter((op) => op !== "retry" || !run.workspace?.cleaned)
+                .map((op) => (
+                  <button
+                    className={"btn " + op}
+                    key={op}
+                    disabled={disabled}
+                    onClick={() => act({ op, id: run.id })}
+                  >
+                    {capitalize(op)}
+                  </button>
+                ))}
           </header>
         ) : (
           <header>
@@ -153,6 +156,8 @@ function App() {
             </form>
           </header>
         )}
+        {!run && <Projects connected={connected} select={open} />}
+        {run && <WorkspacePanel key={run.id} run={run} connected={connected} />}
         {!connected && (
           <p role="alert">
             Reconnecting to the local service. Check agent-graph.service if this
@@ -161,12 +166,14 @@ function App() {
         )}
         {error && <p role="alert">{error}</p>}
         {run ? (
-          <Inspector
-            initial={selected?.step}
-            key={run.id}
-            run={run}
-            events={events.filter((e) => e.runId === run.id)}
-          />
+          <React.Suspense fallback={<p className="empty">Loading graph…</p>}>
+            <Inspector
+              initial={selected?.step}
+              key={run.id}
+              run={run}
+              events={events.filter((e) => e.runId === run.id)}
+            />
+          </React.Suspense>
         ) : (
           <Dashboard view={view} runs={visible} open={open} />
         )}

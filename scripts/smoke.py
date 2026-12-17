@@ -1,8 +1,6 @@
 """Exercise installed binaries with real WebKitGTK and a disposable user home."""
 import asyncio
 import json
-
-from monitor import monitor
 import os
 from pathlib import Path
 import socket
@@ -10,6 +8,9 @@ import subprocess
 import tempfile
 import time
 from urllib import request, error
+
+from monitor import monitor
+from smoke_projects import check_projects
 
 
 def eventually(check, seconds=10):
@@ -141,6 +142,8 @@ def smoke(home):
             app.expect("Cancelled", "No remaining effects")
             app.click("Retry")
             app.expect("Running", "Attempt 1", "Attempt 2", "Run retried")
+            app.click("Dashboard")
+            check_projects(app, home)
             app.close()
             service.terminate()
             service.wait(timeout=5)

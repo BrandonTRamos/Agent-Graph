@@ -12,6 +12,8 @@ import { evidence, redact, restricted } from "./evidence";
 import type { Run, Activity, Step, Attempt } from "./service";
 
 const labels: Record<string, string> = {
+  workspaceCleaned: "Workspace cleaned",
+  workspaceRecovered: "Workspace recovered",
   paused: "Run paused",
   resumed: "Run resumed",
   cancelled: "Run cancelled",
@@ -22,7 +24,7 @@ const labels: Record<string, string> = {
   failed: "Step failed",
   succeeded: "Run succeeded",
 };
-export function Inspector({
+export default function Inspector({
   run,
   events,
   initial,
@@ -293,7 +295,10 @@ function Panel({
             <>
               <Field label="Step ID" value={step.id} />
               <Field label="Host" value={step.host} />
-              <Field label="Workspace" value={run.workspace?.path} />
+              <Field
+                label="Workspace"
+                value={attempt?.workspace ?? run.workspace?.path}
+              />
               <Field
                 label="Branch"
                 value={attempt?.branch ?? run.workspace?.branch}

@@ -117,12 +117,11 @@ async def monitor(app, socket_path):
         assert "Inspect file 41" not in app.text()
         secret = "NEVER_SHOW_THIS"
         codex["attempts"][-1].update(
-            profile="Read-only", subworkflow="Multi-Agent Review",
+            workspace="/work/relay", branch="fix/482", profile="Read-only", subworkflow="Multi-Agent Review",
             inputs=[dict(value="e862f10", source="Implement fix.outputs.head"),
                     dict(value=secret, sensitive=True)],
             outputs=dict(approved=False, apiKey=secret),
             artifacts=[], diff="+  return jobs.insertOrGet(key);")
-        review["workspace"] = dict(source="/tmp/relay", path="/work/relay", branch="fix/482")
         restricted = event(45, "Codex", secret, runId=185, iteration=2, visibility="restricted",
                            stdout=secret)
         tool = event(46, "Codex", "Read test", runId=185, iteration=2, kind="tool",

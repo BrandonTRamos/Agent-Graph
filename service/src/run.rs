@@ -5,21 +5,24 @@ use serde_json::{Value, json};
 #[serde(rename_all = "camelCase")]
 pub struct Run {
     pub id: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workspace: Option<crate::workspace::Workspace>,
     coordinator: String,
     started_at: i64,
-    finished_at: Option<i64>,
-    status: Status,
+    pub finished_at: Option<i64>,
+    pub status: Status,
     seconds: u32,
-    remaining_effects: Option<Vec<String>>,
+    pub remaining_effects: Option<Vec<String>>,
     steps: Vec<Step>,
 }
 
 #[derive(Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
-enum Status {
+pub enum Status {
     Running,
     Paused,
     Cancelled,
+    Failed,
     Succeeded,
 }
 
@@ -45,6 +48,7 @@ impl Run {
     pub fn start(id: i64, host: String, at: i64, seconds: u32) -> Self {
         Self {
             id,
+            workspace: None,
             remaining_effects: None,
             coordinator: host.clone(),
             started_at: at,
@@ -79,7 +83,11 @@ impl Run {
     }
 
     pub fn event(&self, kind: &str, at: i64) -> Value {
-        json!({"kind":kind,"at":at,"runId":self.id,"stepId":self.steps[0].id,"attempt":self.steps[0].attempts.len()})
+        let mut event = json!({"kind":kind,"at":at,"runId":self.id,"stepId":self.steps[0].id,"attempt":self.steps[0].attempts.len()});
+        if let Some(ws) = &self.workspace {
+            event["project"] = json!(ws.project);
+        }
+        event
     }
 
     pub fn complete_wait(&mut self, at: i64) -> Vec<Value> {
@@ -125,7 +133,12 @@ impl Run {
             Operation::Cancel { .. } if matches!(self.status, Status::Running | Status::Paused) => {
                 self.status = Status::Cancelled;
                 self.finished_at = Some(at);
-                self.remaining_effects = Some(vec![]);
+                self.remaining_effects = Some(
+                    self.workspace
+                        .iter()
+                        .map(|ws| format!("Workspace retained at {}", ws.path.display()))
+                        .collect(),
+                );
                 let attempt = self.steps[0].attempts.last_mut().unwrap();
                 if attempt.status == Status::Running {
                     attempt.status = Status::Cancelled;

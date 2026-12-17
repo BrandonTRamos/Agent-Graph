@@ -1,0 +1,68 @@
+use futures_util::{SinkExt, StreamExt};
+use serde_json::Value;
+use std::{
+    io::{BufRead, BufReader},
+    process::{Child, Command, Stdio},
+    time::Duration,
+};
+use tempfile::TempDir;
+use tokio::{net::UnixStream, time::timeout};
+use tokio_tungstenite::{WebSocketStream, client_async, tungstenite::Message};
+
+pub type Client = WebSocketStream<UnixStream>;
+
+pub struct Service(Child);
+
+impl Drop for Service {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        self.0.wait().unwrap();
+    }
+}
+
+pub fn launch(state: &TempDir) -> Service {
+    launch_at(state, None)
+}
+
+pub fn launch_at(state: &TempDir, at: Option<i64>) -> Service {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_agent-graph-service"));
+    if let Some(at) = at {
+        command.env("AGENT_GRAPH_TEST_NOW_MS", at.to_string());
+    }
+    let mut child = command
+        .env("XDG_STATE_HOME", state.path())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut line = String::new();
+    BufReader::new(child.stdout.take().unwrap())
+        .read_line(&mut line)
+        .unwrap();
+    assert!(line.starts_with("Ready"), "Service failed to start");
+    Service(child)
+}
+
+pub async fn connect(state: &TempDir, request: Value) -> Client {
+    let socket = UnixStream::connect(state.path().join("agent-graph/control.sock"))
+        .await
+        .unwrap();
+    let (mut client, _) = client_async("ws://localhost/", socket).await.unwrap();
+    client
+        .send(Message::text(request.to_string()))
+        .await
+        .unwrap();
+    client
+}
+
+pub async fn receive(client: &mut Client) -> Value {
+    let frame = timeout(Duration::from_secs(5), client.next())
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    serde_json::from_str(frame.to_text().unwrap()).unwrap()
+}
+
+pub async fn request(state: &TempDir, operation: Value) -> Value {
+    receive(&mut connect(state, operation).await).await
+}
