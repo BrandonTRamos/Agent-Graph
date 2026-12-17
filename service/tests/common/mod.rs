@@ -97,3 +97,18 @@ pub async fn receive(client: &mut Client) -> Value {
 pub async fn request(state: &TempDir, operation: Value) -> Value {
     receive(&mut connect(state, operation).await).await
 }
+
+#[allow(dead_code)]
+pub fn git(path: impl AsRef<std::path::Path>, args: &[&str]) -> String {
+    let out = Command::new("/usr/bin/git")
+        .env_clear()
+        .env("PATH", "/usr/bin")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .current_dir(path)
+        .args(["-c", "user.name=Test", "-c", "user.email=test@example.org"])
+        .args(args)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    String::from_utf8(out.stdout).unwrap().trim().into()
+}

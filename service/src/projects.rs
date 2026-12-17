@@ -58,6 +58,31 @@ pub(super) fn inspect_using(
 }
 
 impl Service {
+    pub(crate) fn projects(&self, scope: Option<&Path>) -> Result<Value> {
+        let paths = {
+            let store = self.store.lock().unwrap();
+            let mut query = store
+                .0
+                .prepare("SELECT id,path FROM projects ORDER BY id")?;
+            query
+                .query_map([], |r| {
+                    Ok((r.get::<_, i64>(0)?, PathBuf::from(r.get::<_, String>(1)?)))
+                })?
+                .collect::<Result<Vec<_>, _>>()?
+        };
+        let projects: Vec<_> = paths
+            .into_iter()
+            .filter(|(_, path)| scope.is_none_or(|p| p == path))
+            .map(|(id, path)| {
+                let mut project = inspect(&path)
+                    .unwrap_or_else(|error| json!({"path":path,"error":error.to_string()}));
+                project["id"] = json!(id);
+                project
+            })
+            .collect();
+        Ok(json!({"projects":projects}))
+    }
+
     pub fn project_action(&self, op: Operation) -> Result<Value> {
         match op {
             Operation::RegisterProject { path } => {
@@ -84,29 +109,7 @@ impl Service {
                 project["id"] = json!(id);
                 Ok(json!({"project":project}))
             }
-            Operation::Projects => {
-                let paths = {
-                    let store = self.store.lock().unwrap();
-                    let mut query = store
-                        .0
-                        .prepare("SELECT id,path FROM projects ORDER BY id")?;
-                    query
-                        .query_map([], |r| {
-                            Ok((r.get::<_, i64>(0)?, PathBuf::from(r.get::<_, String>(1)?)))
-                        })?
-                        .collect::<Result<Vec<_>, _>>()?
-                };
-                let projects: Vec<_> = paths
-                    .into_iter()
-                    .map(|(id, path)| {
-                        let mut project = inspect(&path)
-                            .unwrap_or_else(|error| json!({"path":path,"error":error.to_string()}));
-                        project["id"] = json!(id);
-                        project
-                    })
-                    .collect();
-                Ok(json!({"projects":projects}))
-            }
+            Operation::Projects => self.projects(None),
             Operation::StartProject {
                 project,
                 seconds,

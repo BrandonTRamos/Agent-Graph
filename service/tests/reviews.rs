@@ -2,21 +2,9 @@
 mod common;
 use common::*;
 use serde_json::{Value, json};
-use std::{fs, path::Path, process::Command};
+use std::{fs, path::Path};
 use tempfile::TempDir;
 
-fn git(path: &Path, args: &[&str]) -> String {
-    let out = Command::new("/usr/bin/git")
-        .env_clear()
-        .env("PATH", "/usr/bin")
-        .current_dir(path)
-        .args(["-c", "user.name=Test", "-c", "user.email=test@example.org"])
-        .args(args)
-        .output()
-        .unwrap();
-    assert!(out.status.success(), "{out:?}");
-    String::from_utf8(out.stdout).unwrap().trim().into()
-}
 struct Fixture {
     state: TempDir,
     repo: TempDir,

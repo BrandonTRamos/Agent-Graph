@@ -1,22 +1,8 @@
 mod common;
 use common::*;
 use serde_json::{Value, json};
-use std::{fs, path::Path, process::Command};
+use std::{fs, path::Path};
 use tempfile::TempDir;
-
-fn git(path: &Path, args: &[&str]) -> String {
-    let out = Command::new("/usr/bin/git")
-        .env_clear()
-        .env("PATH", "/usr/bin")
-        .env("GIT_CONFIG_NOSYSTEM", "1")
-        .current_dir(path)
-        .args(["-c", "user.name=Test", "-c", "user.email=test@example.org"])
-        .args(args)
-        .output()
-        .unwrap();
-    assert!(out.status.success(), "{out:?}");
-    String::from_utf8(out.stdout).unwrap().trim().into()
-}
 
 struct Fixture {
     state: TempDir,
@@ -862,6 +848,25 @@ async fn mixed_workflow_override_preserves_command_evidence_and_only_changes_dat
     );
     assert_eq!(
         run["steps"][1]["attempts"][0]["outputs"]["s"], "adjusted",
+        "{run}"
+    );
+}
+
+#[tokio::test]
+async fn configured_timeout_routes_to_fallback_without_claiming_success() {
+    let f = Fixture::new().await;
+    let mut check = step("sleep 10");
+    check["command"]["timeoutSeconds"] = json!(1);
+    check["recovery"] = json!({"timeout":{"fallback":"report"}});
+    f.run(json!([check,{"id":"report","result":{},"outputs":{"type":"object","properties":{}}}]))
+        .await;
+    let run = f.done().await;
+    assert_eq!(
+        run["steps"][0]["attempts"][0]["recovery"]["category"],
+        "timeout"
+    );
+    assert_eq!(
+        run["steps"][1]["attempts"][0]["status"], "succeeded",
         "{run}"
     );
 }

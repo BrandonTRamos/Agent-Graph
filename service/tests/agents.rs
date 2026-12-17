@@ -62,21 +62,7 @@ async fn live_receive(c: &mut Client) -> Value {
         .unwrap();
     serde_json::from_str(msg.to_text().unwrap()).unwrap()
 }
-use std::{fs, path::Path, process::Command};
-
-fn git(path: &Path, args: &[&str]) -> String {
-    let out = Command::new("/usr/bin/git")
-        .env_clear()
-        .env("PATH", "/usr/bin")
-        .env("GIT_CONFIG_NOSYSTEM", "1")
-        .current_dir(path)
-        .args(["-c", "user.name=Test", "-c", "user.email=test@example.org"])
-        .args(args)
-        .output()
-        .unwrap();
-    assert!(out.status.success(), "{out:?}");
-    String::from_utf8(out.stdout).unwrap().trim().into()
-}
+use std::{fs, path::Path};
 
 struct Fixture {
     state: TempDir,

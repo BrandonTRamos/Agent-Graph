@@ -34,19 +34,7 @@ struct Fixture {
     _service: Service,
     _endpoint: Simulator,
 }
-fn git(dir: &TempDir, args: &[&str]) -> String {
-    let out = Command::new("/usr/bin/git")
-        .env_clear()
-        .env("PATH", "/usr/bin")
-        .env("GIT_CONFIG_NOSYSTEM", "1")
-        .current_dir(dir.path())
-        .args(["-c", "user.email=t@example.org", "-c", "user.name=Test"])
-        .args(args)
-        .output()
-        .unwrap();
-    assert!(out.status.success(), "{out:?}");
-    String::from_utf8(out.stdout).unwrap().trim().into()
-}
+
 fn launch_test(state: &TempDir) -> Service {
     launch_configured(state, None, true, |c| {
         c.env_clear()

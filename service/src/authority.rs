@@ -298,6 +298,30 @@ impl Service {
                 }
                 store.override_step(id, op, actor.label())
             }
+            Operation::Projects if grant.is_some() => {
+                let g = grant.context("Missing grant")?;
+                ensure!(g.level >= Level::Observe, "Observe grant required");
+                let source: agent_graph_api::Source = serde_json::from_str(&g.source)?;
+                if let Some(project) = source.project {
+                    self.projects(Some(&project))
+                } else {
+                    Ok(json!({"projects":[]}))
+                }
+            }
+            Operation::InspectWorkspace { id } if grant.is_some() => {
+                let g = grant.context("Missing grant")?;
+                ensure!(
+                    g.level >= Level::Observe
+                        && self
+                            .store
+                            .lock()
+                            .unwrap()
+                            .load_run(id)
+                            .is_ok_and(|r| g.permits(&r)),
+                    "Observe grant required for this Run"
+                );
+                self.workspace_action(id, op)
+            }
             _ if grant.is_some() => bail!("This operation requires a person using the desktop"),
             Operation::Decide { .. } => self.store.lock().unwrap().decide(op),
             Operation::Start { seconds } => self.store.lock().unwrap().start(seconds, None),

@@ -2,25 +2,14 @@
 mod common;
 use common::*;
 use serde_json::{Value, json};
-use std::{fs, path::Path, process::Command};
+use std::{fs, path::Path};
 use tempfile::TempDir;
 
 const ASSERTION: &str = "FAIL  tests/export.test.ts:42\nExpected jobs.length to be 1\nReceived 2\n";
 
 // Two requests observe the same initial state before either can insert.
 const TEST: &str = include_str!("common/export.c");
-fn git(repo: &Path, args: &[&str]) -> String {
-    let output = Command::new("/usr/bin/git")
-        .env_clear()
-        .env("PATH", "/usr/bin")
-        .args(["-c", "user.name=Test", "-c", "user.email=test@example.org"])
-        .args(args)
-        .current_dir(repo)
-        .output()
-        .unwrap();
-    assert!(output.status.success(), "{output:?}");
-    String::from_utf8(output.stdout).unwrap().trim().into()
-}
+
 fn example(file: &str) -> Value {
     serde_json::from_str(
         &fs::read_to_string(

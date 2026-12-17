@@ -682,3 +682,40 @@ async fn queued_agent_request_cannot_use_a_reissued_operate_grant() {
         }
     }
 }
+
+#[tokio::test]
+async fn observe_lists_only_the_granted_project_and_inspects_only_its_runs() {
+    let state = TempDir::new().unwrap();
+    let _service = launch(&state);
+    let mut repos = vec![];
+    for _ in 0..2 {
+        let repo = TempDir::new().unwrap();
+        common::git(repo.path(), &["init", "-b", "main", "--template="]);
+        common::git(repo.path(), &["commit", "--allow-empty", "-m", "seed"]);
+        request(&state, json!({"op":"registerProject","path":repo.path()})).await;
+        repos.push(repo);
+    }
+    let source = json!({"project":repos[0].path(),"file":"review.workflow.json"});
+    request(
+        &state,
+        json!({"op":"saveWorkflow","source":source,"definition":review()}),
+    )
+    .await;
+    let agent = Client::connect(&state, &source, false, "observe").await;
+    let projects = agent.call("projects", json!({})).await;
+    assert_eq!(
+        projects["projects"].as_array().map(Vec::len),
+        Some(1),
+        "{projects}"
+    );
+    let started = request(
+        &state,
+        json!({"op":"startWorkflow","source":source,"inputs":{"issue":14,"approved":false}}),
+    )
+    .await;
+    let args = json!({"id":started["run"]["id"]});
+    let info = agent.call("inspectWorkspace", args.clone()).await;
+    assert_eq!(info["blocked"], "Run still active", "{info}");
+    assert!(agent.call("cleanWorkspace", args).await["error"].is_string());
+    assert!(agent.call("inspectWorkspace", json!({"id":999})).await["error"].is_string());
+}

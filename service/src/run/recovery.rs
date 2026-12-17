@@ -98,7 +98,8 @@ impl Run {
             recovery["nextAction"] = json!(match category {
                 "network" => "Retry after network backoff",
                 "rateLimit" => "Wait for the provider rate limit to reset",
-                _ => "Request a corrected result",
+                "invalidOutput" => "Request a corrected result",
+                _ => "Retry the isolated Command after the configured delay",
             });
             event["kind"] = json!("retryScheduled");
         } else if let Some(to) = fallback {

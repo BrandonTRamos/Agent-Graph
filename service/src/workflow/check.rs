@@ -185,6 +185,16 @@ pub fn graph(
         let step = &steps[index];
         let id = step["id"].as_str().unwrap();
         let mut fields = paths[index].take().unwrap();
+        if ["timeout", "execution", "interrupted"]
+            .iter()
+            .any(|name| step["recovery"].get(name).is_some())
+        {
+            ensure!(
+                step.get("command").is_some()
+                    && matches!(step["profile"].as_str(), Some("developer" | "readOnly")),
+                "Step {id}: local execution recovery requires an isolated Command Step"
+            );
+        }
         if step["command"]["resolveEnvironment"] == true {
             ensure!(
                 matches!(step["profile"].as_str(), Some("developer" | "readOnly")),

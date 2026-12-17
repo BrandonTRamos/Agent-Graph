@@ -234,6 +234,9 @@
     "recovery": {
       "type": "object", "additionalProperties": false,
       "properties": {
+        "timeout": { "$ref": "#/$defs/retry" },
+        "execution": { "$ref": "#/$defs/retry" },
+        "interrupted": { "$ref": "#/$defs/retry" },
         "network": { "$ref": "#/$defs/retry" },
         "rateLimit": { "$ref": "#/$defs/retry" },
         "invalidOutput": { "$ref": "#/$defs/retry" },

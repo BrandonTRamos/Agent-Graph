@@ -107,6 +107,18 @@ fn tools(author: bool, level: Level, loops: bool) -> Vec<Tool> {
     }
     if level >= Level::Observe {
         tools.push(tool(
+            "projects",
+            "List the registered Project in this Workflow grant.",
+            json!({}),
+            &[],
+        ));
+        tools.push(tool(
+            "inspectWorkspace",
+            "Inspect the retained Workspace for an authorized Run.",
+            json!({"id":{"type":"integer","minimum":1}}),
+            &["id"],
+        ));
+        tools.push(tool(
             "watch",
             "Read Runs, Attempts, pending decisions, Trigger requests and activity after a cursor (0 for all). Poll with the returned cursor.",
             json!({"after":{"type":"integer","minimum":0}}),
