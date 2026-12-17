@@ -202,9 +202,10 @@ impl Attempt {
 
 impl Run {
     pub(crate) fn adjusted(&self) -> bool {
-        self.steps
-            .iter()
-            .any(|s| s.attempts.iter().any(|a| a.intervention.is_some()))
+        self.steps.iter().any(|s| {
+            s.attempts.iter().any(|a| a.intervention.is_some())
+                || s.iterations.iter().any(Self::adjusted)
+        })
     }
     // Only the broker records a Journal Attempt. User data or a review
     // verdict with the same JSON shape cannot authorize removal.

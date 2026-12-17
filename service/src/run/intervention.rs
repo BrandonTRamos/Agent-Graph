@@ -14,6 +14,7 @@ impl Store {
     pub fn override_step(&mut self, id: i64, op: Operation, actor: &str) -> Result<Value> {
         let Operation::OverrideStep {
             step_id,
+            call_path,
             attempt,
             reason,
             instructions,
@@ -32,47 +33,29 @@ impl Store {
                 .is_some_and(|a| a.pending.is_none()),
             "Human approval required"
         );
-        let snapshot = run.snapshot.as_ref().context("Choose a Workflow Run")?;
-        let definitions = snapshot.definition["steps"].as_array().unwrap();
-        let def = &definitions[run.current];
-        // Follow every possible edge, including recovery, not just the chosen
-        // destination. An adjusted result may only feed unprotected data.
-        let mut pending = vec![def];
-        let mut seen = std::collections::HashSet::new();
-        while let Some(node) = pending.pop() {
-            if !seen.insert(node["id"].as_str().unwrap()) {
-                continue;
-            }
-            let target = std::ptr::eq(node, def);
-            ensure!(
-                node.get("approval").is_none()
-                    && node["profile"] != "fullAccess"
-                    && (node.get("result").is_some()
-                        || (target
-                            && (node.get("command").is_some() || node.get("agent").is_some()))),
-                "Intervention would affect a protected or external Step"
-            );
-            for dest in node["next"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .map(|edge| &edge["to"])
-                .chain(
-                    node["recovery"]
-                        .as_object()
-                        .into_iter()
-                        .flatten()
-                        .filter_map(|(_, rule)| rule.get("fallback")),
-                )
-            {
-                pending.push(
-                    definitions
-                        .iter()
-                        .find(|d| d["id"] == *dest)
-                        .context("Missing destination")?,
-                );
-            }
+        ensure!(run.snapshot.is_some(), "Choose a Workflow Run");
+        let mut event = run.work_event("overridden", now());
+        ensure!(
+            event.get("callPath") == call_path.as_ref() && event.get("branchId").is_none(),
+            "Refresh the Run and select the active call path"
+        );
+        let mut snapshot = run.snapshot.as_ref().unwrap();
+        let mut step = &mut run.steps[run.current];
+        while !step.iterations.is_empty() {
+            snapshot = &snapshot.children[step.call_key()];
+            let child = step.iterations.last_mut().unwrap();
+            step = &mut child.steps[child.current];
         }
+        let def = snapshot.definition["steps"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|d| d["id"] == step.id)
+            .context("Missing Step")?;
+        ensure!(
+            local_change(snapshot, def, call_path.is_some()),
+            "Intervention would affect a protected or external Step"
+        );
         crate::execution::reject_credentials(&json!([reason, instructions, outputs]))?;
         if workflow::executable(def) {
             ensure!(
@@ -80,8 +63,7 @@ impl Store {
                 "Use live session actions to send instructions"
             );
         }
-        let mut event = run.event("overridden", now());
-        let step = &mut run.steps[run.current];
+
         ensure!(
             step.id == step_id && step.attempts.len() == attempt,
             "Refresh the Run and select the current Step and Attempt"
@@ -132,4 +114,73 @@ impl Store {
         tx.commit()?;
         Ok(json!({"run":run}))
     }
+}
+
+// Explore *all* normal and recovery routes before the first protected
+// operation. Every path must terminate locally or reach the very same
+// operation. Neither skipped nor replaced data may flow across that cut.
+fn local_change(snapshot: &super::Snapshot, target: &Value, nested: bool) -> bool {
+    let def = &snapshot.definition;
+    let steps = def["steps"].as_array().unwrap();
+    let mut pending = vec![target];
+    let mut local = std::collections::HashSet::new();
+    let mut exits = std::collections::HashSet::new();
+    while let Some(node) = pending.pop() {
+        let id = node["id"].as_str().unwrap();
+        let first = std::ptr::eq(node, target);
+        if node.get("approval").is_some()
+            || node["profile"] == "fullAccess"
+            || !(node.get("result").is_some()
+                || first && (node.get("command").is_some() || node.get("agent").is_some()))
+        {
+            if first {
+                return false;
+            }
+            exits.insert(Some(id));
+            continue;
+        }
+        if !local.insert(id) {
+            continue;
+        }
+        let edges = node["next"].as_array().map_or(&[][..], Vec::as_slice);
+        if !edges.iter().any(|e| e.get("when").is_none()) {
+            exits.insert(None);
+        }
+        for dest in edges.iter().map(|edge| &edge["to"]).chain(
+            node["recovery"]
+                .as_object()
+                .into_iter()
+                .flatten()
+                .filter_map(|(_, rule)| rule.get("fallback")),
+        ) {
+            let Some(next) = steps.iter().find(|s| s["id"] == *dest) else {
+                return false;
+            };
+            pending.push(next);
+        }
+    }
+    if exits.len() != 1 {
+        return false;
+    }
+    if !nested && exits.contains(&None) {
+        return true;
+    }
+    // References use literal Step identifiers. Check frozen prompt files
+    // too, and fail closed on whole-history references in Loop bodies.
+    let reads = |text: &str| {
+        text.contains("loop.history")
+            || local.iter().any(|id| {
+                text.contains(&format!("steps.{id}."))
+                    || text.contains(&format!("loop.previous.{id}."))
+            })
+    };
+    !reads(&def["result"].to_string())
+        && steps.iter().all(|s| {
+            let body = s.to_string();
+            if body.contains("loop.history") || body.contains("loop.previous.") {
+                return false;
+            }
+            local.contains(s["id"].as_str().unwrap()) || !reads(&body)
+        })
+        && !snapshot.files.values().any(|text| reads(text))
 }

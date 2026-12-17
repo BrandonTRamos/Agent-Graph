@@ -450,3 +450,39 @@ async fn child_return_mapping_uses_a_typed_fallback_on_a_separate_exit() {
     write(&state, CHILD, &child);
     assert!(request(&state, start()).await["error"].is_string());
 }
+
+#[tokio::test]
+async fn nested_override_can_choose_local_data_but_cannot_change_the_gate_or_return_value() {
+    let state = TempDir::new().unwrap();
+    let service = launch_at(&state, Some(1000));
+    let mut def = leaf();
+    def["steps"] = json!([
+      {"id":"choose","waitSeconds":2,"outputs":record(),"result":{"n":1},"next":[{"to":"left","when":{"ref":"steps.choose.outputs.n","equals":1}},{"to":"right"}]},
+      {"id":"left","outputs":record(),"result":{"n":1},"next":[{"to":"work"}]},
+      {"id":"right","outputs":record(),"result":{"n":"{{ steps.choose.outputs.n }}"},"next":[{"to":"work"}]},
+      {"id":"work","approval":"Verify independently","outputs":record(),"result":{"n":"{{ inputs.n }}"}}
+    ]);
+    write(&state, CHILD, &def);
+    write(&state, ROOT, &call(CHILD));
+    trust(&state, ROOT, "trusted").await;
+    trust(&state, CHILD, "trusted").await;
+    let started = request(&state, start()).await;
+    assert_eq!(started["run"]["status"], "running", "{started}");
+    request(&state, json!({"op":"pause","id":1})).await;
+    let mut change = json!({"op":"overrideStep","id":1,"stepId":"choose","attempt":1,"reason":"Use alternate display","branch":"right","outputs":{"n":8},"callPath":[{"file":CHILD,"iteration":2,"stepId":"choose","attempt":1}]});
+    assert!(request(&state, change.clone()).await["error"].is_string());
+    change["callPath"][0]["iteration"] = json!(1);
+    let adjusted = request(&state, change).await;
+    assert_eq!(adjusted["run"]["status"], "paused", "{adjusted}");
+    drop(service);
+    let _service = launch_at(&state, Some(5000));
+    let reply = request(&state, json!({"op":"resume","id":1})).await;
+    let gate = &reply["run"];
+    assert_eq!(gate["authorization"]["pending"]["kind"], "gate", "{reply}");
+    assert_eq!(
+        gate["steps"][0]["iterations"][0]["steps"][2]["attempts"][0]["outputs"]["n"],
+        8
+    );
+    let finished = approve(&state, gate).await;
+    assert_eq!(finished["outputs"]["n"], 7);
+}

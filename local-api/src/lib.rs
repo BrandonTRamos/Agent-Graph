@@ -110,6 +110,8 @@ pub enum Operation {
         retention_days: Option<u16>,
     },
     OverrideStep {
+        #[serde(rename = "callPath")]
+        call_path: Option<Value>,
         id: i64,
         #[serde(rename = "stepId")]
         step_id: String,
