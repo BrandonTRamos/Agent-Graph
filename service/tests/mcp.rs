@@ -546,6 +546,23 @@ async fn credential_literals_in_prompts_and_activity_stay_private() {
     let source = prepare(&state, review()).await;
     let agent = Client::connect(&state, &source, true, "override").await;
     let secret = "ghp_examplePrivateValueForTestOnly";
+    let mut ordinary = review();
+    ordinary["steps"][2]["prompt"] = json!("Fix risk-assessment export in disk-usage-report");
+    let valid = agent
+        .call(
+            "validateWorkflow",
+            json!({"source":source,"definition":ordinary}),
+        )
+        .await;
+    assert!(valid.get("error").is_none(), "{valid}");
+    ordinary["steps"][2]["prompt"] = json!("test sk-examplePrivateValueForTestOnly");
+    let blocked = agent
+        .call(
+            "validateWorkflow",
+            json!({"source":source,"definition":ordinary}),
+        )
+        .await;
+    assert!(blocked["error"].as_str().unwrap().contains("credential"));
     let mut def = review();
     def["steps"][2]["prompt"] = json!(format!("Bearer {secret}"));
     let path = state
@@ -689,7 +706,10 @@ async fn observe_lists_only_the_granted_project_and_inspects_only_its_runs() {
     let _service = launch(&state);
     let mut repos = vec![];
     for _ in 0..2 {
-        let repo = TempDir::new().unwrap();
+        let repo = tempfile::Builder::new()
+            .prefix("task-scheduler")
+            .tempdir()
+            .unwrap();
         common::git(repo.path(), &["init", "-b", "main", "--template="]);
         common::git(repo.path(), &["commit", "--allow-empty", "-m", "seed"]);
         request(&state, json!({"op":"registerProject","path":repo.path()})).await;

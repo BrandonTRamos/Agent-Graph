@@ -12,7 +12,7 @@ export function restricted(value: Visibility) {
 export function redact(value: string) {
   return value
     .replace(
-      /(?:gh[pousr]_|github_pat_|sk-|xox[baprs]-)[a-z0-9_-]{8,}|(?:AKIA|ASIA)[A-Z0-9]{16}/gi,
+      /(?:gh[pousr]_|github_pat_|\bsk-|xox[baprs]-)[a-z0-9_-]{8,}|(?:AKIA|ASIA)[A-Z0-9]{16}/gi,
       "[Redacted]",
     )
     .replace(/\b(Bearer|Basic)\s+[^\s"',]+/gi, "$1 [Redacted]")

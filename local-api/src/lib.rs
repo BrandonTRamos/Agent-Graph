@@ -244,7 +244,7 @@ pub fn credential_pattern(envelope: bool) -> String {
     };
     format!(
         r#"(?ix) {scheme} | (?:{SECRET_KEY}){assignment}
-        | (?:gh[pousr]_|github_pat_|sk-|xox[baprs]-)[a-z0-9_-]{{8,}}
+        | (?:gh[pousr]_|github_pat_|\bsk-|xox[baprs]-)[a-z0-9_-]{{8,}}
         | (?:AKIA|ASIA)[A-Z0-9]{{16}}
         | ://[^/\s]+:[^/\s]+@
         | -----BEGIN\s+.*PRIVATE\s+KEY-----"#
