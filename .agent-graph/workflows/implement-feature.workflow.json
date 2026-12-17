@@ -1,0 +1,237 @@
+{
+  "version": 1,
+  "name": "Agent Graph · Implement feature",
+  "inputs": {
+    "type": "object",
+    "properties": {
+      "feature": {
+        "type": "string",
+        "title": "Feature or bug fix",
+        "description": "Describe the change and acceptance criteria. No credentials.",
+        "pattern": "\\S"
+      }
+    },
+    "required": [
+      "feature"
+    ]
+  },
+  "steps": [
+    {
+      "id": "access",
+      "profile": "readOnly",
+      "github": {
+        "action": "readiness",
+        "repository": "BrandonTRamos/Agent-Graph"
+      },
+      "outputs": {
+        "type": "object",
+        "properties": {
+          "canPush": {
+            "type": "boolean",
+            "const": true
+          }
+        },
+        "required": [
+          "canPush"
+        ]
+      },
+      "next": [
+        {
+          "to": "preflight"
+        }
+      ]
+    },
+    {
+      "id": "preflight",
+      "profile": "readOnly",
+      "command": {
+        "argv": [
+          "sh",
+          "-ec",
+          "git rev-parse HEAD\ngit symbolic-ref --short HEAD"
+        ]
+      },
+      "outputs": {
+        "type": "object",
+        "properties": {
+          "stdout": {
+            "type": "string"
+          },
+          "stderr": {
+            "type": "string"
+          },
+          "exitCode": {
+            "type": "integer"
+          },
+          "durationMs": {
+            "type": "integer"
+          },
+          "timedOut": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "stdout",
+          "stderr",
+          "exitCode",
+          "durationMs",
+          "timedOut"
+        ],
+        "additionalProperties": false
+      },
+      "next": [
+        {
+          "to": "prepare"
+        }
+      ]
+    },
+    {
+      "id": "prepare",
+      "profile": "readOnly",
+      "outputs": {
+        "type": "object",
+        "properties": {
+          "base": {
+            "type": "string"
+          },
+          "branch": {
+            "type": "string"
+          },
+          "target": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "base",
+          "branch",
+          "target"
+        ]
+      },
+      "next": [
+        {
+          "to": "delivery"
+        }
+      ],
+      "scriptFile": "prepare.ts",
+      "typescript": {
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "checkout": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "checkout"
+          ]
+        },
+        "inputs": {
+          "checkout": "{{ steps.preflight.outputs.stdout }}"
+        }
+      }
+    },
+    {
+      "id": "delivery",
+      "subworkflow": {
+        "scope": "project",
+        "file": "feature-pass.workflow.json",
+        "inputs": {
+          "base": "{{ steps.prepare.outputs.base }}",
+          "branch": "{{ steps.prepare.outputs.branch }}",
+          "target": "{{ steps.prepare.outputs.target }}",
+          "feature": "{{ inputs.feature }}"
+        }
+      },
+      "outputs": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string"
+          },
+          "pull": {
+            "type": "integer"
+          },
+          "url": {
+            "type": "string"
+          },
+          "reviewedHead": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "pull",
+          "url",
+          "reviewedHead"
+        ]
+      },
+      "next": [
+        {
+          "to": "merge"
+        }
+      ],
+      "loop": {
+        "maxIterations": 4,
+        "onLimit": "pause",
+        "until": {
+          "ref": "steps.delivery.outputs.status",
+          "equals": "passed"
+        }
+      }
+    },
+    {
+      "id": "merge",
+      "profile": "maintainer",
+      "github": {
+        "action": "merge",
+        "repository": "BrandonTRamos/Agent-Graph",
+        "pull": "{{ steps.delivery.outputs.pull }}",
+        "base": "{{ steps.prepare.outputs.base }}",
+        "branch": "{{ steps.prepare.outputs.branch }}",
+        "target": "{{ steps.prepare.outputs.target }}",
+        "head": "{{ steps.delivery.outputs.reviewedHead }}",
+        "reviewedHead": "{{ steps.delivery.outputs.reviewedHead }}"
+      },
+      "outputs": {
+        "type": "object",
+        "properties": {
+          "mergeRevision": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{40}$"
+          },
+          "url": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "mergeRevision",
+          "url"
+        ]
+      }
+    }
+  ],
+  "outputs": {
+    "type": "object",
+    "properties": {
+      "pullUrl": {
+        "type": "string"
+      },
+      "reviewedHead": {
+        "type": "string"
+      },
+      "mergeRevision": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "pullUrl",
+      "reviewedHead",
+      "mergeRevision"
+    ]
+  },
+  "result": {
+    "pullUrl": "{{ steps.merge.outputs.url }}",
+    "reviewedHead": "{{ steps.delivery.outputs.reviewedHead }}",
+    "mergeRevision": "{{ steps.merge.outputs.mergeRevision }}"
+  }
+}
