@@ -825,7 +825,9 @@ async fn project_workflow_checkout_choice_survives_trigger_admission() {
 async fn parallel_subworkflow_writers_integrate_only_after_validation() {
     let f = Fixture::new().await;
     let source = json!({"file":"write.workflow.json","project":f.repo.path()});
-    let mut write = step("echo written > $AG_NAME; git add $AG_NAME; git commit -m written");
+    let mut write = step(
+        "echo ready; while test ! -e proceed; do sleep 0.05; done; rm proceed; echo written > $AG_NAME; git add $AG_NAME; git commit -m written",
+    );
     write["profile"] = json!("developer");
     write["command"]["resolveEnvironment"] = json!(true);
     write["command"]["environment"] = json!({"AG_NAME":"{{ inputs.name }}"});
@@ -845,6 +847,35 @@ async fn parallel_subworkflow_writers_integrate_only_after_validation() {
     .await;
     let branches=["a","b"].map(|id| json!({"id":id,"steps":[{"id":"write","subworkflow":{"scope":"project","file":"write.workflow.json","inputs":{"name":"{{ branch.id }}"}},"outputs":schema,"milestone":"tested"}]}));
     f.run(json!([{"id":"batch","parallel":{"concurrency":2,"branches":branches,"integration":{"validation":{"argv":["sh","-ec","test -f src/a && test -f src/b"]}}},"outputs":{"type":"object","properties":{"results":{"type":"array","items":{"type":"object","properties":{"id":{"type":"string"},"outputs":{"type":"object"}}}}},"required":["results"]}}])).await;
+    let mut watch = f.watch().await;
+    let mut ready = std::collections::HashSet::new();
+    loop {
+        let frame = receive(&mut watch).await;
+        for e in frame["events"].as_array().unwrap() {
+            if e["kind"] == "commandOutput" && e["stdout"] == "ready\n" {
+                assert_eq!(e["callPath"][0]["stepId"], "check");
+                ready.insert(e["branchId"].as_str().unwrap().to_owned());
+            }
+        }
+        assert_eq!(
+            frame["runs"][0]["status"], "running",
+            "both writers must be active before either finishes: {ready:?}"
+        );
+        if ready.len() == 2 {
+            assert!(ready.contains("a") && ready.contains("b"));
+            for branch in frame["runs"][0]["steps"][0]["parallel"]["branches"]
+                .as_array()
+                .unwrap()
+            {
+                fs::write(
+                    Path::new(branch["workspace"]["path"].as_str().unwrap()).join("src/proceed"),
+                    "",
+                )
+                .unwrap();
+            }
+            break;
+        }
+    }
     let run = f.done().await;
     assert_eq!(run["status"], "succeeded", "{run}");
     let batch = &run["steps"][0]["parallel"];

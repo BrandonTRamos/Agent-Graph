@@ -58,12 +58,7 @@ impl Service {
             "Review cancelled"
         );
         let mut event = run.work_event(kind, now());
-        let round = &mut current
-            .active_attempt_mut()
-            .context("Missing review")?
-            .resources
-            .as_mut()
-            .unwrap()["round"];
+        let round = &mut current.worker_attempt(run)?.resources.as_mut().unwrap()["round"];
         if let Some(i) = index {
             event["reviewerIndex"] = json!(i);
             let row = &mut round["reviewers"][i];

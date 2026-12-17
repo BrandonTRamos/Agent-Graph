@@ -36,7 +36,7 @@ pub(super) struct Integration {
 }
 
 impl Run {
-    fn batch_mut(&mut self) -> Result<&mut Batch> {
+    pub(super) fn batch_mut(&mut self) -> Result<&mut Batch> {
         let mut step = &mut self.steps[self.current];
         while let Some(child) = step.iterations.last_mut() {
             step = &mut child.steps[child.current];
@@ -51,6 +51,24 @@ impl Run {
     ) -> Result<()> {
         let batch = self.batch_mut()?;
         batch.dispatch = false;
+        for f in batch.workers.drain(..) {
+            let a = batch.branches[f.index].leaf();
+            if a.outputs.is_none() && a.error.is_none() {
+                let failure = if a
+                    .external
+                    .as_ref()
+                    .is_some_and(|e| e.kind == Kind::LocalSession)
+                {
+                    Failure::Unsupported
+                } else {
+                    Failure::Interrupted
+                };
+                a.error = Some(failure.to_string());
+                a.external
+                    .get_or_insert_with(|| External::new(Kind::Command))
+                    .failure = Some(failure);
+            }
+        }
         if let Some(error) = error {
             if let Some(join) = &mut batch.integration {
                 join.status = IntegrationStatus::Paused;
@@ -149,6 +167,9 @@ impl Service {
             .parallel
             .as_ref()
             .unwrap();
+        if !batch.workers.is_empty() {
+            return self.execute_calls(run.id, &batch.workers);
+        }
         let base = parent.clean_head()?;
         // A stop can land after the fast-forward but before the integrated
         // event. Only acknowledge the exact commit whose validation passed.
@@ -520,7 +541,7 @@ impl Service {
                         .as_mut()
                         .context("Missing Parallel Branch")?;
                     b.branches[focus.index].workspace = Some(ws.clone());
-                    let mut event = latest.work_event("branchWorkspace", now());
+                    let mut event = run.work_event("branchWorkspace", now());
                     event["workspace"] = json!(ws);
                     let tx = store.transaction()?;
                     Store::save(&tx, &latest, vec![event])?;

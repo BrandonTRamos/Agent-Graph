@@ -446,3 +446,75 @@ async fn parallel_provider_tools_and_events_stay_in_their_assigned_branches() {
         assert!(session.get("reviewerIndex").is_none());
     }
 }
+
+#[tokio::test]
+async fn parallel_calls_preserve_completed_sibling_when_an_agent_is_interrupted() {
+    let f = Fixture::new(false).await;
+    let source = json!({"project":f.repo.path(),"file":"worker.workflow.json"});
+    let mut task = agent("task", "{{ inputs.prompt }}");
+    task["profile"] = json!("readOnly");
+    let schema = task["outputs"].clone();
+    let child = json!({"version":1,"name":"Worker","inputs":{"type":"object","properties":{"prompt":{"type":"string"}},"required":["prompt"]},"steps":[task],"outputs":schema,"result":{"answer":"{{ steps.task.outputs.answer }}"}});
+    let saved = request(
+        &f.state,
+        json!({"op":"saveWorkflow","source":source,"definition":child}),
+    )
+    .await;
+    assert!(saved["revision"].is_string(), "{saved}");
+    request(
+        &f.state,
+        json!({"op":"setTrust","source":source,"trust":"trusted"}),
+    )
+    .await;
+    let mut outer = batch("", "", "");
+    outer.as_object_mut().unwrap().remove("next");
+    outer["parallel"]
+        .as_object_mut()
+        .unwrap()
+        .remove("integration");
+    outer["parallel"]["branches"]=json!(["hold","finish","third"].map(|id|json!({"id":id,"steps":[{"id":"invoke","outputs":schema,"subworkflow":{"scope":"project","file":"worker.workflow.json","inputs":{"prompt":id}}}]})));
+    f.run(json!([outer])).await;
+    let mut watch = f.watch().await;
+    let mut active = false;
+    let mut completed = false;
+    while !active || !completed {
+        let frame = receive(&mut watch).await;
+        for e in frame["events"].as_array().unwrap() {
+            assert_ne!(e["branchId"], "third", "cap exceeded");
+            if e["branchId"] == "hold" && e["kind"] == "sessionStarted" {
+                active = true;
+            }
+            if e["branchId"] == "finish" && e["kind"] == "agentResult" {
+                completed = true;
+            }
+        }
+    }
+    drop(watch);
+    drop(f._service);
+    let _restart = launch_configured(&f.state, None, true, |c| {
+        c.env_clear()
+            .env("PATH", "/usr/bin")
+            .env("AGENT_GRAPH_TEST_PROVIDER", "1");
+    });
+    let frame = request(&f.state, json!({"op":"watch","after":0})).await;
+    let run = &frame["runs"][0];
+    assert_eq!(run["status"], "paused", "{run}");
+    assert_eq!(
+        run["steps"][0]["iterations"][0]["steps"][0]["attempts"][0]["recovery"]["category"],
+        "sessionUnavailable",
+        "{run}"
+    );
+    let events = frame["events"].as_array().unwrap();
+    assert_eq!(
+        events
+            .iter()
+            .filter(|e| e["kind"] == "sessionStarted")
+            .count(),
+        2
+    );
+    assert_eq!(
+        run["steps"][0]["parallel"]["branches"][1]["steps"][0]["iterations"][0]["steps"][0]["attempts"]
+            [0]["outputs"]["answer"],
+        "finish"
+    );
+}

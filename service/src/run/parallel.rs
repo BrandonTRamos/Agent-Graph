@@ -1,3 +1,4 @@
+mod workers;
 mod writers;
 use super::{Attempt, Status, Step, graph};
 use crate::workflow::parallel::{Dependency, dependencies, path};
@@ -16,6 +17,8 @@ pub(super) struct Batch {
     integration: Option<writers::Integration>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     focus: Option<Focus>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    workers: Vec<Focus>,
     failure_policy: FailurePolicy,
     concurrency: usize,
     branches: Vec<Branch>,
@@ -111,7 +114,7 @@ pub(super) fn advance(
         ));
     }
     let batch = step.parallel.as_mut().unwrap();
-    // A single durable worker/decision slot is shared by all invocations.
+    // Decisions and journaled operations keep their single invocation slot.
     // Park sleeping calls on their own path, and restore the focused call
     // before admitting another branch or consuming a human decision.
     let focus = batch.focus.take();
@@ -122,6 +125,7 @@ pub(super) fn advance(
     // Only branch progress is durable. Rebuild the queues on each wake so a
     // restart and an ordinary timer tick make exactly the same decisions.
     let mut agents = 0;
+    let mut workers = Vec::new();
     let mut ready = BTreeSet::new();
     let mut timers = BTreeSet::new();
     let mut waiting = HashMap::<String, Vec<usize>>::new();
@@ -148,6 +152,9 @@ pub(super) fn advance(
     }
     let row_schema = definition["outputs"]["properties"]["results"].get("items");
     loop {
+        if workers.len() >= 8 {
+            break;
+        }
         // Finish expired waits before admitting more work. Preserve declaration
         // order for ties and for the join, irrespective of completion order.
         if let Some(&(due, index)) = timers.first()
@@ -184,7 +191,19 @@ pub(super) fn advance(
                         let invocation = inner.iterations.last_mut().unwrap();
                         invocation.snapshot = Some(child.clone());
                         let due = invocation.due();
+                        let local_work = invocation.pending_work().is_some_and(|(_, def, _)| {
+                            matches!(
+                                crate::workflow::StepKind::of(def),
+                                crate::workflow::StepKind::Command
+                                    | crate::workflow::StepKind::Agent
+                                    | crate::workflow::StepKind::Review
+                            )
+                        }) && !invocation.in_parallel();
                         invocation.snapshot = None;
+                        if *call.status == Status::Running && local_work {
+                            workers.push(Focus { index, key });
+                            continue;
+                        }
                         if *call.status == Status::Running
                             && let Some(deadline) = due
                             && deadline > at
@@ -252,8 +271,11 @@ pub(super) fn advance(
             }
             continue;
         }
-        if *call.status == Status::Paused || timers.len() + agents >= batch.concurrency {
+        if *call.status == Status::Paused {
             return Ok(None);
+        }
+        if timers.len() + agents + workers.len() >= batch.concurrency {
+            break;
         }
         let Some(index) = ready.pop_first() else {
             break;
@@ -263,8 +285,10 @@ pub(super) fn advance(
         if collection.is_some() {
             context["item"] = items[index].clone();
         }
-        if agents > 0 && def.get("subworkflow").is_some() {
-            return Ok(None);
+        if agents > 0 && def.get("subworkflow").is_some()
+            || !workers.is_empty() && def.get("agent").is_some()
+        {
+            break;
         }
         let due = branch.start(def, context, at)?;
         if def.get("agent").is_some() {
@@ -274,6 +298,17 @@ pub(super) fn advance(
             timers.insert((due, index));
         }
         call.events.push(branch.event(&event, "branchStepStarted"));
+    }
+    if workers.len() == 1 {
+        let f = workers.pop().unwrap();
+        let b = &mut batch.branches[f.index];
+        step.iterations = std::mem::take(&mut b.steps[b.current].iterations);
+        batch.focus = Some(f);
+        return Ok(None);
+    }
+    if !workers.is_empty() {
+        batch.workers = workers;
+        batch.dispatch = true;
     }
     if batch.dispatch || !timers.is_empty() {
         return Ok(None);
@@ -295,6 +330,7 @@ impl Batch {
         Self {
             dispatch: false,
             focus: None,
+            workers: vec![],
             integration: None,
             failure_policy: serde_json::from_value(config["failurePolicy"].clone())
                 .unwrap_or(FailurePolicy::ContinueIndependent),
@@ -325,6 +361,13 @@ impl Batch {
     }
     pub(super) fn cancel(&mut self, at: i64, event: &Value, events: &mut Vec<Value>) {
         self.dispatch = false;
+        for f in self.workers.drain(..) {
+            let a = self.branches[f.index].leaf();
+            if a.outputs.is_none() && a.error.is_none() {
+                a.status = Status::Cancelled;
+                a.finished_at = Some(at);
+            }
+        }
         for branch in &mut self.branches {
             if branch.status == BranchState::Running {
                 let attempt = branch.steps[branch.current].attempts.last_mut().unwrap();

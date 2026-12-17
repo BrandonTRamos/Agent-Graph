@@ -280,51 +280,7 @@ impl Store {
                     }
                 }
             }
-            match result {
-                Ok(Completion::Output(out)) if kind == StepKind::Review => {
-                    event["result"] = out.clone();
-                    a.outputs = Some(out);
-                }
-                Ok(Completion::Output(out)) if kind == StepKind::Agent => {
-                    event["kind"] = json!("agentResult");
-                    event["result"] = out.clone();
-                    a.outputs = Some(out);
-                }
-                Ok(Completion::Output(out)) if kind == StepKind::Script || simulated => {
-                    a.outputs = Some(out)
-                }
-                Ok(Completion::DeploymentFailed) => {
-                    a.error = Some(
-                        "Deployment failed. Inspect the target and revision before retrying."
-                            .into(),
-                    )
-                }
-                Ok(Completion::Output(out)) => {
-                    if kind == StepKind::Github {
-                        event["github"] = out.clone()
-                    } else {
-                        for field in ["exitCode", "timedOut", "durationMs"] {
-                            event[field] = out[field].clone();
-                        }
-                    }
-                    a.error = error;
-                    a.outputs = Some(out);
-                }
-                Err(e) => {
-                    if let Some(failure) = e.downcast_ref::<Failure>() {
-                        a.external
-                            .get_or_insert_with(|| {
-                                External::new(if kind == StepKind::Agent {
-                                    Kind::LocalSession
-                                } else {
-                                    Kind::Command
-                                })
-                            })
-                            .failure = Some(*failure);
-                    }
-                    a.error = Some(e.to_string());
-                }
-            }
+            record_result(a, kind, result, error, &mut event);
             let mut events = vec![event];
             run.advance_graph(&tx, None, at, &mut events);
             Self::save(&tx, &run, events)?;
@@ -360,7 +316,12 @@ impl Service {
     }
 
     fn execute(&self, id: i64) -> Result<Completion> {
-        let mut run = self.store.lock().unwrap().load_run(id)?;
+        let run = self.store.lock().unwrap().load_run(id)?;
+        self.execute_view(run)
+    }
+
+    pub(super) fn execute_view(&self, mut run: Run) -> Result<Completion> {
+        let id = run.id;
         run.workspace = self.dispatch_workspace(&run)?;
         let (_, step, _) = run.pending_work().context("Work unavailable")?;
         let writer = step["profile"] == "developer"
@@ -391,11 +352,11 @@ impl Service {
             let mut store = self.store.lock().unwrap();
             let mut latest = store.load_run(id)?;
             if latest.work_pending() {
-                let mut event = latest.work_event("workspaceChanges", now());
+                let mut event = run.work_event("workspaceChanges", now());
                 event["diff"] = json!(diff);
                 event["artifacts"] = json!(artifacts);
                 event["head"] = json!(head);
-                let a = latest.active_attempt_mut().context("Missing Attempt")?;
+                let a = latest.worker_attempt(&run)?;
                 a.diff = diff;
                 a.artifacts = artifacts;
                 let tx = store.transaction()?;
@@ -560,7 +521,7 @@ impl Service {
 
 // A nonzero exit can only take an explicit repair route or matching exitCode edge.
 // A default success edge must never swallow a failed build.
-fn command_failure(out: &Value) -> Option<String> {
+pub(super) fn command_failure(out: &Value) -> Option<String> {
     if out["timedOut"] == true {
         return Some("Command timed out. Inspect the Workspace before retrying.".into());
     }
@@ -585,4 +546,57 @@ pub(super) fn routes_exit(step: &Value, code: &Value) -> bool {
             .take_while(|e| e["when"]["ref"] == path && e["when"].get("equals").is_some())
             .any(|e| &e["when"]["equals"] == code)
     })
+}
+
+pub(super) fn record_result(
+    a: &mut super::Attempt,
+    kind: StepKind,
+    result: Result<Completion>,
+    error: Option<String>,
+    event: &mut Value,
+) {
+    let simulated = matches!(kind, StepKind::Data | StepKind::Wait);
+    match result {
+        Ok(Completion::Output(out)) if kind == StepKind::Review => {
+            event["result"] = out.clone();
+            a.outputs = Some(out);
+        }
+        Ok(Completion::Output(out)) if kind == StepKind::Agent => {
+            event["kind"] = json!("agentResult");
+            event["result"] = out.clone();
+            a.outputs = Some(out);
+        }
+        Ok(Completion::Output(out)) if kind == StepKind::Script || simulated => {
+            a.outputs = Some(out)
+        }
+        Ok(Completion::DeploymentFailed) => {
+            a.error =
+                Some("Deployment failed. Inspect the target and revision before retrying.".into())
+        }
+        Ok(Completion::Output(out)) => {
+            if kind == StepKind::Github {
+                event["github"] = out.clone()
+            } else {
+                for field in ["exitCode", "timedOut", "durationMs"] {
+                    event[field] = out[field].clone();
+                }
+            }
+            a.error = error;
+            a.outputs = Some(out);
+        }
+        Err(e) => {
+            if let Some(failure) = e.downcast_ref::<Failure>() {
+                a.external
+                    .get_or_insert_with(|| {
+                        External::new(if kind == StepKind::Agent {
+                            Kind::LocalSession
+                        } else {
+                            Kind::Command
+                        })
+                    })
+                    .failure = Some(*failure);
+            }
+            a.error = Some(e.to_string());
+        }
+    }
 }
