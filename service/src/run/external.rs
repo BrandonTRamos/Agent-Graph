@@ -76,7 +76,7 @@ impl External {
     }
 
     pub(super) fn plan(def: &Value) -> Option<Self> {
-        // The sandboxed Codex peer dies with the service. Resuming saved
+        // The sandboxed provider process dies with the service. Resuming saved
         // conversation history would start a new turn, not attach this one.
         if def.get("agent").is_some() {
             return Some(Self::new(Kind::LocalSession));

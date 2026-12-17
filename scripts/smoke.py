@@ -74,6 +74,9 @@ class Desktop:
         return self.session + "/element/" + next(iter(found.values()))
 
     def click(self, label):
+        self.click_xpath(f"//button[normalize-space(.)='{label}' or @aria-label='{label}']")
+
+    def click_xpath(self, xpath):
         # A graph card can move under the pointer during the initial fit.
         # Wait for a stable, hit-testable center before the WebDriver click.
         previous = None
@@ -81,21 +84,21 @@ class Desktop:
         def ready():
             nonlocal previous
             center = self.evaluate("""
-                const button = [...document.querySelectorAll('button')].find(b =>
-                    b.getAttribute('aria-label') === arguments[0] || b.textContent.trim() === arguments[0]);
-                if (!button?.getClientRects().length || getComputedStyle(button).visibility !== 'visible')
+                const target = document.evaluate(arguments[0], document, null,
+                    XPathResult.FIRST_ORDERED_NODE_TYPE, null).singleNodeValue;
+                if (!target?.getClientRects().length || getComputedStyle(target).visibility !== 'visible')
                     return null;
-                if (!button.closest('.react-flow')) return true;
-                const rect = button.getBoundingClientRect();
+                if (!target.closest('.react-flow')) return true;
+                const rect = target.getBoundingClientRect();
                 const x = rect.x + rect.width / 2, y = rect.y + rect.height / 2;
-                return button.contains(document.elementFromPoint(x, y)) ? [x, y] : null;
-            """, label)
+                return target.contains(document.elementFromPoint(x, y)) ? [x, y] : null;
+            """, xpath)
             stable = center is True or (center is not None and center == previous)
             previous = center
             return stable
 
         eventually(ready)
-        self.call(self.element(f"//button[normalize-space(.)='{label}' or @aria-label='{label}']") + "/click", {})
+        self.call(self.element(xpath) + "/click", {})
 
     def wait_seconds(self, seconds):
         field = self.element("//input[@type='number']")

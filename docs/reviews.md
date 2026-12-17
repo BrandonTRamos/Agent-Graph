@@ -13,7 +13,7 @@ Copy [the reusable Workflow](../examples/multi-agent-review.workflow.json) into 
     "strategy": "specialized",
     "reviewers": [
       { "id": "isolation", "area": "Data isolation", "provider": "codex", "model": "gpt-6.3-astra", "effort": "high" },
-      { "id": "concurrency", "area": "Concurrency", "provider": "codex", "model": "gpt-6.3-astra", "effort": "high" }
+      { "id": "concurrency", "area": "Concurrency", "provider": "claude", "model": "claude-haiku-5-5", "effort": "low" }
     ]
   }
 }
