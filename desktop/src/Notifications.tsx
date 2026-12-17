@@ -28,6 +28,7 @@ const kinds: Record<string, Category> = {
   branchFailed: "failures",
   deploymentSucceeded: "deployments",
   deploymentFailed: "deployments",
+  deploymentUnknown: "deployments",
   deploymentVerified: "deployments",
   rateLimited: "rates",
   authenticationRequired: "auth",

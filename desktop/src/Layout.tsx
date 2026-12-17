@@ -210,7 +210,7 @@ export function Bottom({
           : e.error ||
             e.timedOut ||
             e.exitCode ||
-            /failed|rejected|timeout|stalled|rateLimit|authentication/i.test(
+            /failed|rejected|timeout|stalled|rateLimit|authentication|deploymentUnknown/i.test(
               e.kind,
             ))),
   );

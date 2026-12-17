@@ -232,3 +232,16 @@ async def notifications(app, ws, runs):
     question.update(seq=276, message="Open Claude session")
     await ws.send(json.dumps(dict(cursor=276, runs=runs, events=[question])))
     await asyncio.to_thread(app.expect, "Run #188", "Open Claude session")
+
+    # Unknown deployment outcomes stay paused until a status check resolves them.
+    unknown = dict(seq=277, at=1797500102000, runId=188, stepId="Evaluate reviews", attempt=1,
+                   kind="deploymentUnknown", operation={"id": "attempt-7"}, reason="Status unavailable")
+    verified = unknown | dict(seq=278, kind="deploymentVerified", reason="Deployment complete")
+    await ws.send(json.dumps(dict(cursor=278, runs=runs, events=[unknown, verified])))
+    await asyncio.to_thread(app.click, "Evaluate reviews")
+    await asyncio.to_thread(app.expect, "Deployment verified")
+    app.click("Replay")
+    app.click("Previous event")
+    assert "Paused" in app.text(), app.text()
+    app.expect("Status unavailable", "attempt-7")
+    assert "Deployment verified" not in app.text() and "Resume to check" not in app.text()

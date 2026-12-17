@@ -47,6 +47,7 @@ export function atEvent(source: Run, events: Activity[]): Run {
     if (
       e.kind === "approvalRequested" ||
       e.kind === "paused" ||
+      e.kind === "deploymentUnknown" ||
       e.outcome === "pause"
     )
       run.status = "paused";
@@ -111,6 +112,28 @@ export function atEvent(source: Run, events: Activity[]): Run {
     if (e.kind === "callSucceeded") parent.status = "succeeded";
     if (e.kind === "failed") parent.status = "failed";
     if (e.limit) current.limit = e.limit;
+    if (e.kind === "deploymentUnknown") {
+      a.status = "paused";
+      a.output = e.reason ?? null;
+      a.deployment = { status: "unknown", operation: e.operation };
+    } else if (
+      [
+        "deploymentRequested",
+        "deploymentChecking",
+        "deploymentVerified",
+        "deploymentFailed",
+      ].includes(e.kind)
+    ) {
+      if (a.status === "paused") {
+        a.status = "running";
+        a.output = null;
+        run.status = "running";
+      }
+      a.deployment = {
+        status: e.kind.slice("deployment".length).toLowerCase(),
+        operation: e.operation,
+      };
+    }
     if (e.branchId) {
       const batch = (current.parallel ??= {
         concurrency: recorded?.parallel?.concurrency ?? 0,
