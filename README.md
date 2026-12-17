@@ -6,6 +6,8 @@ Agent Graph is a native application in development for coordinating coding agent
 
 [Run a conditional Workflow](docs/workflows.md) from a Global or Project definition with typed inputs and inspect the selected path.
 
+Try [Issue to PR](docs/issue-to-pr.md) offline or configure the editable example for an approved test repository. Follow the tested commit through independent reviews, CI repair, merge and deployment verification.
+
 The [glossary](GLOSSARY.md) defines the shared vocabulary, and the [architecture decisions](docs/adr/) record the design and its trade-offs.
 
 Read the [MVP1 specification](docs/specs/mvp1.md) for the Linux release, from a GitHub issue through parallel review, CI, merge, and verified deployment. [Issue #6](https://github.com/BrandonTRamos/Agent-Graph/issues/6) tracks delivery.

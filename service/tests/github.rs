@@ -351,6 +351,11 @@ async fn human_gate_rejection_blocks_merge_and_retry_rechecks_then_reconciles_lo
     merge["approval"] = json!("Merge approved change?");
     f.start(vec![merge]).await;
     let run = f.done().await;
+    let detail = run["authorization"]["pending"]["detail"].as_str().unwrap();
+    assert!(
+        detail.contains(HEAD) && detail.contains("test/demo") && detail.contains("#7"),
+        "{detail}"
+    );
     let decide = |run: &Value, approve: bool| json!({"op":"decide","id":run["id"],"decision":run["authorization"]["pending"]["id"],"approve":approve,"reason":"Test"});
     let reply = request(&f.state, decide(&run, false)).await;
     assert_eq!(reply["run"]["status"], "failed", "{reply}");
@@ -913,16 +918,59 @@ async fn deployment_failure_unknown_and_timeout_never_complete_delivery() {
         ("unrelated", "unknown"),
         ("missing", "timedOut"),
     ] {
-        let f=Fixture::new(move |path,_|match path {
-            p if p.starts_with("GET /repos/test/demo/deployments?")=>{
-                if state=="missing" {ok(json!([{"id":88,"sha":HEAD,"environment":"Test East"},{"id":99,"sha":MERGED,"environment":"test east"}]))}
-                else {deployments(MERGED)}
+        let mut f = Fixture::new(move |path, _| match path {
+            p if p.starts_with("GET /repos/test/demo/deployments?") => {
+                if state == "missing" {
+                    ok(json!([
+                        {"id":88,"sha":HEAD,"environment":"Test East"},
+                        {"id":99,"sha":MERGED,"environment":"test east"}
+                    ]))
+                } else {
+                    deployments(MERGED)
+                }
             }
-            "GET /repos/test/demo/deployments/88/statuses?per_page=1"=>deployed(if state=="failure" {"failure"} else {"success"}),
-            "GET /repos/test/demo/actions/runs/42"=>actions_run(if state=="unrelated" {HEAD} else {MERGED}),
-            _=>panic!("{path}")
-        }).await;
+            "GET /repos/test/demo/deployments/88/statuses?per_page=1" => {
+                deployed(if state == "failure" {
+                    "failure"
+                } else {
+                    "success"
+                })
+            }
+            "GET /repos/test/demo/actions/runs/42" => {
+                actions_run(if state == "unrelated" { HEAD } else { MERGED })
+            }
+            _ => panic!("{path}"),
+        })
+        .await;
+        drop(f._service);
+        f._service = launch_at(&f.state, Some(1000));
         f.start(vec![deployment(1)]).await;
+        if state != "failure" {
+            let mut stream = connect(&f.state, json!({"op":"watch","after":0})).await;
+            loop {
+                let msg = receive(&mut stream).await;
+                if let Some(progress) = msg["events"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|e| e["kind"] == "githubProgress")
+                {
+                    assert_eq!(
+                        progress["github"]["status"],
+                        if state == "missing" {
+                            "pending"
+                        } else {
+                            "unknown"
+                        }
+                    );
+                    break;
+                }
+                assert_eq!(msg["runs"][0]["status"], "running");
+            }
+            // Recover the interrupted read at its original deadline.
+            drop(f._service);
+            f._service = launch_at(&f.state, Some(2000));
+        }
         let run = f.done().await;
         let attempt = &run["steps"][0]["attempts"][0];
         assert_eq!(run["status"], "failed", "{attempt}");
@@ -933,15 +981,6 @@ async fn deployment_failure_unknown_and_timeout_never_complete_delivery() {
                 "https://github.com/test/demo/actions/runs/42"
             );
         } else {
-            let watch = request(&f.state, json!({"op":"watch","after":0})).await;
-            assert!(watch["events"].as_array().unwrap().iter().any(|e| e["kind"]
-                == "githubProgress"
-                && e["github"]["status"]
-                    == if state == "missing" {
-                        "pending"
-                    } else {
-                        "unknown"
-                    }));
             assert_eq!(attempt["outputs"]["timedOut"], true);
         }
     }
@@ -953,7 +992,7 @@ fn receive_pack(server: &std::path::Path, data: Value) {
         .env_clear()
         .env("PATH", "/usr/bin")
         .env("GIT_CONFIG_NOSYSTEM", "1")
-        .current_dir(&server)
+        .current_dir(server)
         .args(["receive-pack", "--stateless-rpc", "."])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())

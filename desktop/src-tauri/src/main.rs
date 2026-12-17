@@ -55,9 +55,42 @@ async fn notify(window: tauri::Window, run: u64, category: String) -> Result<boo
     Ok(false)
 }
 
+// Only open canonical GitHub Actions URLs. Never launch a remote-provided log URL.
+#[tauri::command]
+async fn open_actions_run(owner: String, repository: String, id: String) -> Result<(), ()> {
+    let valid = |s: &str| {
+        !s.is_empty()
+            && !s.starts_with('.')
+            && s.bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
+    };
+    if !valid(&owner) || !valid(&repository) {
+        return Err(());
+    }
+    let id = id.parse::<u64>().map_err(|_| ())?;
+    tauri::async_runtime::spawn_blocking(move || {
+        std::process::Command::new("xdg-open")
+            .arg(format!(
+                "https://github.com/{owner}/{repository}/actions/runs/{id}"
+            ))
+            .status()
+            .map_err(|_| ())?
+            .success()
+            .then_some(())
+            .ok_or(())
+    })
+    .await
+    .map_err(|_| ())?
+}
+
 fn main() {
     tauri::Builder::default()
-        .invoke_handler(tauri::generate_handler![watch, act, notify])
+        .invoke_handler(tauri::generate_handler![
+            watch,
+            act,
+            notify,
+            open_actions_run
+        ])
         .run(tauri::generate_context!())
         .expect("Could not launch Agent Graph");
 }

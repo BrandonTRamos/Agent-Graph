@@ -63,6 +63,8 @@ Supply five required strings.
 | `buildCommand` | Shell program to rebuild from the current commit, such as `make clean all` |
 | `testCommand` | Shell program to run the regression suite, such as `make test` |
 
+The [Issue to PR caller](issue-to-pr.md) also supplies optional `issueBody` text and a `ciChecks` array from the preceding delivery Iteration. Both are untrusted evidence for the implementer.
+
 Choose trusted build and test commands. Both run as shell code under the offline Developer profile. Keep generated files ignored and rebuild them each pass. A changed HEAD or dirty Git status blocks the candidate. Check available models and efforts on this Host before starting. The implementation Step defaults to Codex. Edit it to use Claude Code or Antigravity CLI if desired. Reviews assign data isolation to Codex and concurrency to Claude Code.
 
 Each pass starts with `implement`. Its Prompt includes the previous build and test commands, exit codes and both filtered streams, plus any attributed findings and rationale. A failed build skips tests and review. A failed test skips review. A valid split verdict sends both reports into history and the findings into the next Prompt. An invalid report stays in the same Iteration for recovery. The next candidate must be a new commit and must pass a fresh build, test and unanimous Review Round.

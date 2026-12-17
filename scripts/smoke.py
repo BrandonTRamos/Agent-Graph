@@ -135,6 +135,9 @@ def smoke(home):
     notify = tools / "notify-send"
     notify.write_text("#!/bin/sh\ncase \"$*\" in *--action=default=Open*Questions) echo default;; *) exit 1;; esac\n")
     notify.chmod(0o700)
+    opener = tools / "xdg-open"
+    opener.write_text('#!/bin/sh\nprintf "%s" "$1" > "$HOME/opened-url"\n')
+    opener.chmod(0o700)
     env["PATH"] = str(tools) + os.pathsep + env["PATH"]
     binaries = home / ".local/bin"
     with socket.socket() as sock:

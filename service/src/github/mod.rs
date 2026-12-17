@@ -58,6 +58,21 @@ impl Journal<'_> {
         )? == 1)
     }
 }
+// Display only the scoped repository, PR number and pinned SHA. Issue text
+// and other externally supplied descriptions must not enter a gate.
+pub(crate) fn gate(args: &Value, approval: &str) -> Option<String> {
+    if !matches!(args["action"].as_str(), Some("publish" | "merge")) {
+        return None;
+    }
+    let repo = args["repository"].as_str()?;
+    let head = args["head"].as_str().filter(|v| sha(v))?;
+    let pull = args["pull"]
+        .as_u64()
+        .map(|n| format!("#{n}"))
+        .unwrap_or_default();
+    Some(format!("{repo}{pull} · {head} · {approval}"))
+}
+
 pub fn validate(
     args: &Value,
     profile: &Value,

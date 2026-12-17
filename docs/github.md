@@ -17,7 +17,7 @@ The service reads a private JSON array from `$XDG_STATE_HOME/agent-graph/github.
 ]
 ```
 
-Use the exact GitHub name and a dedicated fine-grained token limited to that repository. Grant read access for metadata, contents, checks, commit statuses, Actions, issues and pull requests as needed. For writes enable Maintainer on the Host and grant the corresponding write permissions for contents, issues and pull requests. Use an identity without repository rule bypass. Tokens never belong in Workflow files, command arguments or the service environment. The service supplies credentials only to its built-in HTTPS client. Restricted commands have no access to that client or state directory. Full access exposes Host files and must be authorized separately.
+Use the exact GitHub name and a dedicated fine-grained token limited to that repository. Grant read access for metadata, contents, checks, commit statuses, Actions, deployments, issues and pull requests as needed. For writes enable Maintainer on the Host and grant the corresponding write permissions for contents, issues and pull requests. Use an identity without repository rule bypass. Tokens never belong in Workflow files, command arguments or the service environment. The service supplies credentials only to its built-in HTTPS client. Restricted commands have no access to that client or state directory. Full access exposes Host files and must be authorized separately.
 
 The grant applies to approved Workflows running in that Project, including reached Subworkflows. Use Approve on change or Approve every run for untrusted editors. Inspect the resolved inputs as well as the execution diff. A Trusted Workflow can use the granted operations without a new execution review.
 
@@ -35,12 +35,19 @@ Every `github` object requires a literal `repository` and `action`. Use whole-va
 | requestReviews | Maintainer | Same PR identity and reviewers as an array of user logins. |
 | inspectPull | Read-only | Same PR identity. Returns status, checks, reviews, reviewDecision, requirements, expected and observed revisions and PR link. Set timeoutSeconds (1–3600) to follow pending or unknown results. Otherwise reads once. |
 | merge | Maintainer | Same PR identity plus reviewedHead. Rechecks GitHub after any approval gate, sends the expected head SHA with the merge, and returns mergeRevision on success. |
+| verifyDeployment | Read-only | Require mergeRevision, environment and timeoutSeconds (1–3600). Follow an existing deployment. Return repository, mergeRevision, environment, status, timedOut and url, plus deploymentId, state and conclusion when available. |
 
 Use full lowercase 40-character commit IDs. Pass reviewedHead from the approved Review Round. The broker checks equality and GitHub requirements. The Workflow author controls which review output supplies the value. Internal verdicts never count toward required GitHub approvals. Use the Step's approval field for a human gate.
 
 Inspect **Data** or MCP watch for evidence. An inspection can succeed with status pending, unknown, stale, failed or changesRequested. Route on status, including timedOut when set. A merge requires a clean, mergeable PR with matching base and head, complete passing check evidence, and current required approvals. Missing rollups and truncated lists (over 100 checks or reviews) block merge. Optional failing checks also block. Failed GitHub Actions checks include up to the last 32 KiB of filtered job logs for downloads up to 4 MiB. Other jobs retain their links. Inspect logs before sharing because redaction cannot recognize arbitrary secrets.
 
 Push exports are limited to 64 MiB. Writes are journaled before sending. On restart or retry the service verifies refs, issue markers, PR state, review requests or merge results. Unconfirmed writes pause for human inspection. Resume rechecks the outstanding operation with the original journal. Safe reads use [failure-specific recovery](recovery.md) for temporary network errors, rate limits and sign-in failures. Issue reconciliation checks the 100 newest issues and pull requests. Cancellation cannot roll back remote effects.
+
+## Verify an Actions deployment
+
+Use the [Issue to PR example](issue-to-pr.md) to map the merge result and selected environment. The service filters [deployments](https://docs.github.com/en/rest/deployments/deployments#list-deployments) by SHA and environment, rechecks exact values and uses the first matching deployment on the newest page. Only its latest [status](https://docs.github.com/en/rest/deployments/statuses#list-deployment-statuses) counts. The environment must match and the status must identify the GitHub Actions bot or app. The service extracts an Actions run ID from the repository's GitHub log URL and checks the [run](https://docs.github.com/en/rest/actions/workflow-runs#get-a-workflow-run) by ID, repository and head SHA. It never follows arbitrary status links or issues a deployment request.
+
+Watch for `githubProgress` and `githubFinished`. Pending work or no matching deployment waits until the deadline. Incomplete or inconsistent evidence remains unknown. Only deployment success with a completed successful Actions run succeeds. A failed deployment or failed run stops verification. At the deadline, pending becomes `timedOut` and unknown stays `unknown`, both with `timedOut: true`. Inspect the retained evidence before retrying the read. Network, rate limit and authentication failures use the normal [recovery policy](recovery.md).
 
 ## Opt-in live verification
 

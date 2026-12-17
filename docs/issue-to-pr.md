@@ -1,0 +1,57 @@
+# Issue to PR
+
+[Issue to PR](../examples/issue-to-pr.workflow.json) finishes when GitHub Actions successfully deploys the **merge revision** to the **selected environment**. It never starts a deployment. The repository's push Workflow owns that action.
+
+**Live evidence pending.** The dedicated test repository and environment await approval. There is no live PR, check, review, merge or deployment evidence for this example yet. The procedure below makes real writes and uses provider subscriptions. Run it only in an approved disposable repository.
+
+## Verify offline
+
+With the [Linux dependencies](linux.md) installed, run these from the source checkout.
+
+```sh
+cargo test --locked --test repair --test github --test triggers
+```
+
+The GitHub suite runs the example against a local HTTP simulator and a temporary bare Git repository. Scripted providers use isolated tools to commit the duplicate-export fix. A failed assertion and split verdict force further local work. A CI failure then requires a new commit, passing tests and two fresh assessments before the same PR can advance. The test races approval with a changed head and stale checks, loses write responses, observes unrelated deployments, then retries failed verification without merging again. Other cases cover a rejected gate, an unresolved write, timeout and unknown evidence. The [installed smoke test](linux.md#build) edits the operation on desktop, validates the complete example through MCP and opens a simulated evidence link with a private test launcher.
+
+## Prepare the opt-in test
+
+1. Use a registered, clean checkout whose HEAD is the remote `main` commit. Enable Issues and merge commits. Require a passing `ci` job and a current approving review by a separate collaborator. Use a dedicated environment named `ag-test` with no production resources or secrets. Exclude other deployers from this environment.
+2. Configure a PR Workflow that runs the project's build and tests. Configure a separate Actions Workflow on pushes to `main`. For example, this disposable job creates and verifies a local release marker for its exact revision. Keep the environment's deployment records enabled.
+
+   ```yaml
+   name: Test deployment
+   on:
+     push:
+       branches: [main]
+   permissions:
+     contents: read
+   jobs:
+     deploy:
+       runs-on: ubuntu-latest
+       environment: ag-test
+       steps:
+         - run: |
+             printf '%s\n' "$GITHUB_SHA" > "$RUNNER_TEMP/release"
+             test "$(cat "$RUNNER_TEMP/release")" = "$GITHUB_SHA"
+   ```
+
+3. Create an issue with a small reproducible failure, acceptance criteria and an offline regression test. Use [Host access](github.md#host-access) for this checkout only. Include Deployments and Actions read access, Maintainer permission and the scoped write permissions. Check [provider readiness](agents.md) and available models. Keep automatic Triggers disabled.
+4. Copy these files together into the Project's `.agent-graph/workflows` directory. Replace every `EXAMPLE/agent-graph-delivery-test` in both delivery files with the exact granted repository, and `EXAMPLE-REVIEWER` with the collaborator's login. The repository input is constrained to that literal. Keep commands and environment under operator control.
+
+   | File | Editable behavior |
+   | --- | --- |
+   | [Issue to PR](../examples/issue-to-pr.workflow.json) | Inputs, readiness, issue lookup, base check, delivery Loop, merge and verification |
+   | [Delivery pass](../examples/delivery-pass.workflow.json) | Repair, gated publication, review request and CI inspection |
+   | [Published pull](../examples/published-pull.ts) | Isolated selection of the one PR number returned by the open or update route |
+   | [Repair Loop](../examples/repair-loop.workflow.json) and [repair pass](../examples/repair-pass.workflow.json) | Implementation, build, test and repair. Choose Codex, Claude Code or Antigravity CLI on `implement` with a supported model and effort. |
+   | [Multi-Agent Review](../examples/multi-agent-review.workflow.json) | Independent read-only sessions. The repair pass assigns Codex to data isolation and Claude Code to concurrency. |
+
+## Run and retain evidence
+
+1. Open **Issue to PR** on desktop or use MCP `loadWorkflow` and `startWorkflow` with the saved revision. Supply the repository, numeric issue, full lowercase base SHA, unused branch such as `agent-graph/issue-482`, trusted offline build and test commands, and `ag-test`. For example, use `make clean all` and `make test` for a compatible fixture. Git must ignore generated files.
+2. Review the frozen execution, inputs and isolated Workspace. Inspect each reached child before approving its execution. The readiness Step requires push access and the issue must be open. Compare the tested commit with both reports under **Iterations** and **Reviews**. The repair Loop must return `approved: true` and a full `reviewedHead`. A split decision or failed test returns evidence to the implementer. Each Loop pauses at five unsuccessful passes by default.
+3. Review the exact SHA before approving publication. A CI failure feeds filtered checks and job logs to a new repair Loop. Compare the freshly reviewed head at the next publication gate. The update must fast-forward the previous head on the same open PR. A stale ref, changes requested, unavailable checks or expired wait stops delivery for inspection. Resolve the cause before retrying. A different candidate needs fresh tests and reviews.
+4. Have the collaborator review the final commit on GitHub. Compare its required checks, review decision and SHA with the merge gate. On approval the service rechecks the PR and sends that SHA. For an uncertain write inspect GitHub, then **Resume** to reconcile. Never start another Run to repeat a pending write.
+5. Follow **verify** in Activity or MCP `watch`. Compare the deployment ID, exact environment and Actions revision with the resulting merge SHA. Use **Open Actions run** to inspect the evidence. If deployment fails, repair it separately and retry verification for the same revision. A retry here only reads GitHub.
+6. Retain the Run ID, issue and PR URLs, base, each reviewed and published SHA, check names, conclusions and links, review decisions, gate outcomes, merge SHA, deployment ID, environment, Actions URL and final status. Compare against GitHub before marking the live exercise complete. Exclude raw logs, credentials and signed URLs. Remove the disposable grant afterward.

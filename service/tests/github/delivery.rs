@@ -10,6 +10,8 @@ struct Remote {
     opened: usize,
     merges: usize,
     deployed: usize,
+    changed_head: bool,
+    stale_check: bool,
 }
 
 fn endpoint(dir: &Path, state: &mut Remote, path: &str, data: Value) -> Response {
@@ -72,6 +74,12 @@ fn endpoint(dir: &Path, state: &mut Remote, path: &str, data: Value) -> Response
             if state.heads.len() == 1 {
                 pr["statusCheckRollup"]["contexts"]["nodes"][0]["conclusion"] = json!("FAILURE");
             }
+            if state.changed_head {
+                pr["headRefOid"] = json!(HEAD);
+            }
+            if state.stale_check {
+                pr["statusCheckRollup"]["commit"]["oid"] = json!(state.heads[0]);
+            }
             if state.merges == 1 {
                 pr["state"] = json!("MERGED");
                 pr["mergeCommit"] = json!({"oid":MERGED});
@@ -96,7 +104,13 @@ fn endpoint(dir: &Path, state: &mut Remote, path: &str, data: Value) -> Response
                 deployments(MERGED)
             }
         }
-        "GET /repos/test/demo/deployments/88/statuses?per_page=1" => deployed("success"),
+        "GET /repos/test/demo/deployments/88/statuses?per_page=1" => {
+            deployed(if state.deployed == 2 {
+                "failure"
+            } else {
+                "success"
+            })
+        }
         "GET /repos/test/demo/actions/runs/42" => actions_run(MERGED),
         _ => panic!("unexpected request {path}"),
     }
@@ -210,6 +224,7 @@ async fn issue_to_pr_retests_and_reviews_a_ci_fix_then_verifies_only_the_merge()
     let f = example(f, &bare).await;
     let mut stream = connect(&f.state, json!({"op":"watch","after":0})).await;
     let mut replies = 0;
+    let mut retries = 0;
     let mut gates = vec![];
     let mut pending = false;
     let mut answered = std::collections::HashSet::new();
@@ -228,7 +243,8 @@ async fn issue_to_pr_retests_and_reviews_a_ci_fix_then_verifies_only_the_merge()
             .unwrap_or_default();
         if run["status"] == "succeeded" {
             assert_eq!(replies, 3);
-            assert_eq!(gates, ["publish", "update", "merge"]);
+            assert_eq!(gates, ["publish", "update", "merge", "merge", "merge"]);
+            assert_eq!(retries, 3);
             assert_eq!(passes.len(), 2);
             assert!(pending);
             let s = remote.lock().unwrap();
@@ -248,7 +264,28 @@ async fn issue_to_pr_retests_and_reviews_a_ci_fix_then_verifies_only_the_merge()
             break;
         }
         if run["status"] == "failed" {
-            panic!("{}", msg["events"]);
+            // The first two gates race a changed ref, then an outdated rollup.
+            // Restore the reviewed ref and fresh evidence before retrying.
+            if retries < 2 {
+                let out = &step(run, "merge")["attempts"][retries]["outputs"];
+                assert_eq!(out["status"], "stale", "{}", msg["events"]);
+                assert_eq!(remote.lock().unwrap().merges, 0);
+                if retries == 0 {
+                    assert_eq!(out["head"], HEAD);
+                } else {
+                    assert_eq!(out["checkHead"], remote.lock().unwrap().heads[0]);
+                }
+            } else {
+                assert_eq!(retries, 2);
+                let out = &step(run, "verify")["attempts"][0]["outputs"];
+                assert_eq!(out["status"], "failed", "{}", msg["events"]);
+                assert_eq!(out["deploymentId"], 88);
+                assert_eq!(remote.lock().unwrap().merges, 1);
+            }
+            retries += 1;
+            let reply = request(&f.state, json!({"op":"retry","id":run["id"]})).await;
+            assert!(reply["run"].is_object(), "{reply}");
+            continue;
         }
         let gate = &run["authorization"]["pending"];
         if gate.is_object() {
@@ -264,7 +301,17 @@ async fn issue_to_pr_retests_and_reviews_a_ci_fix_then_verifies_only_the_merge()
                 "update"
             };
             gates.push(name);
-            assert_eq!(remote.lock().unwrap().heads.len(), gates.len() - 1);
+            assert_eq!(remote.lock().unwrap().heads.len(), (gates.len() - 1).min(2));
+            let pass = passes.last().unwrap();
+            let head = step(pass, "repair")["attempts"][0]["outputs"]["reviewedHead"]
+                .as_str()
+                .unwrap();
+            assert!(gate["detail"].as_str().unwrap().contains(head));
+            if name == "merge" {
+                let mut remote = remote.lock().unwrap();
+                remote.changed_head = retries == 0;
+                remote.stale_check = retries == 1;
+            }
             assert_eq!(remote.lock().unwrap().merges, 0);
             let r=request(&f.state,json!({"op":"decide","id":run["id"],"decision":gate["id"],"approve":true,"reason":"Simulated test only"})).await;
             assert!(r["run"].is_object(), "{r}");

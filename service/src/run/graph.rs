@@ -103,20 +103,31 @@ impl Run {
                     )
                     .expect("validated TypeScript references")
                 });
-                let deployment_gate = def["typescript"]["target"].as_str().map(|target| {
-                    format!(
-                        "Deploy revision {} to {}. {}",
-                        script_inputs.as_ref().unwrap()["revision"],
-                        target,
-                        def["approval"]
-                            .as_str()
-                            .unwrap_or("Review the frozen script and target before approving.")
-                    )
+                let github_inputs = def.get("github").map(|config| {
+                    crate::workflow::map_result(config, &Value::Null, "github", &|text, _| {
+                        Ok(resolve(&context, text))
+                    })
+                    .expect("validated GitHub references")
                 });
+                let gate = def["typescript"]["target"]
+                    .as_str()
+                    .map(|target| {
+                        format!(
+                            "Deploy revision {} to {}. {}",
+                            script_inputs.as_ref().unwrap()["revision"],
+                            target,
+                            def["approval"]
+                                .as_str()
+                                .unwrap_or("Review the frozen script and target before approving.")
+                        )
+                    })
+                    .or_else(|| {
+                        crate::github::gate(github_inputs.as_ref()?, def["approval"].as_str()?)
+                    });
                 if self
                     .authorization
                     .as_mut()
-                    .is_some_and(|auth| auth.blocks_step(self.id, def, deployment_gate.as_deref()))
+                    .is_some_and(|auth| auth.blocks_step(self.id, def, gate.as_deref()))
                 {
                     self.approval_event(at, events);
                     return;
@@ -170,16 +181,8 @@ impl Run {
                     } else if let Some(config) = def.get("review") {
                         let args=crate::workflow::map_result(config,&super::review::CONTRACT["inputs"],"review",&|text,_| Ok(resolve(&context,text))).expect("validated review references");
                         Some(json!({"review":args}))
-                    } else if let Some(config) = def.get("github") {
-                        Some(
-                            crate::workflow::map_result(
-                                config,
-                                &Value::Null,
-                                "github",
-                                &|text, _| Ok(resolve(&context, text)),
-                            )
-                            .expect("validated GitHub references"),
-                        )
+                    } else if github_inputs.is_some() {
+                        github_inputs
                     } else {
                         def.get("command").or(def.get("agent")).and_then(|_| {
                             let mut resources = crate::execution::resources(&def["profile"]).ok()?;

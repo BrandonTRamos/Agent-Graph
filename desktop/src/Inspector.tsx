@@ -1,3 +1,4 @@
+import { invoke } from "@tauri-apps/api/core";
 import { ReviewRound, reviews } from "./ReviewRound";
 import { SessionControls } from "./Session";
 import { Columns2, X } from "lucide-react";
@@ -277,6 +278,40 @@ function Field({ label, value }: { label: string; value: unknown }) {
   );
 }
 
+function ActionsLink({ data }: { data: unknown }) {
+  const [status, setStatus] = useState("");
+  if (
+    !data ||
+    typeof data !== "object" ||
+    restricted(data as import("./evidence").Visibility) ||
+    !("url" in data) ||
+    typeof data.url !== "string"
+  )
+    return null;
+  const match =
+    /^https:\/\/github\.com\/([\w-]+)\/([\w.-]+)\/actions\/runs\/(\d+)$/.exec(
+      data.url,
+    );
+  if (!match) return null;
+  const [, owner, repository, id] = match;
+  return (
+    <>
+      <button
+        onClick={() => {
+          invoke("open_actions_run", { owner, repository, id })
+            .then(() => setStatus("Opened Actions run"))
+            .catch(() =>
+              setStatus("Could not open browser. Copy the Actions URL below."),
+            );
+        }}
+      >
+        Open Actions run
+      </button>
+      {status && <small role="status">{status}</small>}
+    </>
+  );
+}
+
 function Event({ event: e }: { event: Activity }) {
   if (restricted(e)) return <article>Restricted</article>;
   return (
@@ -318,7 +353,12 @@ function Event({ event: e }: { event: Activity }) {
           Command timed out. Inspect the Workspace before retrying.
         </p>
       )}
-      {e.github !== undefined && <Field label="GitHub" value={e.github} />}
+      {e.github !== undefined && (
+        <>
+          <ActionsLink data={e.github} />
+          <Field label="GitHub" value={e.github} />
+        </>
+      )}
       {e.operation !== undefined && (
         <Field label="Deployment operation" value={e.operation} />
       )}

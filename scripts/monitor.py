@@ -193,7 +193,22 @@ async def monitor(app, socket_path):
         await exercise_session(app, ws, runs, connections)
         from review_inspector import exercise_reviews
         await exercise_integration_replay(app, ws, runs)
-        await exercise_reviews(app, ws, runs, 317)
+        app.click("Dashboard")
+        url = "https://github.com/test/demo/actions/runs/42"
+        output = dict(status="succeeded", environment="Test East", url=url, mergeRevision="c" * 40)
+        runs.insert(0, run(195, "Relay", "Verify deployment", "succeeded", [
+            step("Verify", "succeeded", outputs=output)]))
+        verified = event(318, "Verify", "Deployment succeeded", kind="githubFinished",
+                         runId=195, github=output)
+        await ws.send(json.dumps(dict(cursor=318, runs=runs, events=[verified])))
+        await asyncio.to_thread(app.expect, "Verify deployment")
+        app.click("Verify deployment")
+        app.expect("Test East", "Open Actions run")
+        app.click("Open Actions run")
+        opened = socket_path.parents[3] / "opened-url"
+        app.expect("Opened Actions run")
+        assert opened.read_text() == url
+        await exercise_reviews(app, ws, runs, 318)
         app.close()
 
 

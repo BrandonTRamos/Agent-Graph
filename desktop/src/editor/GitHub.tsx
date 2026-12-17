@@ -19,6 +19,7 @@ const fields: Record<string, string[]> = {
   requestReviews: [...identity, "reviewers"],
   inspectPull: [...identity, "timeoutSeconds"],
   merge: [...identity, "reviewedHead"],
+  verifyDeployment: ["mergeRevision", "environment", "timeoutSeconds"],
 };
 
 export interface GitHub {
@@ -39,7 +40,10 @@ export function githubStep(
     for (const name of names) properties[name] = { type };
   };
   if (action === "readiness") add("boolean", "ready", "canPush");
-  else if (action.endsWith("Issue")) {
+  else if (action === "verifyDeployment") {
+    add("string", "mergeRevision", "environment", "status");
+    add("boolean", "timedOut");
+  } else if (action.endsWith("Issue")) {
     add("integer", "issue");
     add("string", "title", "body", "state");
   } else {
@@ -55,7 +59,12 @@ export function githubStep(
   }
   return {
     github: { action, repository },
-    profile: ["readiness", "readIssue", "inspectPull"].includes(action)
+    profile: [
+      "readiness",
+      "readIssue",
+      "inspectPull",
+      "verifyDeployment",
+    ].includes(action)
       ? "readOnly"
       : "maintainer",
     outputs: { type: "object", properties, required: Object.keys(properties) },
@@ -113,6 +122,7 @@ export function GitHubFields({
         <label key={name}>
           {name}
           <input
+            name={`github-${name}`}
             value={String(config[name] ?? "")}
             placeholder={
               name === "reviewers"
