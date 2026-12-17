@@ -94,7 +94,14 @@ pub(crate) fn run(
     }
     update(None)?;
     let (child, reaped) = sandbox::spawn(ws, profile, config)?;
-    let mut child = Guard(child, reaped);
+    supervise(Guard(child, reaped), config, update)
+}
+
+fn supervise(
+    mut child: Guard,
+    config: &Value,
+    mut update: impl FnMut(Option<(&str, &str)>) -> Result<()>,
+) -> Result<Value> {
     let start = Instant::now();
     let timeout = Duration::from_secs(config["timeoutSeconds"].as_u64().unwrap_or(300));
     let mut stdout = Stream::new("stdout", child.0.stdout.take().unwrap())?;
@@ -200,4 +207,26 @@ pub(crate) fn candidate_pack(
         "Cannot export candidate. Verify Workspace HEAD, base and ancestry."
     );
     Ok(data)
+}
+
+pub(crate) fn script(
+    source: &str,
+    inputs: &Value,
+    config: &Value,
+    mut active: impl FnMut() -> Result<()>,
+) -> Result<Value> {
+    active()?;
+    let (child, reaped) = sandbox::script(source, inputs)?;
+    let out = supervise(Guard(child, reaped), config, |_| active())?;
+    ensure!(
+        out["timedOut"] != true,
+        "TypeScript timed out. Check the script or increase its timeout."
+    );
+    ensure!(
+        out["exitCode"] == 0,
+        "TypeScript failed (exit {}). Check Node 22.24.0, isolation and the default export. Diagnostics redacted.",
+        out["exitCode"]
+    );
+    serde_json::from_str(out["stdout"].as_str().unwrap())
+        .map_err(|_| anyhow::anyhow!("Invalid TypeScript result. Return one JSON object."))
 }

@@ -1,4 +1,5 @@
 import { GitHubFields } from "./GitHub";
+import { ScriptInputs, ScriptSetup } from "./TypeScript";
 import { CallSetup } from "./Composition";
 import { CommandFields } from "./Command";
 import { Routes } from "./Routes";
@@ -49,13 +50,17 @@ export function Inspector({
                 ? "Subworkflow"
                 : step.github
                   ? "GitHub"
-                  : step.command
-                    ? "Command"
-                    : step.parallel
-                      ? "Parallel"
-                      : step.waitSeconds
-                        ? "Wait"
-                        : "Data"}{" "}
+                  : step.typescript
+                    ? step.profile === "deployment"
+                      ? "Deployment"
+                      : "TypeScript"
+                    : step.command
+                      ? "Command"
+                      : step.parallel
+                        ? "Parallel"
+                        : step.waitSeconds
+                          ? "Wait"
+                          : "Data"}{" "}
             Step
           </b>
           <small>{step.id}</small>
@@ -65,7 +70,7 @@ export function Inspector({
         </button>
       </div>
       <div className="ed-tabs">
-        {(step.result
+        {(step.result || step.typescript
           ? ["Setup", "Inputs", "Outputs", "Routes"]
           : ["Setup", "Routes"]
         ).map((t) => (
@@ -115,6 +120,8 @@ export function Inspector({
             <CallSetup {...{ draft, step, update, project }} />
           ) : step.github ? (
             <GitHubFields step={step} update={update} />
+          ) : step.typescript ? (
+            <ScriptSetup {...{ step, update, files }} />
           ) : step.command ? (
             <CommandFields step={step} update={update} />
           ) : !step.result ? (
@@ -188,7 +195,10 @@ export function Inspector({
           )}
         </>
       )}
-      {tab === "Inputs" && (
+      {tab === "Inputs" && step.typescript && (
+        <ScriptInputs {...{ step, update, options }} />
+      )}
+      {tab === "Inputs" && !step.typescript && (
         <>
           <small>
             Map Workflow inputs, earlier outputs or literal values to this
@@ -211,6 +221,7 @@ export function Inspector({
           schema={step.outputs}
           kind="output"
           change={(outputs, removed) => {
+            if (step.typescript) return update({ outputs });
             const result = { ...step.result };
             if (removed) delete result[removed];
             update({ outputs, result });
