@@ -1,5 +1,12 @@
 import { ArrowUp, Trash2 } from "lucide-react";
 import { variables, parseValue } from "./Fields";
+import {
+  changeCondition,
+  conditionLabel,
+  editMetadata,
+  humanRouteLabel,
+  routes as allRoutes,
+} from "./definition";
 import type { Definition, Route, Step } from "./definition";
 
 export function Routes({
@@ -15,6 +22,8 @@ export function Routes({
 }) {
   const options = variables(draft, step, true);
   const routes = step.next ?? [];
+  const destination = (id: string) =>
+    draft.steps.find((s) => s.id === id)?.name || id;
   const targets = draft.steps.filter((s) => s !== step);
   function change(index: number, patch: Partial<Route>) {
     update({
@@ -26,7 +35,14 @@ export function Routes({
   return (
     <>
       <small>First match wins. Keep the default route last.</small>
-      {routes.map(({ to, when }, i) => {
+      {allRoutes(step)
+        .filter((edge) => edge.fallbackKind)
+        .map((edge) => (
+          <p key={edge.fallbackKind} className="ed-summary ed-fallback">
+            {humanRouteLabel(edge, edge.fallbackKind)} → {destination(edge.to)}
+          </p>
+        ))}
+      {routes.map(({ to, when, metadata }, i) => {
         const mode = !when ? "default" : when.exists ? "exists" : "equals";
         const ref = when?.ref ?? options[0]?.path ?? "";
         const type = options.find((v) => v.path === ref)?.type;
@@ -54,6 +70,29 @@ export function Routes({
                 <Trash2 />
               </button>
             </div>
+            <p className="ed-summary">
+              {when
+                ? "When " + conditionLabel(when)
+                : i
+                  ? "Otherwise"
+                  : "Always"}{" "}
+              → {destination(to)}
+            </p>
+            <label>
+              Edge label
+              <input
+                name={"edgeLabel-" + i}
+                placeholder="Optional"
+                value={
+                  typeof metadata?.label === "string" ? metadata.label : ""
+                }
+                onChange={(e) =>
+                  change(i, {
+                    metadata: editMetadata(metadata, "label", e.target.value),
+                  })
+                }
+              />
+            </label>
             <label>
               Go to
               <select
@@ -78,9 +117,7 @@ export function Routes({
                     when:
                       mode === "default"
                         ? undefined
-                        : mode === "exists"
-                          ? { ref, exists: true }
-                          : { ref, equals: "" },
+                        : changeCondition(when, ref, mode === "exists"),
                   });
                 }}
               >

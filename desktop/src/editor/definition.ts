@@ -24,6 +24,7 @@ export interface Schema {
 }
 
 export interface Route {
+  metadata?: Record<string, unknown>;
   to: string;
   when?: {
     ref: string;
@@ -33,6 +34,18 @@ export interface Route {
   };
 }
 export interface Step {
+  metadata?: Record<string, unknown>;
+  review?: {
+    repository: string;
+    base: string;
+    head: string;
+    reviewers: unknown;
+    strategy: string;
+  };
+  recovery?: Record<
+    string,
+    { maxRetries?: number; delaySeconds?: number; fallback?: string }
+  >;
   parallel?: unknown;
   subworkflow?: {
     file: string;
@@ -85,6 +98,8 @@ export interface Trigger {
 }
 
 export interface Definition {
+  description?: string;
+  metadata?: Record<string, unknown>;
   triggers?: Trigger[];
   overlap?: { policy: string; groupBy?: string[] };
   outputs?: Schema;
@@ -102,12 +117,132 @@ export interface Workflow {
   files: Record<string, string>;
 }
 
-type Vertex = Pick<Step, "id" | "next" | "loop">;
-export function routes(step: Vertex): Route[] {
-  return [
-    ...(step.next ?? []),
-    ...(step.loop?.fallback ? [{ to: step.loop.fallback }] : []),
-  ];
+export function stepKindLabel(step: Step) {
+  if (step.loop) return "Loop";
+  if (step.subworkflow) return "Subworkflow";
+  if (step.review) return "Review";
+  if (step.agent) return "Agent";
+  if (step.github) return "GitHub";
+  if (step.typescript)
+    return step.profile === "deployment" ? "Deployment" : "TypeScript";
+  if (step.command) return "Command";
+  if (step.parallel) return "Parallel";
+  if (step.waitSeconds !== undefined) return "Wait";
+  return "Data";
+}
+
+export function isInternalStep(step: Step) {
+  return (
+    step.metadata?.internal === true ||
+    (step.metadata?.internal !== false && stepKindLabel(step) === "Data")
+  );
+}
+
+export function editMetadata(
+  original: Step["metadata"],
+  key: string,
+  value?: string | boolean,
+) {
+  const metadata = { ...original };
+  if (value === undefined || value === "") delete metadata[key];
+  else metadata[key] = value;
+  return Object.keys(metadata).length ? metadata : undefined;
+}
+
+function words(text: string) {
+  return text
+    .replace(/([a-z])([A-Z])/g, "$1 $2")
+    .replace(/[_-]+/g, " ")
+    .toLowerCase();
+}
+
+export function stepSubtitle(step: Step) {
+  const summary = step.metadata?.summary;
+  if (typeof summary === "string" && summary.trim()) return summary;
+  const kind = stepKindLabel(step);
+  if (step.subworkflow) {
+    const child =
+      step.subworkflow.file.replace(/\.workflow\.json$/, "") ||
+      "Choose a workflow";
+    return (
+      kind +
+      " · " +
+      child +
+      (step.loop ? " (×" + (step.loop.maxIterations ?? 5) + ")" : "")
+    );
+  }
+  if (step.review) return "Review · " + step.review.strategy;
+  if (step.agent) {
+    const { provider, model } = step.agent;
+    const name =
+      provider === "agy"
+        ? "Antigravity"
+        : provider.charAt(0).toUpperCase() + provider.slice(1);
+    return [name, model].filter(Boolean).join(" · ");
+  }
+  if (step.github) {
+    const action = words(step.github.action)
+      .replace("pull", "PR")
+      .replace(/^merge$/, "merge PR");
+    return "GitHub · " + action.charAt(0).toUpperCase() + action.slice(1);
+  }
+  if (step.command) return "Command · " + step.command.argv[0];
+  if (step.scriptFile) return kind + " · " + step.scriptFile;
+  if (step.waitSeconds !== undefined)
+    return "Wait · " + step.waitSeconds + " s";
+  if (step.result)
+    return [kind, Object.keys(step.result).join(", ")]
+      .filter(Boolean)
+      .join(" · ");
+  return kind;
+}
+
+export function changeCondition(
+  when: Route["when"],
+  ref: string,
+  exists: boolean,
+) {
+  const next = { ...when, ref };
+  delete next.fallback;
+  if (exists) {
+    delete next.equals;
+    next.exists = true;
+  } else {
+    delete next.exists;
+    next.equals = "";
+  }
+  return next;
+}
+
+export function conditionLabel(when: NonNullable<Route["when"]>) {
+  const ref = when.ref
+    .replace(/^steps\.([^.]+)\.outputs\./, "$1.")
+    .replace(/^loop\.previous\.([^.]+)\.outputs\./, "previous $1.")
+    .replace(/^inputs\./, "");
+  const value =
+    typeof when.equals === "string" ? when.equals : JSON.stringify(when.equals);
+  return when.exists ? ref + " exists" : ref + " = " + (value || '""');
+}
+
+export function humanRouteLabel(route: Route, fallbackKind?: string) {
+  const label = route.metadata?.label;
+  if (typeof label === "string" && label.trim()) return label;
+  if (fallbackKind === "loop") return "At loop limit";
+  if (fallbackKind) return "On " + words(fallbackKind);
+  if (!route.when) return "Otherwise";
+  return (route.when.exists ? "When " : "") + conditionLabel(route.when);
+}
+
+type Vertex = Pick<Step, "id" | "next" | "loop" | "recovery">;
+export function routes(step: Vertex): (Route & { fallbackKind?: string })[] {
+  const edges: (Route & { fallbackKind?: string })[] = [...(step.next ?? [])];
+  if (step.loop?.fallback)
+    edges.push({ to: step.loop.fallback, fallbackKind: "loop" });
+  for (const [category, policy] of Object.entries(step.recovery ?? {})) {
+    if (policy.fallback)
+      edges.push({ to: policy.fallback, fallbackKind: category });
+  }
+  return edges;
 }
 // Assign ranks only after all incoming paths are accounted for. Unconnected
 // or cyclic drafts still need selectable cards while they are being repaired.

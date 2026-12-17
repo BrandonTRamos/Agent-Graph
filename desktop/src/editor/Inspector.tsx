@@ -5,12 +5,16 @@ import { CallSetup } from "./Composition";
 import { CommandFields } from "./Command";
 import { Routes } from "./Routes";
 import { useState } from "react";
-import { Bot, Terminal, Braces, Timer, Trash2 } from "lucide-react";
+import { Trash2 } from "lucide-react";
+import { StepSymbol } from "./Graph";
+import { editMetadata, isInternalStep, stepKindLabel } from "./definition";
+import reviewContract from "../../../service/src/run/review.contract.json";
 import type { Definition, Step } from "./definition";
 import { Expression, Fields, Mapping, variables } from "./Fields";
 
 export function Inspector({
   source,
+  onOpenSubworkflow,
   promptSaved,
   draft,
   step,
@@ -20,6 +24,7 @@ export function Inspector({
   remove,
   routing,
 }: {
+  onOpenSubworkflow: (step: Step) => void;
   source: import("./definition").Source;
   promptSaved: (text: string) => void;
   draft: Definition;
@@ -36,40 +41,9 @@ export function Inspector({
   return (
     <>
       <div className="ed-row">
-        <span className="ed-symbol">
-          {step.agent ? (
-            <Bot />
-          ) : step.command ? (
-            <Terminal />
-          ) : step.waitSeconds ? (
-            <Timer />
-          ) : (
-            <Braces />
-          )}
-        </span>
+        <StepSymbol step={step} />
         <div>
-          <b>
-            {step.loop
-              ? "Loop"
-              : step.subworkflow
-                ? "Subworkflow"
-                : step.agent
-                  ? "Agent"
-                  : step.github
-                    ? "GitHub"
-                    : step.typescript
-                      ? step.profile === "deployment"
-                        ? "Deployment"
-                        : "TypeScript"
-                      : step.command
-                        ? "Command"
-                        : step.parallel
-                          ? "Parallel"
-                          : step.waitSeconds
-                            ? "Wait"
-                            : "Data"}{" "}
-            Step
-          </b>
+          <b>{stepKindLabel(step)} Step</b>
           <small>{step.id}</small>
         </div>
         <button aria-label="Remove Step" onClick={remove}>
@@ -100,6 +74,46 @@ export function Inspector({
             />
           </label>
           <label>
+            Summary
+            <input
+              name="stepSummary"
+              placeholder="What does this step do?"
+              value={
+                typeof step.metadata?.summary === "string"
+                  ? step.metadata.summary
+                  : ""
+              }
+              onChange={(e) =>
+                update({
+                  metadata: editMetadata(
+                    step.metadata,
+                    "summary",
+                    e.target.value,
+                  ),
+                })
+              }
+            />
+          </label>
+          <label className="ed-check">
+            <input
+              type="checkbox"
+              name="internal"
+              checked={isInternalStep(step)}
+              onChange={(e) => {
+                const value = e.target.checked;
+                const byDefault = stepKindLabel(step) === "Data";
+                update({
+                  metadata: editMetadata(
+                    step.metadata,
+                    "internal",
+                    value === byDefault ? undefined : value,
+                  ),
+                });
+              }}
+            />
+            Internal / plumbing step
+          </label>
+          <label>
             Group
             <input
               name="group"
@@ -126,7 +140,17 @@ export function Inspector({
               ))}
           </datalist>
           {step.subworkflow ? (
-            <CallSetup {...{ draft, step, update, project: source.project }} />
+            <CallSetup
+              {...{
+                draft,
+                step,
+                update,
+                project: source.project,
+                onOpenSubworkflow,
+              }}
+            />
+          ) : step.review ? (
+            <ReviewSetup review={step.review} update={update} />
           ) : step.github ? (
             <GitHubFields step={step} update={update} />
           ) : step.typescript ? (
@@ -251,5 +275,135 @@ export function Inspector({
         />
       )}
     </>
+  );
+}
+
+function ReviewSetup({
+  review,
+  update,
+}: {
+  review: NonNullable<Step["review"]>;
+  update: (patch: Partial<Step>) => void;
+}) {
+  const reviewers = review.reviewers;
+  const change = (patch: Partial<typeof review>) =>
+    update({ review: { ...review, ...patch } });
+  return (
+    <div className="ed-section">
+      <b>Read-only review</b>
+      {(["repository", "base", "head", "strategy"] as const).map((key) => (
+        <label key={key}>
+          {
+            {
+              repository: "Repository",
+              base: "Base commit",
+              head: "Head commit",
+              strategy: "Strategy",
+            }[key]
+          }
+          <input
+            name={key}
+            list={key === "strategy" ? "review-strategies" : undefined}
+            value={review[key]}
+            onChange={(e) => change({ [key]: e.target.value })}
+          />
+        </label>
+      ))}
+      <datalist id="review-strategies">
+        {reviewContract.inputs.properties.strategy.enum.map((value) => (
+          <option key={value} value={value} />
+        ))}
+      </datalist>
+      <b>Reviewers</b>
+      {Array.isArray(reviewers) ? (
+        <>
+          <small>Assign two reviewers. Add a third for adjudication.</small>
+          {reviewers.map((reviewer, index) => (
+            <details className="ed-reviewer" key={index}>
+              <summary>
+                {reviewer.id || "Reviewer " + (index + 1)} ·{" "}
+                {reviewer.model || "Choose model"}
+              </summary>
+              {(["id", "area", "provider", "model", "effort"] as const).map(
+                (key) => (
+                  <label key={key}>
+                    {
+                      {
+                        id: "Reviewer ID",
+                        area: "Focus area",
+                        provider: "Provider",
+                        model: "Model",
+                        effort: "Reasoning effort",
+                      }[key]
+                    }
+                    <input
+                      name={"reviewer-" + index + "-" + key}
+                      value={reviewer[key] ?? ""}
+                      onChange={(e) =>
+                        change({
+                          reviewers: reviewers.map((row, i) =>
+                            i === index
+                              ? { ...row, [key]: e.target.value }
+                              : row,
+                          ),
+                        })
+                      }
+                    />
+                  </label>
+                ),
+              )}
+              <button
+                onClick={() =>
+                  change({ reviewers: reviewers.filter((_, i) => i !== index) })
+                }
+              >
+                Remove reviewer
+              </button>
+            </details>
+          ))}
+          {reviewers.length < 3 && (
+            <button
+              onClick={() =>
+                change({
+                  reviewers: [
+                    ...reviewers,
+                    {
+                      id: "",
+                      area: "",
+                      provider: "codex",
+                      model: "",
+                      effort: "high",
+                    },
+                  ],
+                })
+              }
+            >
+              Add reviewer
+            </button>
+          )}
+          {!reviewers.length && (
+            <button
+              onClick={() => change({ reviewers: "{{ inputs.reviewers }}" })}
+            >
+              Use a variable
+            </button>
+          )}
+        </>
+      ) : (
+        <>
+          <label>
+            Reviewer list variable
+            <input
+              name="reviewers"
+              value={String(reviewers)}
+              onChange={(e) => change({ reviewers: e.target.value })}
+            />
+          </label>
+          <button onClick={() => change({ reviewers: [] })}>
+            Define reviewers here
+          </button>
+        </>
+      )}
+    </div>
   );
 }
