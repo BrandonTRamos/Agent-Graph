@@ -1,6 +1,7 @@
 mod projects;
 mod run;
 mod store;
+mod workflow;
 mod workspace;
 
 use agent_graph_api::{Operation, state_dir};
@@ -99,6 +100,16 @@ async fn serve(stream: UnixStream, service: Arc<Service>) -> Result<()> {
             | Operation::Cancel { id }
             | Operation::Retry { id }
             | Operation::Resume { id } => service.store.lock().unwrap().intervene(id, op)?,
+            Operation::Watch { .. } => unreachable!(),
+            Operation::WorkflowSchema => workflow::schema(),
+            Operation::LoadWorkflow { .. }
+            | Operation::SaveWorkflow { .. }
+            | Operation::StartWorkflow { .. } => {
+                let owner = service.clone();
+                tokio::task::spawn_blocking(move || owner.workflow_action(op))
+                    .await?
+                    .unwrap_or_else(|e| json!({"error":format!("{e:#}")}))
+            }
             _ => {
                 let owner = service.clone();
                 tokio::task::spawn_blocking(move || owner.project_action(op))

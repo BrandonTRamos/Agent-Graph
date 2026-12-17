@@ -55,17 +55,35 @@ impl Store {
                 json!({"error":"Checkout in use by another Run. Choose an isolated Workspace."}),
             );
         }
+        self.create(|id, host, at| {
+            let mut run = Run::start(id, host, at, seconds);
+            run.workspace = workspace;
+            let events = vec![run.event("started", at)];
+            (run, events)
+        })
+    }
+
+    pub fn start_workflow(
+        &mut self,
+        snapshot: crate::workflow::Snapshot,
+        workspace: Option<crate::workspace::Workspace>,
+    ) -> Result<Value> {
+        self.create(|id, host, at| Run::workflow(id, host, at, snapshot, workspace))
+    }
+
+    fn create(
+        &mut self,
+        start: impl FnOnce(i64, String, i64) -> (Run, Vec<Value>),
+    ) -> Result<Value> {
         let tx = self.0.transaction()?;
         tx.execute("INSERT INTO runs(state) VALUES ('{}')", [])?;
         let at = now();
-        let mut run = Run::start(
+        let (run, events) = start(
             tx.last_insert_rowid(),
             hostname::get()?.to_string_lossy().into(),
             at,
-            seconds,
         );
-        run.workspace = workspace;
-        Self::save(&tx, &run, vec![run.event("started", at)])?;
+        Self::save(&tx, &run, events)?;
         tx.commit()?;
         Ok(json!({"run":run}))
     }

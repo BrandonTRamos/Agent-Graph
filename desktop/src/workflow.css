@@ -1,0 +1,51 @@
+dialog.workflow {
+  width: min(90vw, 470px);
+  max-height: 85vh;
+  background: var(--surface, #1b1c23);
+  border: 1px solid var(--line, #383a47);
+  border-radius: 12px;
+  padding: 20px;
+  color: inherit;
+  overflow-wrap: anywhere;
+}
+.workflow::backdrop {
+  background: #08090ec4;
+}
+.workflow form,
+.workflow fieldset,
+.workflow label {
+  display: grid;
+  width: 100%;
+  min-width: 0;
+  gap: 8px;
+  border: none;
+  padding: 0;
+  margin: 0;
+}
+.workflow fieldset {
+  gap: 16px;
+  margin-top: 18px;
+}
+.workflow .row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.workflow :is(input, select, textarea) {
+  width: 100%;
+  height: auto;
+  padding: 8px;
+  border: 1px solid var(--line, #383a47);
+  border-radius: 6px;
+  background: var(--raised, #24262f);
+  color: inherit;
+  font: inherit;
+}
+.workflow small {
+  color: var(--sub, #aaaebf);
+}
+.workflow [role="alert"] {
+  padding: 0;
+  color: #ff897e;
+}

@@ -69,7 +69,7 @@ async def monitor(app, socket_path):
         app.click("Prevent duplicate exports")
         app.expect("Implement fix", "Run tests", "Concurrent requests failed",
                    "Exit code 1 routes back to Implement fix", "tests/export.test.ts:42",
-                   "Expected jobs.length to be 1", "Received 2")
+                   "Expected jobs.length to be 1", "Received 2", "Duration 3 s")
         app.click("Dashboard")
         app.click("Approve production deploy")
         app.expect("Run #183", "Awaiting owner approval")

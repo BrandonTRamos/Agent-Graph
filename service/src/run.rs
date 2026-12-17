@@ -1,3 +1,5 @@
+mod graph;
+use crate::workflow::Snapshot;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -14,6 +16,10 @@ pub struct Run {
     seconds: u32,
     pub remaining_effects: Option<Vec<String>>,
     steps: Vec<Step>,
+    #[serde(default)]
+    current: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    snapshot: Option<Snapshot>,
 }
 
 #[derive(Serialize, Deserialize, PartialEq)]
@@ -42,6 +48,12 @@ struct Attempt {
     finished_at: Option<i64>,
     status: Status,
     output: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    outputs: Option<Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    error: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    prompt: Option<String>,
 }
 
 impl Run {
@@ -55,6 +67,8 @@ impl Run {
             finished_at: None,
             seconds,
             status: Status::Running,
+            current: 0,
+            snapshot: None,
             steps: vec![
                 Step {
                     id: "wait".into(),
@@ -66,6 +80,9 @@ impl Run {
                         status: Status::Running,
                         finished_at: None,
                         output: None,
+                        outputs: None,
+                        error: None,
+                        prompt: None,
                     }],
                 },
                 Step {
@@ -78,12 +95,12 @@ impl Run {
     }
 
     pub fn due(&self) -> Option<i64> {
-        let attempt = self.steps[0].attempts.last()?;
+        let attempt = self.steps[self.current].attempts.last()?;
         (attempt.status == Status::Running).then_some(attempt.due_at)
     }
 
     pub fn event(&self, kind: &str, at: i64) -> Value {
-        let mut event = json!({"kind":kind,"at":at,"runId":self.id,"stepId":self.steps[0].id,"attempt":self.steps[0].attempts.len()});
+        let mut event = json!({"kind":kind,"at":at,"runId":self.id,"stepId":self.steps[self.current].id,"attempt":self.steps[self.current].attempts.len().max(1)});
         if let Some(ws) = &self.workspace {
             event["project"] = json!(ws.project);
         }
@@ -91,7 +108,12 @@ impl Run {
     }
 
     pub fn complete_wait(&mut self, at: i64) -> Vec<Value> {
-        let attempt = self.steps[0].attempts.last_mut().unwrap();
+        if self.snapshot.is_some() {
+            let mut events = vec![];
+            self.advance_graph(at, &mut events);
+            return events;
+        }
+        let attempt = self.steps[self.current].attempts.last_mut().unwrap();
         attempt.status = Status::Succeeded;
         attempt.finished_at = Some(at);
         attempt.output = Some(format!("Waited {} s", self.seconds));
@@ -104,6 +126,9 @@ impl Run {
         if self.status != Status::Running || self.due().is_some() {
             return;
         }
+        if self.snapshot.is_some() {
+            return self.advance_graph(at, events);
+        }
         self.status = Status::Succeeded;
         self.finished_at = Some(at);
         self.steps[1].attempts.push(Attempt {
@@ -113,6 +138,9 @@ impl Run {
             finished_at: Some(at),
             status: Status::Succeeded,
             output: Some("Wait complete".into()),
+            outputs: None,
+            error: None,
+            prompt: None,
         });
         events.push(
             json!({"kind":"succeeded","at":at,"runId":self.id,"stepId":"report","attempt":1}),
@@ -139,19 +167,24 @@ impl Run {
                         .map(|ws| format!("Workspace retained at {}", ws.path.display()))
                         .collect(),
                 );
-                let attempt = self.steps[0].attempts.last_mut().unwrap();
-                if attempt.status == Status::Running {
+                if let Some(attempt) = self.steps[self.current]
+                    .attempts
+                    .last_mut()
+                    .filter(|a| a.status == Status::Running)
+                {
                     attempt.status = Status::Cancelled;
                     attempt.finished_at = Some(at);
                 }
                 "cancelled"
             }
-            Operation::Retry { .. } if self.status == Status::Cancelled => {
+            Operation::Retry { .. }
+                if matches!(self.status, Status::Failed | Status::Cancelled) =>
+            {
                 self.status = Status::Running;
                 self.remaining_effects = None;
                 self.finished_at = None;
-                let attempts = &mut self.steps[0].attempts;
-                if attempts.last().unwrap().status == Status::Cancelled {
+                let attempts = &mut self.steps[self.current].attempts;
+                if self.snapshot.is_none() && attempts.last().unwrap().status == Status::Cancelled {
                     attempts.push(Attempt {
                         number: attempts.len() + 1,
                         started_at: at,
@@ -159,6 +192,9 @@ impl Run {
                         status: Status::Running,
                         finished_at: None,
                         output: None,
+                        outputs: None,
+                        error: None,
+                        prompt: None,
                     });
                 }
                 "retried"
@@ -166,6 +202,9 @@ impl Run {
             _ => return Err("Action unavailable for this Run status"),
         };
         let mut event = self.event(kind, at);
+        if kind == "retried" && self.snapshot.is_some() {
+            event["attempt"] = json!(self.steps[self.current].attempts.len() + 1);
+        }
         event["actor"] = json!("local user");
         if let Some(effects) = &self.remaining_effects {
             event["remainingEffects"] = json!(effects);

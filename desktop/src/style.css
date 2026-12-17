@@ -600,3 +600,32 @@ article {
   background: var(--violet);
   color: #211936;
 }
+header[hidden] {
+  display: none;
+}
+header:not([hidden]) {
+  flex-wrap: wrap;
+}
+header > .btn {
+  margin-left: auto;
+}
+header > form {
+  margin-left: 0;
+}
+header > select {
+  max-width: 22%;
+}
+header .workflow select {
+  max-width: 100%;
+}
+@media (max-width: 800px) {
+  header {
+    gap: 6px;
+  }
+  header > select {
+    max-width: 115px;
+  }
+  header > form {
+    margin-left: auto;
+  }
+}

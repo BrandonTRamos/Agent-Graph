@@ -10,7 +10,7 @@ import {
 } from "lucide-react";
 import { useService, type Run, type Action } from "./service";
 import { Projects, WorkspacePanel } from "./Projects";
-const Inspector = React.lazy(() => import("./Inspector"));
+import { WorkflowForm } from "./WorkflowForm";
 import {
   Status,
   Time,
@@ -22,10 +22,12 @@ import {
 import { Dashboard, type View } from "./Dashboard";
 import "./style.css";
 
+const Inspector = React.lazy(() => import("./Inspector"));
 const actions: Partial<Record<Run["status"], Action[]>> = {
   running: ["pause", "cancel"],
   paused: ["resume", "cancel"],
   cancelled: ["retry"],
+  failed: ["retry"],
 };
 
 function App() {
@@ -84,7 +86,7 @@ function App() {
         </nav>
       )}
       <main>
-        {run ? (
+        {run && (
           <header>
             <button
               aria-label={view}
@@ -100,62 +102,61 @@ function App() {
               <h1>{title(run)}</h1>
             </div>
             <Status value={run.status} />
-            {!!run.seconds &&
-              actions[run.status]
-                ?.filter((op) => op !== "retry" || !run.workspace?.cleaned)
-                .map((op) => (
-                  <button
-                    className={"btn " + op}
-                    key={op}
-                    disabled={disabled}
-                    onClick={() => act({ op, id: run.id })}
-                  >
-                    {capitalize(op)}
-                  </button>
-                ))}
-          </header>
-        ) : (
-          <header>
-            <h1>{view}</h1>
-            <select
-              aria-label="Project"
-              value={project}
-              onChange={(e) => filter(e.target.value)}
-            >
-              <option value="">All projects</option>
-              {projects.map((name) => (
-                <option key={name}>{name}</option>
+            {actions[run.status]
+              ?.filter((op) => op !== "retry" || !run.workspace?.cleaned)
+              .map((op) => (
+                <button
+                  className={"btn " + op}
+                  key={op}
+                  disabled={disabled}
+                  onClick={() => act({ op, id: run.id })}
+                >
+                  {capitalize(op)}
+                </button>
               ))}
-            </select>
-            <form
-              onSubmit={async (e) => {
-                e.preventDefault();
-                const seconds = Number(
-                  new FormData(e.currentTarget).get("seconds"),
-                );
-                const id = await act({ op: "start", seconds });
-                if (id) open(id);
-              }}
-            >
-              <label>
-                Wait{" "}
-                <input
-                  name="seconds"
-                  type="number"
-                  min={1}
-                  max={86400}
-                  required
-                  defaultValue={30}
-                />{" "}
-                s
-              </label>
-              <button className="btn primary" disabled={disabled}>
-                <Play />
-                Start Run
-              </button>
-            </form>
           </header>
         )}
+        <header hidden={!!run}>
+          <h1>{view}</h1>
+          <select
+            aria-label="Project"
+            value={project}
+            onChange={(e) => filter(e.target.value)}
+          >
+            <option value="">All projects</option>
+            {projects.map((name) => (
+              <option key={name}>{name}</option>
+            ))}
+          </select>
+          <WorkflowForm disabled={disabled} onStart={open} />
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              const seconds = Number(
+                new FormData(e.currentTarget).get("seconds"),
+              );
+              const id = await act({ op: "start", seconds });
+              if (id) open(id);
+            }}
+          >
+            <label>
+              Wait{" "}
+              <input
+                name="seconds"
+                type="number"
+                min={1}
+                max={86400}
+                required
+                defaultValue={30}
+              />{" "}
+              s
+            </label>
+            <button className="btn primary" disabled={disabled}>
+              <Play />
+              Start Run
+            </button>
+          </form>
+        </header>
         {!run && <Projects connected={connected} select={open} />}
         {run && <WorkspacePanel key={run.id} run={run} connected={connected} />}
         {!connected && (

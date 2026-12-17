@@ -10,6 +10,7 @@ import time
 from urllib import request, error
 
 from monitor import monitor
+from workflow_form import exercise_workflow_form
 from smoke_projects import check_projects
 
 
@@ -142,6 +143,8 @@ def smoke(home):
             app.expect("Cancelled", "No remaining effects")
             app.click("Retry")
             app.expect("Running", "Attempt 1", "Attempt 2", "Run retried")
+            app.click("Dashboard")
+            exercise_workflow_form(app, home)
             app.click("Dashboard")
             check_projects(app, home)
             app.close()

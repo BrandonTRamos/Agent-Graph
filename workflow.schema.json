@@ -1,0 +1,84 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Agent Graph Workflow",
+  "type": "object",
+  "required": ["version", "name", "inputs", "steps"],
+  "additionalProperties": false,
+  "properties": {
+    "$schema": { "type": "string" },
+    "version": { "const": 1 },
+    "name": { "type": "string", "minLength": 1 },
+    "description": { "type": "string" },
+    "layout": { "type": "object" },
+    "metadata": { "type": "object" },
+    "inputs": { "$ref": "#/$defs/record" },
+    "steps": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "$ref": "#/$defs/step" }
+    }
+  },
+  "$defs": {
+    "id": { "type": "string", "pattern": "^[a-zA-Z_][a-zA-Z0-9_-]*$" },
+    "record": {
+      "type": "object",
+      "required": ["type", "properties"],
+      "properties": {
+        "type": { "const": "object" },
+        "properties": {
+          "type": "object",
+          "propertyNames": { "$ref": "#/$defs/id" },
+          "additionalProperties": {
+            "type": "object",
+            "required": ["type"],
+            "properties": {
+              "type": { "enum": ["boolean", "integer", "number", "string", "array", "object"] }
+            }
+          }
+        },
+        "required": { "type": "array", "items": { "$ref": "#/$defs/id" } }
+      }
+    },
+    "edge": {
+      "type": "object",
+      "required": ["to"],
+      "additionalProperties": false,
+      "properties": {
+        "to": { "$ref": "#/$defs/id" },
+        "metadata": { "type": "object" },
+        "when": {
+          "type": "object",
+          "required": ["ref"],
+          "oneOf": [{ "required": ["equals"] }, { "required": ["exists"] }],
+          "dependentRequired": { "fallback": ["equals"] },
+          "additionalProperties": false,
+          "properties": {
+            "ref": { "type": "string" },
+            "equals": {},
+            "fallback": {},
+            "exists": { "const": true }
+          }
+        }
+      }
+    },
+    "step": {
+      "type": "object",
+      "required": ["id", "result", "outputs"],
+      "not": { "required": ["prompt", "promptFile"] },
+      "additionalProperties": false,
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "name": { "type": "string" },
+        "position": { "type": "object" },
+        "metadata": { "type": "object" },
+        "waitSeconds": { "type": "integer", "minimum": 1, "maximum": 86400 },
+        "prompt": { "type": "string" },
+        "promptFile": { "type": "string" },
+        "scriptFile": { "type": "string" },
+        "next": { "type": "array", "items": { "$ref": "#/$defs/edge" } },
+        "result": { "type": "object" },
+        "outputs": { "$ref": "#/$defs/record" }
+      }
+    }
+  }
+}

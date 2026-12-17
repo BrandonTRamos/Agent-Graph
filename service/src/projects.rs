@@ -123,25 +123,39 @@ impl Service {
                         row.get(0)
                     })
                     .context("Unknown project")?;
-                let (workspace, dir) = crate::workspace::prepare(
+                self.start_in_workspace(
                     project,
                     PathBuf::from(path),
                     mode,
                     branch,
-                    retention_days.unwrap_or(7),
-                )?;
-                let reply = self.store.lock().unwrap().start(seconds, Some(workspace))?;
-                if reply.get("run").is_some()
-                    && let Some(dir) = dir
-                {
-                    let _ = dir.keep();
-                }
-                Ok(reply)
+                    retention_days,
+                    |store, workspace| store.start(seconds, Some(workspace)),
+                )
             }
             Operation::InspectWorkspace { id }
             | Operation::RecoverWorkspace { id }
             | Operation::CleanWorkspace { id } => self.workspace_action(id, op),
             _ => unreachable!(),
         }
+    }
+
+    pub(super) fn start_in_workspace(
+        &self,
+        project: i64,
+        path: PathBuf,
+        mode: agent_graph_api::WorkspaceMode,
+        branch: Option<String>,
+        retention_days: Option<u16>,
+        start: impl FnOnce(&mut crate::Store, crate::workspace::Workspace) -> Result<Value>,
+    ) -> Result<Value> {
+        let (workspace, dir) =
+            crate::workspace::prepare(project, path, mode, branch, retention_days.unwrap_or(7))?;
+        let reply = start(&mut self.store.lock().unwrap(), workspace)?;
+        if reply.get("run").is_some()
+            && let Some(dir) = dir
+        {
+            let _ = dir.keep();
+        }
+        Ok(reply)
     }
 }

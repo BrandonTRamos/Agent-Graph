@@ -19,6 +19,7 @@ const labels: Record<string, string> = {
   cancelled: "Run cancelled",
   retried: "Run retried",
   started: "Run started",
+  stepStarted: "Step started",
   stepSucceeded: "Step finished",
   routed: "Route selected",
   failed: "Step failed",
@@ -69,10 +70,11 @@ export default function Inspector({
             {d.title}
           </p>
         ))}
-      {run.status === "paused" && run.seconds && (
+      {run.status === "paused" && (run.snapshot || !!run.seconds) && (
         <p className="notice">
-          {latest(run.steps[0])?.status === "running" && "Wait still running. "}
-          Resume to allow the report Step to start.
+          {run.steps.some((s) => latest(s)?.status === "running") &&
+            "Wait still running. "}
+          Resume to allow the next Step to start.
         </p>
       )}
       {run.remainingEffects && (
@@ -217,7 +219,8 @@ function Panel({
             Started <Time at={attempt.startedAt} />{" "}
             {attempt.finishedAt ? (
               <>
-                Ended <Time at={attempt.finishedAt} />
+                Ended <Time at={attempt.finishedAt} /> · Duration{" "}
+                {(attempt.finishedAt - attempt.startedAt) / 1000} s
               </>
             ) : (
               attempt.dueAt && (
