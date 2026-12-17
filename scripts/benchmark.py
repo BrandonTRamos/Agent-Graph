@@ -161,6 +161,8 @@ def benchmark(home):
                XDG_DATA_HOME=str(home / ".local/share"), XDG_CONFIG_HOME=str(home / ".config"),
                XDG_CACHE_HOME=str(home / ".cache"), TAURI_WEBVIEW_AUTOMATION="true")
     subprocess.run(["scripts/install.sh", "--stage"], env=env, check=True)
+    from desktop_driver import stage_test_desktop
+    stage_test_desktop(home, env)
     binaries = home / ".local/bin"
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))

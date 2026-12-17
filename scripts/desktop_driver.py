@@ -100,3 +100,14 @@ class Desktop:
             eventually(visible)
         except AssertionError:
             raise AssertionError(f"Expected {words} in {self.text()!r}") from None
+
+
+def stage_test_desktop(home, env):
+    """Production must refuse WebDriver before opening a window or a socket."""
+    import shutil
+    import subprocess
+    from pathlib import Path
+    installed = home / ".local/bin/agent-graph"
+    result = subprocess.run([installed], env=env, timeout=5)
+    assert result.returncode == 78, "Production desktop accepted automation"
+    shutil.copy2(Path(env["CARGO_TARGET_DIR"]) / "release/agent-graph-test", installed)
