@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Agent Graph · Step inspector study</title>
+<title>Agent Graph · Parallel code review</title>
 <style>
 * {box-sizing:border-box}
 body {margin:0;color:var(--foreground,#e8e9ef);font:14px var(--font-sans,system-ui,sans-serif)}
@@ -35,8 +35,10 @@ main.replay .dot {background:var(--sub);box-shadow:none}
 .layout {display:grid;grid-template-columns: minmax(274px,1fr) minmax(0,56%);background:var(--panel)}
 .canvas {background:radial-gradient(#2b2d3899 .85px,transparent .95px) center/16px 16px,#121318;min-width:0;border-right:1px solid var(--line);padding:17px 13px 15px;display:flex;flex-direction:column}
 .cap {font-size:10px;font-weight:600;letter-spacing:.12em;text-transform:uppercase;color:var(--sub)}
-.flow {position:relative;display:flex;flex-direction:column;gap:34px;width:min(100%,322px);margin:auto;padding:0 16px 0 5px}
-.node {text-align:left;position:relative;height:64px;border:1px solid #363842;border-radius:10px;padding:10px 12px;background:#1d1f26;box-shadow:0 4px 10px #07081136;gap:8px}
+.flow {--gap:21px;display:flex;flex-direction:column;align-items:center;width:min(100%,438px);margin:auto;padding:14px 0 4px}
+.trunk .node {line-height:1.33}
+.trunk {display:grid;gap:var(--gap);position:relative;width:min(calc(100% - 26px),275px)}
+.node {text-align:left;position:relative;min-height:54px;border:1px solid #363842;border-radius:10px;padding:7px 10px;background:#1d1f26;box-shadow:0 4px 10px #07081136;gap:6px}
 .node:hover {border-color:#737583}
 .node .group {gap:11px}
 .node b {font-weight:600;font-size:13px;display:block;letter-spacing:-.01em}
@@ -44,21 +46,43 @@ main.replay .dot {background:var(--sub);box-shadow:none}
 .symbol {display:grid;place-items:center;flex-shrink:0;color:#c2c6d5;width:31px;height:31px;background:#2b2d36;border-radius:8px}
 .node[aria-current=true] {border-color:#aa90ff;box-shadow:0 0 0 3px #9884f626,0 4px 16px #0004;background:#242135}
 .node[aria-current=true] .symbol {background:#403660;color:#d6caff}
-.node:not([data-id="4"])::after {content:"";position:absolute;top:100%;left:50%;height:34px;border-left:1.5px solid #626779}
-.node:not(:first-child)::before {content:"";position:absolute;top:-7px;left:calc(50% - 3px);border:4px solid transparent;border-bottom:0;border-top:6px solid #717487}
-.node.pass:after {border-color:#559a89}
-.node.pass + .node::before {border-top-color:#559a89}
-.node.run::after,.node.wait::after {border-left-style:dashed}
+/* The fork and join share the horizontal centers of both review cards. */
+.link {width:1px;height:var(--gap);background:#525562;position:relative}
+.trunk .node:not([data-id="2"])::after {content:"";position:absolute;top:100%;left:50%;height:var(--gap);border-left:1px solid #49605c}
 .pass .state {color:var(--ok)}
 .wait {color:var(--sub);border-style:dashed;background:#191a20}
-.fail .state,.bad {color:var(--fail)}
+.fail .state,.bad,.change .state {color:var(--fail)}
 .run .state,.brand {color:var(--brand)}
 .state {display:flex;align-items:center}
-.loop {position:absolute;top:130px;right:0;width:16px;height:99px;border:1px dashed #967358;border-left:0;border-radius:0 8px 8px 0}
+.loop {position:absolute;top:calc(81px + var(--gap));left:100%;width:12px;height:calc(54px + var(--gap));border:1px dashed #967358;border-left:0;border-radius:0 7px 7px 0}
 .loop:before {content:"";position:absolute;top:-4px;left:-1px;border:3.5px solid transparent;border-left:0;border-right:5px solid #c79470}
-.failure {font-size:11px;color:#f1b392;gap:6px;justify-content:center;position:absolute;top:217px;right:56px;padding:3px 7px;border-radius:5px;background:#231e1d;width:max-content;z-index:1}
-.failure:hover {background:#442f27}
-@media (min-width:651px) and (max-width:802px) {.failure {font-size:10px;gap:2px;padding:3px 4px;right:52px}.failure svg {display:none}}
+.failure {font-size:10px;color:#f1b392;position:absolute;right:34px;bottom:16px;padding:3px 5px;border-radius:5px;background:#312622}
+.failure:hover {background:#482e23}
+.fork,.join {position:relative;height:38px;width:calc(50% + 6px);color:#8375c8}
+.fork::before,.join::before {content:"";position:absolute;top:0;left:50%;height:45%;border-left:1px solid currentColor}
+.fork::after,.join::after {content:"";position:absolute;inset:43% 0 0;border:1px solid currentColor;border-radius:9px 9px 0 0;border-bottom:none}
+.join {transform:rotate(180deg);color:#626579}
+.pair {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));width:100%;gap:12px}
+.codex {--tone:#b7a2ff;--shade:#242037;--stroke:#836bcf}
+.claude {--tone:#ffaf80;--shade:#30231f;--stroke:#aa6847}
+.reviewer {display:block;padding:11px;line-height:1.4}
+.reviewer.run {border-color:var(--stroke);background:var(--shade)}
+.reviewer[aria-current=true],.reviewer:hover {outline:1px solid var(--tone);outline-offset:2px}
+.reviewer .row {gap:5px;color:var(--tone);justify-content:flex-start}
+.reviewer .row b {font-size:13px}
+.reviewer .area {display:block;margin:6px 0 3px;font-size:12px}
+.reviewer small,.pulse {display:flex;align-items:center;gap:6px}
+.run .pulse::before,.run.reviewer small::before {content:"";width:6px;height:6px;border-radius:50%;background:var(--tone);box-shadow:0 0 0 3px color-mix(in srgb,var(--tone) 12%,transparent)}
+.reviewer.change small,.badge.change {color:var(--fail)}
+.reviewer.pass small {color:var(--ok)}
+.bottom {display:grid;width:min(calc(100% - 26px),275px)}
+.bottom .link {margin:auto}
+@media (min-width:651px) and (max-width:730px) {
+ .trunk .node .group {gap:6px}
+ .trunk .symbol {width:24px}
+ .trunk .node {padding-inline:7px}
+ .failure {right:29px;font-size:9px}
+}
 #inspect {min-width:0;display:flex;flex-direction:column;min-height:544px}
 .ident {padding:17px 18px 0}
 .ident .row {gap:6px}
@@ -99,13 +123,13 @@ footer {background:#191a20;border-top:1px solid var(--line);border-radius:0 0 12
 [hidden] {display:none!important}
 @media(min-width:920px){
   .layout {grid-template-columns:1fr minmax(460px,46%)}
-  .flow {gap:47px}.loop {top:143px;height:112px}
+  .flow {--gap:27px}.reviewer {padding:14px 16px}.reviewer .row b {font-size:15px}
   .content {height:405px}
   .node b {font-size:14px}.node small,.meta {font-size:12px}
   .event summary,.event p,.info,.tabs button {font-size:13px}
   pre,code,.mono {font-size:12px}
   .canvas {padding:20px 26px}
-  .failure {top:243px}
+  .reviewer .area {font-size:13px}
 }
 @media(max-width:650px){
   header {padding:12px;flex-wrap:wrap}
@@ -113,12 +137,29 @@ footer {background:#191a20;border-top:1px solid var(--line);border-radius:0 0 12
   .layout {display:block}
   .canvas {padding:12px 0 0;border:0;border-bottom:1px solid var(--line)}
   .canvas>.row {padding:0 12px}
-  .flow {flex-direction:row;overflow-x:auto;width:100%;padding:12px 12px 33px;gap:22px;scrollbar-width:thin}
-  .failure {top:73px;left:448px;right:auto;margin-left:50px}
-  .node {flex:0 0 196px;height:55px;padding:8px}
-  .node:not([data-id="4"])::after {top:50%;left:100%;width:22px;height:0;border-left:0;border-top:1px solid #646778}
-  .node:not(:first-child)::before,.loop {display:none}
-  .node b {font-size:12px}
+  .flow {padding:12px;--gap:14px}
+  .trunk {width:100%;grid-template-columns:1fr 1fr 1fr;gap:5px}
+  .trunk .node {padding:6px 2px;display:block;text-align:center;min-height:50px}
+  .trunk .node .group {display:block}
+  .trunk .symbol,.trunk .state,.trunk .node::after,.loop {display:none}
+  .trunk .node b {font-size:11px}
+  .trunk .node small {font-size:10px}
+  .trunk [data-id="2"]:has(~ .failure) small {visibility:hidden}
+  .failure {bottom:5px;right:0;width:calc((100% - 10px)/3);padding:1px 0;background:none}
+  .trunk .pass b {color:var(--ok)}
+  .trunk .pass b::before {content:"✓ ";font-size:10px}
+  .fork,.join {height:23px}
+  .bottom {width:100%;display:flex;align-items:center}
+  .bottom .link {width:14px;height:1px;margin:0}
+  .bottom button {flex:1;padding:7px}
+  .bottom .symbol {display:none}
+  .bottom .node b {font-size:12px}
+  .bottom .node small {font-size:10px}
+  .bottom .node {min-width:0}
+  .bottom .group {gap:0}
+  .reviewer {padding:8px 9px}
+  .reviewer .area {margin:4px 0}
+  .reviewer .row b {font-size:12px}
   #inspect {min-height:0}
   .content {height:342px}
   .tabs,.content,.next,.ident {padding-left:13px;padding-right:13px}
@@ -127,6 +168,25 @@ footer {background:#191a20;border-top:1px solid var(--line);border-radius:0 0 12
   footer {padding:10px 12px}
   .crumb {font-size:11px}
 }
+/* Both agents are visible even when the detail panel is narrow. */
+.overview {display:flex;flex-direction:column;padding:2px 17px 16px;gap:12px}
+.summary {display:block;text-align:left;border-radius:10px;background:#1e2027;border:1px solid #323540;padding:14px;width:100%}
+.summary:hover {border-color:var(--stroke)}
+.summary strong {font-weight:600;font-size:14px;color:var(--tone)}
+.summary .pulse {font-size:11px;color:var(--sub)}
+.summary .focus {display:block;font-size:11px;letter-spacing:.01em;color:var(--sub);margin:4px 0 11px}
+.trace {display:flex;gap:9px;align-items:baseline;border-top:1px solid #33353d;padding-top:10px}
+.trace b {font-size:12px;font-weight:500}
+.summary .info {display:block;min-height:36px}
+.summary.change .pulse {color:var(--fail)}
+.summary.pass .pulse {color:var(--ok)}
+.compare {display:flex;align-items:center;gap:5px;color:var(--brand);font-size:12px;margin-bottom:10px}
+#inspect .next .row {gap:10px}
+#advance {padding:5px 9px;background:#343044;border:1px solid #514565;border-radius:6px;color:#dbceff;font-size:11px}
+#advance:hover {background:#473d5c}
+#inspect .badge.running {color:var(--ok);background:#1a332f}
+@media(max-width:730px){.reviewer .row b {font-size:12px}.reviewer {padding-inline:8px}.reviewer .row svg {width:15px}}
+@media(max-width:650px){.overview {padding:0 12px 12px;gap:9px}.summary {padding:11px}.ident {padding-top:12px}}
 </style>
 </head>
 <body>
@@ -176,6 +236,9 @@ const paths = {
   branch:'M6 3v12 M17 9c0 4-3 7-8 7 M9 18a3 3 0 1 1-6 0 3 3 0 0 1 6 0 M20 6a3 3 0 1 1-6 0 3 3 0 0 1 6 0',
   code:'M7 7l-5 5 5 5 M17 7l5 5-5 5 M14 4l-4 16',
   shell:'M4 6l6 6-6 6 M12 18h8',
+  combine:'M4 3v4q0 4 4 4h8q4 0 4-4V3 M12 11v10m-4-4 4 4 4-4',
+  codex:'M8 5l-6 7 6 7 M16 5l6 7-6 7 M13 5l-2 14',
+  claude:'M12 2v20M2 12h20M5 5l14 14M19 5 5 19M8 3l8 18M3 16l18-8M16 3 8 21M3 8l18 8',
   review:'M17 10A7 7 0 1 1 3 10a7 7 0 1 1 14 0 M15 15l6 6 M7 10l2 2 4-4',
   pr:'M5 8v8 M8 5a3 3 0 1 1-6 0 3 3 0 0 1 6 0 M8 19a3 3 0 1 1-6 0 3 3 0 0 1 6 0 M13 5h3q3 0 3 3v8 M15 2l-3 3 3 3 M22 19a3 3 0 1 1-6 0 3 3 0 0 1 6 0',
   pass:'M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0 M8 12l3 3 5-6',
@@ -189,11 +252,14 @@ const steps = [
   ['Prepare workspace','Git worktree','branch','Developer'],
   ['Implement fix','Claude Code','code','Developer'],
   ['Run tests','Command','shell','Developer'],
-  ['Code review','Codex','review','Read-only'],
+  ['Codex review','Codex','codex','Read-only'],
+  ['Claude review','Claude Code','claude','Read-only'],
+  ['Evaluate reviews','Unanimous','combine','Read-only'],
   ['Open pull request','GitHub','pr','Maintainer']
 ];
 const firstDiff = 'src/export.ts\n@@ requestExport()\n+ const job = await findJob(key);\n+ if (job) return job;\n  return createJob(key);';
 const fixDiff = 'src/export.ts\n@@ requestExport()\n- const job = await findJob(key);\n- if (job) return job;\n- return createJob(key);\n+ return jobs.insertOrGet({ key });';
+const reviewInput = 'relay · a71ef24..e862f10 · Run tests, pass 2 · 12 passed';
 const cases = [
   {id:0, input:'Issue #482 · relay/main', output:'Branch fix/482 · base a71ef24', next:'Workspace ready. Start implementation.',events:[
     [0,'Resolve issue #482','Two rapid clicks on Export can create two jobs for the same request.'],
@@ -217,33 +283,55 @@ const cases = [
     [124,'Replace lookup and insert','Use a single atomic operation.',fixDiff],
     [132,'Commit changes','e862f10 · Use the atomic insert-or-get operation.']
   ]},
-  {id:2,input:'Revision e862f10 · Implement fix, pass 2',cmd:'npm test -- export',output:'Exit 0 · 12 passed, 0 failed',next:'Exit code 0 routes e862f10 to an independent code review.',events:[
+  {id:2,input:'Revision e862f10 · Implement fix, pass 2',cmd:'npm test -- export',output:'Exit 0 · 12 passed, 0 failed',next:'Exit code 0 starts parallel Codex and Claude Code reviews of e862f10.',events:[
     [133,'Start test suite','npm test -- export'],
     [139,'Concurrent requests passed','Two simultaneous requests returned the same job.','PASS  tests/export.test.ts:42\nExpected jobs.length to be 1\nReceived 1'],
     [141,'Exit code 0','12 passed · 0 failed.']
   ]},
-  {id:3,model:'GPT-5 · High',input:'Revision e862f10 · Run tests, pass 2 · 12 passed',prompt:'Review the export fix for concurrency and data isolation. Return a verdict and any findings.',diff:fixDiff,events:[
-    [142,'Review started','Fresh Codex session with read-only access.'],
-    [147,'Read the test results','All 12 tests passed, including the concurrent request case.'],
-    [153,'Inspect the latest change','git diff c4b2621..e862f10 -- src/export.ts',fixDiff],
-    [164,'Checking request isolation','I’m verifying that two users with the same export options cannot receive each other’s files.']
+  {id:3,model:'GPT-5 · High',area:'Data isolation',input:reviewInput,
+    prompt:'Review per-user export isolation. Check whether two users can receive the same job. Return a verdict with evidence.',
+    diff:fixDiff,verdict:'Changes requested',output:'Request changes · e862f10 · High severity\nsrc/export.ts:18 · The key omits the user ID. Include it and add a two-user test.',
+    next:'Send the isolation finding to Evaluate reviews.',events:[
+      [142,'Review started','Fresh Codex session with read-only access to e862f10.'],
+      [147,'Read the test results','All 12 tests passed, including the concurrent request case.'],
+      [153,'Inspect the latest change','git diff c4b2621..e862f10 -- src/export.ts',fixDiff],
+      [164,'Tracing the export key','I’m checking whether two users with the same options could receive each other’s files.'],
+      [187,'Request changes','The key omits the user ID. Include it and add a two-user test.','src/export.ts:18\nconst key = hash(options);']
+    ]},
+  {id:4,model:'Claude Sonnet 4.5',area:'Concurrency',input:reviewInput,
+    prompt:'Check whether simultaneous requests can create duplicate jobs. Inspect the store and regression test independently.',
+    diff:fixDiff,verdict:'Approved',output:'Approve · e862f10 · No concurrency findings',
+    next:'Send the concurrency approval to Evaluate reviews.',events:[
+      [143,'Review started','Fresh Claude Code session, separate from the implementation conversation.'],
+      [150,'Inspect the job store','Read src/jobs.ts and check the unique constraint.','INSERT INTO jobs (key) VALUES ($1)\nON CONFLICT (key) DO NOTHING'],
+      [157,'Check the fix','Inspect the atomic operation in src/export.ts.',fixDiff],
+      [162,'Verifying concurrent requests','I’m checking that both requests return the same job when the inserts race.'],
+      [176,'Approve concurrency fix','The unique constraint prevents a second insert. Both callers receive the same job.']
+    ]},
+  {id:5,verdict:'Changes requested',input:'Codex and Claude Code · e862f10',output:'Request changes · 1 finding',next:'Return to Implement fix, rerun tests, then start a new review round.',events:[
+    [188,'Changes requested','Codex requested changes. Both reviewers must approve the same commit.']
   ]},
-  {id:4,input:'Waiting for the review verdict.',events:[]}
+  {id:6,input:'Waiting for unanimous approval.',events:[]}
 ];
-const timeline = cases.flatMap((c,index) => c.events.map(e=>({time:e[0],index})));
+const timeline = cases.flatMap((c,index) => c.events.map(e=>({time:e[0],index})))
+  .sort((a,b)=>a.time-b.time);
 const end = timeline.length-1;
-let cursor=end, selected=5, tab='Activity', replay=false;
+const liveCursor=timeline.findIndex(event=>event.time===164);
+const reviewers=cases.filter(c=>c.area);
+const evaluation=cases.findIndex(c=>c.id===5);
+let cursor=liveCursor, selected=evaluation, tab='Activity', replay=false;
 const esc = value => String(value).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;');
 const currentTime = () => timeline[cursor].time;
 const events = c => c.events.filter(e=>e[0]<=currentTime());
 const rounds = id => cases.filter(c=>c.id===id && events(c).length);
 const visible = id => rounds(id).at(-1) || cases.find(c=>c.id===id);
-const labels = {pass:'Passed',run:'Running',fail:'Failed',wait:'Waiting'};
+const labels = {pass:'Passed',run:'Running',fail:'Failed',wait:'Waiting',change:'Changes requested'};
 const duration = n => (n>=60 ? Math.floor(n/60)+'m ' : '') + n%60+'s';
 const clock = t => '10:'+String(20+Math.floor(t/60)).padStart(2,'0')+':'+String(t%60).padStart(2,'0');
 function state(c){
   if (!events(c).length) return 'wait';
   if (events(c).length<c.events.length || !c.output) return 'run';
+  if (c.verdict==='Changes requested') return 'change';
   return c.failed?'fail':'pass';
 }
 function timing(c){
@@ -253,19 +341,79 @@ function timing(c){
 function block(s){
   return '<pre>'+s.split('\n').map(line=>'<span class="'+(line.startsWith('+')?'add':line.startsWith('-')?'remove':'')+'">'+esc(line)+'</span>').join('\n')+'</pre>';
 }
+function verdictCount(){
+  return reviewers.filter(c=>['pass','change'].includes(state(c))).length;
+}
+function statusText(c){
+  const status=state(c);
+  return c.verdict && ['pass','change'].includes(status)?c.verdict:labels[status];
+}
+function node(id){
+  const [name,type,symbol]=steps[id];
+  const c=visible(id), status=state(c);
+  const blocked=id===6 && state(cases[evaluation])==='change';
+  const attrs='data-id="'+id+'" aria-current="'+(cases[selected].id===id)+'" aria-label="'+name+', '+(blocked?'Blocked':statusText(c))+'"';
+  if(c.area){
+    const elapsed=status==='run'?' · '+timing(c):'';
+    return '<button '+attrs+' class="node reviewer '+symbol+' '+status+'">'+
+      '<span class="row">'+icon(symbol,18)+'<b>'+type+'</b></span>'+
+      '<span class="area">'+c.area+'</span>'+
+      '<small>'+statusText(c)+elapsed+'</small></button>';
+  }
+  const compact=window.matchMedia('(max-width:650px)').matches;
+  const title=compact?['Workspace','Implement','Tests',null,null,'Evaluate','Open PR'][id]:name;
+  const subtitle=id===5?(status==='change'?'Return to fix':'Unanimous · '+verdictCount()+'/2'):
+    type+' · '+(blocked?'Blocked':timing(c));
+  const color=status==='change'?'loop':status;
+  return '<button '+attrs+' class="node '+status+'"><span class="group"><span class="symbol">'+icon(symbol)+'</span><span><b>'+title+'</b><small>'+subtitle+'</small></span></span><span class="state">'+icon(color,17)+'</span></button>';
+}
 function graph(){
-  const group = $('.flow');
-  $('#progress').textContent=steps.filter((_,id)=>state(visible(id))==='pass').length+' / 5 complete · '+duration(currentTime());
-  group.innerHTML=steps.map(([name,type,symbol],id)=>{
-    const c=visible(id), status=state(c);
-    const history=id===2 && rounds(id).length>1;
-    const label=history?'<button class="failure group" aria-label="Inspect failed pass 1">'+icon('loop',13)+'Pass 1 failed</button>':'';
-    return '<button data-id="'+id+'" class="node '+status+'" aria-current="'+(cases[selected].id===id)+'" aria-label="'+name+', '+labels[status]+'"><span class="group"><span class="symbol">'+icon(symbol)+'</span><span><b>'+name+'</b><small>'+type+' · '+timing(c)+'</small></span></span><span class="state">'+icon(status,17)+'</span></button>'+label;
-  }).join('')+'<span class="loop"></span>';
+  const group=$('.flow');
+  const complete=steps.filter((_,id)=>['pass','change'].includes(state(visible(id)))).length;
+  $('#progress').textContent=complete+' / '+steps.length+' complete · '+duration(currentTime());
+  const failure=rounds(2).length>1?'<button class="failure" aria-label="Inspect failed pass 1">Pass 1 failed</button>':'';
+  group.innerHTML='<div class="trunk">'+node(0)+node(1)+node(2)+failure+'<span class="loop"></span></div>'+
+    '<div class="fork"></div><div class="pair">'+reviewers.map(c=>node(c.id)).join('')+'</div>'+
+    '<div class="join"></div><div class="bottom">'+node(5)+'<span class="link"></span>'+node(6)+'</div>';
   group.querySelectorAll('.node').forEach(button=>button.onclick=()=>select(cases.indexOf(visible(+button.dataset.id))));
   if ($('.failure')) $('.failure').onclick=()=>select(2);
-  const active=$('.node[aria-current=true]');
-  if(group.scrollWidth>group.clientWidth) group.scrollLeft=active.offsetLeft-(group.clientWidth-active.offsetWidth)/2;
+}
+window.matchMedia('(max-width:650px)').addEventListener('change',graph);
+
+function overview(){
+  const running=reviewers.filter(c=>state(c)==='run').length;
+  const decided=state(cases[evaluation])==='change';
+  const received=verdictCount();
+  const badge=decided?'Changes requested':running?running+' running':received===2?'Evaluating':'Waiting';
+  const revision=state(visible(2))==='pass'?'Commit e862f10 · Round 1':'Waiting for passing tests';
+  $('.ident').innerHTML='<div class="row"><h2>Parallel review</h2><span class="badge '+(running?'running':decided?'change':'')+'">'+badge+'</span></div>'+
+    '<div class="meta">'+revision+' · Read-only</div>';
+  $('.tabs').hidden=true;
+  const panel=$('.content, .overview');
+  panel.className='overview';
+  panel.innerHTML=reviewers.map(c=>{
+    const [,provider,symbol]=steps[c.id], status=state(c);
+    const last=events(c).at(-1);
+    const elapsed=status==='run'?' · '+timing(c):'';
+    const summary=last?
+      '<span class="trace"><time>'+clock(last[0])+'</time><b>'+esc(last[1])+'</b></span><span class="info">'+esc(last[2])+'</span>':
+      '<span class="info">Waiting to start a fresh session after tests pass.</span>';
+    return '<button class="summary '+symbol+' '+status+'" data-review="'+c.id+'">'+
+      '<span class="row"><strong class="group">'+icon(symbol,18)+provider+'</strong><span class="pulse">'+statusText(c)+elapsed+icon('arrow',14)+'</span></span>'+
+      '<span class="focus">'+c.area+' · '+c.model+'</span>'+summary+'</button>';
+  }).join('');
+  panel.querySelectorAll('button').forEach(b=>b.onclick=()=>select(cases.indexOf(visible(+b.dataset.review))));
+  const action=decided?'Reset demo':received===2?'Evaluate':'Next verdict';
+  const explanation=decided?'Codex found a missing user ID. Return to Implement fix, rerun tests, and request both reviews again.':
+    received===2?'Both reports are in. Evaluate their verdicts before opening the pull request.':
+    received===1?'Claude Code approved. The pull request still needs Codex approval.':
+    'Both reviewers must approve the same commit before the pull request opens.';
+  const control=replay?'':'<button id="advance">'+action+' '+icon('arrow',12)+'</button>';
+  $('.next').innerHTML='<div class="row"><span class="cap">Unanimous · '+received+'/2 verdicts</span>'+control+'</div><p class="info">'+explanation+'</p>';
+  if($('#advance')) $('#advance').onclick=()=>{
+    cursor=decided?liveCursor:Math.min(end,cursor+1);
+    render();
+  };
 }
 function select(index){
   selected=index;
@@ -274,23 +422,33 @@ function select(index){
 }
 function inspector(){
   const c=cases[selected], [name,provider,,profile]=steps[c.id], status=state(c);
+  if (c.id===5) return overview();
+  $('.tabs').hidden=false;
+  $('.content, .overview').className='content';
   const options=rounds(c.id);
   const selector=options.length>1?'<select aria-label="Loop iteration">'+options.map((o,i)=>'<option value="'+cases.indexOf(o)+'" '+(o===c?'selected':'')+'>Pass '+(i+1)+' · '+labels[state(o)]+'</option>').join('')+'</select>':'';
   const elapsed=status==='wait'?'': ' · '+timing(c);
   $('.ident').innerHTML='<div class="row"><h2>'+name+'</h2><span class="badge '+status+'">'+labels[status]+'</span></div><div class="meta">'+provider+elapsed+' · '+profile+' '+selector+'</div>';
+  if(c.id===6 && state(cases[evaluation])==='change') $('.ident .badge').textContent='Blocked';
+  if(c.area){
+    $('.ident').insertAdjacentHTML('afterbegin','<button class="compare">← Both reviews</button>');
+    $('.compare').onclick=()=>select(evaluation);
+    $('.ident .badge').textContent=statusText(c);
+  }
   if(selector) $('select').onchange=e=>select(+e.target.value);
   const sections=['Activity','Data','Changes','Details'];
   $('.tabs').innerHTML=sections.map(t=>'<button aria-pressed="'+(tab===t)+'">'+t+'</button>').join('');
   $('.tabs').querySelectorAll('button').forEach(b=>b.onclick=()=>{tab=b.textContent;inspector();$('.tabs [aria-pressed=true]').focus({preventScroll:true})});
-  const results=events(c), finished=status==='pass'||status==='fail';
+  const results=events(c), finished=['pass','change','fail'].includes(status);
   const info = t => '<p class="info">'+esc(t)+'</p>';
   const detail=(k,v)=>'<div class="detail"><span>'+k+'</span><code>'+esc(v)+'</code></div>';
-  const wait=c.id===4?'Requires a completed review with an approved verdict.':'Waiting for '+steps[c.id-1]?.[0]+'.';
+  const wait=c.id===6?(state(cases[evaluation])==='change'?'Blocked until the fix passes tests and both reviewers approve a new revision.':'Requires approval from both reviewers.'):
+    c.area?'Waiting for passing tests.':'Waiting for '+steps[c.id-1]?.[0]+'.';
   let html='';
   if(tab==='Activity'){
     if (!results.length) html=info(wait);
     html+=results.map(([t,title,description,code],i)=>{
-      const open=code||i===results.length-1||results.length<4;
+      const open=i===results.length-1 || results.length<4 || (code && i===results.length-2);
       return '<details class="event" '+(open?'open':'')+'><summary><time>'+clock(t)+'</time>'+esc(title)+icon('arrow',13)+'</summary>'+info(description)+(code?block(code):'')+'</details>';
     }).join('');
   }
@@ -303,13 +461,14 @@ function inspector(){
   if(tab==='Changes'){
     const ready=c.diff && (finished||results.some(e=>e[3]===c.diff));
     const previous=cases.slice(0,selected).filter(o=>o.id===1&&state(o)==='pass').at(-1);
-    if(ready) html='<div class="cap">'+(c.id===3?'Under review':'Implementation')+' · Selected diff</div>'+block(c.diff);
+    if(ready) html='<div class="cap">'+(c.area?'Under review':'Implementation')+' · Selected diff</div>'+block(c.diff);
     else if(previous && results.length) html='<div class="cap">Latest completed fix · Input diff</div>'+block(previous.diff);
     else html=info('No file changes available at this point.');
     if(previous && ready && c.id===1) html+='<div class="cap">Previous pass</div>'+block(previous.diff);
   }
   if(tab==='Details'){
     html=detail('Host','linux-01')+detail('Workspace',currentTime()>=4?'../relay-482':'Preparing')+detail('Execution profile',profile);
+    if(c.area && results.length) html+=detail('Review scope',c.area)+detail('Revision','e862f10')+detail('Session','Fresh · '+provider);
     if(c.model) html+=detail('Model',c.model);
     if(results.length) {
       html+=detail('Started',clock(c.events[0][0]))+detail('Duration',timing(c));
@@ -319,8 +478,8 @@ function inspector(){
     }
   }
   $('.content').innerHTML=html;
-  $('.content').scrollTop=0;
-  const next=finished?c.next:status==='wait'?wait:c.id===3?'Open pull request if approved. Otherwise, return to Implement fix.':'Waiting for this step to finish.';
+  $('.content').scrollTop=c.area && tab==='Activity'?$('.content').scrollHeight:0;
+  const next=finished?c.next:status==='wait'?wait:c.area?'Submit this verdict to Evaluate reviews. Both reviewers must approve.':'Waiting for this step to finish.';
   $('.next').innerHTML='<div class="cap">'+(finished?'Routing decision':status==='wait'?'Dependency':'Next step')+'</div>'+info(next);
 }
 function render(){
@@ -345,7 +504,7 @@ $('#seek').oninput=e=>seek(+e.target.value);
 $('#back').onclick=()=>seek(cursor-1);
 $('#forward').onclick=()=>seek(cursor+1);
 $('#replay').onclick=()=>{replay=true;seek(timeline.findIndex(event=>event.index===3)-1)};
-$('#live').onclick=()=>{replay=false;seek(end)};
+$('#live').onclick=()=>{replay=false;cursor=liveCursor;select(evaluation)};
 render();
 </script>
 </body>

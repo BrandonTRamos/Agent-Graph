@@ -38,7 +38,9 @@ Every step is inspectable, including waiting, skipped, and failed steps. The gra
 - **Decisions and recovery.** Explain the condition and values that selected a branch, a blocked dependency, the cause of failure, the next retry, or a pending approval. Distinguish unavailable information from an empty result.
 - **History.** Keep each attempt and iteration separately selectable. In Replay, show only information known at the selected time. New activity must not change the user's selected attempt.
 
-The [interactive mockup](../design/step-inspector.html) illustrates a failed test, a fix, a successful second pass, and an active review using simulated data. A user should be able to trace the failure to the exact assertion and inspect the fix without leaving the run.
+The [interactive mockup](../design/step-inspector.html) illustrates a failed test, a fix, a successful second pass, and [parallel code review](0024-multi-agent-review.md) using simulated data. A user should be able to trace the failure to the exact assertion and inspect the fix without leaving the run.
+
+When reviews run in parallel, show both reviewers on the graph and their current actions together in the inspector. Users can open either reviewer's timeline, prompt, diff, and verdict, then return to the combined view. Show the pinned commit, outstanding verdicts, decision rule, and the reason for advancing or returning to the fix loop. Replay interleaves events from both sessions in time order.
 
 ## Desktop workspace
 

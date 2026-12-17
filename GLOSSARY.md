@@ -78,6 +78,12 @@ One execution of a **Step**. Retrying the same **Step** creates another **Attemp
 **Parallel Branch**:
 An execution path within a **Run** that can proceed alongside other paths. A **Workflow** can create one such path for each item in a collection.
 
+**Review Round**:
+One assessment of a specific commit by the reviewers in a **Subworkflow**. A fix that changes the commit starts a new round.
+
+**Review Verdict**:
+An assessment that approves a commit or requests changes. A **Review Round** keeps each reviewer's verdict alongside the combined verdict.
+
 **Dependency**:
 A prerequisite that ties the start of one **Parallel Branch** to a specific milestone in another, such as a merged pull request or a verified deployment.
 
