@@ -358,31 +358,28 @@
               "summary": "Ask specialist reviewers to inspect the change against the base commit and explain their verdict.",
               "internal": false
             },
-            "subworkflow": {
-              "scope": "project",
-              "file": "multi-agent-review.workflow.json",
-              "inputs": {
-                "repository": "{{ inputs.repository }}",
-                "base": "{{ inputs.base }}",
-                "head": "{{ steps.implement.outputs.head }}",
-                "strategy": "specialized",
-                "reviewers": [
-                  {
-                    "id": "isolation",
-                    "area": "Data isolation",
-                    "provider": "codex",
-                    "model": "gpt-6.3-astra",
-                    "effort": "high"
-                  },
-                  {
-                    "id": "concurrency",
-                    "area": "Concurrency",
-                    "provider": "claude",
-                    "model": "claude-haiku-5-5",
-                    "effort": "low"
-                  }
-                ]
-              }
+            "profile": "readOnly",
+            "review": {
+              "repository": "{{ inputs.repository }}",
+              "base": "{{ inputs.base }}",
+              "head": "{{ steps.implement.outputs.head }}",
+              "reviewers": [
+                {
+                  "id": "isolation",
+                  "area": "Data isolation",
+                  "provider": "codex",
+                  "model": "gpt-6.3-astra",
+                  "effort": "high"
+                },
+                {
+                  "id": "concurrency",
+                  "area": "Concurrency",
+                  "provider": "claude",
+                  "model": "claude-haiku-5-5",
+                  "effort": "low"
+                }
+              ],
+              "strategy": "specialized"
             },
             "outputs": {
               "type": "object",

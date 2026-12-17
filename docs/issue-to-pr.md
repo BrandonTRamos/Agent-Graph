@@ -44,8 +44,7 @@ The GitHub suite runs the example against a local HTTP simulator and a temporary
    | [Issue to PR](../examples/issue-to-pr.workflow.json) | Inputs, readiness, issue lookup, base check, delivery Loop, merge and verification |
    | [Delivery pass](../examples/delivery-pass.workflow.json) | Repair, gated publication, review request and CI inspection |
    | [Published pull](../examples/published-pull.ts) | Isolated selection of the one PR number returned by the open or update route |
-   | [Repair Loop](../examples/repair-loop.workflow.json) | Implementation, build, test, review and repair in one inline Loop. Choose Codex, Claude Code or Antigravity CLI on `implement` with a supported model and effort. |
-   | [Multi-Agent Review](../examples/multi-agent-review.workflow.json) | Independent read-only sessions. The repair Loop's `review` Step assigns Codex to data isolation and Claude Code to concurrency. |
+   | [Repair Loop](../examples/repair-loop.workflow.json) | Implementation, build, test, review and repair in one inline Loop. Choose Codex, Claude Code or Antigravity CLI on `implement` with a supported model and effort. Its `review` Step assigns independent read-only sessions: Codex to data isolation and Claude Code to concurrency. |
 
 ## Single-owner live exercise
 

@@ -51,7 +51,7 @@ Open the calling Step’s **Reviews** tab to see both current actions and the ou
 
 ## Repair until approved
 
-Copy [Repair until approved](../examples/repair-loop.workflow.json) and [Multi-Agent Review](../examples/multi-agent-review.workflow.json) into the same registered Project’s `.agent-graph/workflows` directory. The repair Loop holds its implement, build, test and review Steps inline in the same file. Open it directly or call it as a Project Subworkflow. Use **Load contract** in the caller to copy the output schema.
+Copy [Repair until approved](../examples/repair-loop.workflow.json) into the registered Project’s `.agent-graph/workflows` directory. It needs no other Workflow file: the repair Loop holds its implement, build, test and review Steps inline, and `review` is a Multi-Agent Review Step of its own. Open it directly or call it as a Project Subworkflow. Use **Load contract** in the caller to copy the output schema.
 
 Supply five required strings.
 

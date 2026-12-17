@@ -59,7 +59,7 @@ fn last(step: &Value) -> &Value {
         .unwrap_or(&Value::Null)
 }
 fn round(pass: &Value) -> &Value {
-    &last(&step(pass, "review")["iterations"][0]["steps"][0])["resources"]["round"]
+    &last(step(pass, "review"))["resources"]["round"]
 }
 // Call the reusable example from a separate Workflow. A local marker
 // stands in for the first publishing action and checks the returned head.
@@ -106,11 +106,7 @@ impl Fixture {
         let base = git(p, &["rev-parse", "HEAD"]);
         request(&state, json!({"op":"registerProject","path":p})).await;
         let root = "local-delivery.workflow.json";
-        for file in [
-            "multi-agent-review.workflow.json",
-            "repair-loop.workflow.json",
-            root,
-        ] {
+        for file in ["repair-loop.workflow.json", root] {
             let mut def = if file == root {
                 caller()
             } else {
@@ -122,8 +118,8 @@ impl Fixture {
                 assert_eq!(agent["provider"], "codex");
                 agent["provider"] = json!("scripted");
                 agent["model"] = json!("fixture");
-                let reviewers = &mut steps.iter_mut().find(|s| s["id"] == "review").unwrap()["subworkflow"]
-                    ["inputs"]["reviewers"];
+                let reviewers = &mut steps.iter_mut().find(|s| s["id"] == "review").unwrap()["review"]
+                    ["reviewers"];
                 assert_eq!(reviewers[0]["provider"], "codex");
                 assert_eq!(reviewers[1]["provider"], "claude");
                 for row in reviewers.as_array_mut().unwrap() {
@@ -347,9 +343,7 @@ async fn invalid_report_survives_restart_as_pending_then_exits_on_the_last_pass(
     assert!(last(step(&fresh, "deliver")).is_null());
     f.reply(&fresh, 1, "approve repair").await;
     f.reply(&fresh, 0, "malformed").await;
-    let pending = f
-        .until(|r| step(&passes(r)[2], "review")["iterations"][0]["retryAt"] == 2000)
-        .await;
+    let pending = f.until(|r| passes(r)[2]["retryAt"] == 2000).await;
     let old = round(&passes(&pending)[2]);
     assert!(old["reviewers"][0]["report"].is_null());
     assert_eq!(old["reviewers"][1]["report"]["verdict"], "approve");
@@ -360,9 +354,7 @@ async fn invalid_report_survives_restart_as_pending_then_exits_on_the_last_pass(
     f.client = connect(&f.state, json!({"op":"watch","after":0})).await;
     let correction = f
         .until(|r| {
-            let review = step(&passes(r)[2], "review");
-            let evaluate = &review["iterations"][0]["steps"][0];
-            last(evaluate)["number"] == 2
+            last(step(&passes(r)[2], "review"))["number"] == 2
                 && round(&passes(r)[2])["reviewers"][0]["session"]["request"] == "Verdict?"
         })
         .await;

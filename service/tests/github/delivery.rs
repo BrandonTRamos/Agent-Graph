@@ -147,7 +147,6 @@ async fn example(mut f: Fixture, bare: &TempDir) -> Fixture {
     });
     let root = "issue-to-pr.workflow.json";
     for file in [
-        "multi-agent-review.workflow.json",
         "repair-loop.workflow.json",
         "delivery-pass.workflow.json",
         root,
@@ -304,8 +303,7 @@ async fn issue_to_pr_retests_and_reviews_a_ci_fix_then_verifies_only_the_merge()
         else {
             continue;
         };
-        let round = &step(local, "review")["iterations"][0]["steps"][0]["attempts"][0]["resources"]
-            ["round"];
+        let round = &step(local, "review")["attempts"][0]["resources"]["round"];
         let reviewers = &round["reviewers"];
         if !(0..2).all(|i| reviewers[i]["session"]["request"] == "Verdict?") {
             continue;
@@ -354,10 +352,7 @@ fn scripted(steps: &mut Value, assets: &Path, dir: &Path) {
             step["agent"]["model"] = json!("fixture");
         }
         if step["id"] == "review" {
-            for row in step["subworkflow"]["inputs"]["reviewers"]
-                .as_array_mut()
-                .unwrap()
-            {
+            for row in step["review"]["reviewers"].as_array_mut().unwrap() {
                 row["provider"] = match row["provider"].as_str().unwrap() {
                     "codex" => json!("scripted"),
                     "claude" => json!("scripted-claude"),

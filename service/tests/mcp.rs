@@ -750,13 +750,7 @@ async fn an_inline_loop_round_trips_through_load_validate_and_save() {
     let state = tempfile::tempdir().unwrap();
     let project = tempfile::tempdir().unwrap();
     let _service = launch(&state);
-    let folder = project.path().join(".agent-graph/workflows");
-    std::fs::create_dir_all(&folder).unwrap();
-    std::fs::write(
-        folder.join("multi-agent-review.workflow.json"),
-        include_str!("../../examples/multi-agent-review.workflow.json"),
-    )
-    .unwrap();
+    // The example is one file. No other Workflow is present.
     let def: Value =
         serde_json::from_str(include_str!("../../examples/repair-loop.workflow.json")).unwrap();
     let source = json!({"file":"repair-loop.workflow.json","project":project.path()});
@@ -765,6 +759,12 @@ async fn an_inline_loop_round_trips_through_load_validate_and_save() {
         .call("saveWorkflow", json!({"source":source,"definition":def}))
         .await;
     assert_eq!(created["definition"], def, "{created}");
+    let folder = project.path().join(".agent-graph/workflows");
+    let files: Vec<_> = std::fs::read_dir(&folder)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name())
+        .collect();
+    assert_eq!(files, ["repair-loop.workflow.json"]);
     let author = Client::connect(&state, &source, true, "none").await;
     let loaded = author.call("loadWorkflow", json!({"source":source})).await;
     assert_eq!(loaded["definition"], def);

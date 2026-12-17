@@ -44,8 +44,7 @@ def exercise_github(app, home):
     }
     # Validate the entire example via MCP without starting any external operations.
     folder = home / "example/.agent-graph/workflows"
-    for name in ("multi-agent-review.workflow.json", "repair-loop.workflow.json",
-                 "delivery-pass.workflow.json", "published-pull.ts"):
+    for name in ("repair-loop.workflow.json", "delivery-pass.workflow.json", "published-pull.ts"):
         (folder / name).write_bytes((Path("examples") / name).read_bytes())
     example = json.loads(Path("examples/issue-to-pr.workflow.json").read_text())
     assert call(home, token, "validateWorkflow", {"source": source, "definition": example})["valid"]
