@@ -108,3 +108,7 @@ Production exits with code 78 when Tauri WebDriver or a WebKit inspector server 
 Set `"notifications":{"stallSeconds":300,"thresholdSeconds":3600}` at the Workflow root to record prolonged inactivity between Run events and total elapsed Run time. These are optional, independent thresholds. Deliberate waits count as inactivity. Paused Runs do not emit timed alerts. Rate limits and sign-in alerts use the recovery category on the actual service event.
 
 Enable Linux notifications in Preferences for each Workflow. The desktop saves the native setting, grouping, muted categories and quiet hours with the service. Without a connected desktop the service calls `/usr/bin/notify-send` with only a Run number and category. This requires a user bus and a notification daemon. Delivery is best effort. Direct navigation is available in the connected desktop and its durable alert history.
+
+### Ubuntu sandbox prerequisite
+
+On Ubuntu 24.04 a working `bwrap --version` alone does not establish that unprivileged user namespaces work. In a clean guest AppArmor denied the namespace capabilities and Developer failed before running the command. Check the kernel audit log and the [reboot exercise](acceptance.md#fresh-installation). A Host administrator can scope user-namespace permission to a dedicated root-owned service installation. Keep the global restriction enabled. A profile attached to a user-writable executable would extend trust to any replacement at that path. Do not grant system-wide exceptions or disable sandbox checks.
