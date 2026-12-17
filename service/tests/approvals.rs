@@ -245,6 +245,23 @@ async fn independent_grants_scope_reads_controls_and_decisions_to_a_workflow() {
     let _service = launch_unprivileged(&state);
     let watch = json!({"op":"watch","after":0});
     let load = json!({"op":"loadWorkflow","source":source()});
+    let validate = json!({"op":"validateWorkflow","source":source(),"definition":definition()});
+    assert_eq!(
+        agent(&state, &author, validate.clone()).await,
+        json!({"valid":true})
+    );
+    for token in [&observer, &operator, &supervisor] {
+        assert_eq!(
+            agent(&state, token, validate.clone()).await["error"],
+            "Authoring grant required"
+        );
+    }
+    let mut other = validate;
+    other["source"]["file"] = json!("other.workflow.json");
+    assert_eq!(
+        agent(&state, &author, other).await["error"],
+        "No grant for this Workflow"
+    );
     assert!(agent(&state, &author, load.clone()).await["definition"].is_object());
     for (token, op) in [
         (&author, start()),

@@ -197,6 +197,7 @@ impl Service {
             }
             Operation::WorkflowSchema => Ok(crate::workflow::schema()),
             Operation::LoadWorkflow { .. }
+            | Operation::ValidateWorkflow { .. }
             | Operation::SaveWorkflow { .. }
             | Operation::StartWorkflow { .. } => self.workflow_action(op, grant.as_ref()),
             Operation::OverrideStep { id, .. } => {
@@ -239,7 +240,9 @@ impl Grant {
             Operation::StartWorkflow { .. } => {
                 ensure!(self.level >= Level::Operate, "Operate grant required")
             }
-            Operation::LoadWorkflow { .. } | Operation::SaveWorkflow { .. } => {
+            Operation::LoadWorkflow { .. }
+            | Operation::ValidateWorkflow { .. }
+            | Operation::SaveWorkflow { .. } => {
                 ensure!(self.author, "Authoring grant required")
             }
             _ => bail!("Desktop required"),

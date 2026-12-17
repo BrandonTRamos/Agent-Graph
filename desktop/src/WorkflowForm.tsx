@@ -1,26 +1,11 @@
 import { WorkflowAccess } from "./Access";
-import { useRef, useState } from "react";
+import { lazy, Suspense, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { FolderOpen, Play } from "lucide-react";
 import "./workflow.css";
 
-interface Field {
-  type: "string" | "integer" | "number" | "boolean" | "object" | "array";
-  title?: string;
-  description?: string;
-  minimum?: number;
-  maximum?: number;
-  enum?: unknown[];
-  default?: unknown;
-}
-
-interface Workflow {
-  revision: string;
-  definition: {
-    name: string;
-    inputs: { properties: Record<string, Field>; required?: string[] };
-  };
-}
+import type { Field, Source, Workflow } from "./editor/definition";
+const WorkflowEditor = lazy(() => import("./editor/WorkflowEditor"));
 
 function control(name: string, field: Field, required: boolean) {
   const options =
@@ -87,12 +72,13 @@ export function WorkflowForm({
   const dialog = useRef<HTMLDialogElement>(null);
   const [workflow, setWorkflow] = useState<Workflow>();
   const [projectScope, setProjectScope] = useState(false);
-  const [source, setSource] = useState<{ file: string; project?: string }>();
+  const [source, setSource] = useState<Source>();
+  const [editing, setEditing] = useState(false);
   const [session, reset] = useState(0);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const schema = workflow?.definition.inputs;
-  async function submit(form: HTMLFormElement) {
+  async function submit(form: HTMLFormElement, create: boolean) {
     setBusy(true);
     setError("");
     try {
@@ -114,6 +100,11 @@ export function WorkflowForm({
           file: String(data.get("file")),
           project: projectScope ? String(data.get("project")) : undefined,
         };
+        if (create) {
+          setSource(source);
+          setEditing(true);
+          return;
+        }
         const loaded = await invoke<Workflow>("act", {
           operation: { op: "loadWorkflow", source },
         });
@@ -137,127 +128,165 @@ export function WorkflowForm({
         Open Workflow
       </button>
       <dialog
-        className="workflow"
+        className={editing ? "editor" : "workflow"}
         ref={dialog}
         onClose={() => reset((n) => n + 1)}
         aria-labelledby="workflow-title"
         onCancel={(e) => {
-          if (busy) e.preventDefault();
+          if (busy || editing) e.preventDefault();
         }}
       >
-        <div className="row">
-          <h1 id="workflow-title">
-            {workflow?.definition.name ?? "Open Workflow"}
-          </h1>
-          <button
-            className="btn"
-            disabled={busy}
-            onClick={() => dialog.current?.close()}
-          >
-            Close
-          </button>
-        </div>
-        <form
-          key={workflow?.revision ?? "source"}
-          onSubmit={(e) => {
-            e.preventDefault();
-            void submit(e.currentTarget);
-          }}
-        >
-          <fieldset disabled={busy}>
-            {schema ? (
-              <>
-                <small>
-                  {source?.project ?? "Global"} · {source?.file}
-                </small>
-                {Object.entries(schema.properties).map(([name, field]) => {
-                  const required = schema.required?.includes(name) ?? false;
-                  return (
-                    <label key={name}>
-                      <span>
-                        {field.title ?? name}
-                        {required ? " *" : ""} · {field.type}
-                      </span>
-                      {control(name, field, required)}
-                      {field.description && <small>{field.description}</small>}
-                    </label>
-                  );
-                })}
-              </>
-            ) : (
-              <>
-                <label>
-                  Scope
-                  <select
-                    value={projectScope ? "project" : "global"}
-                    onChange={(e) =>
-                      setProjectScope(e.target.value === "project")
-                    }
-                  >
-                    <option value="global">Global</option>
-                    <option value="project">Project</option>
-                  </select>
-                </label>
-                {projectScope && (
-                  <label>
-                    Repository directory
-                    <input
-                      required
-                      name="project"
-                      defaultValue={source?.project}
-                      placeholder="/home/me/project"
-                    />
-                  </label>
-                )}
-                <label>
-                  Workflow file
-                  <input
-                    required
-                    name="file"
-                    defaultValue={source?.file}
-                    placeholder="review.workflow.json"
-                  />
-                </label>
-                <small>
-                  {projectScope
-                    ? "From .agent-graph/workflows in the repository"
-                    : "From agent-graph/workflows in your configuration directory"}
-                </small>
-              </>
-            )}
-            {error && <p role="alert">{error}</p>}
+        {editing && source ? (
+          <Suspense fallback="Opening editor…">
+            <WorkflowEditor
+              source={source}
+              initial={workflow}
+              disabled={disabled}
+              onExit={(saved) => {
+                setWorkflow(saved);
+                setEditing(false);
+                setError("");
+              }}
+            />
+          </Suspense>
+        ) : (
+          <>
             <div className="row">
-              {workflow && (
-                <button
-                  className="btn"
-                  type="button"
-                  onClick={() => {
-                    setWorkflow(undefined);
-                    setError("");
-                  }}
-                >
-                  Change Workflow
-                </button>
-              )}
-              <button className="btn primary" disabled={disabled}>
-                {workflow ? (
-                  <>
-                    <Play />
-                    Start Workflow
-                  </>
-                ) : (
-                  "Load Workflow"
-                )}
+              <h1 id="workflow-title">
+                {workflow?.definition.name ?? "Open Workflow"}
+              </h1>
+              <button
+                className="btn"
+                disabled={busy}
+                onClick={() => dialog.current?.close()}
+              >
+                Close
               </button>
             </div>
-          </fieldset>
-        </form>
-        {workflow && source && (
-          <WorkflowAccess
-            key={session}
-            source={source}
-            disabled={disabled || busy}
-          />
+            <form
+              key={workflow?.revision ?? "source"}
+              onSubmit={(e) => {
+                e.preventDefault();
+                void submit(
+                  e.currentTarget,
+                  (e.nativeEvent as SubmitEvent).submitter?.getAttribute(
+                    "value",
+                  ) === "new",
+                );
+              }}
+            >
+              <fieldset disabled={busy}>
+                {schema ? (
+                  <>
+                    <small>
+                      {source?.project ?? "Global"} · {source?.file}
+                    </small>
+                    {Object.entries(schema.properties).map(([name, field]) => {
+                      const required = schema.required?.includes(name) ?? false;
+                      return (
+                        <label key={name}>
+                          <span>
+                            {field.title ?? name}
+                            {required ? " *" : ""} · {field.type}
+                          </span>
+                          {control(name, field, required)}
+                          {field.description && (
+                            <small>{field.description}</small>
+                          )}
+                        </label>
+                      );
+                    })}
+                  </>
+                ) : (
+                  <>
+                    <label>
+                      Scope
+                      <select
+                        value={projectScope ? "project" : "global"}
+                        onChange={(e) =>
+                          setProjectScope(e.target.value === "project")
+                        }
+                      >
+                        <option value="global">Global</option>
+                        <option value="project">Project</option>
+                      </select>
+                    </label>
+                    {projectScope && (
+                      <label>
+                        Repository directory
+                        <input
+                          required
+                          name="project"
+                          defaultValue={source?.project}
+                          placeholder="/home/me/project"
+                        />
+                      </label>
+                    )}
+                    <label>
+                      Workflow file
+                      <input
+                        required
+                        name="file"
+                        defaultValue={source?.file}
+                        placeholder="review.workflow.json"
+                      />
+                    </label>
+                    <small>
+                      {projectScope
+                        ? "From .agent-graph/workflows in the repository"
+                        : "From agent-graph/workflows in your configuration directory"}
+                    </small>
+                  </>
+                )}
+                {workflow && (
+                  <button
+                    type="button"
+                    className="btn"
+                    onClick={() => setEditing(true)}
+                  >
+                    Edit Workflow
+                  </button>
+                )}
+                {error && <p role="alert">{error}</p>}
+                <div className="row">
+                  {workflow && (
+                    <button
+                      className="btn"
+                      type="button"
+                      onClick={() => {
+                        setWorkflow(undefined);
+                        setError("");
+                      }}
+                    >
+                      Change Workflow
+                    </button>
+                  )}
+                  <button className="btn primary" disabled={disabled}>
+                    {workflow ? (
+                      <>
+                        <Play />
+                        Start Workflow
+                      </>
+                    ) : (
+                      "Load Workflow"
+                    )}
+                  </button>
+                  {!workflow && (
+                    <button className="btn" value="new" disabled={disabled}>
+                      New Workflow
+                    </button>
+                  )}
+                </div>
+              </fieldset>
+            </form>
+            {workflow && source && (
+              <WorkflowAccess
+                key={session}
+                source={source}
+                disabled={disabled || busy}
+              />
+            )}
+          </>
         )}
       </dialog>
     </>
