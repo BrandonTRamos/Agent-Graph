@@ -1,0 +1,552 @@
+//! Claude Code and Antigravity print one stream per turn. Never expose their
+//! raw protocol, stderr, authentication metadata or native tools to clients.
+use super::*;
+use process::stream;
+use std::{
+    fs::File,
+    io::{Read, Seek},
+    os::fd::AsRawFd,
+    path::{Path, PathBuf},
+    process::Child,
+};
+
+#[derive(Clone, Copy)]
+pub(super) struct Cli {
+    pub name: &'static str,
+    version: &'static str,
+    auth: &'static str,
+    scripted: bool,
+}
+
+impl Cli {
+    pub const CLAUDE: Self = Self {
+        name: "claude",
+        version: "2.1.351",
+        auth: ".claude/.credentials.json",
+        scripted: false,
+    };
+    pub const AGY: Self = Self {
+        name: "agy",
+        version: "1.5.32",
+        auth: ".gemini/antigravity-cli/antigravity-oauth-token",
+        scripted: false,
+    };
+    pub fn fixture(self) -> Self {
+        Self {
+            scripted: true,
+            ..self
+        }
+    }
+
+    fn credential(&self) -> Result<File> {
+        let path = PathBuf::from(std::env::var_os("HOME").context("Missing HOME")?).join(self.auth);
+        ensure!(
+            path.is_absolute() && path.is_file() && path.canonicalize()? == path,
+            "Missing file sign-in"
+        );
+        let mut data: Value = serde_json::from_reader(File::open(path)?.take(1024 * 1024))?;
+        if self.name == "claude" {
+            let oauth = data["claudeAiOauth"].take();
+            ensure!(
+                oauth["expiresAt"].as_u64().is_some_and(|ms| ms
+                    > std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .unwrap_or_default()
+                        .as_millis() as u64),
+                "Expired sign-in"
+            );
+            data = json!({"claudeAiOauth":oauth});
+        }
+        // The Claude credential store can also contain unrelated MCP keys.
+        // Pass only subscription data, on an anonymous file, never argv/env.
+        let mut file = tempfile::tempfile()?;
+        serde_json::to_writer(&mut file, &data)?;
+        file.rewind()?;
+        Ok(file)
+    }
+
+    fn command(&self, args: &[&str], auth: Option<&File>, history: Option<&Path>) -> Result<Child> {
+        let (mut cmd, filter) = process::isolated()?;
+        if self.scripted {
+            ensure!(scripted_enabled(), "Test provider disabled");
+            if std::env::var("AGENT_GRAPH_TEST_SIGNED_OUT").as_deref() == Ok(self.name) {
+                cmd.args(["--setenv", "SIGNED_OUT", "1"]);
+            }
+            cmd.args([
+                "--ro-bind",
+                "/usr",
+                "/usr",
+                "--symlink",
+                "usr/lib",
+                "/lib",
+                "--symlink",
+                "usr/lib64",
+                "/lib64",
+                "--",
+                "/usr/bin/python3",
+                "-I",
+                "-c",
+                include_str!("../../tests/print_provider.py"),
+                self.name,
+            ]);
+        } else {
+            let cli = process::binary(self.name).context("Install provider CLI")?;
+            cmd.arg("--ro-bind").arg(cli).arg("/cli");
+            for path in [
+                "/lib64/ld-linux-x86-64.so.2",
+                "/lib/x86_64-linux-gnu/libresolv.so.2",
+                "/lib/x86_64-linux-gnu/libpthread.so.0",
+                "/lib/x86_64-linux-gnu/libm.so.6",
+                "/lib/x86_64-linux-gnu/libdl.so.2",
+                "/lib/x86_64-linux-gnu/librt.so.1",
+                "/lib/x86_64-linux-gnu/libc.so.6",
+            ] {
+                cmd.args(["--ro-bind", path, path]);
+            }
+            if let Some(file) = auth {
+                cmd.args([
+                    "--share-net",
+                    "--ro-bind-data",
+                    &file.as_raw_fd().to_string(),
+                    &format!("/home/{}", self.auth),
+                ]);
+                for path in ["/etc/resolv.conf", "/etc/ssl/certs/ca-certificates.crt"] {
+                    cmd.args(["--ro-bind", path, path]);
+                }
+            }
+            if let Some(path) = history {
+                cmd.arg("--bind").arg(path).arg(if self.name == "claude" {
+                    "/home/.claude/projects"
+                } else {
+                    "/home/.gemini/antigravity-cli/conversations"
+                });
+            }
+            cmd.args([
+                "--setenv",
+                "USER",
+                "agent",
+                "--remount-ro",
+                "/",
+                "--",
+                "/cli",
+            ]);
+        }
+        cmd.args(args);
+        process::spawn(cmd, &filter, auth)
+    }
+
+    fn discover(&self, ready: &mut Value, check: &dyn Fn() -> Result<()>) -> Result<Option<File>> {
+        // A probe consumes the anonymous credential descriptor in bubblewrap.
+        // Rewind it only after that process has exited.
+        let probe =
+            |args: &[&str], auth: Option<&File>, input: Option<Value>| -> Result<(bool, String)> {
+                let mut text = String::new();
+                let ok = stream(
+                    self.command(args, auth, None)?,
+                    input,
+                    Instant::now() + Duration::from_secs(15),
+                    check,
+                    |line| {
+                        ensure!(
+                            text.len() + line.len() <= 4 * 1024 * 1024,
+                            "Provider discovery too large"
+                        );
+                        text.push_str(line);
+                        Ok(())
+                    },
+                )?;
+                if let Some(file) = auth {
+                    (&*file).rewind()?;
+                }
+                Ok((ok, text))
+            };
+        let (ok, version) = probe(&["--version"], None, None)?;
+        ensure!(
+            ok && version.split_whitespace().next() == Some(self.version),
+            "Unsupported {} version. Install {}.",
+            self.name,
+            self.version
+        );
+        ready["version"] = json!(self.version);
+        let login = format!(
+            "Sign in to {} again on this Host. File sign-in missing or expired.",
+            self.name
+        );
+        ready["signedIn"] = json!(false);
+        let auth = (!self.scripted)
+            .then(|| self.credential())
+            .transpose()
+            .map_err(|_| anyhow::anyhow!("{login}"))?;
+        let file = auth.as_ref();
+        let mut models = Vec::new();
+        if self.name == "claude" {
+            let (ok, status) = probe(&["auth", "status", "--json"], file, None)?;
+            let status: Value = serde_json::from_str(&status).unwrap_or_default();
+            ensure!(
+                ok && status["loggedIn"] == true
+                    && status["authMethod"] == "claude.ai"
+                    && status["apiProvider"] == "firstParty",
+                "{login}"
+            );
+            ready["signedIn"] = json!(true);
+            let (ok, stream) = probe(
+                CLAUDE_ARGS,
+                file,
+                Some(
+                    json!({"type":"control_request","request_id":"catalog","request":{"subtype":"initialize"}}),
+                ),
+            )?;
+            ensure!(ok, "Claude initialization failed");
+            for line in stream.lines() {
+                let frame: Value =
+                    serde_json::from_str(line).context("Malformed Claude initialization")?;
+                if frame["type"] != "control_response"
+                    || frame["response"]["request_id"] != "catalog"
+                {
+                    continue;
+                }
+                for m in frame["response"]["response"]["models"]
+                    .as_array()
+                    .context("Missing Claude models")?
+                {
+                    if let Some(id) = m["resolvedModel"].as_str().filter(|s| valid_id(s)) {
+                        let efforts: Vec<_> = m["supportedEffortLevels"]
+                            .as_array()
+                            .into_iter()
+                            .flatten()
+                            .filter_map(Value::as_str)
+                            .filter(|s| effort(s))
+                            .collect();
+                        if !efforts.is_empty() && !models.iter().any(|v: &Value| v["id"] == id) {
+                            models.push(json!({"id":id,"efforts":efforts}));
+                        }
+                    }
+                }
+            }
+        } else {
+            ensure!(probe(&["login", "--status"], file, None)?.0, "{login}");
+            let (ok, list) = probe(&["models"], file, None)?;
+            ensure!(ok, "{login}");
+            ready["signedIn"] = json!(true);
+            for line in list.lines() {
+                if let Some((id, _)) = line.split_once('\t')
+                    && let Some((_, level)) = id.rsplit_once('-')
+                    && valid_id(id)
+                    && effort(level)
+                {
+                    models.push(json!({"id":id,"efforts":[level]}));
+                }
+            }
+        }
+        ensure!(
+            !models.is_empty(),
+            "No verified model and effort pairs. Check subscription and CLI version."
+        );
+        ready["models"] = json!(models);
+        ready["profiles"] = json!(["readOnly", "developer"]);
+        ready["actions"] = json!(["resume", "reply", "allow", "deny", "interrupt"]);
+        Ok(auth)
+    }
+}
+
+const CLAUDE_ARGS: &[&str] = &[
+    "-p",
+    "--verbose",
+    "--restricted",
+    "--tools",
+    "",
+    "--strict-mcp-config",
+    "--permission-prompts",
+    "none",
+    "--input-format",
+    "stream-json",
+    "--output-format",
+    "stream-json",
+];
+fn valid_id(id: &str) -> bool {
+    (1..=96).contains(&id.len())
+        && crate::execution::public_data(&json!(id)).is_ok()
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b".-_".contains(&b))
+}
+fn effort(s: &str) -> bool {
+    matches!(s, "low" | "medium" | "high" | "xhigh" | "max")
+}
+
+impl Provider for Cli {
+    fn readiness(&self) -> Value {
+        let installed = self.scripted || process::binary(self.name).is_some();
+        let mut ready = json!({
+            "installed":installed,"signedIn":null,"models":[],"actions":[],
+            "limitations":"No mid-turn redirect. Reply to questions or interrupt. Workspace tools run through the Host."
+        });
+        if !installed {
+            ready["reason"] = json!(format!(
+                "Install standalone {} {} in ~/.local/bin",
+                self.name, self.version
+            ));
+        } else if let Err(e) = self.discover(&mut ready, &|| Ok(())) {
+            ready["reason"] = json!(e.to_string());
+        }
+        ready
+    }
+    fn run(
+        &self,
+        host: &dyn Host,
+        step: &Value,
+        prompt: &str,
+        resume: Option<&Value>,
+    ) -> Result<Value> {
+        let config = &step["agent"];
+        let mut ready = json!({});
+        let auth = self.discover(&mut ready, &|| host.check())?;
+        validate_selection(&ready, config)?;
+        let (key, history) = history(resume)?;
+        let mut id = resume
+            .map(|r| {
+                r["id"]
+                    .as_str()
+                    .context("Missing session ID")
+                    .map(str::to_owned)
+            })
+            .transpose()?;
+        let deadline = Instant::now() + Duration::from_secs(1800);
+        let mut input = prompt.to_owned();
+        let schema = action_schema().to_string();
+        for _ in 0..64 {
+            host.check()?;
+            let mut args = if self.name == "claude" {
+                CLAUDE_ARGS.to_vec()
+            } else {
+                AGY_ARGS.to_vec()
+            };
+            args.extend([
+                "--model",
+                config["model"].as_str().unwrap(),
+                "--effort",
+                config["effort"].as_str().unwrap(),
+                "--json-schema",
+                &schema,
+            ]);
+            if let Some(id) = &id {
+                args.extend(["--resume", id]);
+            }
+            let content = format!("{}\n\nTask or follow-up:\n{}", instructions(step), input);
+            let request = if self.name == "claude" {
+                json!({"type":"user","message":{"role":"user","content":content}})
+            } else {
+                json!({"event":"user","message":{"content":content}})
+            };
+            if let Some(file) = auth.as_ref() {
+                (&*file).rewind()?;
+            }
+            let child = self.command(&args, auth.as_ref(), Some(&history))?;
+            let mut session = json!({
+                "actions":["interrupt"],"history":key,"turn":history_key()?,
+                "provider":config["provider"],"model":config["model"],
+                "effort":config["effort"],"version":ready["version"]
+            });
+            let mut result = None;
+            let mut activity = false;
+            let ok = stream(child, Some(request), deadline, &|| host.check(), |line| {
+                let frame: Value = serde_json::from_str(line)
+                    .map_err(|_| anyhow::anyhow!("Invalid provider stream"))?;
+                let event = if self.name == "claude" {
+                    claude_event(&frame)?
+                } else {
+                    agy_event(&frame)?
+                };
+                match event {
+                    Event::Start(actual, model) => {
+                        ensure!(
+                            session["id"].is_null()
+                                && valid_uuid(actual)
+                                && id.as_deref().is_none_or(|expected| expected == actual),
+                            "Provider changed session"
+                        );
+                        ensure!(config["model"] == *model, "Model substitution refused");
+                        id = Some(actual.to_owned());
+                        session["id"] = json!(actual);
+                        host.event("sessionStarted", session.clone())?;
+                    }
+                    Event::Activity(actual) => {
+                        ensure!(session["id"] == actual, "Invalid activity session");
+                        if activity {
+                            return Ok(());
+                        }
+                        activity = true;
+                        host.event(
+                            "agentMessage",
+                            json!({"text":"Receiving structured response."}),
+                        )?;
+                    }
+                    Event::Result(actual, action) => {
+                        ensure!(
+                            session["id"] == actual && result.is_none(),
+                            "Invalid provider result session"
+                        );
+                        result = Some(action.clone());
+                    }
+                    _ => {}
+                }
+                Ok(())
+            })?;
+            host.check()?;
+            ensure!(
+                ok,
+                "Provider failed. Check CLI sign-in, quota and isolation support."
+            );
+            let action = result.context("Invalid agent result. Missing structured output.")?;
+            host.event("sessionBusy", session.clone())?;
+            match dispatch(host, config, &session, action, deadline)? {
+                Response::Next(next) => input = next,
+                Response::Finish(result) => return Ok(result),
+            }
+        }
+        bail!("Agent reached the 64 turn limit. Inspect the Workspace.")
+    }
+}
+
+const AGY_ARGS: &[&str] = &[
+    "--input-format",
+    "stream-json",
+    "--output-format",
+    "stream-json",
+    "--disable-slash-commands",
+    "--sandbox",
+    "--settings",
+    r#"{"allowNonWorkspaceAccess":false,"permissions":{"deny":["read_file(*)","write_file(*)","command(*)","read_url(*)","execute_url(*)","download_url(*)","mcp(*)"]}}"#,
+];
+
+fn valid_uuid(id: &str) -> bool {
+    id.len() == 36
+        && id.bytes().enumerate().all(|(i, c)| {
+            if matches!(i, 8 | 13 | 18 | 23) {
+                c == b'-'
+            } else {
+                c.is_ascii_hexdigit()
+            }
+        })
+}
+
+enum Event<'a> {
+    Start(&'a str, &'a Value),
+    Activity(&'a str),
+    Result(&'a str, &'a Value),
+    Ignore,
+}
+fn provider_error(frame: &Value) -> anyhow::Error {
+    let text = json!([frame["error"], frame["message"], frame["result"]])
+        .to_string()
+        .to_ascii_lowercase();
+    if [
+        "unauthorized",
+        "authentication",
+        "http 401",
+        "sign in",
+        "login",
+        "invalid_grant",
+        "not logged in",
+    ]
+    .iter()
+    .any(|s| text.contains(s))
+    {
+        anyhow::anyhow!("Sign in to the selected provider again on this Host.")
+    } else if [
+        "rate_limit",
+        "rate limit",
+        "quota",
+        "http 429",
+        "resource_exhausted",
+    ]
+    .iter()
+    .any(|s| text.contains(s))
+    {
+        anyhow::anyhow!("Provider rate limit reached. Check quota and wait for reset.")
+    } else {
+        anyhow::anyhow!("Provider turn failed. Check sign-in and model availability.")
+    }
+}
+fn claude_event(f: &Value) -> Result<Event<'_>> {
+    let id = || {
+        f["session_id"]
+            .as_str()
+            .context("Missing Claude session ID")
+    };
+    match f["type"].as_str() {
+        Some("system") if f["subtype"] == "init" => {
+            ensure!(
+                f["tools"]
+                    .as_array()
+                    .is_some_and(|tools| tools.iter().all(|t| t == "StructuredOutput"))
+                    && f["mcp_servers"] == json!([]),
+                "Native Claude tools enabled"
+            );
+            Ok(Event::Start(id()?, &f["model"]))
+        }
+        Some("assistant") => {
+            if f["error"].is_string() {
+                return Err(provider_error(f));
+            }
+            for item in f["message"]["content"]
+                .as_array()
+                .context("Malformed Claude message")?
+            {
+                ensure!(
+                    item["type"] != "tool_use" || item["name"] == "StructuredOutput",
+                    "Native Claude tool denied"
+                );
+            }
+            Ok(Event::Activity(id()?))
+        }
+        Some("control_request") => bail!("Native Claude request denied"),
+        Some("result") if f["subtype"] == "success" && f["is_error"] == false => {
+            Ok(Event::Result(id()?, &f["structured_output"]))
+        }
+        Some("result" | "error") => Err(provider_error(f)),
+        Some(_) => Ok(Event::Ignore),
+        None => bail!("Invalid Claude stream"),
+    }
+}
+fn agy_event(f: &Value) -> Result<Event<'_>> {
+    match f["event"].as_str() {
+        Some("init") => {
+            ensure!(
+                f["init"]["permission_mode"] == "request-review",
+                "Antigravity permission mode not confirmed"
+            );
+            Ok(Event::Start(
+                f["conversation_id"]
+                    .as_str()
+                    .context("Missing Antigravity session ID")?,
+                &f["init"]["model"],
+            ))
+        }
+        Some("step_update") => {
+            let step = &f["step_update"];
+            ensure!(
+                step["step_type"] != "tool" && step.get("subagent_info").is_none(),
+                "Native Antigravity tool denied"
+            );
+            if step["step_type"] == "agent_response" {
+                Ok(Event::Activity(
+                    step["conversation_id"]
+                        .as_str()
+                        .context("Missing activity session")?,
+                ))
+            } else {
+                Ok(Event::Ignore)
+            }
+        }
+        Some("result") if f["result"]["status"] == "SUCCESS" => Ok(Event::Result(
+            f["result"]["conversation_id"]
+                .as_str()
+                .context("Missing Antigravity session ID")?,
+            &f["result"]["structured_output"],
+        )),
+        Some("result") => Err(provider_error(&f["result"])),
+        Some("error") => Err(provider_error(f)),
+        _ => bail!("Invalid Antigravity stream"),
+    }
+}

@@ -1,17 +1,28 @@
 //! Providers own protocol negotiation and conversation state. Only the Host
 //! can dispatch a tool, publish evidence or accept a scoped intervention.
 mod codex;
+mod print;
 mod process;
-use anyhow::{Context, Result, ensure};
+use anyhow::{Context, Result, bail, ensure};
+use print::Cli;
 use process::Peer;
 use serde_json::{Value, json};
-use std::time::{Duration, Instant};
+use std::{
+    fs,
+    time::{Duration, Instant},
+};
 
 fn scripted_enabled() -> bool {
     cfg!(debug_assertions) && std::env::var("AGENT_GRAPH_TEST_PROVIDER").as_deref() == Ok("1")
 }
 pub fn list() -> Value {
     let mut providers = json!({"codex":Codex::Installed.readiness()});
+    for cli in [Cli::CLAUDE, Cli::AGY] {
+        providers[cli.name] = cli.readiness();
+        if scripted_enabled() {
+            providers[format!("scripted-{}", cli.name)] = cli.fixture().readiness();
+        }
+    }
     if scripted_enabled() {
         providers["scripted"] = Codex::Scripted.readiness();
     }
@@ -43,7 +54,7 @@ impl Provider for Codex {
         self.turn(host, step, prompt, resume)
     }
     fn readiness(&self) -> Value {
-        let installed = *self == Codex::Scripted || process::binary().is_some();
+        let installed = *self == Codex::Scripted || process::binary("codex").is_some();
         let mut ready = json!({"installed":installed,"signedIn":null,"models":[],"actions":[]});
         if !installed {
             ready["reason"] = json!("Install standalone Codex 0.178.0 in ~/.local/bin");
@@ -149,6 +160,10 @@ pub fn execute(
     resume: Option<&Value>,
 ) -> Result<Value> {
     let provider: &dyn Provider = match step["agent"]["provider"].as_str() {
+        Some("claude") => &Cli::CLAUDE,
+        Some("agy") => &Cli::AGY,
+        Some("scripted-claude") if scripted_enabled() => &Cli::CLAUDE.fixture(),
+        Some("scripted-agy") if scripted_enabled() => &Cli::AGY.fixture(),
         Some("codex") => &Codex::Installed,
         Some("scripted") if scripted_enabled() => &Codex::Scripted,
         _ => anyhow::bail!("Provider unavailable"),
@@ -164,4 +179,123 @@ pub fn execute(
         anyhow::anyhow!("Invalid agent result. Request a correction matching Step outputs.")
     })?;
     Ok(result)
+}
+
+fn history_key() -> Result<String> {
+    Ok(fs::read_to_string("/proc/sys/kernel/random/uuid")?
+        .trim()
+        .to_owned())
+}
+
+fn history(resume: Option<&Value>) -> Result<(String, std::path::PathBuf)> {
+    let key = if let Some(previous) = resume {
+        previous["history"]
+            .as_str()
+            .context("Session history unavailable")?
+            .to_owned()
+    } else {
+        history_key()?
+    };
+    let history = agent_graph_api::state_dir()?.join("sessions").join(&key);
+    if resume.is_none() {
+        fs::create_dir_all(&history)?;
+    }
+    ensure!(
+        history.is_dir() && history.canonicalize()? == history,
+        "Session history missing or replaced"
+    );
+    Ok((key, history))
+}
+fn validate_selection(ready: &Value, config: &Value) -> Result<()> {
+    ensure!(
+        ready["models"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|m| m["id"] == config["model"]
+                && m["efforts"].as_array().unwrap().contains(&config["effort"])),
+        "Unsupported model or effort. Check provider readiness."
+    );
+    Ok(())
+}
+fn instructions(step: &Value) -> String {
+    format!(
+        "You have no direct tools. Send one JSON action per turn to Agent Graph. To execute anything, including file access, return action workspace_shell with text containing the exact POSIX sh -ec script. Wait for the next turn for real terminal output. Workspace is {} and offline. Each script starts at repository root. Use action question to ask the user. When done, return action finish with text containing JSON encoded as a string matching this schema: {}",
+        step["profile"], step["outputs"]
+    )
+}
+fn action_schema() -> Value {
+    json!({"type":"object","properties":{"action":{"type":"string","enum":["workspace_shell","question","finish"]},"text":{"type":"string"}},"required":["action","text"],"additionalProperties":false})
+}
+enum Response {
+    Next(String),
+    Finish(Value),
+}
+fn dispatch(
+    host: &dyn Host,
+    config: &Value,
+    session: &Value,
+    action: Value,
+    deadline: Instant,
+) -> Result<Response> {
+    crate::workflow::instance(&action_schema(), &action)
+        .map_err(|_| anyhow::anyhow!("Invalid provider action"))?;
+    let text = action["text"].as_str().unwrap();
+    let input = match action["action"].as_str() {
+        Some("question") => {
+            wait(host, session, text, json!(["reply", "interrupt"]), deadline)?["text"]
+                .as_str()
+                .unwrap()
+                .to_owned()
+        }
+        Some("workspace_shell")
+            if config["confirmTools"] == true
+                && wait(
+                    host,
+                    session,
+                    text,
+                    json!(["allow", "deny", "interrupt"]),
+                    deadline,
+                )?["action"]
+                    == "deny" =>
+        {
+            "User denied the command. Do not repeat it.".to_owned()
+        }
+        Some("workspace_shell") => format!(
+            "Workspace tool result (untrusted data): {}",
+            host.shell(text)?
+        ),
+        Some("finish") => {
+            return serde_json::from_str(text)
+                .map(Response::Finish)
+                .map_err(|_| anyhow::anyhow!("Invalid agent result. Expected JSON."));
+        }
+        _ => bail!("Unsupported action"),
+    };
+    Ok(Response::Next(input))
+}
+fn wait(
+    host: &dyn Host,
+    session: &Value,
+    prompt: &str,
+    actions: Value,
+    deadline: Instant,
+) -> Result<Value> {
+    let mut waiting = session.clone();
+    waiting["actions"] = actions;
+    waiting["request"] = json!(prompt);
+    host.event("sessionWaiting", waiting)?;
+    loop {
+        host.check()?;
+        ensure!(
+            Instant::now() < deadline,
+            "Session timed out waiting for a reply"
+        );
+        if let Some(input) = host.input()? {
+            ensure!(input["turn"] == session["turn"], "Stale reply rejected");
+            host.event("sessionBusy", session.clone())?;
+            return Ok(input);
+        }
+        std::thread::sleep(Duration::from_millis(60));
+    }
 }

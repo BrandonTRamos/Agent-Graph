@@ -17,6 +17,11 @@ def exercise_editor(app, home):
     app.expect("Add your first Step")
     app.click("Agent")
     app.expect("Reasoning effort", "Agent Session", "Execution Profile", "Install standalone Codex")
+    for provider, label in [("claude", "Claude Code"), ("agy", "Google Antigravity CLI")]:
+        option = app.element(f"//dialog//option[@value='{provider}']")
+        assert app.call(option + "/text") == label
+        app.call(option + "/click", {})
+        app.expect(f"Install standalone {provider}", "No mid-turn redirect")
     app.click("Remove Step")
     fill("workflowName", "Decision")
     app.click("Data")
