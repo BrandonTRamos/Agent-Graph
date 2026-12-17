@@ -109,6 +109,13 @@ def smoke(home):
                     home / ".config/systemd/user/agent-graph.service"], env=env, check=True)
     subprocess.run(["desktop-file-validate", home / ".local/share/applications/agent-graph.desktop"],
                    env=env, check=True)
+    # Keep notification actions entirely inside the staged desktop test.
+    tools = home / "test-tools"
+    tools.mkdir()
+    notify = tools / "notify-send"
+    notify.write_text("#!/bin/sh\ncase \"$*\" in *--action=default=Open*Questions) echo default;; *) exit 1;; esac\n")
+    notify.chmod(0o700)
+    env["PATH"] = str(tools) + os.pathsep + env["PATH"]
     binaries = home / ".local/bin"
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))

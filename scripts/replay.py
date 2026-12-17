@@ -34,18 +34,33 @@ async def exercise_replay(app, ws, runs, connect):
     record(1, "routed", to="Implement fix", reason="Exit code 1 routes back to Implement fix")
     record(0, "stepSucceeded", iteration=2, message="Fixed the race")
     record(1, "stepSucceeded", iteration=2, message="All tests passed")
-    record(2, "stepStarted", message="Tracing export key")
-    record(3, "stepStarted", message="Checking concurrent requests")
+    record(2, "reviewStarted", message="Tracing export key", head="e862f10", rule="Unanimous", specialty="Data isolation")
+    record(3, "reviewStarted", message="Checking concurrent requests", head="e862f10", rule="Unanimous", specialty="Concurrency")
     await ws.send(json.dumps(dict(cursor=56, runs=runs, events=events)))
     await asyncio.to_thread(app.expect, "Duplicate export regression")
     app.click("Duplicate export regression")
     app.expect("Run #188", "Future work")
+    assert "Parallel review" in app.text(), app.text()
+    app.expect("Data isolation", "Concurrency", "Unanimous", "0 / 2 verdicts", "e862f10")
+    app.click("Open Codex")
+    app.expect("Tracing export key")
+    assert app.evaluate("return !!document.querySelector('[aria-label=\"Split inspector\"]')"), "Missing split"
+    app.click("Split inspector")
+    app.expect("Tracing export key", "Checking concurrent requests")
+    assert app.evaluate("return document.querySelectorAll('aside [aria-label=Timeline]').length") == 2
+    app.click("Close split")
+    app.click("Both reviews")
+    app.expect("Checking concurrent requests")
     app.click("Codex")  # Wait for the first graph fit before comparing the viewport.
     assert app.evaluate("return !!document.querySelector('button[aria-label=Replay]')"), "Missing Replay"
     app.click("Replay")
     app.expect("8 / 8", "Checking concurrent requests")
     graph = "return document.querySelector('.react-flow__viewport').style.transform"
+    original = app.evaluate(graph)
+    app.click("Zoom Out")
     position = app.evaluate(graph)
+    assert position != original, "No zoom change"
+
     for _ in range(4):
         app.click("Previous event")
     app.expect("4 / 8", "Expected jobs.length to be 1", "Received 2", "Failed",
@@ -74,6 +89,19 @@ async def exercise_replay(app, ws, runs, connect):
     app.click("Live")
     app.expect("Later evidence 199", "Pause")
 
+    record(3, "reviewVerdict", verdict="Approved", message="Race resolved")
+    record(2, "reviewVerdict", verdict="Changes requested", message="Missing user ID")
+    await ws.send(json.dumps(dict(cursor=258, runs=runs, events=events[-2:])))
+    await asyncio.to_thread(app.expect, "Race resolved")
+    app.click("Both reviews")
+    app.expect("Approved", "Changes requested", "2 / 2 verdicts", "Missing user ID")
+    app.click("Replay")
+    app.click("Previous event")
+    app.click("Both reviews")
+    app.expect("Approved", "1 / 2 verdicts")
+    assert "Missing user ID" not in app.text()
+    app.click("Live")
+
     # Outer Attempt stays the same through both calls. Each has its own history.
     path = [dict(file="review.workflow.json", stepId="scan", iteration=1, attempt=1)]
     record(4, "stepSucceeded", callPath=path)
@@ -85,7 +113,7 @@ async def exercise_replay(app, ws, runs, connect):
     record(4, "branchStepStarted", branchId="concurrency", branchStepId="scan", branchAttempt=1)
     record(4, "branchFailed", branchId="isolation", branchStepId="scan", branchAttempt=1,
            error="Future failure")
-    await ws.send(json.dumps(dict(cursor=264, runs=runs, events=events[208:])))
+    await ws.send(json.dumps(dict(cursor=266, runs=runs, events=events[210:])))
     await asyncio.to_thread(app.click, "Evaluate reviews")
     await asyncio.to_thread(app.expect, "Future failure")
     app.click("Replay")
@@ -99,10 +127,10 @@ async def exercise_replay(app, ws, runs, connect):
     assert "Budget reached" not in app.text() and "Iteration 2" not in app.text()
     app.click("Live")
     app.click("Dashboard")
-    await layout(app, runs, connect)
+    await layout(app, runs, connect, graph, position)
 
 
-async def layout(app, runs, connect):
+async def layout(app, runs, connect, graph, position):
     def shortcut(key):
         app.evaluate("""window.dispatchEvent(new KeyboardEvent('keydown',
             {key:arguments[0],ctrlKey:true,cancelable:true}))""", key)
@@ -111,6 +139,8 @@ async def layout(app, runs, connect):
     assert not app.evaluate("return !!document.querySelector('nav')?.offsetWidth"), "Sidebar stays open"
     app.click("Light theme")
     app.click("Run tab 188")
+    app.click("Codex")
+    assert app.evaluate(graph) == position, "Run tab lost viewport"
     shortcut("j")
     app.click("Diagnostics")
     app.expect("Future failure")
@@ -124,7 +154,7 @@ async def layout(app, runs, connect):
     await asyncio.to_thread(app.close)
     await asyncio.to_thread(app.launch)
     ws = await connect(0)
-    await ws.send(json.dumps(dict(cursor=264, runs=runs, events=[])))
+    await ws.send(json.dumps(dict(cursor=266, runs=runs, events=[])))
     await asyncio.to_thread(app.expect, "Connected")
     assert app.evaluate("return getComputedStyle(document.documentElement).colorScheme") == "light"
     assert not app.evaluate("return !!document.querySelector('nav')?.offsetWidth")
@@ -138,3 +168,67 @@ async def layout(app, runs, connect):
     app.click("Charcoal theme")
     app.click("Dashboard")
     shortcut("b")
+
+    await notifications(app, ws, runs)
+
+
+async def notifications(app, ws, runs):
+    app.click("Run tab 188")
+    assert app.evaluate("return !!document.querySelector('[aria-label=Notifications]')"), "Missing alerts"
+    app.click("Notifications")
+    app.click("Preferences")
+    app.expect("Issue to PR", "Quiet hours", "Group related alerts", "Questions", "Thresholds")
+    app.click("Mute stalls")
+    app.click("Close notifications")
+    app.click("Dashboard")
+    events = [dict(seq=267+i, at=1797500101000, runId=188, stepId="Claude Code", attempt=1,
+                   kind=kind, message=text) for i, (kind, text) in enumerate([
+                       ("rateLimited", "Try again later"), ("authenticationRequired", "Sign in again"),
+                       ("deploymentFailed", "Check deployment"), ("thresholdExceeded", "Budget exceeded"),
+                       ("stalled", "Muted stall"), ("question", "Which export key?"),
+                       ("question", "Use a lock?"), ("question", "Private question")])]
+    events[-1]["visibility"] = "restricted"
+    await ws.send(json.dumps(dict(cursor=274, runs=runs, events=events)))
+    await asyncio.to_thread(app.expect, "Use a lock?")
+    app.click("Notifications")
+    app.expect("Questions · 2", "Sign in again", "Try again later", "Check deployment", "Budget exceeded")
+    assert "Muted stall" not in app.text() and "Private question" not in app.text()
+    app.click("Which export key?")
+    app.expect("Run #188", "Which export key?", "Claude Code")
+    assert app.evaluate("return document.querySelector('aside h1').textContent") == "Claude Code"
+    app.click("Notifications")
+    app.click("Approve production deploy")
+    app.expect("Run #183", "Awaiting owner approval")
+
+    # A private notification-daemon substitute returns its Open action.
+    app.click("Run tab 188")
+    app.click("Notifications")
+    app.click("Preferences")
+    assert "Linux notifications" in app.text(), app.text()
+    def check(name):
+        app.call(app.element(f"//input[@aria-label='{name}']") + "/click", {})
+    check("Linux notifications")
+    check("Quiet hours")
+    app.evaluate("""
+        for (const input of document.querySelectorAll('input[type=time]')){
+          Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(input,"00:00")
+          input.dispatchEvent(new Event('input',{bubbles:true}))
+          input.dispatchEvent(new Event('change',{bubbles:true}))
+        }""")
+    app.click("Close notifications")
+    app.click("Claude Code")
+    question = events[-2] | dict(seq=275, message="Hold for later")
+    await ws.send(json.dumps(dict(cursor=275, runs=runs, events=[question])))
+    await asyncio.to_thread(app.expect, "Hold for later")
+    assert not app.evaluate("return !!document.querySelector('[role=status]')")
+    app.click("Notifications")
+    await asyncio.to_thread(app.expect, "Hold for later")
+    app.click("Preferences")
+    assert app.evaluate("return document.querySelector('input[aria-label=\"Quiet hours\"]').checked")
+    check("Quiet hours")
+    app.click("Close notifications")
+    app.click("Dashboard")
+    assert "Hold for later" not in app.text()
+    question.update(seq=276, message="Open Claude session")
+    await ws.send(json.dumps(dict(cursor=276, runs=runs, events=[question])))
+    await asyncio.to_thread(app.expect, "Run #188", "Open Claude session")

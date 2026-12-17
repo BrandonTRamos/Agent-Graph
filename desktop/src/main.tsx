@@ -1,3 +1,4 @@
+import { Notifications } from "./Notifications";
 import { LoopPause } from "./Iterations";
 import { Approval } from "./Approval";
 import React, { useEffect, useState } from "react";
@@ -6,13 +7,13 @@ import {
   GitBranch,
   Play,
   LayoutDashboard,
-  Activity,
+  Activity as ActivityIcon,
   Inbox,
   ArrowLeft,
 } from "lucide-react";
-import { useService, type Run, type Action } from "./service";
+import { useService, type Run, type Activity, type Action } from "./service";
 import { Projects, WorkspacePanel } from "./Projects";
-import { WorkflowForm } from "./WorkflowForm";
+import { WorkflowForm, type EditorHandle } from "./WorkflowForm";
 import {
   Status,
   Time,
@@ -38,7 +39,11 @@ const actions: Partial<Record<Run["status"], Action[]>> = {
 
 function App() {
   const { runs, events, connected, disabled, error, act } = useService();
-  const [selected, select] = useState<{ id: number; step?: string }>();
+  const [selected, select] = useState<{
+    id: number;
+    step?: string;
+    event?: Activity;
+  }>();
   const [project, filter] = useState("");
   const [view, navigate] = useState<View>("Dashboard");
   const projects = [...new Set(runs.map(projectOf))].sort();
@@ -72,13 +77,17 @@ function App() {
     window.addEventListener("keydown", back);
     return () => window.removeEventListener("keydown", back);
   }, []);
-  const open = (id: number, step?: string) => {
+  const open = (id: number, step?: string, event?: Activity) => {
     setCursor(undefined);
-    select({ id, step });
+    select({ id, step, event });
+    if (step) settings.change({ details: true });
   };
+  const editor = React.useRef<EditorHandle>(null);
+  const step = React.useRef<string>(undefined);
+  const source = run?.snapshot?.source;
   const settings = useLayout(live?.id);
   const { layout } = settings;
-  const pages = { Dashboard: LayoutDashboard, Inbox, Runs: Activity };
+  const pages = { Dashboard: LayoutDashboard, Inbox, Runs: ActivityIcon };
   return (
     <>
       {!run && layout.sidebar && (
@@ -156,6 +165,15 @@ function App() {
                   </button>
                 ))}
             <Modes
+              edit={
+                !replaying && source?.file && !disabled
+                  ? () =>
+                      editor.current?.edit(
+                        { project: source.project, file: source.file! },
+                        step.current,
+                      )
+                  : undefined
+              }
               replaying={replaying}
               available={history.length}
               seek={seek}
@@ -182,34 +200,41 @@ function App() {
               <option key={name}>{name}</option>
             ))}
           </select>
-          <WorkflowForm disabled={disabled || replaying} onStart={open} />
-          <form
-            onSubmit={async (e) => {
-              e.preventDefault();
-              const seconds = Number(
-                new FormData(e.currentTarget).get("seconds"),
-              );
-              const id = await act({ op: "start", seconds });
-              if (id) open(id);
-            }}
-          >
-            <label>
-              Wait{" "}
-              <input
-                name="seconds"
-                type="number"
-                min={1}
-                max={86400}
-                required
-                defaultValue={30}
-              />{" "}
-              s
-            </label>
-            <button className="btn primary" disabled={disabled || replaying}>
-              <Play />
-              Start Run
-            </button>
-          </form>
+          <WorkflowForm
+            suspended={replaying}
+            ref={editor}
+            disabled={disabled || replaying}
+            onStart={open}
+          />
+          {!replaying && (
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                const seconds = Number(
+                  new FormData(e.currentTarget).get("seconds"),
+                );
+                const id = await act({ op: "start", seconds });
+                if (id) open(id);
+              }}
+            >
+              <label>
+                Wait{" "}
+                <input
+                  name="seconds"
+                  type="number"
+                  min={1}
+                  max={86400}
+                  required
+                  defaultValue={30}
+                />{" "}
+                s
+              </label>
+              <button className="btn primary" disabled={disabled || replaying}>
+                <Play />
+                Start Run
+              </button>
+            </form>
+          )}
         </header>
         {!run && <Projects connected={connected} select={open} />}
         {run && !replaying && (
@@ -241,7 +266,10 @@ function App() {
         {run ? (
           <React.Suspense fallback={<p className="empty">Loading graph…</p>}>
             <Inspector
-              initial={selected?.step}
+              onSelection={(id) => {
+                step.current = id;
+              }}
+              destination={selected}
               key={run.id}
               run={run}
               events={visibleEvents}
@@ -267,6 +295,13 @@ function App() {
               )}
             </>
           )}
+          <Notifications
+            runs={runs}
+            events={events}
+            active={live}
+            replaying={replaying}
+            open={open}
+          />
           <Tools
             {...settings}
             active={run?.id}

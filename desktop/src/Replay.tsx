@@ -39,6 +39,7 @@ export function atEvent(source: Run, events: Activity[]): Run {
     })),
   };
   const steps = new Map(run.steps.map((s) => [s.id, s]));
+  const recordedSteps = new Map(source.steps.map((s) => [s.id, s]));
   for (const e of events) {
     if (restricted(e)) continue;
     const step = steps.get(e.stepId);
@@ -78,7 +79,7 @@ export function atEvent(source: Run, events: Activity[]): Run {
       continue;
     let parent = run;
     let current = step;
-    let recorded = source.steps.find((s) => s.id === step.id);
+    let recorded = recordedSteps.get(step.id);
     let a = attempt(
       step,
       e.attempt,
@@ -158,17 +159,22 @@ export function atEvent(source: Run, events: Activity[]): Run {
       continue;
     }
     if (
+      e.kind === "stepFailed" ||
       e.kind === "stepSucceeded" ||
       e.kind === "succeeded" ||
       e.kind === "failed" ||
       e.kind === "cancelled" ||
+      e.timedOut ||
       e.exitCode != null
     ) {
       if (a.finishedAt === null) {
         a.status =
           e.kind === "cancelled"
             ? "cancelled"
-            : e.kind === "failed" || e.exitCode
+            : e.kind === "failed" ||
+                e.kind === "stepFailed" ||
+                e.timedOut ||
+                e.exitCode
               ? "failed"
               : "succeeded";
         a.finishedAt = e.at;
@@ -176,7 +182,11 @@ export function atEvent(source: Run, events: Activity[]): Run {
     }
     // Completed results in the service are immutable within an Attempt.
     // Do not use even these until its own completion is in the prefix.
-    if (e.kind === "stepSucceeded" || (e.kind === "succeeded" && seconds)) {
+    if (
+      e.kind === "stepFailed" ||
+      e.kind === "stepSucceeded" ||
+      (e.kind === "succeeded" && seconds)
+    ) {
       const result = recorded?.attempts.find(
         (item) =>
           item.number === a.number &&
@@ -185,7 +195,7 @@ export function atEvent(source: Run, events: Activity[]): Run {
       if (
         result &&
         !restricted(result) &&
-        result.status === "succeeded" &&
+        result.status === a.status &&
         result.finishedAt === e.at
       ) {
         a.outputs = result.outputs;
@@ -232,16 +242,27 @@ function attempt(
 }
 
 export function Modes({
+  edit,
   replaying,
   available,
   seek,
 }: {
+  edit?: () => void;
   replaying: boolean;
   available: number;
   seek: (index?: number) => void;
 }) {
   return (
     <div className="modes">
+      {edit && (
+        <button
+          aria-label="Edit"
+          title="Edit the latest Workflow file"
+          onClick={edit}
+        >
+          Edit
+        </button>
+      )}
       <button aria-pressed={!replaying} onClick={() => seek()}>
         <i />
         Live

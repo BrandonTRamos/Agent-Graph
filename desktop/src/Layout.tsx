@@ -208,6 +208,7 @@ export function Bottom({
         (layout.panel === "Terminal"
           ? e.stdout != null || e.stderr != null || e.exitCode != null
           : e.error ||
+            e.timedOut ||
             e.exitCode ||
             /failed|rejected|timeout|stalled|rateLimit|authentication/i.test(
               e.kind,
@@ -250,7 +251,14 @@ export function Bottom({
             {e.branchId && " · " + redact(e.branchId)} · {redact(e.kind)}{" "}
             {e.exitCode != null && " · Exit " + e.exitCode}
             {layout.panel !== "Terminal" && (
-              <div>{redact(e.error ?? e.message ?? e.reason ?? "")}</div>
+              <div>
+                {redact(
+                  e.error ??
+                    e.message ??
+                    e.reason ??
+                    (e.timedOut ? "Command timed out" : ""),
+                )}
+              </div>
             )}
             {e.stdout != null && <div>{evidence(e.stdout)}</div>}
             {e.stderr != null && (

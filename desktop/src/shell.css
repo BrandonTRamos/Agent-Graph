@@ -118,7 +118,7 @@ footer {
 .no-details .split {
   grid-template-columns: minmax(0, 1fr) !important;
 }
-.no-details .split > aside,
+.no-details .split > .inspectors,
 .no-details .split > .divider {
   display: none;
 }
@@ -193,4 +193,130 @@ footer {
   nav + .grip {
     display: none;
   }
+}
+.alerts,
+.toast {
+  background: var(--surface);
+  color: var(--ink);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  box-shadow: 0 12px 28px #08091945;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.alerts {
+  width: min(460px, 92vw);
+  max-height: 80vh;
+  padding: 18px;
+}
+.alerts::backdrop {
+  background: #08090e8c;
+}
+.alerts details {
+  margin-top: 16px;
+  border-top: 1px solid var(--line);
+}
+.alerts summary {
+  padding: 10px 0;
+  cursor: pointer;
+  color: var(--violet);
+}
+.alerts details button,
+.preferences button {
+  width: 100%;
+  padding: 8px;
+  justify-content: space-between;
+}
+.preferences {
+  display: grid;
+  gap: 4px;
+  margin-top: 14px;
+}
+.preferences input {
+  width: auto;
+}
+.preferences select {
+  min-width: 0;
+}
+.preferences [aria-pressed="true"] span {
+  color: var(--mint);
+}
+.toast {
+  position: fixed;
+  right: 20px;
+  bottom: 46px;
+  display: flex;
+  gap: 8px;
+  padding: 12px;
+  max-width: 320px;
+  max-height: 135px;
+  overflow: auto;
+  z-index: 6;
+}
+.both,
+.reviews button {
+  color: var(--violet);
+}
+.reviews {
+  padding-top: 0;
+}
+.reviews button {
+  display: block;
+  width: 100%;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  border-radius: 12px;
+  padding: 16px;
+  margin-bottom: 12px;
+}
+.reviews button:nth-child(even) {
+  color: var(--orange);
+}
+.reviews p {
+  border-top: 1px solid var(--line);
+  margin-top: 12px;
+  padding-top: 10px;
+  color: var(--ink);
+}
+.reviews small {
+  display: block;
+  margin-top: 6px;
+}
+.inspectors {
+  display: flex;
+  container-type: inline-size;
+  min-height: 0;
+  min-width: 0;
+  overflow: auto;
+}
+.inspectors > aside {
+  min-width: min(100%, 300px);
+  min-height: 0;
+}
+.inspectors > aside + aside {
+  border-left: 1px solid var(--line);
+}
+@media (max-width: 1199px) {
+  .inspectors {
+    flex-direction: column;
+  }
+  .inspectors > aside + aside {
+    border-top: 1px solid var(--line);
+    border-left: 0;
+  }
+}
+.canvas .react-flow__attribution {
+  color: var(--sub);
+  background: transparent;
+}
+.canvas .react-flow__controls-button {
+  background: var(--surface);
+  color: var(--sub);
+  border-color: var(--line);
+}
+.parallel:nth-child(odd) .step b {
+  color: var(--violet);
+}
+.parallel:nth-child(even) .step b {
+  color: var(--orange);
 }
