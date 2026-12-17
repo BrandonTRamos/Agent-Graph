@@ -1,3 +1,4 @@
+mod deployment;
 mod publish;
 mod pull;
 use crate::{run::external::Failure, workspace::Workspace};
@@ -80,13 +81,17 @@ pub fn validate(
         "updatePull" => &["pull", "base", "target", "head", "branch", "title"],
         "requestReviews" => &["pull", "base", "target", "head", "branch", "reviewers"],
         "merge" => &["pull", "base", "target", "head", "branch", "reviewedHead"],
+        "verifyDeployment" => &["mergeRevision", "environment", "timeoutSeconds"],
         "inspectPull" => &["pull", "base", "target", "head", "branch"],
         _ => bail!("Unsupported GitHub action"),
     };
     ensure!(
         profile == "maintainer"
             || (profile == "readOnly"
-                && matches!(action, "readiness" | "readIssue" | "inspectPull")),
+                && matches!(
+                    action,
+                    "readiness" | "readIssue" | "inspectPull" | "verifyDeployment"
+                )),
         "GitHub writes require Maintainer"
     );
     for field in required {
@@ -109,6 +114,14 @@ pub fn validate(
             )
         } else {
             let s = value.as_str().context("Expected text")?;
+            if field == "environment" {
+                ensure!(
+                    !s.trim().is_empty()
+                        && s.chars().count() <= 255
+                        && !s.contains(char::is_control),
+                    "Expected a GitHub environment name"
+                );
+            }
             if matches!(field.as_str(), "target" | "branch") {
                 ensure!(
                     !s.is_empty()
@@ -125,7 +138,7 @@ pub fn validate(
             }
             if matches!(
                 field.as_str(),
-                "head" | "base" | "reviewedHead" | "previousHead"
+                "head" | "base" | "reviewedHead" | "previousHead" | "mergeRevision"
             ) {
                 ensure!(sha(s), "Expected full lowercase Git SHA for {field}")
             }
@@ -288,7 +301,7 @@ fn execute_inner(ws: &Workspace, args: &Value, profile: &Value, journal: Journal
         Some("updatePull" | "requestReviews") => gh.change_pull(args, &journal),
         Some("publish") => gh.publish(ws, args, &journal),
         Some("merge") => gh.merge(args, &journal),
-        Some("inspectPull") => gh.monitor(args, journal),
+        Some("verifyDeployment" | "inspectPull") => gh.monitor(args, journal),
         Some("readiness") => {
             let info = gh.get("")?;
             ensure!(info["full_name"] == *repo, "Unexpected repository");

@@ -23,6 +23,12 @@
       "testCommand": {
         "type": "string",
         "pattern": "\\S"
+      },
+      "issueBody": {
+        "type": "string"
+      },
+      "ciChecks": {
+        "type": "array"
       }
     },
     "required": [
@@ -45,7 +51,9 @@
           "base": "{{ inputs.base }}",
           "issue": "{{ inputs.issue }}",
           "buildCommand": "{{ inputs.buildCommand }}",
-          "testCommand": "{{ inputs.testCommand }}"
+          "testCommand": "{{ inputs.testCommand }}",
+          "issueBody": "{{ inputs.issueBody ?? \"\" }}",
+          "ciChecks": "{{ inputs.ciChecks ?? [] }}"
         }
       },
       "loop": {

@@ -204,6 +204,15 @@ impl Store {
             }
             let error = match &result {
                 Ok(Completion::Output(out))
+                    if step["github"]["action"] == "verifyDeployment" && out["status"] != "succeeded" =>
+                {
+                    Some(match out["status"].as_str() {
+                        Some("failed") => "Deployment failed. Inspect the Actions run before retrying verification.",
+                        Some("timedOut") => "Deployment verification timed out. Check the environment and retry verification.",
+                        _ => "Deployment outcome unknown. Inspect the deployment and Actions revision before retrying verification.",
+                    }.into())
+                }
+                Ok(Completion::Output(out))
                     if step["github"]["action"] == "merge" && out["status"] != "merged" =>
                 {
                     Some(

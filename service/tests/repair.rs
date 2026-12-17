@@ -8,29 +8,7 @@ use tempfile::TempDir;
 const ASSERTION: &str = "FAIL  tests/export.test.ts:42\nExpected jobs.length to be 1\nReceived 2\n";
 
 // Two requests observe the same initial state before either can insert.
-const TEST: &str = r#"
-#include <pthread.h>
-#include <stdatomic.h>
-#include <stdio.h>
-pthread_barrier_t observed;
-atomic_int jobs, keys[2];
-#include "export.h"
-void *request(void *unused) { request_export(0); return NULL; }
-int main(void) {
-    pthread_t a,b;
-    pthread_barrier_init(&observed,NULL,2);
-    pthread_create(&a,NULL,request,NULL);
-    pthread_create(&b,NULL,request,NULL);
-    pthread_join(a,NULL);
-    pthread_join(b,NULL);
-    fprintf(jobs == 1 ? stdout : stderr,
-        "%s  tests/export.test.ts:42\nExpected jobs.length to be 1\nReceived %d\n",
-        jobs == 1 ? "PASS" : "FAIL", (int)jobs);
-    if (jobs != 1) return 1;
-    #include "isolation.h"
-    return 0;
-}
-"#;
+const TEST: &str = include_str!("common/export.c");
 fn git(repo: &Path, args: &[&str]) -> String {
     let output = Command::new("/usr/bin/git")
         .env_clear()

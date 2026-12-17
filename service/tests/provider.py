@@ -53,7 +53,10 @@ for line in sys.stdin:
             send(method="model/rerouted",params=scope)
         if prompt.startswith("Iteration ") and "#482 Prevent duplicate exports" in prompt:
             repair=True
-            if "The key omits the user ID" in prompt:
+            if "CI requires an audit marker" in prompt:
+                body="if (!atomic_exchange(&keys[user], 1)) jobs++;"
+                isolation="request_export(1); if (jobs != 2) return 2;"
+            elif "The key omits the user ID" in prompt:
                 body="if (!atomic_exchange(&keys[user], 1)) jobs++;"
                 isolation="request_export(1); if (jobs != 2) return 2;"
             elif "Expected jobs.length to be 1\nReceived 2" in prompt:
@@ -63,6 +66,7 @@ for line in sys.stdin:
                 body="int found = keys[0]; pthread_barrier_wait(&observed); if (!found) { keys[0] = 1; jobs++; }"
                 isolation=""
             action={"action":"workspace_shell","text":
+                    ("echo fixed > audit; git add audit; " if "CI requires an audit marker" in prompt else "")+
                     "echo 'void request_export(int user) { "+body+" }' > export.h; "+
                     "echo '"+isolation+"' > isolation.h; git add export.h isolation.h; "+
                     "git -c user.name=Test -c user.email=test@example.org commit -qm candidate; git rev-parse HEAD"}

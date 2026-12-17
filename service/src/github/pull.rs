@@ -223,13 +223,25 @@ impl Github {
     pub(super) fn monitor(&self, args: &Value, mut journal: Journal) -> Result<Value> {
         let mut delay = 2;
         let timeout = args["timeoutSeconds"].as_i64().unwrap_or_default() * 1000;
+        let deployment = args["action"] == "verifyDeployment";
         loop {
-            let mut out = self.inspect(args)?;
+            let mut out = if deployment {
+                self.deployment(args)?
+            } else {
+                self.inspect(args)?
+            };
+            let now = crate::now();
+            let remaining = journal.started + timeout - now;
+            if deployment && remaining <= 0 {
+                out["timedOut"] = json!(true);
+                if out["status"] != "unknown" && out["status"] != "failed" {
+                    out["status"] = json!("timedOut");
+                }
+                return Ok(out);
+            }
             if timeout == 0 || !matches!(out["status"].as_str(), Some("pending" | "unknown")) {
                 return Ok(out);
             }
-            let now = crate::now();
-            let remaining = journal.started + timeout - now;
             if remaining <= 0 {
                 out["timedOut"] = json!(true);
                 return Ok(out);

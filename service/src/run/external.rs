@@ -83,7 +83,7 @@ impl External {
         }
         if let Some(github) = def.get("github") {
             return Some(Self::new(match github["action"].as_str() {
-                Some("readIssue" | "inspectPull" | "readiness") => Kind::Read,
+                Some("readIssue" | "inspectPull" | "verifyDeployment" | "readiness") => Kind::Read,
                 _ => Kind::Journal,
             }));
         }

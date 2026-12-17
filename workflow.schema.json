@@ -178,11 +178,12 @@
       "type": "object", "additionalProperties": false, "required": ["repository","action"],
       "properties": {
         "repository": {"type":"string","pattern":"^[A-Za-z0-9_-]+/[A-Za-z0-9_-][A-Za-z0-9_.-]*$"},
-        "action": {"enum":["readiness","readIssue","createIssue","updateIssue","inspectPull","merge","publish","updatePull","requestReviews"]},
+        "action": {"enum":["readiness","readIssue","createIssue","updateIssue","inspectPull","verifyDeployment","merge","publish","updatePull","requestReviews"]},
         "issue": {"type":["integer","string"]}, "pull": {"type":["integer","string"]},
         "head":{"type":"string"}, "base":{"type":"string"}, "reviewedHead":{"type":"string"},
         "timeoutSeconds":{"type":"integer","minimum":1,"maximum":3600},
         "reviewers":{"type":"array","items":{"type":"string","pattern":"^[A-Za-z0-9-]+$"},"minItems":1,"maxItems":15,"uniqueItems":true},
+        "mergeRevision":{"type":"string"}, "environment":{"type":"string","minLength":1},
         "previousHead":{"type":"string"}, "target":{"type":"string"}, "branch":{"type":"string"},
         "title":{"type":"string","minLength":1}, "body":{"type":"string"}
       }

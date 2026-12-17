@@ -1,5 +1,7 @@
 #[allow(dead_code)]
 mod common;
+#[path = "github/delivery.rs"]
+mod delivery;
 use common::*;
 use serde_json::{Value, json};
 use std::{
@@ -375,11 +377,7 @@ async fn publishes_exact_private_commit_and_recovers_one_pull_after_lost_reply()
     let mut pr = None;
     let f=Fixture::new(move|route,data|match route{
         "POST /test/demo.git/git-receive-pack"=>{
-            use std::process::Stdio;
-            let mut git=Command::new("/usr/bin/git").env_clear().env("PATH","/usr/bin").env("GIT_CONFIG_NOSYSTEM","1").current_dir(&server).args(["receive-pack","--stateless-rpc","."]).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
-            git.stdin.take().unwrap().write_all(&serde_json::from_value::<Vec<u8>>(data).unwrap()).unwrap();
-            let result=git.wait_with_output().unwrap();
-            assert!(result.status.success(),"{result:?}");
+            receive_pack(&server,data);
             None
         }
         s if s.starts_with("GET /repos/test/demo/git/ref/heads/")=>{
@@ -856,4 +854,116 @@ async fn replace_waits_for_claimed_request_and_only_starts_latest() {
         assert_eq!(frame["runs"][0]["snapshot"]["inputs"]["number"], 3);
         break;
     }
+}
+
+fn deployment(timeout: u32) -> Value {
+    step(
+        "verify",
+        "readOnly",
+        json!({"action":"verifyDeployment","mergeRevision":MERGED,"environment":"Test East","timeoutSeconds":timeout}),
+    )
+}
+fn deployments(sha: &str) -> Response {
+    ok(json!([
+        {"id":90,"sha":HEAD,"environment":"Test East"},
+        {"id":89,"sha":sha,"environment":"production"},
+        {"id":88,"sha":sha,"environment":"Test East"}
+    ]))
+}
+fn deployed(state: &str) -> Response {
+    ok(
+        json!([{"id":13,"state":state,"environment":"Test East","creator":{"login":"github-actions[bot]"},"log_url":"https://github.com/test/demo/actions/runs/42/job/123"}]),
+    )
+}
+fn actions_run(sha: &str) -> Response {
+    ok(
+        json!({"id":42,"repository":{"full_name":"test/demo"},"head_sha":sha,"status":"completed","conclusion":"success"}),
+    )
+}
+#[tokio::test]
+async fn deployment_evidence_belongs_to_the_merge_and_selected_environment() {
+    let f = Fixture::new(move |path, _| match path {
+        p if p
+            == format!(
+                "GET /repos/test/demo/deployments?sha={MERGED}&environment=Test%20East&per_page=100"
+            ) =>
+        {
+            deployments(MERGED)
+        }
+        "GET /repos/test/demo/deployments/88/statuses?per_page=1" => deployed("success"),
+        "GET /repos/test/demo/actions/runs/42" => actions_run(MERGED),
+        _ => panic!("{path}"),
+    })
+    .await;
+    f.start(vec![deployment(10)]).await;
+    let run = f.done().await;
+    assert_eq!(run["status"], "succeeded", "{run}");
+    let out = &run["steps"][0]["attempts"][0]["outputs"];
+    assert_eq!(out["status"], "succeeded");
+    assert_eq!(out["mergeRevision"], MERGED);
+    assert_eq!(out["environment"], "Test East");
+    assert_eq!(out["deploymentId"], 88);
+    assert_eq!(out["url"], "https://github.com/test/demo/actions/runs/42");
+}
+
+#[tokio::test]
+async fn deployment_failure_unknown_and_timeout_never_complete_delivery() {
+    for (state, expected) in [
+        ("failure", "failed"),
+        ("unrelated", "unknown"),
+        ("missing", "timedOut"),
+    ] {
+        let f=Fixture::new(move |path,_|match path {
+            p if p.starts_with("GET /repos/test/demo/deployments?")=>{
+                if state=="missing" {ok(json!([{"id":88,"sha":HEAD,"environment":"Test East"},{"id":99,"sha":MERGED,"environment":"test east"}]))}
+                else {deployments(MERGED)}
+            }
+            "GET /repos/test/demo/deployments/88/statuses?per_page=1"=>deployed(if state=="failure" {"failure"} else {"success"}),
+            "GET /repos/test/demo/actions/runs/42"=>actions_run(if state=="unrelated" {HEAD} else {MERGED}),
+            _=>panic!("{path}")
+        }).await;
+        f.start(vec![deployment(1)]).await;
+        let run = f.done().await;
+        let attempt = &run["steps"][0]["attempts"][0];
+        assert_eq!(run["status"], "failed", "{attempt}");
+        assert_eq!(attempt["outputs"]["status"], expected);
+        if state == "failure" {
+            assert_eq!(
+                attempt["outputs"]["url"],
+                "https://github.com/test/demo/actions/runs/42"
+            );
+        } else {
+            let watch = request(&f.state, json!({"op":"watch","after":0})).await;
+            assert!(watch["events"].as_array().unwrap().iter().any(|e| e["kind"]
+                == "githubProgress"
+                && e["github"]["status"]
+                    == if state == "missing" {
+                        "pending"
+                    } else {
+                        "unknown"
+                    }));
+            assert_eq!(attempt["outputs"]["timedOut"], true);
+        }
+    }
+}
+
+fn receive_pack(server: &std::path::Path, data: Value) {
+    use std::process::Stdio;
+    let mut git = Command::new("/usr/bin/git")
+        .env_clear()
+        .env("PATH", "/usr/bin")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .current_dir(&server)
+        .args(["receive-pack", "--stateless-rpc", "."])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    git.stdin
+        .take()
+        .unwrap()
+        .write_all(&serde_json::from_value::<Vec<u8>>(data).unwrap())
+        .unwrap();
+    let result = git.wait_with_output().unwrap();
+    assert!(result.status.success(), "{result:?}");
 }
