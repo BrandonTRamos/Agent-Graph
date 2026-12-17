@@ -130,7 +130,7 @@ The numbers below refer to Agent Graph's architecture decisions. They establish 
 
 ### Workspaces, review and GitHub · ADRs 0015, 0016, 0024
 
-- Default to one generated branch and worktree per modifying Run. Allow explicit existing branches or current checkouts. Sequential Steps share their Workspace. Give each parallel writer a separate branch and worktree. Read-only reviewers may share a pinned Workspace.
+- Default to one generated branch and private working tree per modifying Run. Allow explicit existing branches or current checkouts. Sequential Steps share their Workspace. Give each parallel writer a separate branch and private working tree. Read-only reviewers may share a pinned Workspace.
 - Combine parallel edits before downstream use. Test the integration result. Send conflicts to the configured resolution agent with bounded retries, or request manual resolution. Pause if unresolved.
 - Remove generated workspaces after successful merge when safe. Retain failed or cancelled work for seven days by default. Make retention configurable. Never automatically delete a pre-existing checkout, pre-existing branch, uncommitted work or unmerged work.
 - Multi-Agent Review accepts repository, base, head, reviewer assignments and strategy. Retain each reviewer's identity, reviewed revision, verdict and findings with location, severity and evidence. Return the combined verdict, attributed findings and rationale. A missing, stale, malformed or failed report stays pending for recovery.

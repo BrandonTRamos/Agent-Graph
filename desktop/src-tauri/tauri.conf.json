@@ -1,0 +1,21 @@
+{
+  "productName": "Agent Graph",
+  "version": "0.1.0",
+  "identifier": "dev.agentgraph.desktop",
+  "build": { "frontendDist": "../dist" },
+  "app": {
+    "windows": [
+      {
+        "title": "Agent Graph",
+        "width": 1080,
+        "height": 740,
+        "minWidth": 620,
+        "minHeight": 460
+      }
+    ],
+    "security": {
+      "csp": "default-src 'self'; connect-src ipc: http://ipc.localhost; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'"
+    }
+  },
+  "bundle": { "icon": ["icons/icon.png"] }
+}

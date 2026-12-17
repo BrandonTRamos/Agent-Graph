@@ -1,0 +1,411 @@
+{
+  "version": 1,
+  "name": "Review, publish and check",
+  "inputs": {
+    "type": "object",
+    "properties": {
+      "repository": {
+        "type": "string",
+        "pattern": "^[A-Za-z0-9_-]+/[A-Za-z0-9_-][A-Za-z0-9_.-]*$"
+      },
+      "issue": {
+        "type": "integer",
+        "minimum": 1
+      },
+      "base": {
+        "type": "string",
+        "pattern": "^[0-9a-f]{40}$"
+      },
+      "branch": {
+        "type": "string",
+        "pattern": "^agent-graph/[a-zA-Z0-9_-]+$"
+      },
+      "buildCommand": {
+        "type": "string",
+        "pattern": "\\S"
+      },
+      "testCommand": {
+        "type": "string",
+        "pattern": "\\S"
+      },
+      "title": {
+        "type": "string",
+        "pattern": "\\S"
+      },
+      "body": {
+        "type": "string"
+      },
+      "target": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "required": [
+      "repository",
+      "issue",
+      "base",
+      "branch",
+      "buildCommand",
+      "testCommand",
+      "title",
+      "body",
+      "target"
+    ],
+    "additionalProperties": false
+  },
+  "steps": [
+    {
+      "id": "repair",
+      "subworkflow": {
+        "scope": "project",
+        "file": "repair-loop.workflow.json",
+        "inputs": {
+          "repository": "{{ inputs.repository }}",
+          "base": "{{ inputs.base }}",
+          "buildCommand": "{{ inputs.buildCommand }}",
+          "testCommand": "{{ inputs.testCommand }}",
+          "issue": "{{ inputs.title }}",
+          "issueBody": "{{ inputs.body }}",
+          "ciChecks": "{{ loop.previous.inspect.outputs.checks ?? [] }}"
+        }
+      },
+      "outputs": {
+        "type": "object",
+        "properties": {
+          "approved": {
+            "type": "boolean"
+          },
+          "reviewedHead": {
+            "type": "string",
+            "pattern": "^([0-9a-f]{40})?$"
+          }
+        },
+        "required": [
+          "approved",
+          "reviewedHead"
+        ],
+        "additionalProperties": false
+      },
+      "next": [
+        {
+          "to": "choose",
+          "when": {
+            "ref": "steps.repair.outputs.approved",
+            "equals": true
+          }
+        },
+        {
+          "to": "unapproved"
+        }
+      ]
+    },
+    {
+      "id": "unapproved",
+      "profile": "readOnly",
+      "command": {
+        "argv": [
+          "sh",
+          "-ec",
+          "echo \"Review did not approve a candidate\" >&2; exit 1"
+        ]
+      },
+      "outputs": {
+        "type": "object",
+        "properties": {
+          "stdout": {
+            "type": "string"
+          },
+          "stderr": {
+            "type": "string"
+          },
+          "exitCode": {
+            "type": "integer"
+          },
+          "durationMs": {
+            "type": "integer"
+          },
+          "timedOut": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "stdout",
+          "stderr",
+          "exitCode",
+          "durationMs",
+          "timedOut"
+        ],
+        "additionalProperties": false
+      },
+      "next": [
+        {
+          "to": "choose"
+        }
+      ]
+    },
+    {
+      "id": "choose",
+      "result": {},
+      "outputs": {
+        "type": "object",
+        "properties": {},
+        "required": []
+      },
+      "next": [
+        {
+          "to": "publish",
+          "when": {
+            "ref": "loop.index",
+            "equals": 1
+          }
+        },
+        {
+          "to": "update"
+        }
+      ]
+    },
+    {
+      "id": "publish",
+      "profile": "maintainer",
+      "github": {
+        "action": "publish",
+        "repository": "{{ inputs.repository }}",
+        "issue": "{{ inputs.issue }}",
+        "title": "{{ inputs.title }}",
+        "reviewedHead": "{{ steps.repair.outputs.reviewedHead }}",
+        "target": "{{ inputs.target }}",
+        "base": "{{ inputs.base }}",
+        "branch": "{{ inputs.branch }}",
+        "head": "{{ steps.repair.outputs.reviewedHead }}"
+      },
+      "outputs": {
+        "type": "object",
+        "properties": {
+          "pull": {
+            "type": "integer"
+          },
+          "head": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "pull",
+          "head",
+          "url"
+        ]
+      },
+      "next": [
+        {
+          "to": "pull"
+        }
+      ],
+      "approval": "Publish the reviewed head and open the pull request?"
+    },
+    {
+      "id": "update",
+      "profile": "maintainer",
+      "github": {
+        "action": "publish",
+        "repository": "{{ inputs.repository }}",
+        "pull": "{{ loop.previous.inspect.outputs.pull ?? 0 }}",
+        "previousHead": "{{ loop.previous.inspect.outputs.head ?? \"\" }}",
+        "issue": "{{ inputs.issue }}",
+        "title": "{{ inputs.title }}",
+        "reviewedHead": "{{ steps.repair.outputs.reviewedHead }}",
+        "target": "{{ inputs.target }}",
+        "base": "{{ inputs.base }}",
+        "branch": "{{ inputs.branch }}",
+        "head": "{{ steps.repair.outputs.reviewedHead }}"
+      },
+      "outputs": {
+        "type": "object",
+        "properties": {
+          "pull": {
+            "type": "integer"
+          },
+          "head": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "pull",
+          "head",
+          "url"
+        ]
+      },
+      "next": [
+        {
+          "to": "pull"
+        }
+      ],
+      "approval": "Fast-forward the same pull request to this freshly reviewed fix?"
+    },
+    {
+      "id": "pull",
+      "profile": "readOnly",
+      "scriptFile": "published-pull.ts",
+      "typescript": {
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "opened": {
+              "type": "integer"
+            },
+            "updated": {
+              "type": "integer"
+            }
+          },
+          "required": [
+            "opened",
+            "updated"
+          ]
+        },
+        "inputs": {
+          "opened": "{{ steps.publish.outputs.pull ?? 0 }}",
+          "updated": "{{ steps.update.outputs.pull ?? 0 }}"
+        }
+      },
+      "outputs": {
+        "type": "object",
+        "properties": {
+          "pull": {
+            "type": "integer",
+            "minimum": 1
+          }
+        },
+        "required": [
+          "pull"
+        ]
+      },
+      "next": [
+        {
+          "to": "request"
+        }
+      ]
+    },
+    {
+      "id": "request",
+      "profile": "maintainer",
+      "github": {
+        "action": "requestReviews",
+        "repository": "{{ inputs.repository }}",
+        "reviewers": [
+          "EXAMPLE-REVIEWER"
+        ],
+        "target": "{{ inputs.target }}",
+        "base": "{{ inputs.base }}",
+        "branch": "{{ inputs.branch }}",
+        "head": "{{ steps.repair.outputs.reviewedHead }}",
+        "pull": "{{ steps.pull.outputs.pull }}"
+      },
+      "outputs": {
+        "type": "object",
+        "properties": {
+          "pull": {
+            "type": "integer"
+          },
+          "reviewers": {
+            "type": "array"
+          }
+        },
+        "required": [
+          "pull",
+          "reviewers"
+        ]
+      },
+      "next": [
+        {
+          "to": "inspect"
+        }
+      ]
+    },
+    {
+      "id": "inspect",
+      "profile": "readOnly",
+      "github": {
+        "action": "inspectPull",
+        "repository": "{{ inputs.repository }}",
+        "timeoutSeconds": 1800,
+        "target": "{{ inputs.target }}",
+        "base": "{{ inputs.base }}",
+        "branch": "{{ inputs.branch }}",
+        "head": "{{ steps.repair.outputs.reviewedHead }}",
+        "pull": "{{ steps.pull.outputs.pull }}",
+        "waitForReview": true
+      },
+      "outputs": {
+        "type": "object",
+        "properties": {
+          "pull": {
+            "type": "integer"
+          },
+          "url": {
+            "type": "string"
+          },
+          "head": {
+            "type": "string"
+          },
+          "checks": {
+            "type": "array"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "passed",
+              "failed",
+              "changesRequested"
+            ]
+          }
+        },
+        "required": [
+          "pull",
+          "url",
+          "head",
+          "checks",
+          "status"
+        ]
+      },
+      "recovery": {
+        "invalidOutput": {
+          "maxRetries": 0
+        }
+      }
+    }
+  ],
+  "outputs": {
+    "type": "object",
+    "properties": {
+      "status": {
+        "type": "string"
+      },
+      "pull": {
+        "type": "integer"
+      },
+      "url": {
+        "type": "string"
+      },
+      "reviewedHead": {
+        "type": "string",
+        "pattern": "^[0-9a-f]{40}$"
+      }
+    },
+    "required": [
+      "status",
+      "pull",
+      "url",
+      "reviewedHead"
+    ]
+  },
+  "result": {
+    "status": "{{ steps.inspect.outputs.status }}",
+    "pull": "{{ steps.inspect.outputs.pull }}",
+    "url": "{{ steps.inspect.outputs.url }}",
+    "reviewedHead": "{{ steps.repair.outputs.reviewedHead }}"
+  }
+}

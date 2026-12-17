@@ -1,0 +1,45 @@
+.branch-list {
+  max-height: 48%;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  border-top: 1px solid var(--line);
+  padding: 10px 4px;
+  font-size: 12px;
+}
+.branch-list details {
+  border-bottom: 1px solid var(--line);
+  padding: 8px 0;
+}
+.branch-list summary {
+  cursor: pointer;
+}
+.branch-list summary small {
+  display: block;
+  margin: 4px 0 0 16px;
+}
+.branch-list .status {
+  float: right;
+}
+.branch-list .blocked {
+  color: var(--gold);
+}
+.branch-list .ready {
+  color: var(--mint);
+}
+.branch-list details > div {
+  margin: 8px 16px;
+}
+.branch-list .integration {
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+.branch-list .integration p {
+  margin: 5px 0;
+}
+.branch-list .integration [role="alert"] {
+  color: var(--gold);
+}
+.branch-list pre {
+  white-space: pre-wrap;
+}

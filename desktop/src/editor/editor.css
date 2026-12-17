@@ -1,0 +1,471 @@
+dialog.editor {
+  width: 100vw;
+  height: 100vh;
+  max-width: none;
+  max-height: none;
+  padding: 0;
+  border: 0;
+  background: var(--nav);
+  color: var(--ink);
+  font:
+    13px/1.45 -apple-system,
+    BlinkMacSystemFont,
+    "Segoe UI",
+    Arial,
+    sans-serif;
+}
+.ed-frame {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  height: 100%;
+}
+.ed-head,
+.ed-foot,
+.ed-card,
+.editor button,
+.ed-head small {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: nowrap;
+}
+.ed-head {
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--line);
+}
+.ed-head > div:first-child {
+  min-width: 0;
+  flex: 1;
+}
+.ed-head small,
+.ed-head h1,
+.ed-card b,
+.ed-card small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ed-head h1 {
+  font-size: 18px;
+  letter-spacing: -0.4px;
+}
+.editor small {
+  font-size: 12px;
+  color: var(--sub);
+}
+.editor svg.lucide {
+  color: inherit;
+  width: 16px;
+  height: 16px;
+}
+.ed-head small svg.lucide {
+  color: var(--violet);
+}
+.editor button {
+  padding: 7px 9px;
+  border-radius: 6px;
+  font-weight: 500;
+  font-size: 12px;
+  cursor: pointer;
+  white-space: nowrap;
+  border: none;
+  background: none;
+  color: inherit;
+}
+.editor button:hover:enabled {
+  background: #ffffff0a;
+}
+.ed-body {
+  display: grid;
+  grid-template-columns: clamp(150px, 17vw, 200px) minmax(0, 1fr) clamp(
+      265px,
+      28vw,
+      322px
+    );
+}
+.ed-inspector,
+.ed-library {
+  overflow: auto;
+  padding: 16px;
+  border-left: 1px solid var(--line);
+}
+.ed-library {
+  border-left: none;
+  border-right: 1px solid var(--line);
+}
+.ed-library > b,
+.ed-inspector > b {
+  display: block;
+  font-size: 15px;
+}
+.ed-library small {
+  display: block;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  margin: 16px 0 6px;
+  font-weight: 600;
+  font-size: 10px;
+}
+.ed-library button {
+  width: 100%;
+  font-weight: 500;
+}
+.ed-library svg.lucide,
+.ed-symbol {
+  display: grid;
+  place-items: center;
+  width: 31px;
+  height: 31px;
+  border-radius: 8px;
+  background: #bba7ff1f;
+  color: var(--violet);
+}
+.ed-library svg.lucide {
+  padding: 7px;
+  width: 26px;
+  height: 26px;
+}
+.ed-library svg.lucide-timer,
+.ed-symbol:has(.lucide-timer) {
+  background: #87c5ff1a;
+  color: #87c5ff;
+}
+.ed-inspector label {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
+  margin: 14px 0;
+  color: var(--sub);
+  font-size: 12px;
+}
+.ed-inspector :is(input, select, textarea) {
+  width: 100%;
+  min-width: 0;
+  height: auto;
+  font: inherit;
+  font-size: 13px;
+  padding: 8px;
+  border-radius: 7px;
+  background: #21232b;
+  border: 1px solid #363845;
+  color: var(--ink);
+}
+.ed-foot {
+  padding: 9px 16px;
+  border-top: 1px solid var(--line);
+  color: var(--mint);
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+.editor [role="alert"] {
+  color: #ff998f;
+  background: none;
+  padding: 0;
+  margin: 0;
+}
+.ed-stage {
+  background: var(--bg) radial-gradient(#31333f 0.8px, transparent 1px) center /
+    18px 18px;
+  min-height: 0;
+  min-width: 0;
+  position: relative;
+  overflow: hidden;
+  display: grid;
+  place-items: center;
+}
+.ed-stage > .react-flow {
+  --xy-background-color: transparent;
+  --xy-edge-stroke: #9082c4;
+  --xy-edge-stroke-width: 1.7;
+  position: absolute !important;
+  inset: 0;
+}
+.ed-stage .react-flow__edges svg {
+  width: 100%;
+  height: 100%;
+}
+.ed-card {
+  padding: 11px 12px;
+  width: 222px;
+  gap: 10px;
+  background: linear-gradient(125deg, #21222b, #1c1e26);
+  border: 1px solid #383a47;
+  border-radius: 12px;
+  box-shadow: 0 4px 10px #0003;
+}
+.ed-card[aria-current="true"] {
+  border-color: var(--violet);
+  box-shadow: 0 0 0 4px #bba7ff26;
+  background: #23212f;
+}
+.ed-card > div:not(.react-flow__handle) {
+  flex: 1;
+  min-width: 0;
+}
+.ed-card b,
+.ed-card small {
+  display: block;
+}
+.ed-card > .lucide {
+  color: #575967 !important;
+}
+.ed-card .react-flow__handle {
+  background: var(--bg);
+  border: 1px solid #9296aa;
+  width: 10px;
+  height: 10px;
+}
+.ed-card[aria-current="true"] .react-flow__handle {
+  background: #8469d4;
+  border-color: var(--violet);
+}
+.ed-row,
+.ed-tabs,
+.ed-check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.ed-row {
+  justify-content: space-between;
+  overflow-wrap: anywhere;
+}
+.ed-row > div {
+  flex: 1;
+}
+.ed-row b {
+  font-size: 14px;
+}
+.ed-row small {
+  display: block;
+}
+.ed-tabs {
+  border-bottom: 1px solid var(--line);
+  padding: 0 16px;
+  margin: 9px -16px 16px;
+  gap: 18px;
+  overflow: auto;
+}
+.ed-tabs button {
+  padding: 10px 0;
+  border-bottom: 2px solid transparent;
+  color: var(--sub);
+  border-radius: 0;
+}
+.ed-tabs button[aria-pressed="true"] {
+  border-color: var(--violet);
+  color: var(--violet);
+}
+.ed-inspector .ed-check {
+  display: flex;
+  white-space: nowrap;
+  flex: none;
+  margin: 0;
+  gap: 4px;
+}
+.ed-inspector input[type="checkbox"] {
+  width: auto;
+  accent-color: var(--violet);
+}
+.ed-field {
+  border-bottom: 1px solid var(--line);
+  padding: 12px 0;
+}
+.ed-expression,
+.ed-inspector pre {
+  background: #111217;
+  border: 1px solid #363845;
+  border-radius: 8px;
+  margin: 5px 0;
+  overflow-wrap: anywhere;
+}
+.ed-inspector pre {
+  padding: 9px;
+  white-space: pre-wrap;
+}
+.ed-expression textarea {
+  background: transparent;
+  border: none;
+  display: block;
+  resize: vertical;
+}
+.ed-expression > button {
+  border-top: 1px solid var(--line);
+  border-radius: 0;
+  color: var(--violet);
+  width: 100%;
+}
+.ed-picker {
+  padding: 6px;
+  max-height: 190px;
+  overflow: auto;
+}
+.ed-picker button {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  justify-content: space-between;
+  width: 100%;
+}
+.editor [aria-invalid="true"] {
+  border: 1px solid #ff998f;
+}
+.editor .ed-head .primary {
+  background: #bda9ff;
+  color: #251841;
+  font-weight: 600;
+  padding: 9px 12px;
+}
+.ed-foot {
+  max-height: 100px;
+  overflow: auto;
+}
+.editor select {
+  max-width: 100%;
+}
+.ed-card {
+  height: 60px;
+}
+.ed-group {
+  height: 100%;
+  border: 1px dashed #7566aa;
+  background: #bba7ff0b;
+  border-radius: 14px;
+  color: var(--violet);
+}
+.ed-group button {
+  height: 36px;
+  max-width: 100%;
+  overflow: hidden;
+}
+.ed-stage .react-flow__controls {
+  background: #21232b;
+  border-radius: 8px;
+  border: 1px solid #363845;
+  box-shadow: 0 4px 14px #0004;
+  padding: 3px;
+}
+.ed-stage .react-flow__controls-button {
+  width: 30px;
+  height: 28px;
+  color: var(--sub);
+  display: grid;
+  place-items: center;
+}
+.ed-stage .react-flow__attribution {
+  background: transparent;
+  color: var(--sub);
+  margin: 10px;
+}
+.ed-canvas {
+  position: relative;
+  display: grid;
+  min-height: 0;
+  min-width: 0;
+}
+.ed-tools,
+.ed-switch {
+  display: flex;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  padding: 3px;
+  gap: 2px;
+}
+.ed-switch {
+  background: #101116;
+}
+.ed-switch button[aria-pressed="true"] {
+  background: #2a2b36;
+}
+.ed-tools {
+  position: absolute;
+  right: 12px;
+  top: 12px;
+  background: #21232b;
+  box-shadow: 0 3px 10px #0003;
+}
+.ed-tools button {
+  padding: 6px;
+}
+.ed-tools button:last-child {
+  border-left: 1px solid #3b3d48;
+  border-radius: 0;
+}
+.ed-source {
+  background: #101116;
+  overflow: auto;
+  padding: 16px;
+  margin: 0;
+  user-select: text;
+  -webkit-user-select: text;
+}
+@media (max-width: 900px) {
+  .ed-body {
+    grid-template-columns: minmax(0, 1fr) 265px;
+    grid-template-rows: auto minmax(0, 1fr);
+  }
+  .ed-library {
+    display: flex;
+    padding: 3px 8px;
+    border-bottom: 1px solid var(--line);
+  }
+  .ed-library small,
+  .ed-library > b,
+  .ed-library svg.lucide {
+    display: none;
+  }
+  .ed-library button {
+    width: auto;
+  }
+  .ed-inspector {
+    grid-column: 2;
+    grid-row: 1/3;
+  }
+  .ed-head {
+    gap: 2px;
+    padding: 8px;
+  }
+  .ed-head button {
+    padding: 7px;
+  }
+  .ed-switch svg.lucide,
+  .ed-head button > svg.lucide-save {
+    display: none;
+  }
+}
+@media (max-width: 720px) {
+  .ed-head {
+    flex-wrap: wrap;
+  }
+  .ed-head > div:first-child {
+    flex-basis: 100%;
+    display: flex;
+    gap: 10px;
+    align-items: center;
+    flex-direction: row-reverse;
+    justify-content: flex-end;
+  }
+}
+.command-row,
+.command-tools,
+.command-tools label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.command-row label {
+  min-width: 0;
+  flex: 1;
+  margin: 8px 0;
+}
+.command-tools {
+  flex-wrap: wrap;
+  margin: 10px 0;
+}
+.ed-inspector .command-tools label {
+  display: flex;
+  margin: 0;
+}
+.command-row textarea {
+  resize: vertical;
+  font-family: monospace;
+}

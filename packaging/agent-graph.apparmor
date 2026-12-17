@@ -1,0 +1,33 @@
+abi <abi/4.0>,
+include <tunables/global>
+
+# Only the installed coordinator and its fixed system sandbox launcher.
+# Drop the exception when launching payloads or any other program.
+profile agent-graph-service /opt/agent-graph/agent-graph-service flags=(attach_disconnected) {
+  userns,
+  / r,
+  file rwlkm /**,
+  capability,
+  network,
+  signal,
+  ptrace,
+  dbus,
+  unix,
+  mount,
+  umount,
+  pivot_root,
+  /usr/bin/bwrap ix,
+  /** pix -> &agent-graph-payload,
+}
+
+profile agent-graph-payload flags=(attach_disconnected) {
+  / r,
+  file rwlkm /**,
+  /** ix,
+  network,
+  signal,
+  ptrace,
+  dbus,
+  unix,
+  deny userns,
+}

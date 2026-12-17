@@ -1,0 +1,360 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Agent Graph Workflow",
+  "type": "object",
+  "required": ["version", "name", "inputs", "steps"],
+  "additionalProperties": false,
+  "dependentRequired": { "outputs": ["result"], "result": ["outputs"] },
+  "properties": {
+    "outputs": { "$ref": "#/$defs/record" },
+    "result": { "type": "object" },
+    "$schema": { "type": "string" },
+    "version": { "const": 1 },
+    "name": { "type": "string", "minLength": 1 },
+    "description": { "type": "string" },
+    "layout": { "type": "object" },
+    "metadata": { "type": "object" },
+    "inputs": { "$ref": "#/$defs/record" },
+    "notifications": {"type":"object","additionalProperties":false,"properties":{
+      "stallSeconds":{"type":"integer","minimum":1,"maximum":31536000},
+      "thresholdSeconds":{"type":"integer","minimum":1,"maximum":31536000}
+    }},
+    "triggers": { "type": "array", "maxItems": 64, "items": { "$ref": "#/$defs/trigger" } },
+    "overlap": {
+      "type": "object", "additionalProperties": false, "required": ["policy"],
+      "properties": {
+        "policy": { "enum": ["parallel", "skip", "queue", "replace"] },
+        "groupBy": { "type": "array", "uniqueItems": true, "items": { "$ref": "#/$defs/id" } }
+      }
+    },
+    "steps": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "$ref": "#/$defs/step" }
+    }
+  },
+  "$defs": {
+    "id": { "type": "string", "pattern": "^[a-zA-Z_][a-zA-Z0-9_-]*$" },
+    "trigger": {
+      "type": "object", "additionalProperties": false, "required": ["id", "kind", "inputs"],
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "kind": { "enum": ["schedule", "github", "workflow", "webhook", "manual", "agent"] },
+        "inputs": { "type": "object", "propertyNames": { "$ref": "#/$defs/id" } },
+        "filter": { "type": "object", "propertyNames": { "pattern": "^[a-zA-Z0-9_-]+(\\.[a-zA-Z0-9_-]+)*$" } },
+        "everySeconds": { "type": "integer", "minimum": 1, "maximum": 31536000 },
+        "repository": { "type": "string", "pattern": "^[A-Za-z0-9_-]+/[A-Za-z0-9_-][A-Za-z0-9_.-]*$" },
+        "file": { "type": "string", "pattern": "^[^/]+\\.workflow\\.json$" }
+      },
+      "allOf": [
+        { "if": { "properties": { "kind": { "const": "schedule" } } }, "then": { "required": ["everySeconds"] }, "else": { "not": { "required": ["everySeconds"] } } },
+        { "if": { "properties": { "kind": { "const": "github" } } }, "then": { "required": ["repository"] }, "else": { "not": { "required": ["repository"] } } },
+        { "if": { "properties": { "kind": { "const": "workflow" } } }, "then": { "required": ["file"] }, "else": { "not": { "required": ["file"] } } }
+      ]
+    },
+    "record": {
+      "type": "object",
+      "required": ["type", "properties"],
+      "properties": {
+        "type": { "const": "object" },
+        "properties": {
+          "type": "object",
+          "propertyNames": { "$ref": "#/$defs/id" },
+          "additionalProperties": {
+            "type": "object",
+            "required": ["type"],
+            "properties": {
+              "type": { "enum": ["boolean", "integer", "number", "string", "array", "object"] }
+            }
+          }
+        },
+        "required": { "type": "array", "items": { "$ref": "#/$defs/id" } }
+      }
+    },
+    "edge": {
+      "type": "object",
+      "required": ["to"],
+      "additionalProperties": false,
+      "properties": {
+        "to": { "$ref": "#/$defs/id" },
+        "metadata": { "type": "object" },
+        "when": {
+          "type": "object",
+          "required": ["ref"],
+          "oneOf": [{ "required": ["equals"] }, { "required": ["exists"] }],
+          "dependentRequired": { "fallback": ["equals"] },
+          "additionalProperties": false,
+          "properties": {
+            "ref": { "type": "string" },
+            "equals": {},
+            "fallback": {},
+            "exists": { "const": true }
+          }
+        }
+      }
+    },
+    "branchSteps": {
+      "type": "array", "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["id", "outputs"],
+        "oneOf": [
+          { "required": ["result"], "not": { "anyOf": [{"required":["agent"]},{"required":["profile"]},{"required":["prompt"]}] } },
+          { "required":["subworkflow"], "not":{"anyOf":[{"required":["agent"]},{"required":["result"]},{"required":["prompt"]},{"required":["profile"]},{"required":["waitSeconds"]}]} },
+          { "required": ["agent", "profile", "prompt"], "not": { "anyOf": [{"required":["result"]},{"required":["waitSeconds"]}] } }
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "id": { "$ref": "#/$defs/id" },
+          "milestone": { "$ref": "#/$defs/id" },
+          "subworkflow": {"$ref":"#/$defs/subworkflow"},
+          "profile": {"enum":["readOnly","developer"]},
+          "prompt": {"type":"string","pattern":"\\S"},
+          "agent": {"$ref":"#/$defs/parallelAgent"},
+          "waitSeconds": { "type": "integer", "minimum": 1, "maximum": 86400 },
+          "result": { "type": "object" },
+          "outputs": { "$ref": "#/$defs/record" }
+        }
+      }
+    },
+    "parallelAgent": {
+      "$ref":"#/$defs/step/properties/agent",
+      "not":{"required":["resume"]},
+      "properties":{"confirmTools":{"const":false}}
+    },
+    "parallel": {
+      "type": "object",
+      "required": ["concurrency"],
+      "oneOf": [
+        { "required": ["branches"], "not": { "anyOf": [{ "required": ["collection"] }, { "required": ["steps"] }] } },
+        { "required": ["collection", "steps"], "not": { "required": ["branches"] } }
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "integration": {
+          "type":"object", "additionalProperties":false, "required":["validation"],
+          "properties":{
+            "validation":{"$ref":"#/$defs/command"},
+            "resolver":{"oneOf":[{"const":"manual"},{"$ref":"#/$defs/parallelAgent"}]},
+            "maxAttempts":{"type":"integer","minimum":1,"maximum":5,"default":2}
+          }
+        },
+        "failurePolicy": { "enum": ["continueIndependent", "failFast", "pauseAll"], "default": "continueIndependent" },
+        "concurrency": { "type": "integer", "minimum": 1 },
+        "collection": { "type": "string" },
+        "steps": { "$ref": "#/$defs/branchSteps" },
+        "branches": {
+          "type": "array", "minItems": 1,
+          "items": {
+            "type": "object", "required": ["id", "steps"],
+            "additionalProperties": false,
+            "properties": {
+              "id": { "$ref": "#/$defs/id" },
+              "dependsOn": {
+                "type": "array",
+                "items": {
+                  "type": "object", "required": ["branchId", "milestone"], "additionalProperties": false,
+                  "properties": { "branchId": { "$ref": "#/$defs/id" }, "milestone": { "$ref": "#/$defs/id" } }
+                }
+              },
+              "steps": { "$ref": "#/$defs/branchSteps" }
+            }
+          }
+        }
+      }
+    },
+    "loop": {
+      "type": "object", "required": ["until"], "additionalProperties": false,
+      "properties": {
+        "until": { "$ref": "#/$defs/edge/properties/when" },
+        "maxIterations": { "type": "integer", "minimum": 1, "default": 5 },
+        "onLimit": { "enum": ["pause", "fail", "fallback"], "default": "pause" },
+        "fallback": { "$ref": "#/$defs/id" }
+      },
+      "if": { "required": ["onLimit"], "properties": { "onLimit": { "const": "fallback" } } },
+      "then": { "required": ["fallback"] },
+      "else": { "not": { "required": ["fallback"] }
+      }
+    },
+    "subworkflow": {
+      "type": "object", "required": ["file", "scope", "inputs"], "additionalProperties": false,
+      "properties": {
+        "file": { "type": "string" },
+        "scope": { "enum": ["global", "project"] },
+        "inputs": { "type": "object" }
+      }
+    },
+    "profile": {
+      "oneOf": [
+        { "enum": ["readOnly", "developer", "maintainer", "deployment", "fullAccess"] },
+        {
+          "type": "object", "additionalProperties": false,
+          "required": ["workspace", "tools", "subprocesses", "network", "credentials"],
+          "properties": {
+            "workspace": { "enum": ["readOnly", "write"] },
+            "tools": { "type": "array", "minItems": 1, "uniqueItems": true, "items": { "type": "string" } },
+            "subprocesses": { "type": "boolean" },
+            "network": { "type": "boolean" },
+            "credentials": { "type": "array", "items": { "type": "string" } }
+          }
+        }
+      ]
+    },
+    "github": {
+      "type": "object", "additionalProperties": false, "required": ["repository","action"],
+      "properties": {
+        "repository": {"type":"string","pattern":"^([A-Za-z0-9_-]+/[A-Za-z0-9_-][A-Za-z0-9_.-]*|[{][{].+[}][}])$"},
+        "waitForReview":{"type":"boolean"},
+        "action": {"enum":["readiness","readIssue","createIssue","updateIssue","inspectPull","verifyDeployment","merge","publish","updatePull","requestReviews"]},
+        "issue": {"type":["integer","string"]}, "pull": {"type":["integer","string"]},
+        "head":{"type":"string"}, "base":{"type":"string"}, "reviewedHead":{"type":"string"},
+        "timeoutSeconds":{"type":"integer","minimum":1,"maximum":3600},
+        "reviewers":{"type":"array","items":{"type":"string","pattern":"^[A-Za-z0-9-]+$"},"minItems":1,"maxItems":15,"uniqueItems":true},
+        "mergeRevision":{"type":"string"}, "environment":{"type":"string","minLength":1},
+        "previousHead":{"type":"string"}, "target":{"type":"string"}, "branch":{"type":"string"},
+        "title":{"type":"string","minLength":1}, "body":{"type":"string"}
+      }
+    },
+    "command": {
+      "type": "object", "additionalProperties": false, "required": ["argv"],
+      "properties": {
+        "argv": { "type": "array", "minItems": 1, "items": { "type": "string" } },
+        "cwd": { "type": "string", "minLength": 1, "default": "." },
+        "timeoutSeconds": { "type": "integer", "minimum": 1, "maximum": 86400, "default": 300 },
+        "resolveEnvironment": { "type": "boolean" },
+        "environment": {
+          "type": "object", "propertyNames": { "pattern": "^[A-Z_][A-Z0-9_]*$" },
+          "additionalProperties": { "type": "string" }
+        }
+      }
+    },
+    "retry": {
+      "type": "object", "additionalProperties": false, "minProperties": 1,
+      "properties": {
+        "maxRetries": { "type": "integer", "minimum": 0, "maximum": 100 },
+        "delaySeconds": { "type": "integer", "minimum": 1, "maximum": 86400 },
+        "fallback": { "$ref": "#/$defs/id" }
+      }
+    },
+    "recovery": {
+      "type": "object", "additionalProperties": false,
+      "properties": {
+        "timeout": { "$ref": "#/$defs/retry" },
+        "execution": { "$ref": "#/$defs/retry" },
+        "interrupted": { "$ref": "#/$defs/retry" },
+        "network": { "$ref": "#/$defs/retry" },
+        "rateLimit": { "$ref": "#/$defs/retry" },
+        "invalidOutput": { "$ref": "#/$defs/retry" },
+        "testFailure": {
+          "type": "object", "additionalProperties": false, "required": ["fallback"],
+          "properties": { "fallback": { "$ref": "#/$defs/id" } }
+        }
+      }
+    },
+    "typescript": {
+      "type": "object", "additionalProperties": false, "required": ["inputSchema", "inputs"],
+      "properties": {
+        "target": { "$ref": "#/$defs/id" },
+        "inputSchema": { "$ref": "#/$defs/record" },
+        "inputs": { "type": "object" },
+        "timeoutSeconds": { "type": "integer", "minimum": 1, "maximum": 86400, "default": 300 }
+      }
+    },
+    "step": {
+      "type": "object",
+      "required": ["id", "outputs"],
+      "oneOf": [
+        { "required": ["review", "profile"], "properties": { "profile": { "const": "readOnly" } } },
+        { "required": ["agent", "profile"], "anyOf": [{"required":["prompt"]},{"required":["promptFile"]}],
+          "properties":{"profile":{"enum":["readOnly","developer"]}} },
+        { "required": ["typescript", "profile", "scriptFile"], "if": { "properties": { "profile": { "const": "deployment" } } },
+          "then": { "properties": { "typescript": { "required": ["target"] } } },
+          "else": { "properties": { "profile": { "const": "readOnly" }, "typescript": { "not": { "required": ["target"] } } } },
+          "not": { "anyOf": [
+            { "required": ["subworkflow"] }, { "required": ["result"] }, { "required": ["parallel"] },
+            { "required": ["waitSeconds"] }, { "required": ["command"] }, { "required": ["github"] }, { "required": ["prompt"] }, { "required": ["promptFile"] }
+          ] }
+        },
+        { "required": ["result"], "not": { "anyOf": [{ "required": ["typescript"] }, { "required": ["command"] }, { "required": ["github"] }, { "required": ["parallel"] }, { "required": ["subworkflow"] }] } },
+        { "required": ["subworkflow"], "not": { "anyOf": [
+          { "required": ["result"] }, { "required": ["command"] }, { "required": ["github"] }, { "required": ["waitSeconds"] }, { "required": ["prompt"] },
+          { "required": ["promptFile"] }, { "required": ["scriptFile"] }
+        ] } },
+        { "required": ["github", "profile"], "not": { "anyOf": [
+          { "required": ["command"] }, { "required": ["subworkflow"] }, { "required": ["result"] }, { "required": ["parallel"] },
+          { "required": ["waitSeconds"] }, { "required": ["prompt"] }, { "required": ["promptFile"] }, { "required": ["scriptFile"] }
+        ] } },
+        { "required": ["command", "profile"], "not": { "anyOf": [
+          { "required": ["github"] },
+          { "required": ["subworkflow"] }, { "required": ["result"] }, { "required": ["parallel"] },
+          { "required": ["waitSeconds"] }, { "required": ["prompt"] },
+          { "required": ["promptFile"] }, { "required": ["scriptFile"] }
+        ] } },
+        { "required": ["parallel"], "not": { "anyOf": [
+          { "required": ["result"] }, { "required": ["command"] }, { "required": ["github"] }, { "required": ["waitSeconds"] }, { "required": ["prompt"] },
+          { "required": ["promptFile"] }, { "required": ["scriptFile"] }
+        ] } }
+      ],
+      "allOf": [{
+        "if": { "required": ["review"] },
+        "then": {
+          "required": ["profile"],
+          "properties": { "profile": { "const": "readOnly" } },
+          "not": { "anyOf": [
+            {"required":["agent"]}, {"required":["command"]}, {"required":["github"]}, {"required":["typescript"]},
+            {"required":["parallel"]}, {"required":["subworkflow"]}, {"required":["result"]}, {"required":["waitSeconds"]},
+            {"required":["prompt"]}, {"required":["promptFile"]}, {"required":["scriptFile"]}
+          ] }
+        }
+      }],
+      "dependentRequired": { "loop": ["subworkflow"], "typescript": ["scriptFile", "profile"] },
+      "not": { "required": ["prompt", "promptFile"] },
+      "if": { "required": ["agent"] },
+      "then": { "not": { "anyOf": [{"required":["result"]},{"required":["command"]},{"required":["parallel"]},{"required":["subworkflow"]},{"required":["scriptFile"]},{"required":["typescript"]},{"required":["github"]},{"required":["waitSeconds"]}] } },
+      "additionalProperties": false,
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "name": { "type": "string" },
+        "position": { "type": "object" },
+        "metadata": { "type": "object" },
+        "recovery": { "$ref": "#/$defs/recovery" },
+        "approval": { "type": "string", "pattern": "\\S" },
+        "profile": { "$ref": "#/$defs/profile" },
+        "review": {
+          "type": "object", "additionalProperties": false,
+          "required": ["repository", "base", "head", "reviewers", "strategy"],
+          "properties": {
+            "repository": {"type":"string"}, "base": {"type":"string"}, "head": {"type":"string"},
+            "reviewers": {"type":["array","string"]}, "strategy": {"type":"string"}
+          }
+        },
+        "agent": {
+          "type":"object", "required":["provider","model","effort"], "additionalProperties":false,
+          "properties":{
+            "provider":{"enum":["codex","claude","agy"]},
+            "model":{"type":"string","minLength":1},
+            "effort":{"type":"string","minLength":1},
+            "maxTurns":{"type":"integer","minimum":1,"maximum":256,"default":64},
+            "sessionTimeoutSeconds":{"type":"integer","minimum":1,"maximum":86400,"default":1800},
+            "toolTimeoutSeconds":{"type":"integer","minimum":1,"maximum":86400,"default":120},
+            "confirmTools":{"type":"boolean"},
+            "resume":{"oneOf":[{"$ref":"#/$defs/id"},{"const":"loop.previous"}]}
+          }
+        },
+        "github": { "$ref": "#/$defs/github" },
+        "command": { "$ref": "#/$defs/command" },
+        "waitSeconds": { "type": "integer", "minimum": 1, "maximum": 86400 },
+        "prompt": { "type": "string" },
+        "promptFile": { "type": "string" },
+        "scriptFile": { "type": "string" },
+        "typescript": { "$ref": "#/$defs/typescript" },
+        "loop": { "$ref": "#/$defs/loop" },
+        "subworkflow": { "$ref": "#/$defs/subworkflow" },
+        "parallel": { "$ref": "#/$defs/parallel" },
+        "next": { "type": "array", "items": { "$ref": "#/$defs/edge" } },
+        "result": { "type": "object" },
+        "outputs": { "$ref": "#/$defs/record" }
+      }
+    }
+  }
+}

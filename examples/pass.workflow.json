@@ -1,0 +1,23 @@
+{
+  "version": 1,
+  "name": "Check a pass",
+  "inputs": { "type": "object", "properties": {} },
+  "steps": [
+    {
+      "id": "check",
+      "prompt": "Iteration {{ loop.index }}. Previous pass {{ loop.previous.check.outputs.pass ?? 0 }}.",
+      "outputs": {
+        "type": "object",
+        "properties": { "pass": { "type": "integer" } },
+        "required": ["pass"]
+      },
+      "result": { "pass": "{{ loop.index }}" }
+    }
+  ],
+  "outputs": {
+    "type": "object",
+    "properties": { "pass": { "type": "integer" } },
+    "required": ["pass"]
+  },
+  "result": { "pass": "{{ steps.check.outputs.pass }}" }
+}

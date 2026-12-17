@@ -1,0 +1,336 @@
+{
+  "version": 1,
+  "name": "Issue to PR",
+  "inputs": {
+    "type": "object",
+    "properties": {
+      "repository": {
+        "type": "string",
+        "pattern": "^[A-Za-z0-9_-]+/[A-Za-z0-9_-][A-Za-z0-9_.-]*$"
+      },
+      "issue": {
+        "type": "integer",
+        "minimum": 1
+      },
+      "base": {
+        "type": "string",
+        "pattern": "^[0-9a-f]{40}$"
+      },
+      "branch": {
+        "type": "string",
+        "pattern": "^agent-graph/[a-zA-Z0-9_-]+$"
+      },
+      "buildCommand": {
+        "type": "string",
+        "pattern": "\\S"
+      },
+      "testCommand": {
+        "type": "string",
+        "pattern": "\\S"
+      },
+      "environment": {
+        "type": "string",
+        "pattern": "\\S",
+        "maxLength": 255
+      },
+      "target": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "required": [
+      "repository",
+      "issue",
+      "base",
+      "branch",
+      "buildCommand",
+      "testCommand",
+      "environment",
+      "target"
+    ],
+    "additionalProperties": false
+  },
+  "steps": [
+    {
+      "id": "readiness",
+      "profile": "readOnly",
+      "github": {
+        "action": "readiness",
+        "repository": "{{ inputs.repository }}"
+      },
+      "outputs": {
+        "type": "object",
+        "properties": {
+          "ready": {
+            "type": "boolean"
+          },
+          "canPush": {
+            "type": "boolean",
+            "const": true
+          }
+        },
+        "required": [
+          "ready",
+          "canPush"
+        ]
+      },
+      "next": [
+        {
+          "to": "issue"
+        }
+      ]
+    },
+    {
+      "id": "issue",
+      "profile": "readOnly",
+      "github": {
+        "action": "readIssue",
+        "repository": "{{ inputs.repository }}",
+        "issue": "{{ inputs.issue }}"
+      },
+      "outputs": {
+        "type": "object",
+        "properties": {
+          "issue": {
+            "type": "integer"
+          },
+          "url": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "body": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string",
+            "const": "open"
+          }
+        },
+        "required": [
+          "issue",
+          "url",
+          "title",
+          "body",
+          "state"
+        ]
+      },
+      "next": [
+        {
+          "to": "preflight"
+        }
+      ]
+    },
+    {
+      "id": "preflight",
+      "profile": "readOnly",
+      "command": {
+        "argv": [
+          "sh",
+          "-ec",
+          "test \"$(git rev-parse HEAD)\" = \"$AG_BASE\" || { echo \"Workspace HEAD must equal the selected base\" >&2; exit 1; }"
+        ],
+        "resolveEnvironment": true,
+        "environment": {
+          "AG_BASE": "{{ inputs.base }}"
+        }
+      },
+      "outputs": {
+        "type": "object",
+        "properties": {
+          "stdout": {
+            "type": "string"
+          },
+          "stderr": {
+            "type": "string"
+          },
+          "exitCode": {
+            "type": "integer"
+          },
+          "durationMs": {
+            "type": "integer"
+          },
+          "timedOut": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "stdout",
+          "stderr",
+          "exitCode",
+          "durationMs",
+          "timedOut"
+        ],
+        "additionalProperties": false
+      },
+      "next": [
+        {
+          "to": "delivery"
+        }
+      ]
+    },
+    {
+      "id": "delivery",
+      "subworkflow": {
+        "scope": "project",
+        "file": "delivery-pass.workflow.json",
+        "inputs": {
+          "repository": "{{ inputs.repository }}",
+          "issue": "{{ inputs.issue }}",
+          "base": "{{ inputs.base }}",
+          "branch": "{{ inputs.branch }}",
+          "buildCommand": "{{ inputs.buildCommand }}",
+          "testCommand": "{{ inputs.testCommand }}",
+          "title": "{{ steps.issue.outputs.title }}",
+          "body": "{{ steps.issue.outputs.body }}",
+          "target": "{{ inputs.target }}"
+        }
+      },
+      "outputs": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string"
+          },
+          "pull": {
+            "type": "integer"
+          },
+          "url": {
+            "type": "string"
+          },
+          "reviewedHead": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{40}$"
+          }
+        },
+        "required": [
+          "status",
+          "pull",
+          "url",
+          "reviewedHead"
+        ]
+      },
+      "next": [
+        {
+          "to": "merge"
+        }
+      ],
+      "loop": {
+        "maxIterations": 5,
+        "onLimit": "pause",
+        "until": {
+          "ref": "steps.delivery.outputs.status",
+          "equals": "passed"
+        }
+      }
+    },
+    {
+      "id": "merge",
+      "profile": "maintainer",
+      "github": {
+        "action": "merge",
+        "repository": "{{ inputs.repository }}",
+        "pull": "{{ steps.delivery.outputs.pull }}",
+        "base": "{{ inputs.base }}",
+        "branch": "{{ inputs.branch }}",
+        "target": "{{ inputs.target }}",
+        "head": "{{ steps.delivery.outputs.reviewedHead }}",
+        "reviewedHead": "{{ steps.delivery.outputs.reviewedHead }}"
+      },
+      "outputs": {
+        "type": "object",
+        "properties": {
+          "mergeRevision": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{40}$"
+          },
+          "url": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "mergeRevision",
+          "url"
+        ]
+      },
+      "next": [
+        {
+          "to": "verify"
+        }
+      ],
+      "approval": "Merge this reviewed head after checking the required CI and GitHub reviews?"
+    },
+    {
+      "id": "verify",
+      "profile": "readOnly",
+      "github": {
+        "action": "verifyDeployment",
+        "repository": "{{ inputs.repository }}",
+        "mergeRevision": "{{ steps.merge.outputs.mergeRevision }}",
+        "environment": "{{ inputs.environment }}",
+        "timeoutSeconds": 1800
+      },
+      "outputs": {
+        "type": "object",
+        "properties": {
+          "url": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          },
+          "mergeRevision": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{40}$"
+          },
+          "environment": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "url",
+          "status",
+          "mergeRevision",
+          "environment"
+        ]
+      }
+    }
+  ],
+  "outputs": {
+    "type": "object",
+    "properties": {
+      "pullUrl": {
+        "type": "string"
+      },
+      "reviewedHead": {
+        "type": "string",
+        "pattern": "^[0-9a-f]{40}$"
+      },
+      "mergeRevision": {
+        "type": "string",
+        "pattern": "^[0-9a-f]{40}$"
+      },
+      "environment": {
+        "type": "string"
+      },
+      "deploymentUrl": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "pullUrl",
+      "reviewedHead",
+      "mergeRevision",
+      "environment",
+      "deploymentUrl"
+    ]
+  },
+  "result": {
+    "pullUrl": "{{ steps.merge.outputs.url }}",
+    "reviewedHead": "{{ steps.delivery.outputs.reviewedHead }}",
+    "mergeRevision": "{{ steps.merge.outputs.mergeRevision }}",
+    "environment": "{{ steps.verify.outputs.environment }}",
+    "deploymentUrl": "{{ steps.verify.outputs.url }}"
+  }
+}

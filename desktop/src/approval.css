@@ -1,0 +1,68 @@
+.approval {
+  display: grid;
+  gap: 9px;
+  padding: 14px 22px;
+  max-height: 45vh;
+  flex: none;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  background: var(--surface);
+  border-bottom: 1px solid var(--line);
+}
+.approval h2 svg,
+.approval .row span {
+  color: var(--gold);
+}
+.approval .row {
+  flex-wrap: wrap;
+}
+.approval .row label {
+  flex: 1;
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+.approval input:not([type="checkbox"]) {
+  width: 100%;
+  min-width: 120px;
+}
+.approval input[type="checkbox"] {
+  width: auto;
+}
+.approval summary {
+  cursor: pointer;
+  color: var(--violet);
+}
+.approval pre {
+  white-space: pre-wrap;
+  font: 12px/1.45 monospace;
+  margin: 4px 0;
+  background: var(--bg);
+  padding: 8px;
+  border-radius: 5px;
+}
+.approval .changes {
+  max-height: 125px;
+  overflow: auto;
+}
+.approval .removed {
+  color: var(--red);
+}
+.approval .added {
+  color: var(--mint);
+}
+.workflow-access {
+  margin-top: 18px;
+  border-top: 1px solid var(--line);
+  padding-top: 14px;
+}
+.workflow-access .author {
+  display: flex;
+  align-items: center;
+}
+.workflow-access input[type="checkbox"] {
+  width: auto;
+}
+.workflow-access .btn {
+  justify-self: start;
+}

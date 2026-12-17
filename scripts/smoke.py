@@ -1,0 +1,132 @@
+"""Exercise installed binaries with real WebKitGTK and a disposable user home."""
+import asyncio
+import os
+from pathlib import Path
+import socket
+import subprocess
+import tempfile
+from desktop_driver import Desktop
+
+from monitor import monitor
+from mcp_smoke import check_mcp
+from approvals import check_approvals
+from workflow_editor import exercise_editor
+from composition import exercise_composition
+from command_steps import disconnected_implementation, exercise_commands
+from github_steps import exercise_github
+from typescript_steps import exercise_typescript
+from trigger_smoke import exercise_triggers
+from workflow_form import exercise_workflow_form
+from smoke_projects import check_projects
+
+
+def smoke(home):
+    env = dict(os.environ, HOME=str(home), XDG_STATE_HOME=str(home / ".local/state"),
+               XDG_DATA_HOME=str(home / ".local/share"), XDG_CONFIG_HOME=str(home / ".config"),
+               XDG_CACHE_HOME=str(home / ".cache"), TAURI_WEBVIEW_AUTOMATION="true")
+    subprocess.run(["scripts/install.sh", "--stage"], env=env, check=True)
+    from desktop_driver import stage_test_desktop
+    stage_test_desktop(home, env)
+    subprocess.run(["systemd-analyze", "--user", "verify",
+                    home / ".config/systemd/user/agent-graph.service"], env=env, check=True)
+    subprocess.run(["desktop-file-validate", home / ".local/share/applications/agent-graph.desktop"],
+                   env=env, check=True)
+    # Keep notification actions entirely inside the staged desktop test.
+    tools = home / "test-tools"
+    tools.mkdir()
+    opener = tools / "xdg-open"
+    opener.write_text('#!/bin/sh\nprintf "%s" "$1" > "$HOME/opened-url"\n')
+    opener.chmod(0o700)
+    env["PATH"] = str(tools) + os.pathsep + env["PATH"]
+    binaries = home / ".local/bin"
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        port = sock.getsockname()[1]
+    service = subprocess.Popen([binaries / "agent-graph-service"], env=env, stdout=subprocess.PIPE)
+    try:
+        assert service.stdout.readline().startswith(b"Ready")
+        driver = subprocess.Popen(["WebKitWebDriver", f"--port={port}"], env=env)
+        try:
+            app = Desktop(port, binaries / "agent-graph")
+            app.launch()
+            app.expect("Connected", "Start Run")
+            app.wait_seconds(3)
+            app.click("Start Run")
+            app.expect("Run #1", "Running", "Coordinator", "Host", "Attempt 1")
+            app.close()
+            app.launch()
+            app.expect("Recent runs", "Wait · 3 s")
+            app.click("Wait · 3 s")
+            app.expect("Run #1", "Succeeded", "Waited 3 s")
+            assert app.text().count("Run started") == 1
+            app.click("Report")
+            app.expect("Wait complete")
+            assert app.text().count("Run succeeded") == 1
+            app.click("Dashboard")
+            app.wait_seconds(30)
+            app.click("Start Run")
+            app.expect("Run #2", "Running")
+            app.click("Pause")
+            app.expect("Paused", "Wait still running")
+            service.kill()
+            service.wait(timeout=5)
+            app.expect("Offline")
+            service = subprocess.Popen([binaries / "agent-graph-service"], env=env, stdout=subprocess.PIPE)
+            assert service.stdout.readline().startswith(b"Ready")
+            app.expect("Connected", "Paused")
+            assert app.text().count("Run paused") == 1
+            app.click("Resume")
+            app.expect("Run resumed")
+            app.click("Cancel")
+            app.expect("Cancelled", "No remaining effects")
+            app.click("Retry")
+            app.expect("Running", "Attempt 1", "Attempt 2", "Run retried")
+            app.click("Dashboard")
+            exercise_workflow_form(app, home)
+            app.click("Dashboard")
+            check_projects(app, home)
+            check_approvals(app, home)
+            app.click("Dashboard")
+            exercise_editor(app, home)
+            exercise_composition(app, home)
+            exercise_commands(app, home)
+            exercise_github(app, home)
+            exercise_typescript(app, home)
+            check_mcp(app, home)
+            app.close()
+            app.launch()
+            app.expect("Connected", "Start Run")
+            exercise_triggers(app)
+            disconnected_implementation(app, home)
+            app.close()
+            service.terminate()
+            service.wait(timeout=5)
+            socket_path = home / ".local/state/agent-graph/control.sock"
+            socket_path.unlink(missing_ok=True)
+            daemon = subprocess.Popen(["python3", "-B", "scripts/notification_daemon.py"],
+                                      stdout=subprocess.PIPE)
+            try:
+                assert daemon.stdout.readline() == b"Ready\n"
+                asyncio.run(monitor(app, socket_path))
+            finally:
+                daemon.terminate()
+                daemon.wait(timeout=5)
+        finally:
+            driver.terminate()
+            driver.wait(timeout=5)
+    finally:
+        service.terminate()
+        service.wait(timeout=5)
+
+
+if __name__ == "__main__":
+    import sys
+
+    with tempfile.TemporaryDirectory() as directory:
+        if sys.argv[1:] == ["--benchmark"]:
+            from benchmark import benchmark
+            benchmark(Path(directory))
+        else:
+            assert not sys.argv[1:], "Usage: scripts/smoke.sh [--benchmark]"
+            smoke(Path(directory))
+            print("Installed desktop smoke passed")

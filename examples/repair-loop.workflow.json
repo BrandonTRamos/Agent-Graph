@@ -1,0 +1,155 @@
+{
+  "version": 1,
+  "name": "Repair until approved",
+  "inputs": {
+    "type": "object",
+    "properties": {
+      "repository": {
+        "type": "string",
+        "pattern": "\\S"
+      },
+      "base": {
+        "type": "string",
+        "pattern": "^[0-9a-f]{40}$"
+      },
+      "issue": {
+        "type": "string",
+        "pattern": "\\S"
+      },
+      "buildCommand": {
+        "type": "string",
+        "pattern": "\\S"
+      },
+      "testCommand": {
+        "type": "string",
+        "pattern": "\\S"
+      },
+      "issueBody": {
+        "type": "string"
+      },
+      "ciChecks": {
+        "type": "array"
+      }
+    },
+    "required": [
+      "repository",
+      "base",
+      "issue",
+      "buildCommand",
+      "testCommand"
+    ],
+    "additionalProperties": false
+  },
+  "steps": [
+    {
+      "id": "repairLoop",
+      "subworkflow": {
+        "scope": "project",
+        "file": "repair-pass.workflow.json",
+        "inputs": {
+          "repository": "{{ inputs.repository }}",
+          "base": "{{ inputs.base }}",
+          "issue": "{{ inputs.issue }}",
+          "buildCommand": "{{ inputs.buildCommand }}",
+          "testCommand": "{{ inputs.testCommand }}",
+          "issueBody": "{{ inputs.issueBody ?? \"\" }}",
+          "ciChecks": "{{ inputs.ciChecks ?? [] }}"
+        }
+      },
+      "loop": {
+        "maxIterations": 5,
+        "onLimit": "pause",
+        "until": {
+          "ref": "steps.repairLoop.outputs.approved",
+          "equals": true
+        }
+      },
+      "outputs": {
+        "type": "object",
+        "properties": {
+          "approved": {
+            "type": "boolean"
+          },
+          "reviewedHead": {
+            "type": "string",
+            "pattern": "^([0-9a-f]{40})?$"
+          }
+        },
+        "required": [
+          "approved",
+          "reviewedHead"
+        ],
+        "additionalProperties": false
+      },
+      "next": [
+        {
+          "to": "ready"
+        }
+      ]
+    },
+    {
+      "id": "ready",
+      "profile": "readOnly",
+      "command": {
+        "argv": [
+          "sh",
+          "-ec",
+          "test \"$(git rev-parse HEAD)\" = \"$AG_HEAD\" || { echo 'Candidate HEAD changed' >&2; exit 1; }\nstatus=$(git --no-optional-locks status --porcelain)\ntest -z \"$status\" || { echo 'Commit or remove uncommitted changes' >&2; exit 1; }"
+        ],
+        "environment": {
+          "AG_HEAD": "{{ steps.repairLoop.outputs.reviewedHead }}"
+        },
+        "resolveEnvironment": true
+      },
+      "outputs": {
+        "type": "object",
+        "properties": {
+          "stdout": {
+            "type": "string"
+          },
+          "stderr": {
+            "type": "string"
+          },
+          "exitCode": {
+            "type": "integer"
+          },
+          "durationMs": {
+            "type": "integer"
+          },
+          "timedOut": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "stdout",
+          "stderr",
+          "exitCode",
+          "durationMs",
+          "timedOut"
+        ],
+        "additionalProperties": false
+      }
+    }
+  ],
+  "outputs": {
+    "type": "object",
+    "properties": {
+      "approved": {
+        "type": "boolean"
+      },
+      "reviewedHead": {
+        "type": "string",
+        "pattern": "^([0-9a-f]{40})?$"
+      }
+    },
+    "required": [
+      "approved",
+      "reviewedHead"
+    ],
+    "additionalProperties": false
+  },
+  "result": {
+    "approved": "{{ steps.repairLoop.outputs.approved }}",
+    "reviewedHead": "{{ steps.repairLoop.outputs.reviewedHead }}"
+  }
+}

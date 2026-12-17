@@ -1,0 +1,14 @@
+[Unit]
+Description=Agent Graph workflow coordinator
+After=local-fs.target
+
+[Service]
+Type=exec
+EnvironmentFile=-%h/.config/agent-graph/developer.env
+ExecStart=%h/.local/bin/agent-graph-service
+Restart=on-failure
+RestartSec=2
+UMask=0077
+
+[Install]
+WantedBy=default.target

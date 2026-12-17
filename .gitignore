@@ -1,0 +1,6 @@
+/target/
+node_modules/
+desktop/dist/
+desktop/src-tauri/gen/
+
+__pycache__/

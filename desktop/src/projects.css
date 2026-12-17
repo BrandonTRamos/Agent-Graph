@@ -1,0 +1,56 @@
+.projects {
+  margin: 14px 22px;
+}
+.projects summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+.projects fieldset,
+.workspace fieldset {
+  border: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  padding: 0;
+  margin: 10px 0 0;
+  min-width: 0;
+}
+.projects form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+}
+.projects label {
+  min-width: 0;
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.projects input[name="repository"] {
+  flex: 1;
+  min-width: 180px;
+}
+.projects select {
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--raised);
+  color: inherit;
+  font: inherit;
+  max-width: 100%;
+  padding: 6px;
+}
+.workspace {
+  overflow-wrap: anywhere;
+}
+.workspace > div {
+  padding: 0 18px 14px;
+}
+.workspace p,
+.workspace code {
+  display: block;
+  margin: 5px 0;
+}
