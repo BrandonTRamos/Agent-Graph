@@ -62,6 +62,8 @@ Open **Needs attention** or **Inbox** to review a decision. Check the source, St
 
 ### Agent credentials
 
+See [Connect a local MCP client](mcp.md) for setup and capability discovery.
+
 Choose an agent name and grant authoring and Run access separately. Copy the one-time credential to a secure store. Send it in the WebSocket handshake as `Authorization: Bearer <credential>`. Reusing the name rotates the credential. Revocation also closes existing watches. Credentials are scoped to a single Workflow.
 
 | Grant | Public operations |
@@ -69,7 +71,7 @@ Choose an agent name and grant authoring and Run access separately. Copy the one
 | Authoring | Load, validate and save definitions independently of Run access. |
 | Observe | Watch permitted Runs, decisions and history. The cursor is global. |
 | Operate | Observe plus start, pause, resume, retry and cancel. |
-| Override | Operate plus any supported overrides. No additional override operations are implemented yet. |
+| Override | Operate plus [bounded Step interventions](mcp.md#use-the-tools). |
 
 Only the desktop can call `access`, `setTrust` (`trust` is `onChange`, `everyRun` or `trusted`), `grant` (`label`, boolean `author`, `level` of `none`, `observe`, `operate` or `override`), `revoke` (`label`) or `reimport`. Each takes a `source`. Only `grant` returns a usable `token`. A paused Run with `authorization.pending` requires a desktop `decide` with the Run `id`, pending ID in `decision`, boolean `approve` and nonempty `reason`. Only a Full access approval can set `remember` to true. Each decision ID is single-use.
 

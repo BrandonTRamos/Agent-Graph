@@ -16,9 +16,13 @@ impl Client {
             json!({"op":"grant","source":source,"label":level,"author":author,"level":level}),
         )
         .await;
+        Self::with_token(state, grant["token"].as_str().unwrap()).await
+    }
+
+    async fn with_token(state: &TempDir, token: &str) -> Self {
         let mut cmd = tokio::process::Command::new(env!("CARGO_BIN_EXE_agent-graph-mcp"));
         cmd.env("XDG_STATE_HOME", state.path())
-            .env("AGENT_GRAPH_TOKEN", grant["token"].as_str().unwrap());
+            .env("AGENT_GRAPH_TOKEN", token);
         Self(
             ().serve(TokioChildProcess::new(cmd).unwrap())
                 .await
@@ -451,4 +455,69 @@ async fn combined_grants_cannot_remove_skip_or_satisfy_human_decisions() {
     assert!(agent.call("saveWorkflow", edit).await["revision"].is_string());
     let changed = agent.call("startWorkflow", start(&source)).await;
     assert_eq!(changed["run"]["authorization"]["pending"]["kind"], "start");
+}
+
+#[tokio::test]
+async fn validation_requires_authoring_and_identifies_bad_references_without_writing() {
+    let state = tempfile::tempdir().unwrap();
+    let _service = launch(&state);
+    let source = prepare(&state, review()).await;
+    let author = Client::connect(&state, &source, true, "none").await;
+    let observer = Client::connect(&state, &source, false, "override").await;
+    let mut args = json!({"source":source,"definition":review()});
+    assert_eq!(
+        author.call("validateWorkflow", args.clone()).await["valid"],
+        true
+    );
+    assert!(
+        observer.call("validateWorkflow", args.clone()).await["error"]
+            .as_str()
+            .unwrap()
+            .contains("Authoring")
+    );
+    args["definition"]["steps"][2]["prompt"] = json!("Read {{ steps.missing.outputs.message }}");
+    let bad = author.call("validateWorkflow", args).await;
+    let error = bad["error"].as_str().unwrap();
+    assert!(
+        error.contains("fix") && error.contains("missing"),
+        "{error}"
+    );
+    assert_eq!(
+        author.call("loadWorkflow", json!({"source":source})).await["definition"],
+        review()
+    );
+}
+
+#[tokio::test]
+async fn a_planted_bridge_credential_cannot_leak_through_files_errors_or_interventions() {
+    let state = tempfile::tempdir().unwrap();
+    let _service = launch(&state);
+    let source = prepare(&state, review()).await;
+    let grant = request(
+        &state,
+        json!({"op":"grant","source":source,"label":"Owner","author":true,"level":"override"}),
+    )
+    .await;
+    let token = grant["token"].as_str().unwrap();
+    let client = Client::with_token(&state, token).await;
+    let mut def = review();
+    def["description"] = json!(token);
+    std::fs::write(
+        state
+            .path()
+            .join("agent-graph/workflows/review.workflow.json"),
+        def.to_string(),
+    )
+    .unwrap();
+    let result = client.call("loadWorkflow", json!({"source":source})).await;
+    assert!(!result.to_string().contains(token));
+    assert!(result["error"].is_string());
+    let mut args = start(&source);
+    args["inputs"]["issue"] = json!(token);
+    let error = client.call("startWorkflow", args).await;
+    assert!(!error.to_string().contains(token));
+    let mut args = change(&json!(1));
+    args["instructions"] = json!(token);
+    let error = client.call("overrideStep", args).await;
+    assert!(error["error"].as_str().unwrap().contains("credential"));
 }

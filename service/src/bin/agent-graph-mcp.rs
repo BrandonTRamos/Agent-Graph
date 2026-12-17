@@ -13,7 +13,22 @@ impl Bridge {
         let mut replies = Replies::connect(op, Some(&self.0)).await.map_err(|_| {
             anyhow::anyhow!("Cannot reach Agent Graph. Check the service and XDG_STATE_HOME.")
         })?;
-        replies.receive().await
+        let reply = replies.receive().await;
+        // Even a validation error may quote untrusted content from disk.
+        let text = match &reply {
+            Ok(value) => value.to_string(),
+            Err(error) => error.to_string(),
+        };
+        self.check_credential(&text)?;
+        reply
+    }
+
+    fn check_credential(&self, text: &str) -> anyhow::Result<()> {
+        anyhow::ensure!(
+            !text.contains(&self.0),
+            "Remove the agent credential from Workflow data and rotate the grant."
+        );
+        Ok(())
     }
 }
 
@@ -55,6 +70,12 @@ fn tools(author: bool, level: Level) -> Vec<Tool> {
             "Read the definition, referenced files and revision.",
             json!({"source":source}),
             &["source"],
+        ));
+        tools.push(tool(
+            "validateWorkflow",
+            "Check a draft against its source without saving it.",
+            json!({"source":source,"definition":{"type":"object"}}),
+            &["source", "definition"],
         ));
         tools.push(tool("saveWorkflow","Save a complete definition. Omit revision only to create a new import, which resets grants.",json!({"source":source,"definition":{"type":"object"},"revision":revision}),&["source","definition"]));
     }
@@ -102,6 +123,7 @@ impl Bridge {
             .find(|t| t.name == request.name)
             .ok_or_else(|| anyhow::anyhow!("Unknown or human-only operation. Use tools/list."))?;
         let mut args = request.arguments.unwrap_or_default();
+        self.check_credential(&serde_json::to_string(&args)?)?;
         let schema = Value::Object((*tool.input_schema).clone());
         if let Err(error) = jsonschema::validate(&schema, &Value::Object(args.clone())) {
             anyhow::bail!(
@@ -142,9 +164,10 @@ impl ServerHandler for Bridge {
             .request(Operation::Capabilities)
             .await
             .map_err(|e| ErrorData::internal_error(e.to_string(), None))?;
-        let mut list = ListToolsResult::default();
-        list.tools = discovered(&caps);
-        Ok(list)
+        Ok(ListToolsResult {
+            tools: discovered(&caps),
+            ..Default::default()
+        })
     }
 
     async fn call_tool(
