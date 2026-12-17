@@ -7,7 +7,7 @@ async def exercise_reviews(app, ws, runs, seq):
     from monitor import run, step, event
     app.click("Dashboard")
     review = step("assess", "running")
-    runs.append(run(189, "Relay", "Independent reviews", "running", [review]))
+    runs.append(run(191, "Relay", "Independent reviews", "running", [review]))
     path = [dict(file="review.workflow.json", stepId="evaluate", iteration=1, attempt=1)]
     base, head = "a" * 40, "e862f10" + "b" * 33
     rows = [dict(id="Codex", provider="codex", model="fixture", effort="high", area="Data isolation"),
@@ -16,7 +16,7 @@ async def exercise_reviews(app, ws, runs, seq):
     def item(kind, **fields):
         nonlocal seq
         seq += 1
-        return event(seq, "assess", kind, kind=kind, runId=189, callPath=path, **fields)
+        return event(seq, "assess", kind, kind=kind, runId=191, callPath=path, **fields)
 
     async def send(events):
         await ws.send(json.dumps(dict(cursor=seq, runs=runs, events=events)))
@@ -56,3 +56,11 @@ async def exercise_reviews(app, ws, runs, seq):
     app.click("Findings")
     app.expect("export.ts:42", "Missing user ID", "high")
     app.click("Both reviews")
+    app.click("Replay")
+    app.click("Previous event")
+    app.click("Previous event")
+    app.expect("1/2 verdicts", "Unique constraint")
+    assert "Missing user ID" not in app.text() and "Scope the key" not in app.text()
+    assert "Both approvals required" not in app.text()
+    app.click("Live")
+    app.expect("2/2 verdicts", "Scope the key")

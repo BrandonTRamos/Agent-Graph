@@ -1,274 +1,83 @@
-import { useState } from "react";
-import type { Activity, Run } from "./service";
-import { type Session, SessionControls } from "./Session";
-import { evidence, redact, restricted, type Visibility } from "./evidence";
+import { CodeXml, ChevronRight } from "lucide-react";
+import { redact, restricted } from "./evidence";
 import { Time } from "./presentation";
-import "./reviews.css";
+import type { Activity } from "./service";
 
-type Report = Visibility & {
-  verdict: "approve" | "requestChanges";
-  rationale: string;
-};
-type Reviewer = Visibility & {
-  id: string;
-  area: string;
-  provider: string;
-  model: string;
-  effort: string;
-  prompt?: string;
-  session?: Session;
-  report?: Report;
-  error?: string;
-};
-type Round = Visibility & {
-  repository: string;
-  strategy: string;
-  head: string;
-  base: string;
-  diff: string;
-  reviewers: Reviewer[];
-};
-
-// Reconstruct from this Attempt's visible event prefix only. The live
-// snapshot may already contain the next verdict or a later Loop Iteration.
-export function reviews(stream: Activity[]) {
-  return stream.filter(
-    (e) =>
-      e.kind === "reviewStarted" &&
-      !restricted(e) &&
-      e.data &&
-      !restricted(e.data as Round),
-  );
+interface Session {
+  start: Activity;
+  latest: Activity;
+  verdict?: string;
 }
-function project(start: Activity, stream: Activity[]) {
-  const round = start.data as Round;
-  const path = JSON.stringify(start.callPath);
-  const events = stream.filter(
-    (e) =>
-      e.seq > start.seq &&
-      e.attempt === start.attempt &&
-      e.stepId === start.stepId &&
-      !restricted(e) &&
-      JSON.stringify(e.callPath) === path,
-  );
-  const result = events.find((e) => e.kind === "reviewFinished")?.result as
-    Report | undefined;
-  const rows = round.reviewers.flatMap((row, i) => {
-    if (restricted(row)) return [];
-    const reviewer = { ...row };
-    const timeline = events.filter((e) => e.reviewerIndex === i);
-    for (const e of timeline) {
-      if (!e.data || restricted(e.data as Visibility)) continue;
-      if (e.kind === "reviewerStarted" || e.kind === "reviewerFinished")
-        Object.assign(reviewer, e.data);
-      if (["sessionBusy", "sessionStarted", "sessionWaiting"].includes(e.kind))
-        reviewer.session = e.data as Session;
-      if (e.kind === "sessionAction") reviewer.session = undefined;
+export function sessions(events: Activity[]) {
+  const lanes = new Map<string, Session>();
+  let head: string | undefined;
+  for (const e of events) {
+    if (restricted(e)) continue;
+    if (e.kind === "reviewStarted" && e.head) {
+      if (head !== e.head) {
+        lanes.clear();
+        head = e.head;
+      }
+      lanes.set(e.stepId, { start: e, latest: e });
     }
-    const last = timeline.at(-1);
-    const detail = last?.data as
-      | (Visibility & { text?: string; command?: string; request?: string })
-      | undefined;
-    const action =
-      detail && !restricted(detail)
-        ? (detail.text ?? detail.command ?? detail.request)
-        : undefined;
-    const report =
-      reviewer.report && !restricted(reviewer.report)
-        ? reviewer.report
-        : undefined;
-    return [{ ...reviewer, report, timeline, last, action }];
-  });
-  return {
-    round,
-    rows,
-    result: result && !restricted(result) ? result : undefined,
-  };
-}
-function verdict(report?: Report) {
-  return report?.verdict === "approve"
-    ? "Approved"
-    : report?.verdict === "requestChanges"
-      ? "Changes requested"
-      : "Pending";
-}
-export function ReviewGraph({ stream }: { stream: Activity[] }) {
-  const start = reviews(stream).at(-1);
-  if (!start) return null;
-  const { rows } = project(start, stream);
-  return (
-    <div className="review-graph" aria-label="Reviewers">
-      {rows.map((row) => (
-        <div key={row.id}>
-          <strong>{redact(row.id)}</strong>
-          <small>{redact(row.area)}</small>
-          <small>{verdict(row.report)}</small>
-        </div>
-      ))}
-    </div>
-  );
+    const lane = lanes.get(e.stepId);
+    if (
+      !lane ||
+      lane.start.attempt !== e.attempt ||
+      (lane.start.iteration ?? 1) !== (e.iteration ?? 1) ||
+      (e.head && e.head !== head)
+    )
+      continue;
+    if (e.message) lane.latest = e;
+    if (e.kind === "reviewVerdict") lane.verdict = e.verdict;
+  }
+  return [...lanes.values()];
 }
 
-export function Reviews({ stream, run }: { stream: Activity[]; run: Run }) {
-  const starts = reviews(stream);
-  const [selected, select] = useState<number>();
-  const [name, inspect] = useState<string>();
-  const [tab, show] = useState("Timeline");
-  const start = starts.find((e) => e.seq === selected) ?? starts.at(-1)!;
-  const { round, rows, result } = project(start, stream);
-  const row = rows.find((r) => r.id === name);
-  const count = rows.filter((r) => r.report).length;
-  const judge = round.reviewers.length === 3;
-  const sequential = round.strategy.startsWith("sequential");
+export function Reviews({
+  lanes,
+  select,
+}: {
+  lanes: Session[];
+  select: (step: string) => void;
+}) {
+  const first = lanes[0].start;
+  const complete = lanes.filter((l) => l.verdict).length;
   return (
-    <div className="content reviews">
-      {starts.length > 1 && (
-        <label>
-          Review history{" "}
-          <select
-            value={start.seq}
-            onChange={(e) => {
-              select(Number(e.target.value));
-              inspect(undefined);
-            }}
-          >
-            {starts.map((s, i) => (
-              <option key={s.seq} value={s.seq}>
-                Round {i + 1} · {(s.data as Round).head.slice(0, 7)} · Attempt{" "}
-                {s.callPath?.at(-1)?.attempt ?? s.attempt}
-              </option>
-            ))}
-          </select>
-        </label>
-      )}
-      {row && (
-        <button
-          className="back"
-          aria-label={judge ? "All reviews" : "Both reviews"}
-          onClick={() => inspect(undefined)}
-        >
-          ← {judge ? "All reviews" : "Both reviews"}
-        </button>
-      )}
-      <div className="row">
-        <h2 className="copy">
-          {row
-            ? redact(row.id)
-            : sequential
-              ? "Sequential review"
-              : "Parallel review"}
-        </h2>
-        <span className="count">{verdict(row ? row.report : result)}</span>
+    <aside>
+      <div className="identity">
+        <h1>Parallel review</h1>
+        <small>
+          Commit {redact(first.head ?? "unavailable")} ·{" "}
+          {redact(first.rule ?? "Rule unavailable")}
+        </small>
       </div>
-      <small title={round.base + " → " + round.head}>
-        Commit {round.head.slice(0, 7)} · Round {starts.indexOf(start) + 1} ·
-        Read-only
-      </small>
-      {row ? (
-        <>
-          <div className="row review-tabs">
-            {["Timeline", "Prompt", "Diff", "Findings"].map((t) => (
-              <button
-                className="btn"
-                key={t}
-                aria-pressed={t === tab}
-                onClick={() => show(t)}
-              >
-                {t}
-              </button>
-            ))}
-          </div>
-          {tab === "Timeline" && (
-            <>
-              {row.timeline.map((e) => (
-                <article key={e.seq}>
-                  <Time at={e.at} /> · {e.kind}
-                  <pre>{evidence(e.data)}</pre>
-                </article>
-              ))}
-              {!row.timeline.length && (
-                <p>
-                  {row.report
-                    ? "Retained from an earlier Attempt."
-                    : "Waiting to start."}
-                </p>
-              )}
-              {!row.report &&
-                !row.error &&
-                row.session &&
-                row.session.actions.length > 0 &&
-                start === starts.at(-1) &&
-                ["running", "paused"].includes(run.status) && (
-                  <SessionControls
-                    key={row.session.turn}
-                    id={run.id}
-                    session={row.session}
-                  />
-                )}
-            </>
-          )}
-          {tab === "Prompt" && <pre>{evidence(row.prompt)}</pre>}
-          {tab === "Diff" && (
-            <pre>
-              {redact(round.repository)}
-              {"\n"}
-              {round.base} → {round.head}
-              {"\n"}
-              {evidence(round.diff)}
-            </pre>
-          )}
-          {tab === "Findings" && (
-            <pre>{evidence(row.report ?? row.error ?? "Verdict pending")}</pre>
-          )}
-        </>
-      ) : (
-        rows.map((r) => (
+      <div className="content reviews">
+        {lanes.map(({ start, latest, verdict }) => (
           <button
-            key={r.id}
-            aria-label={"Inspect " + redact(r.id)}
-            className="review-card"
-            onClick={() => {
-              select(start.seq);
-              inspect(r.id);
-              show("Timeline");
-            }}
+            key={start.stepId}
+            aria-label={"Open " + start.stepId}
+            onClick={() => select(start.stepId)}
           >
-            <span className="row">
-              <strong className="copy">{redact(r.id)}</strong>
-              <span className={r.report?.verdict}>{verdict(r.report)} ›</span>
-            </span>
-            <small>
-              {redact([r.area, r.provider, r.model, r.effort].join(" · "))}
-            </small>
-            <span className="review-action">
-              {r.last && <Time at={r.last.at} />}{" "}
-              {redact(
-                r.report?.rationale ??
-                  r.error ??
-                  r.action ??
-                  r.last?.kind ??
-                  "Waiting to start",
-              )}
-            </span>
+            <div className="row">
+              <CodeXml />
+              <b className="copy">{redact(start.stepId)}</b>
+              {redact(verdict ?? "Pending")}
+              <ChevronRight />
+            </div>
+            <small>{redact(start.specialty ?? "")}</small>
+            <p>
+              <Time at={latest.at} /> {redact(latest.message ?? latest.kind)}
+            </p>
           </button>
-        ))
-      )}
-      <div className="review-rule">
-        <strong>
-          {judge ? "Adjudicated" : "Unanimous"} · {count}/
-          {round.reviewers.length} verdicts
-        </strong>
-        <p>
-          {result
-            ? redact(result.rationale)
-            : judge
-              ? "A third reviewer decides after both reports arrive."
-              : "Both reviewers must approve the same commit."}
-        </p>
-        {rows.some((r) => r.error) && (
-          <p>Review pending. Retry to recover missing evidence.</p>
+        ))}
+      </div>
+      <div className="next">
+        {complete} / {lanes.length} verdicts
+        {first.rule === "Unanimous" && (
+          <p>All reviewers must approve the same commit.</p>
         )}
       </div>
-    </div>
+    </aside>
   );
 }

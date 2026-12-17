@@ -23,7 +23,9 @@ export function capacity(batch: Batch) {
   const active = batch.branches.filter(
     (b) => !restricted(b) && b.status === "running",
   );
-  return `${active.length} / ${batch.concurrency} active`;
+  return batch.concurrency
+    ? `${active.length} / ${batch.concurrency} active`
+    : `${active.length} active`;
 }
 
 function action(branch: Branch, status: Run["status"]) {

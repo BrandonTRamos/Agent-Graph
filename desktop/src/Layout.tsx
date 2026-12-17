@@ -1,0 +1,300 @@
+import { useState, useEffect, useLayoutEffect, useRef } from "react";
+import { PanelLeft, PanelRight, PanelBottom, Sun, Moon, X } from "lucide-react";
+import { evidence, restricted, redact } from "./evidence";
+import { Time, title } from "./presentation";
+import type { Run, Activity } from "./service";
+
+const defaults = {
+  light: false,
+  sidebar: true,
+  details: true,
+  bottom: false,
+  height: 170,
+  width: 195,
+  panel: "Terminal",
+  tabs: [] as number[],
+};
+type Layout = typeof defaults;
+type Change = (patch: Partial<Layout>) => void;
+export function useLayout(active?: number) {
+  const [layout, set] = useState<Layout>(() => {
+    try {
+      return {
+        ...defaults,
+        ...JSON.parse(localStorage.getItem("workspace") ?? "{}"),
+      };
+    } catch {
+      return defaults;
+    }
+  });
+  function change(patch: Partial<Layout>) {
+    set((l) => ({ ...l, ...patch }));
+  }
+  useEffect(() => {
+    if (active && !layout.tabs.includes(active))
+      change({ tabs: [...layout.tabs, active] });
+  }, [active]);
+  useEffect(() => {
+    localStorage.setItem("workspace", JSON.stringify(layout));
+    document.documentElement.classList.toggle("light", layout.light);
+  }, [layout]);
+  useEffect(() => {
+    function shortcut(event: KeyboardEvent) {
+      if (
+        !event.ctrlKey ||
+        event.altKey ||
+        event.defaultPrevented ||
+        document.querySelector("dialog[open]")
+      )
+        return;
+      if (event.key === "b" && !active) change({ sidebar: !layout.sidebar });
+      else if (event.key === "i" && active)
+        change({ details: !layout.details });
+      else if (event.key === "j" && active) change({ bottom: !layout.bottom });
+      else return;
+      event.preventDefault();
+    }
+    window.addEventListener("keydown", shortcut);
+    return () => window.removeEventListener("keydown", shortcut);
+  }, [active, layout]);
+  return { layout, change };
+}
+
+interface Props {
+  layout: Layout;
+  change: Change;
+}
+export function Tools({
+  layout,
+  change,
+  runs,
+  active,
+  open,
+  back,
+}: Props & {
+  runs: Run[];
+  active?: number;
+  open: (id: number) => void;
+  back: () => void;
+}) {
+  const theme = layout.light ? "Charcoal theme" : "Light theme";
+  const visible = new Map(runs.map((r) => [r.id, r]));
+  return (
+    <div className="tools">
+      {!active && (
+        <button
+          aria-label="Projects sidebar"
+          title="Projects sidebar (Ctrl+B)"
+          aria-pressed={layout.sidebar}
+          onClick={() => change({ sidebar: !layout.sidebar })}
+        >
+          <PanelLeft />
+        </button>
+      )}
+      <div className="run-tabs">
+        {layout.tabs.map((id) => {
+          const run = visible.get(id);
+          return (
+            run && (
+              <div key={id} className="row">
+                <button
+                  aria-label={"Run tab " + id}
+                  title={title(run)}
+                  aria-current={active === id}
+                  onClick={() => open(id)}
+                >
+                  #{id}
+                </button>
+                <button
+                  aria-label={"Close tab " + id}
+                  onClick={() => {
+                    if (active === id) back();
+                    change({ tabs: layout.tabs.filter((t) => t !== id) });
+                  }}
+                >
+                  <X />
+                </button>
+              </div>
+            )
+          );
+        })}
+      </div>
+      {active && (
+        <>
+          <button
+            aria-label="Bottom panel"
+            title="Bottom panel (Ctrl+J)"
+            aria-pressed={layout.bottom}
+            onClick={() => change({ bottom: !layout.bottom })}
+          >
+            <PanelBottom />
+          </button>
+          <button
+            aria-label="Inspector"
+            title="Inspector (Ctrl+I)"
+            aria-pressed={layout.details}
+            onClick={() => change({ details: !layout.details })}
+          >
+            <PanelRight />
+          </button>
+        </>
+      )}
+      <button
+        title={theme}
+        aria-label={theme}
+        onClick={() => change({ light: !layout.light })}
+      >
+        {layout.light ? <Moon /> : <Sun />}
+      </button>
+    </div>
+  );
+}
+
+export function Resize({
+  horizontal = false,
+  layout,
+  change,
+}: Props & { horizontal?: boolean }) {
+  const value = horizontal ? layout.height : layout.width;
+  const min = horizontal ? 100 : 168,
+    max = horizontal ? 440 : 330;
+  function adjust(n: number) {
+    change({
+      [horizontal ? "height" : "width"]: Math.min(
+        max,
+        Math.max(min, Math.round(n)),
+      ),
+    });
+  }
+  return (
+    <div
+      role="separator"
+      tabIndex={0}
+      className={horizontal ? "grip horizontal" : "grip"}
+      aria-label={horizontal ? "Panel height" : "Sidebar width"}
+      aria-orientation={horizontal ? "horizontal" : "vertical"}
+      aria-valuemin={min}
+      aria-valuemax={max}
+      aria-valuenow={value}
+      onKeyDown={(e) => {
+        if (e.key === (horizontal ? "ArrowUp" : "ArrowRight"))
+          adjust(value + 10);
+        if (e.key === (horizontal ? "ArrowDown" : "ArrowLeft"))
+          adjust(value - 10);
+      }}
+      onPointerDown={(e) => e.currentTarget.setPointerCapture(e.pointerId)}
+      onPointerMove={(e) => {
+        if (!e.currentTarget.hasPointerCapture(e.pointerId)) return;
+        adjust(
+          horizontal
+            ? e.currentTarget.parentElement!.getBoundingClientRect().bottom -
+                e.clientY
+            : e.clientX,
+        );
+      }}
+    />
+  );
+}
+
+export function Bottom({
+  events,
+  layout,
+  change,
+}: Props & { events: Activity[] }) {
+  // Agent tool output is nested. Keep its exit status local to this view:
+  // completing a tool does not finish the Agent Step in Replay.
+  const list = events
+    .map((e) => {
+      if (
+        (e.kind !== "agentTerminal" && e.kind !== "agentToolResult") ||
+        !e.data ||
+        restricted(e.data)
+      )
+        return e;
+      const { stdout, stderr, exitCode, timedOut } = e.data;
+      return { ...e, stdout, stderr, exitCode, timedOut };
+    })
+    .filter(
+      (e) =>
+        !restricted(e) &&
+        (layout.panel === "Logs" ||
+          (layout.panel === "Terminal"
+            ? e.stdout != null ||
+              e.stderr != null ||
+              e.exitCode != null ||
+              e.timedOut
+            : e.error ||
+              e.timedOut ||
+              e.exitCode ||
+              /failed|rejected|timeout|stalled|rateLimit|authentication|deploymentUnknown/i.test(
+                e.kind,
+              ))),
+    );
+  const output = useRef<HTMLDivElement>(null);
+  const [following, follow] = useState(true);
+  const last = list.at(-1)?.seq;
+  useLayoutEffect(() => {
+    if (following && output.current)
+      output.current.scrollTop = output.current.scrollHeight;
+  }, [following, last, layout.panel, layout.height]);
+  return (
+    <div className="bottom" style={{ height: layout.height }}>
+      <Resize layout={layout} change={change} horizontal />
+      <div className="tabs row">
+        {["Terminal", "Logs", "Diagnostics"].map((panel) => (
+          <button
+            key={panel}
+            aria-pressed={layout.panel === panel}
+            onClick={() => change({ panel })}
+          >
+            {panel}
+          </button>
+        ))}
+        <button className="follow" onClick={() => follow(!following)}>
+          {following ? "Stop following output" : "Resume following output"}
+        </button>
+        <button
+          aria-label="Close panel"
+          onClick={() => change({ bottom: false })}
+        >
+          <X />
+        </button>
+      </div>
+      <div className="output" ref={output} tabIndex={0}>
+        {!list.length && (
+          <p>
+            No{" "}
+            {layout.panel === "Terminal"
+              ? "command output"
+              : layout.panel.toLowerCase()}{" "}
+            recorded
+          </p>
+        )}
+        {list.map((e) => (
+          <div key={e.seq}>
+            <Time at={e.at} /> · {redact(e.stepId)}{" "}
+            {e.branchId && " · " + redact(e.branchId)} · {redact(e.kind)}{" "}
+            {e.exitCode != null && " · Exit " + e.exitCode}
+            {layout.panel === "Terminal" &&
+              e.timedOut &&
+              " · Command timed out"}
+            {layout.panel !== "Terminal" && (
+              <div>
+                {redact(
+                  e.error ??
+                    e.message ??
+                    e.reason ??
+                    (e.timedOut ? "Command timed out" : ""),
+                )}
+              </div>
+            )}
+            {e.stdout != null && <div>{evidence(e.stdout)}</div>}
+            {e.stderr != null && (
+              <div className="failed">{evidence(e.stderr)}</div>
+            )}
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}

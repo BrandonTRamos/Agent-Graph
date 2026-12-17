@@ -1,18 +1,18 @@
-.reviews {
+.round {
   display: flex;
   flex-direction: column;
   gap: 12px;
   overflow-wrap: anywhere;
 }
-.reviews > * {
+.round > * {
   flex-shrink: 0;
 }
-.reviews .back,
-.reviews strong,
+.round .back,
+.round strong,
 .review-graph strong {
   color: var(--violet);
 }
-.reviews .review-card,
+.round .review-card,
 .review-graph > div {
   display: grid;
   gap: 8px;
@@ -23,15 +23,15 @@
   text-align: left;
   min-width: 0;
 }
-.reviews .review-card:hover {
+.round .review-card:hover {
   border-color: var(--violet);
 }
-.reviews .review-card + .review-card strong,
+.round .review-card + .review-card strong,
 .review-graph > div:nth-child(2) strong,
-.reviews .requestChanges {
+.round .requestChanges {
   color: var(--orange);
 }
-.reviews .approve {
+.round .approve {
   color: var(--mint);
 }
 .review-action,
@@ -64,6 +64,6 @@
   padding: 10px;
   overflow-wrap: anywhere;
 }
-.reviews article {
+.round article {
   margin: 0;
 }

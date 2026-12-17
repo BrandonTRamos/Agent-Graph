@@ -1,14 +1,14 @@
-import { ReviewGraph } from "./Reviews";
+import { ReviewGraph } from "./ReviewRound";
+import { Canvas } from "./Canvas";
+import { arrange } from "./editor/definition";
 import {
-  ReactFlow,
   Handle,
   Position,
-  Controls,
   type Node,
   type NodeProps,
   type Edge,
 } from "@xyflow/react";
-import "@xyflow/react/dist/style.css";
+
 import { Timer, Terminal } from "lucide-react";
 import { ParallelBranches, capacity } from "./ParallelBranches";
 import { restricted } from "./evidence";
@@ -105,7 +105,7 @@ export function RunGraph({
       .map((e) => [e.stepId, e.to]),
   );
   const edges: Edge[] = [];
-  const rows = new Map<string, number>();
+
   const implicit = !run.snapshot && !graph.some((def) => def.next);
   for (const [i, source] of graph.entries()) {
     const targets =
@@ -132,24 +132,24 @@ export function RunGraph({
           strokeDasharray: active ? undefined : "4 3",
         },
       });
-      if (!rows.has(to) || (rows.get(to) ?? 0) <= (rows.get(source.id) ?? 0))
-        rows.set(to, (rows.get(source.id) ?? 0) + 1);
     }
   }
-  const levels = new Map<number, typeof graph>();
-  for (const def of graph) {
-    const row = rows.get(def.id) ?? 0;
-    if (!levels.has(row)) levels.set(row, []);
-    levels.get(row)!.push(def);
-  }
+  const positions = arrange(
+    implicit
+      ? graph.map((def, i) => ({
+          ...def,
+          next: graph[i + 1] ? [{ to: graph[i + 1].id }] : [],
+        }))
+      : graph,
+  );
+  const levels = new Map<number, number>();
+  for (const { y } of positions.values())
+    levels.set(y, (levels.get(y) ?? 0) + 1);
   const nodes: Card[] = graph.map((def) => {
     const step = steps.get(def.id)!;
-    const row = rows.get(def.id) ?? 0;
-    const peers = levels.get(row)!;
-    const parallel = peers.length > 1;
+    const fallback = positions.get(step.id)!;
+    const parallel = levels.get(fallback.y)! > 1;
     const width = parallel ? 212 : 275;
-    const x =
-      (peers.indexOf(def) - (peers.length - 1) / 2) * (width + 14) - width / 2;
     return {
       id: step.id,
       type: "step",
@@ -157,7 +157,10 @@ export function RunGraph({
       // An approval can replace the controlled nodes before the first resize
       // callback. Seed both dimensions so the cards stay visible until measured.
       initialHeight: parallel ? 82 : 54,
-      position: def.position ?? { x, y: row * 102 },
+      position: {
+        x: def.position?.x ?? fallback.x + (222 - width) / 2,
+        y: def.position?.y ?? fallback.y,
+      },
       className: parallel ? "parallel" : "",
       data: {
         name: def.name ?? capitalize(step.id),
@@ -184,22 +187,12 @@ export function RunGraph({
           {run.steps.length} complete
         </small>
       </div>
-      <ReactFlow
+      <Canvas
+        runId={run.id}
         nodes={nodes}
         edges={edges}
         nodeTypes={nodeTypes}
-        fitView
-        fitViewOptions={{ maxZoom: 1, padding: 0.08 }}
-        minZoom={0.1}
-        nodesDraggable={false}
-        nodesConnectable={false}
-        elementsSelectable={false}
-        nodesFocusable={false}
-        edgesFocusable={false}
-        deleteKeyCode={null}
-      >
-        <Controls showInteractive={false} />
-      </ReactFlow>
+      />
       <ReviewGraph stream={events.filter((e) => e.stepId === selected)} />
       {batch && !restricted(batch) && (
         <ParallelBranches batch={batch} status={run.status} />
