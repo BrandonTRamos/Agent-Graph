@@ -30,15 +30,34 @@ See the [Linux acceptance report](acceptance.md) for the performance exercise, r
 
 ## Install and start automatically
 
+### Ubuntu 24.04 with restricted user namespaces
+
+Use the root-owned runtime on a stock installation. The user service still runs as the signed-in user. The AppArmor profile attaches only to the fixed service executable. The system bubblewrap launcher inherits namespace creation rights. Other executed programs receive an additional stacked profile that denies user namespaces. The kernel's system-wide restriction stays enabled. The service's own bubblewrap, capability, no-new-privileges and seccomp checks still apply. The desktop and MCP adapter have no profile exception.
+
+1. Build as an ordinary user. Confirm Node 22.24.0. Keep the test client out of this installation. Tests that launch service binaries directly from a writable build directory require a separate test Host that already permits user namespaces.
+2. As administrator, create a private staging directory with `install -d -m700 /root/agent-graph-release`. Copy the reviewed `scripts/install-ubuntu-runtime.sh`, `packaging/agent-graph.apparmor`, and the production `agent-graph`, `agent-graph-service` and `agent-graph-mcp` release binaries there. Copy the actual Node executable as `agent-graph-node`. Use regular root-owned files without group or other write permissions. Verify all six files in the private staging directory against the trusted release before proceeding. Never run the installer as root from a user-writable checkout.
+3. As administrator, run `cd /root/agent-graph-release && sh ./install-ubuntu-runtime.sh`. This installs the binaries under `/opt/agent-graph` and loads `/etc/apparmor.d/agent-graph-service`. The administrator never starts a root service. For updates, stop the user unit and close the desktop before replacing the runtime.
+4. Back in the matching checkout as the desktop user, run `scripts/install.sh --ubuntu`. It creates local binary links, installs the launcher and starts the unit using the absolute root-owned path. Use the linger and status commands below. Reopen the desktop after upgrades so its executable matches the service's pinned client identity.
+5. Verify `cat /proc/$(systemctl --user show agent-graph.service -p MainPID --value)/attr/current` reports `agent-graph-service (enforce)`. In a disposable Project, run a Read-only Command with `["cat","/proc/self/attr/current"]`. Its label must include both `agent-graph-payload` and `agent-graph-service` in enforce mode. Check that `cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns` still reports 1. If these checks fail, stop and inspect AppArmor status and kernel audit messages. Do not attach exceptions to a writable executable.
+
+The Host owner controls the service account, binaries and configuration. This profile grants no root identity and does not defend against a compromised owner or administrator. Linger needs the user's home at boot. To uninstall this runtime, disable and stop all affected user units, close the clients and have the administrator unload the specific profile with `apparmor_parser -R /etc/apparmor.d/agent-graph-service` before removing that file and the four installed binaries. Keep project data and history.
+
+### Hosts already permitting unprivileged user namespaces
+
 ```sh
 scripts/install.sh
+```
+
+### Automatic start for either installation
+
+```sh
 loginctl enable-linger "$USER"
 loginctl show-user "$USER" -p Linger
 systemctl --user is-enabled agent-graph.service
 systemctl --user status agent-graph.service
 ```
 
-The installer copies the desktop, service and [MCP adapter](mcp.md) into `~/.local/bin`, registers a desktop launcher, enables the systemd user unit and restarts it. Reinstalling keeps your data. Linger starts your user manager at boot and keeps it running after logout. This applies to all your enabled user services and may require administrator authorization. Check for `Linger=yes` and an enabled, active unit. Without linger, automatic start waits for login. The home directory must be available at boot.
+The per-user installer copies the desktop, service and [MCP adapter](mcp.md) into `~/.local/bin`, registers a desktop launcher, enables the systemd user unit and restarts it. Reinstalling keeps your data. Linger starts your user manager at boot and keeps it running after logout. This applies to all your enabled user services and may require administrator authorization. Check for `Linger=yes` and an enabled, active unit. Without linger, automatic start waits for login. The home directory must be available at boot.
 
 1. Launch **Agent Graph** from the application menu or run `~/.local/bin/agent-graph`. Choose a duration and select **Start Run**. Note the Run ID.
 2. Close the desktop while the wait is active. Reopen after its deadline. Select the Run under **Recent runs** and inspect both Steps. Verify the same Run, timestamps, output and single completion in Activity.
@@ -111,4 +130,4 @@ Enable Linux notifications in Preferences for each Workflow. The desktop saves t
 
 ### Ubuntu sandbox prerequisite
 
-On Ubuntu 24.04 a working `bwrap --version` alone does not establish that unprivileged user namespaces work. In a clean guest AppArmor denied the namespace capabilities and Developer failed before running the command. Check the kernel audit log and the [reboot exercise](acceptance.md#fresh-installation). A Host administrator can scope user-namespace permission to a dedicated root-owned service installation. Keep the global restriction enabled. A profile attached to a user-writable executable would extend trust to any replacement at that path. Do not grant system-wide exceptions or disable sandbox checks.
+On Ubuntu 24.04 a working `bwrap --version` alone does not establish that unprivileged user namespaces work. Use the [root-owned runtime](#ubuntu-2404-with-restricted-user-namespaces) and see the [reboot exercise](acceptance.md#fresh-installation).
