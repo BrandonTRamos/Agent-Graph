@@ -1,0 +1,48 @@
+{
+  "version": 1,
+  "name": "Review decision",
+  "inputs": {
+    "type": "object",
+    "properties": {
+      "issue": { "type": "integer", "minimum": 1, "title": "Issue number" },
+      "approved": { "type": "boolean", "title": "Approved" }
+    },
+    "required": ["issue", "approved"],
+    "additionalProperties": false
+  },
+  "steps": [
+    {
+      "id": "review",
+      "waitSeconds": 2,
+      "result": { "ok": "{{ inputs.approved }}" },
+      "outputs": {
+        "type": "object",
+        "properties": { "ok": { "type": "boolean" } },
+        "required": ["ok"]
+      },
+      "next": [
+        { "to": "ready", "when": { "ref": "steps.review.outputs.ok", "equals": true } },
+        { "to": "fix" }
+      ]
+    },
+    {
+      "id": "ready",
+      "result": { "message": "Ready for delivery" },
+      "outputs": {
+        "type": "object",
+        "properties": { "message": { "type": "string" } },
+        "required": ["message"]
+      }
+    },
+    {
+      "id": "fix",
+      "prompt": "Revise the change for issue {{ inputs.issue }}.",
+      "result": { "message": "Changes requested" },
+      "outputs": {
+        "type": "object",
+        "properties": { "message": { "type": "string" } },
+        "required": ["message"]
+      }
+    }
+  ]
+}

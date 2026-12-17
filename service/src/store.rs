@@ -34,16 +34,30 @@ impl Store {
         if !(1..=86400).contains(&seconds) {
             return Ok(json!({"error":"Wait must be 1 to 86400 whole seconds"}));
         }
+        self.create(|id, host, at| {
+            let run = Run::start(id, host, at, seconds);
+            let events = vec![run.event("started", at)];
+            (run, events)
+        })
+    }
+
+    pub fn start_workflow(&mut self, snapshot: crate::workflow::Snapshot) -> Result<Value> {
+        self.create(|id, host, at| Run::workflow(id, host, at, snapshot))
+    }
+
+    fn create(
+        &mut self,
+        start: impl FnOnce(i64, String, i64) -> (Run, Vec<Value>),
+    ) -> Result<Value> {
         let tx = self.0.transaction()?;
         tx.execute("INSERT INTO runs(state) VALUES ('{}')", [])?;
         let at = now();
-        let run = Run::start(
+        let (run, events) = start(
             tx.last_insert_rowid(),
             hostname::get()?.to_string_lossy().into(),
             at,
-            seconds,
         );
-        Self::save(&tx, &run, vec![run.event("started", at)])?;
+        Self::save(&tx, &run, events)?;
         tx.commit()?;
         Ok(json!({"run":run}))
     }

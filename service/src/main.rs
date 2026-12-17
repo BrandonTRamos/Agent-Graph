@@ -1,5 +1,6 @@
 mod run;
 mod store;
+mod workflow;
 
 use agent_graph_api::{Operation, state_dir};
 use anyhow::{Context, Result};
@@ -85,15 +86,21 @@ async fn serve(stream: UnixStream, service: Arc<Service>) -> Result<()> {
             }
         }
     } else {
-        let reply = {
-            let mut store = service.store.lock().unwrap();
-            match op {
-                Operation::Start { seconds } => store.start(seconds)?,
-                Operation::Pause { id }
-                | Operation::Cancel { id }
-                | Operation::Retry { id }
-                | Operation::Resume { id } => store.intervene(id, op)?,
-                Operation::Watch { .. } => unreachable!(),
+        let reply = match op {
+            Operation::Start { seconds } => service.store.lock().unwrap().start(seconds)?,
+            Operation::Pause { id }
+            | Operation::Cancel { id }
+            | Operation::Retry { id }
+            | Operation::Resume { id } => service.store.lock().unwrap().intervene(id, op)?,
+            Operation::Watch { .. } => unreachable!(),
+            Operation::WorkflowSchema => workflow::schema(),
+            Operation::LoadWorkflow { .. }
+            | Operation::SaveWorkflow { .. }
+            | Operation::StartWorkflow { .. } => {
+                let owner = service.clone();
+                tokio::task::spawn_blocking(move || owner.workflow_action(op))
+                    .await?
+                    .unwrap_or_else(|e| json!({"error":format!("{e:#}")}))
             }
         };
         if reply.get("run").is_some() {

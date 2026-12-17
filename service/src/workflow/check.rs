@@ -1,0 +1,179 @@
+use anyhow::{Context, Result, bail, ensure};
+use serde_json::Value;
+use std::collections::{HashMap, HashSet, VecDeque};
+
+pub fn instance(schema: &Value, data: &Value) -> Result<()> {
+    let validator = jsonschema::validator_for(schema)?;
+    if let Err(error) = validator.validate(data) {
+        bail!("{}: {error}", error.instance_path());
+    }
+    Ok(())
+}
+
+fn record(schema: &Value) -> Result<()> {
+    jsonschema::validator_for(schema)?;
+    for key in schema["required"].as_array().into_iter().flatten() {
+        ensure!(
+            schema["properties"].get(key.as_str().unwrap()).is_some(),
+            "Undeclared required field {key}"
+        );
+    }
+    Ok(())
+}
+
+fn compatible(from: &Value, to: &Value) -> bool {
+    from == to || (from == "integer" && to == "number")
+}
+
+#[derive(Clone, Default)]
+struct Availability<'a> {
+    possible: HashMap<String, &'a Value>,
+    certain: HashSet<String>,
+}
+
+impl<'a> Availability<'a> {
+    fn declare(&mut self, prefix: &str, schema: &'a Value) {
+        for (key, field) in schema["properties"].as_object().unwrap() {
+            self.possible.insert(format!("{prefix}.{key}"), field);
+        }
+        for key in schema["required"].as_array().into_iter().flatten() {
+            self.certain
+                .insert(format!("{prefix}.{}", key.as_str().unwrap()));
+        }
+    }
+
+    fn merge(&mut self, other: Self) {
+        self.possible.extend(other.possible);
+        self.certain.retain(|key| other.certain.contains(key));
+    }
+
+    fn check(&self, text: &str, target: Option<&Value>) -> Result<()> {
+        let reference = super::Reference::parse(text)?;
+        let path = reference.path;
+        let schema = self
+            .possible
+            .get(path)
+            .with_context(|| format!("Unknown or unavailable reference {path}"))?;
+        if let Some(target) = target {
+            ensure!(
+                compatible(&schema["type"], &target["type"]),
+                "Incompatible reference {path}"
+            );
+        }
+        if let Some(value) = reference.fallback {
+            instance(schema, &value).context("Incompatible fallback")?;
+            if let Some(target) = target {
+                instance(target, &value).context("Incompatible fallback")?;
+            }
+        } else {
+            ensure!(
+                self.certain.contains(path),
+                "{path} may be missing. Add an exists guard or a fallback."
+            );
+        }
+        Ok(())
+    }
+}
+
+pub fn graph(definition: &Value, files: &super::Files) -> Result<()> {
+    record(&definition["inputs"]).context("inputs")?;
+    let steps = definition["steps"].as_array().unwrap();
+    let mut ids = HashMap::new();
+    for (i, step) in steps.iter().enumerate() {
+        let id = step["id"].as_str().unwrap();
+        ensure!(ids.insert(id, i).is_none(), "Step {id}.id: duplicate Step");
+        record(&step["outputs"]).with_context(|| format!("Step {id}.outputs"))?;
+    }
+    let mut incoming = vec![0; steps.len()];
+    for step in steps {
+        let id = step["id"].as_str().unwrap();
+        if let Some(edges) = step["next"].as_array() {
+            for (n, edge) in edges.iter().enumerate() {
+                let to = edge["to"].as_str().unwrap();
+                let dest = ids
+                    .get(to)
+                    .with_context(|| format!("Step {id}.next[{n}].to: unknown Step {to}"))?;
+                ensure!(
+                    edge.get("when").is_some() || n + 1 == edges.len(),
+                    "Step {id}.next[{n}]: default must be last"
+                );
+                incoming[*dest] += 1;
+            }
+        }
+    }
+    // Only the first Step is an entry point. Visit joins once all paths are known.
+    let mut ready = VecDeque::new();
+    if incoming[0] == 0 {
+        ready.push_back(0);
+    }
+    let mut visited = HashSet::new();
+    let mut paths = vec![None; steps.len()];
+    let mut initial = Availability::default();
+    initial.declare("inputs", &definition["inputs"]);
+    paths[0] = Some(initial);
+    while let Some(index) = ready.pop_front() {
+        visited.insert(index);
+        let step = &steps[index];
+        let id = step["id"].as_str().unwrap();
+        let mut fields = paths[index].take().unwrap();
+        super::map_result(
+            &step["result"],
+            &step["outputs"],
+            &format!("Step {id}.result"),
+            &|text, target| {
+                fields.check(text, Some(target))?;
+                Ok(Value::Null)
+            },
+        )?;
+        if let Some(text) = super::prompt(step, files) {
+            super::interpolate(text, |reference| {
+                fields.check(reference, None)?;
+                Ok(String::new())
+            })
+            .with_context(|| format!("Step {id}.prompt"))?;
+        }
+        fields.declare(&format!("steps.{id}.outputs"), &step["outputs"]);
+        for (n, edge) in step["next"].as_array().into_iter().flatten().enumerate() {
+            let mut branch = fields.clone();
+            if let Some(rule) = edge.get("when") {
+                let path = rule["ref"].as_str().unwrap();
+                let field = format!("Step {id}.next[{n}].when");
+                let schema = fields
+                    .possible
+                    .get(path)
+                    .with_context(|| format!("{field}: unavailable reference {path}"))?;
+                if rule.get("exists").is_some() {
+                    branch.certain.insert(path.into());
+                } else {
+                    if let Some(fallback) = rule.get("fallback") {
+                        instance(schema, fallback).with_context(|| format!("{field}.fallback"))?;
+                    } else {
+                        ensure!(
+                            fields.certain.contains(path),
+                            "{field}: {path} may be missing"
+                        );
+                    }
+                    instance(schema, &rule["equals"]).context(field)?;
+                }
+            }
+            let dest = ids[edge["to"].as_str().unwrap()];
+            if let Some(previous) = &mut paths[dest] {
+                previous.merge(branch);
+            } else {
+                paths[dest] = Some(branch);
+            }
+            incoming[dest] -= 1;
+            if incoming[dest] == 0 {
+                ready.push_back(dest);
+            }
+        }
+    }
+    for (n, step) in steps.iter().enumerate() {
+        ensure!(
+            visited.contains(&n),
+            "Step {}.next: cycle or unreachable Step",
+            step["id"]
+        );
+    }
+    Ok(())
+}

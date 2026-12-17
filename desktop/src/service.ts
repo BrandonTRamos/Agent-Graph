@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { invoke, Channel } from "@tauri-apps/api/core";
 
-type Status = "running" | "paused" | "succeeded" | "cancelled";
+type Status = "running" | "paused" | "succeeded" | "cancelled" | "failed";
 interface Attempt {
   number: number;
   startedAt: number;
@@ -9,10 +9,15 @@ interface Attempt {
   finishedAt: number | null;
   status: Status;
   output: string | null;
+  outputs?: Record<string, unknown>;
+  prompt?: string;
+  error?: string;
 }
 export interface Run {
   id: number;
   seconds: number;
+  current?: number;
+  snapshot?: { definition: { name: string } };
   status: Status;
   coordinator: string;
   remainingEffects: string[] | null;
@@ -27,6 +32,8 @@ export interface Activity {
   stepId: string;
   attempt: number;
   kind: string;
+  conditions?: unknown[];
+  to?: string;
   remainingEffects?: string[];
 }
 interface Snapshot {

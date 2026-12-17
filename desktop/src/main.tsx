@@ -12,6 +12,7 @@ import {
 } from "lucide-react";
 import { useService, type Run, type Activity, type Action } from "./service";
 import "./style.css";
+import { WorkflowForm } from "./WorkflowForm";
 
 const labels: Record<string, string> = {
   paused: "Run paused",
@@ -19,7 +20,9 @@ const labels: Record<string, string> = {
   cancelled: "Run cancelled",
   retried: "Run retried",
   started: "Run started",
-  stepSucceeded: "Wait finished",
+  stepSucceeded: "Step finished",
+  failed: "Step failed",
+  routed: "Route selected",
   succeeded: "Run succeeded",
 };
 const capitalize = (value: string) => value[0].toUpperCase() + value.slice(1);
@@ -54,6 +57,7 @@ const actions: Record<Run["status"], Action[]> = {
   running: ["pause", "cancel"],
   paused: ["resume", "cancel"],
   cancelled: ["retry"],
+  failed: ["retry"],
   succeeded: [],
 };
 
@@ -74,7 +78,11 @@ function Steps({ run }: { run: Run }) {
           </div>
           {step.attempts.length === 0 && (
             <p>
-              {run.status === "cancelled" ? "Not started" : "Waiting to start"}
+              {run.status === "succeeded"
+                ? "Skipped"
+                : run.status === "running"
+                  ? "Waiting to start"
+                  : "Not started"}
             </p>
           )}
           {step.attempts.map((a) => (
@@ -88,6 +96,14 @@ function Steps({ run }: { run: Run }) {
                 {a.finishedAt ? "Ended" : "Due"}{" "}
                 <Time at={a.finishedAt ?? a.dueAt} />
               </p>
+              {a.error && <p role="alert">{a.error}</p>}
+              {a.prompt && <p>{a.prompt}</p>}
+              {a.outputs && (
+                <div className="output">
+                  <span>Outputs</span>
+                  {JSON.stringify(a.outputs)}
+                </div>
+              )}
               {a.output && (
                 <div className="output">
                   <span>Output</span> {a.output}
@@ -114,6 +130,11 @@ function Timeline({ events }: { events: Activity[] }) {
             <Time at={event.at} />
             <strong>
               {labels[event.kind] ?? event.kind}
+              {event.kind === "routed" &&
+                " · " +
+                  JSON.stringify(event.conditions) +
+                  " → " +
+                  (event.to ?? "End")}
               {event.remainingEffects?.length === 0 &&
                 " · No remaining effects"}
             </strong>
@@ -150,7 +171,9 @@ function Dashboard() {
               onClick={() => select(r.id)}
             >
               <span className="row">
-                <strong>Wait · {r.seconds} s</strong>
+                <strong>
+                  {r.snapshot?.definition.name ?? "Wait · " + r.seconds + " s"}
+                </strong>
                 <code className="end">#{r.id}</code>
               </span>
               <Status value={r.status} />
@@ -164,6 +187,7 @@ function Dashboard() {
       <main>
         <header>
           <h1>Dashboard</h1>
+          <WorkflowForm disabled={disabled} onStart={select} />
           <form
             onSubmit={async (e) => {
               e.preventDefault();
@@ -218,10 +242,11 @@ function Dashboard() {
             </div>
             {run.status === "paused" && (
               <p className="notice">
-                {run.steps[0].attempts.at(-1)?.status === "running"
+                {run.steps[run.current ?? 0].attempts.at(-1)?.status ===
+                "running"
                   ? "Wait still running. "
                   : ""}
-                Resume to allow the report Step to start.
+                Resume to allow the next Step to start.
               </p>
             )}
             {run.remainingEffects && (

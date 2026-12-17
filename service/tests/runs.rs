@@ -23,6 +23,7 @@ impl Drop for Service {
 fn launch(state: &TempDir) -> Service {
     let mut child = Command::new(env!("CARGO_BIN_EXE_agent-graph-service"))
         .env("XDG_STATE_HOME", state.path())
+        .env("XDG_CONFIG_HOME", state.path())
         .stdout(Stdio::piped())
         .spawn()
         .unwrap();
@@ -255,3 +256,6 @@ async fn expired_wait_recovers_before_reconnect_without_repeating_finished_steps
     assert_eq!(retry["run"]["steps"][0], run["steps"][0]);
     assert_eq!(retry["run"]["steps"][1]["attempts"][0]["number"], 1);
 }
+
+#[path = "runs/workflows.rs"]
+mod workflows;

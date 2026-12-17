@@ -7,15 +7,49 @@ use std::{env, path::PathBuf};
 use tokio::net::UnixStream;
 use tokio_tungstenite::{WebSocketStream, client_async, tungstenite::Message};
 
+/// Omitting project selects the user's Global Workflow directory.
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Source {
+    pub project: Option<PathBuf>,
+    pub file: String,
+}
+
 #[derive(Deserialize, Serialize)]
 #[serde(tag = "op", rename_all = "camelCase", deny_unknown_fields)]
 pub enum Operation {
-    Start { seconds: u32 },
-    Watch { after: i64 },
-    Pause { id: i64 },
-    Cancel { id: i64 },
-    Retry { id: i64 },
-    Resume { id: i64 },
+    WorkflowSchema,
+    StartWorkflow {
+        source: Source,
+        inputs: Value,
+        revision: Option<String>,
+    },
+    LoadWorkflow {
+        source: Source,
+    },
+    SaveWorkflow {
+        source: Source,
+        definition: Value,
+        revision: Option<String>,
+    },
+    Start {
+        seconds: u32,
+    },
+    Watch {
+        after: i64,
+    },
+    Pause {
+        id: i64,
+    },
+    Cancel {
+        id: i64,
+    },
+    Retry {
+        id: i64,
+    },
+    Resume {
+        id: i64,
+    },
 }
 
 pub fn state_dir() -> Result<PathBuf> {

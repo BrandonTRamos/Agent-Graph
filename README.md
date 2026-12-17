@@ -4,6 +4,8 @@ Agent Graph is a native application in development for coordinating coding agent
 
 **[Build and install on Linux](docs/linux.md)** to try the first Workflow. Start a wait, close the app, and return to inspect the completed Run. You can also pause, resume, cancel and retry.
 
+[Run a conditional Workflow](docs/workflows.md) from a Global or Project definition with typed inputs and inspect the selected path.
+
 The [glossary](GLOSSARY.md) defines the shared vocabulary, and the [architecture decisions](docs/adr/) record the design and its trade-offs.
 
 Read the [MVP1 specification](docs/specs/mvp1.md) for the Linux release, from a GitHub issue through parallel review, CI, merge, and verified deployment. [Issue #6](https://github.com/BrandonTRamos/Agent-Graph/issues/6) tracks delivery.

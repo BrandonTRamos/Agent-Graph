@@ -1,0 +1,39 @@
+"""Drive a generated input form against a real Global Workflow."""
+import json
+
+
+def exercise_workflow_form(app, home):
+    folder = home / ".config/agent-graph/workflows"
+    folder.mkdir(parents=True, exist_ok=True)
+    fields = {
+        "issue": {"type": "integer", "title": "Issue number", "minimum": 1, "const": 42},
+        "publish": {"type": "boolean", "title": "Publish now", "const": False},
+        "tags": {"type": "array", "items": {"type": "string"}, "const": ["release"]},
+    }
+    schema = {"type": "object", "properties": fields, "required": list(fields)}
+    workflow = {
+        "version": 1, "name": "Release checklist", "inputs": schema,
+        "steps": [{
+            "id": "prepare", "outputs": schema,
+            "result": {k: "{{ inputs." + k + " }}" for k in fields},
+        }],
+    }
+    (folder / "release.workflow.json").write_text(json.dumps(workflow))
+
+    def fill(name, text):
+        field = app.element(f"//*[@name='{name}']")
+        app.call(field + "/value", {"text": text})
+
+    app.click("Open Workflow")
+    fill("file", "release.workflow.json")
+    app.click("Load Workflow")
+    app.expect("Release checklist", "Issue number", "Publish now")
+    fill("issue", "42")
+    app.call(app.element("//select[@name='publish']/option[@value='false']") + "/click", {})
+    fill("tags", "invalid")
+    app.click("Start Workflow")
+    app.expect("tags must be valid JSON")
+    app.call(app.element("//textarea[@name='tags']") + "/clear", {})
+    fill("tags", '["release"]')
+    app.click("Start Workflow")
+    app.expect("Run #3", "Succeeded", "Release checklist")
