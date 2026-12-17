@@ -130,12 +130,34 @@ impl super::Service {
                 Ok(reply)
             }
             Operation::StartWorkflow {
+                trigger,
                 source,
                 inputs,
                 revision,
             } => {
-                let snapshot = capture(source, inputs, revision)?;
-                self.admit(snapshot, &actor, grant)
+                let snapshot = if let Some(id) = &trigger {
+                    let mut snapshot = read(&source, &mut vec![])?;
+                    ensure!(
+                        revision.is_none_or(|r| r == snapshot.revision),
+                        "Workflow revision changed. Reload before starting."
+                    );
+                    let kind = if grant.is_some() { "agent" } else { "manual" };
+                    let rule = snapshot.definition["triggers"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .find(|r| r["id"] == *id && r["kind"] == kind)
+                        .context("No matching Trigger for this caller")?;
+                    ensure!(inputs.is_object(), "Expected event object");
+                    let mapped = crate::triggers::map(rule, &inputs)?
+                        .context("Event did not match Trigger filter")?;
+                    snapshot.validate_inputs(&mapped)?;
+                    snapshot.inputs = mapped;
+                    snapshot
+                } else {
+                    capture(source, inputs, revision)?
+                };
+                self.admit(snapshot, &actor, grant, trigger)
             }
             _ => unreachable!(),
         }

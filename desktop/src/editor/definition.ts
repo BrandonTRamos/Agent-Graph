@@ -74,7 +74,19 @@ export interface Step {
   next?: Route[];
 }
 
+export interface Trigger {
+  id: string;
+  kind: "schedule" | "github" | "workflow" | "webhook" | "manual" | "agent";
+  filter?: unknown;
+  inputs: unknown;
+  file?: string;
+  repository?: string;
+  everySeconds?: number;
+}
+
 export interface Definition {
+  triggers?: Trigger[];
+  overlap?: { policy: string; groupBy?: string[] };
   outputs?: Schema;
   result?: Record<string, unknown>;
   layout?: { collapsedGroups?: string[] };

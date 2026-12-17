@@ -114,7 +114,18 @@ export interface Step extends Visibility, Definition {
   host: string;
   attempts: Attempt[];
 }
+export interface TriggerActivity {
+  id?: number;
+  trigger?: string;
+  sourceKind: string;
+  source: { file: string; project?: string };
+  status: string;
+  reason: string;
+  runId?: number;
+}
+
 export interface Activity extends Visibility {
+  request?: TriggerActivity;
   data?: unknown;
   github?: unknown;
   callPath?: {

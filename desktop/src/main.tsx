@@ -135,7 +135,7 @@ function App() {
               <option key={name}>{name}</option>
             ))}
           </select>
-          <WorkflowForm disabled={disabled} onStart={open} />
+          <WorkflowForm events={events} disabled={disabled} onStart={open} />
           <form
             onSubmit={async (e) => {
               e.preventDefault();

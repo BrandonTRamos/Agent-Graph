@@ -226,7 +226,129 @@ async fn workflow_events_select_success_or_failure_and_map_typed_inputs() {
             f["runs"][0]["snapshot"]["inputs"]["repo"] == status
         })
         .await;
+        let history = request(&state, json!({"op":"watch","after":0})).await;
+        let events = history["events"].as_array().unwrap();
+        let outcome = events
+            .iter()
+            .position(|e| e["runId"] == r["run"]["id"] && e["kind"] == status)
+            .unwrap();
+        let triggered = events
+            .iter()
+            .position(|e| {
+                e["request"]["trigger"] == status && e["request"]["status"] == "requested"
+            })
+            .unwrap();
+        assert!(
+            outcome < triggered,
+            "The upstream outcome should precede the downstream request"
+        );
         assert_eq!(frame["runs"][0]["snapshot"]["inputs"]["issue"], issue);
         assert_eq!(frame["runs"][0]["status"], "paused");
+    }
+}
+
+#[tokio::test]
+async fn only_authenticated_valid_distinct_webhooks_can_request_a_run() {
+    use std::{fs, net::TcpListener, os::unix::fs::PermissionsExt};
+    let state = TempDir::new().unwrap();
+    let addr = TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap();
+    let service = launch(&state);
+    let mut def = definition("parallel");
+    def["triggers"] = json!([{"kind":"webhook","id":"ticket","filter":{"action":"open"},"inputs":{"repo":"{{event.repo}}","issue":"{{event.issue}}"}}]);
+    let rev = save(&state, def).await;
+    enable(&state, source(), rev).await;
+    assert!(std::net::TcpStream::connect(addr).is_err());
+    drop(service);
+    let secret = "disposable-test-only-dummy-auth-value";
+    let file = state.path().join("agent-graph/webhooks.json");
+    fs::write(
+        &file,
+        json!({"listen":addr,"routes":[{"source":source(),"trigger":"ticket","secret":secret}]})
+            .to_string(),
+    )
+    .unwrap();
+    fs::set_permissions(file, fs::Permissions::from_mode(0o600)).unwrap();
+    let _service = launch(&state);
+    let client: ureq::Agent = ureq::Agent::config_builder()
+        .proxy(None)
+        .http_status_as_error(false)
+        .build()
+        .into();
+    let post = |path: &str, key: &str, payload: &str| {
+        client
+            .post(format!("http://{addr}/{path}"))
+            .header("Authorization", format!("Bearer {key}"))
+            .header("X-Delivery-Id", "123")
+            .header("Content-Type", "application/json")
+            .send(payload)
+            .unwrap()
+            .status()
+            .as_u16()
+    };
+    let event = r#"{"action":"open","repo":"test/demo","issue":9}"#;
+    assert_eq!(post("control", secret, event), 404);
+    assert_eq!(post("events", "wrong", event), 401);
+    assert_eq!(post("events", secret, "{"), 400);
+    assert_eq!(post("events", secret, r#"{"op":"watch","after":0}"#), 204);
+    assert_eq!(
+        post(
+            "events",
+            secret,
+            r#"{"action":"open","repo":"a","issue":"bad"}"#
+        ),
+        400
+    );
+    assert_eq!(
+        request(&state, json!({"op":"watch","after":0})).await["events"],
+        json!([])
+    );
+    assert_eq!(post("events", secret, event), 202);
+    assert_eq!(post("events", secret, event), 204);
+    let frame = until(&state, |f| f["runs"][0]["status"] == "paused").await;
+    assert_eq!(
+        frame["runs"][0]["snapshot"]["inputs"],
+        json!({"repo":"test/demo","issue":9})
+    );
+    assert!(!frame.to_string().contains(secret));
+}
+
+#[tokio::test]
+async fn retry_cannot_revive_the_cancelled_run_alongside_its_replacement() {
+    let state = TempDir::new().unwrap();
+    let _service = launch_at(&state, Some(1000));
+    save(&state, definition("replace")).await;
+    request(&state, start("a", 1)).await;
+    request(&state, start("a", 1)).await;
+    let retry = request(&state, json!({"op":"retry","id":1})).await;
+    assert!(
+        retry["error"]
+            .as_str()
+            .is_some_and(|e| e.contains("active")),
+        "{retry}"
+    );
+}
+
+#[tokio::test]
+async fn invalid_trigger_settings_are_rejected_before_subscription() {
+    let state = TempDir::new().unwrap();
+    let _service = launch(&state);
+    let rule =
+        json!({"kind":"schedule","id":"daily","everySeconds":60,"inputs":{"repo":"a","issue":1}});
+    for rules in [
+        json!([rule, rule]),
+        json!([{"kind":"schedule","id":"bad","everySeconds":1.0,"inputs":{"repo":"a","issue":1}}]),
+        json!([{"kind":"webhook","id":"bad","inputs":{"repo":"a","issue":"{{steps.other.outputs.n}}"}}]),
+    ] {
+        let mut def = definition("parallel");
+        def["triggers"] = rules;
+        let reply = request(
+            &state,
+            json!({"op":"validateWorkflow","source":source(),"definition":def}),
+        )
+        .await;
+        assert!(reply["error"].is_string(), "{reply} for {def}");
     }
 }

@@ -186,6 +186,9 @@ async fn main() -> Result<()> {
             tokio::time::sleep(Duration::from_secs(60)).await;
         }
     });
+    if triggers::listen(service.clone()).await.is_err() {
+        eprintln!("Webhook receiver disabled. Check private webhooks.json and loopback port.");
+    }
     let listener = UnixListener::bind(&socket)?;
     println!("Ready {}", socket.display());
     let scheduler = service.schedule();

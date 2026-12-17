@@ -1,7 +1,10 @@
+mod webhooks;
+pub(crate) use webhooks::listen;
+mod poll;
 mod rules;
 use crate::{Service, Store, approval::Policy, now, workflow::Snapshot};
 use anyhow::{Result, ensure};
-pub(crate) use rules::workflow_finished;
+pub(crate) use rules::{map, workflow_finished};
 use serde_json::{Value, json};
 
 pub fn validate(def: &Value) -> Result<()> {
@@ -27,8 +30,26 @@ fn group(def: &Value, inputs: &Value) -> Vec<Option<Value>> {
 }
 
 impl Store {
+    pub(crate) fn check_retry_group(&self, id: i64) -> Result<()> {
+        if let Some(snapshot) = self.load_run(id)?.snapshot
+            && matches!(
+                snapshot.definition["overlap"]["policy"].as_str(),
+                Some("queue" | "skip" | "replace")
+            )
+        {
+            ensure!(
+                self.matching(&snapshot)?.iter().all(|other| *other == id),
+                "A matching Run is active. Wait before retrying."
+            );
+        }
+        Ok(())
+    }
+
     fn matching(&self, snapshot: &Snapshot) -> Result<Vec<i64>> {
-        let mut q=self.0.prepare("SELECT id,state FROM runs WHERE json_extract(state,'$.status') IN ('running','paused') OR id IN (SELECT id FROM commands)")?;
+        let mut q = self.0.prepare(
+            "SELECT id,state FROM runs WHERE json_extract(state,'$.status') IN ('running','paused')
+             OR id IN (SELECT id FROM commands)",
+        )?;
         let mut ids = vec![];
         let key = group(&snapshot.definition, &snapshot.inputs);
         for row in q.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))? {
@@ -70,7 +91,15 @@ fn enqueue(db: &Connection, request: &Request) -> Result<i64> {
         [serde_json::to_string(request)?],
     )?;
     let id = db.last_insert_rowid();
-    record(db, id, "requested", "Run requested", None)?;
+    let reason = match request.info["sourceKind"].as_str() {
+        Some("schedule") => "Recurring interval due",
+        Some("github") => "New GitHub event matched the filter",
+        Some("workflow") => "Workflow outcome matched the filter",
+        Some("webhook") => "Authenticated delivery matched the filter",
+        Some("agent") => "Agent with Operate access requested a Run",
+        _ => "Desktop user requested a Run",
+    };
+    record(db, id, "requested", reason, None)?;
     Ok(id)
 }
 
@@ -98,7 +127,13 @@ pub(crate) fn finish(
 }
 
 impl Service {
-    pub fn admit(&self, snapshot: Snapshot, actor: &str, grant: Option<&Grant>) -> Result<Value> {
+    pub fn admit(
+        &self,
+        snapshot: Snapshot,
+        actor: &str,
+        grant: Option<&Grant>,
+        trigger: Option<String>,
+    ) -> Result<Value> {
         let _guard = self.admission.lock().unwrap();
         if snapshot.definition.get("overlap").is_none()
             && snapshot.definition.get("triggers").is_none()
@@ -112,7 +147,7 @@ impl Service {
             let id = enqueue(
                 &tx,
                 &Request {
-                    info: json!({"source":snapshot.source,"generation":Policy::load(&tx,&snapshot.key())?.generation,"sourceKind":if grant.is_some(){"agent"}else{"manual"}}),
+                    info: json!({"trigger":trigger,"source":snapshot.source,"generation":Policy::load(&tx,&snapshot.key())?.generation,"sourceKind":if grant.is_some(){"agent"}else{"manual"}}),
                     subscription: None,
                     actor: actor.into(),
                     inputs: snapshot.inputs.clone(),
@@ -154,6 +189,7 @@ impl Service {
                 store.grant(digest)?.authorize(
                     &key,
                     &Operation::StartWorkflow {
+                        trigger: None,
                         source: source.clone(),
                         inputs: request.inputs.clone(),
                         revision: None,
@@ -262,10 +298,11 @@ impl Service {
         self.launch(snapshot, &request.actor, Some(id))
     }
 
-    fn drain_requests(&self) -> Result<()> {
+    fn drain_requests(self: &Arc<Self>) -> Result<()> {
         let _read = self.permissions.read().unwrap();
         let _guard = self.admission.lock().unwrap();
         self.schedules()?;
+        self.poll_repositories()?;
         let ids = {
             let store = self.store.lock().unwrap();
             let mut q = store.0.prepare("SELECT id FROM requests ORDER BY id")?;

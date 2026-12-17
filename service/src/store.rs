@@ -20,6 +20,7 @@ impl Store {
             CREATE TABLE IF NOT EXISTS github_writes(key TEXT PRIMARY KEY);
             CREATE TABLE IF NOT EXISTS commands(id INTEGER PRIMARY KEY, claimed INTEGER NOT NULL DEFAULT 0);
             CREATE TABLE IF NOT EXISTS subscriptions(id INTEGER PRIMARY KEY AUTOINCREMENT, source TEXT NOT NULL, data TEXT NOT NULL, due INTEGER);
+            CREATE TABLE IF NOT EXISTS deliveries(subscription INTEGER REFERENCES subscriptions(id) ON DELETE CASCADE, delivery TEXT, PRIMARY KEY(subscription,delivery));
             CREATE TABLE IF NOT EXISTS requests(id INTEGER PRIMARY KEY AUTOINCREMENT, data TEXT NOT NULL, queued INTEGER DEFAULT 0);
             CREATE TABLE IF NOT EXISTS events (seq INTEGER PRIMARY KEY, event TEXT NOT NULL);
         ")?;
@@ -37,6 +38,9 @@ impl Store {
         } else if run.status == crate::run::Status::Cancelled {
             tx.execute("DELETE FROM commands WHERE id=? AND claimed=0", [run.id])?;
         }
+        for event in &events {
+            tx.execute("INSERT INTO events(event) VALUES (?)", [event.to_string()])?;
+        }
         if matches!(
             run.status,
             crate::run::Status::Succeeded | crate::run::Status::Failed
@@ -47,9 +51,6 @@ impl Store {
             )
         }) {
             crate::triggers::workflow_finished(tx, run)?;
-        }
-        for event in events {
-            tx.execute("INSERT INTO events(event) VALUES (?)", [event.to_string()])?;
         }
         Ok(())
     }

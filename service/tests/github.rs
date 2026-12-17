@@ -619,3 +619,128 @@ async fn publish_fix_requires_matching_open_pull_before_touching_its_branch() {
         "{run}"
     );
 }
+
+#[tokio::test]
+async fn repository_poll_ignores_history_filters_events_and_deduplicates_deliveries() {
+    let mut polls = 0;
+    let mut fixture=Fixture::new(move |path,_|{
+        assert_eq!(path,"GET /repos/test/demo/events?per_page=100");
+        polls+=1;
+        let event=|id:&str,action:&str,n:u32|json!({"id":id,"type":"IssuesEvent","repo":{"name":"test/demo"},"payload":{"action":action,"issue":{"number":n}}});
+        if polls==1{ok(json!([event("1","opened",1)]))}
+        else{ok(json!([event("3","closed",3),event("2","opened",2),event("1","opened",1)]))}
+    }).await;
+    let state = &fixture.state;
+    drop(fixture._service);
+    fixture._service = launch_at(state, Some(1000));
+    let source = json!({"project":fixture.repo.path(),"file":"triage.workflow.json"});
+    let def = json!({"name":"Issue","version":1,"inputs":{"type":"object","properties":{"issue":{"type":"integer"}},"required":["issue"]},
+    "triggers":[{"kind":"github","id":"triage","repository":"test/demo","filter":{"type":"IssuesEvent","payload.action":"opened"},"inputs":{"issue":"{{event.payload.issue.number}}"}}],
+    "steps":[{"id":"work","result":{},"outputs":{"type":"object","properties":{}}}]});
+    let save = request(
+        state,
+        json!({"op":"saveWorkflow","source":source,"definition":def}),
+    )
+    .await;
+    request(
+        state,
+        json!({"op":"grant","source":source,"label":"poll","author":false,"level":"operate"}),
+    )
+    .await;
+    let reply = request(
+        state,
+        json!({"op":"setTriggers","source":source,"label":"poll","revision":save["revision"]}),
+    )
+    .await;
+    assert_eq!(reply["enabled"], true, "{reply}");
+    for (at, count) in [(1000, 0), (61000, 1), (121000, 1)] {
+        if at > 1000 {
+            drop(fixture._service);
+            fixture._service = launch_at(state, Some(at))
+        }
+        let mut stream = connect(state, json!({"op":"watch","after":0})).await;
+        loop {
+            let frame = receive(&mut stream).await;
+            assert!(!frame.to_string().contains(SECRET));
+            if frame["events"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|e| e["kind"] == "githubPolled" && e["at"] == at)
+            {
+                break;
+            }
+        }
+        let mut stream = connect(state, json!({"op":"watch","after":0})).await;
+        loop {
+            let frame = receive(&mut stream).await;
+            if frame["runs"].as_array().unwrap().len() < count {
+                continue;
+            }
+            assert_eq!(frame["runs"].as_array().unwrap().len(), count, "{frame}");
+            if count == 1 {
+                assert_eq!(frame["runs"][0]["snapshot"]["inputs"]["issue"], 2);
+                assert_eq!(frame["runs"][0]["status"], "paused");
+                assert!(frame["runs"][0]["workspace"]["path"].is_string());
+            }
+            break;
+        }
+    }
+}
+
+#[tokio::test]
+async fn replace_waits_for_claimed_request_and_only_starts_latest() {
+    use std::sync::mpsc;
+    let (started, checkpoint) = mpsc::channel();
+    let (release, waiting) = mpsc::channel();
+    let mut first = true;
+    let f = Fixture::new(move |path, _| {
+        assert_eq!(path, "GET /repos/test/demo");
+        if first {
+            first = false;
+            started.send(()).unwrap();
+            waiting
+                .recv_timeout(std::time::Duration::from_secs(12))
+                .unwrap();
+        }
+        ok(json!({"full_name":"test/demo","permissions":{"push":true}}))
+    })
+    .await;
+    let source = json!({"project":f.repo.path(),"file":"replace.workflow.json"});
+    let def = json!({"name":"Replace","version":1,"inputs":{"type":"object","properties":{"number":{"type":"integer"}}},"overlap":{"policy":"replace"},
+      "steps":[step("check","readOnly",json!({"action":"readiness"}))]});
+    let saved = request(
+        &f.state,
+        json!({"op":"saveWorkflow","source":source,"definition":def}),
+    )
+    .await;
+    assert!(saved["revision"].is_string(), "{saved}");
+    request(
+        &f.state,
+        json!({"op":"setTrust","source":source,"trust":"trusted"}),
+    )
+    .await;
+    let start = |n| json!({"op":"startWorkflow","source":source,"inputs":{"number":n}});
+    request(&f.state, start(1)).await;
+    checkpoint
+        .recv_timeout(std::time::Duration::from_secs(5))
+        .unwrap();
+    for n in [2, 3] {
+        let reply = request(&f.state, start(n)).await;
+        assert_eq!(reply["request"]["status"], "queued", "{reply}");
+    }
+    let frame = request(&f.state, json!({"op":"watch","after":0})).await;
+    assert_eq!(frame["runs"].as_array().unwrap().len(), 1);
+    assert_eq!(frame["runs"][0]["status"], "cancelled");
+    release.send(()).unwrap();
+    let mut c = connect(&f.state, json!({"op":"watch","after":0})).await;
+    loop {
+        let frame = receive(&mut c).await;
+        if frame["runs"][0]["id"] == 1 {
+            continue;
+        }
+        assert_eq!(frame["runs"][0]["id"], 2);
+        assert_eq!(frame["runs"][0]["snapshot"]["inputs"]["number"], 3);
+        break;
+    }
+}

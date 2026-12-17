@@ -124,8 +124,17 @@ impl Store {
                 grants.push(serde_json::from_str::<Grant>(&row?)?);
             }
         }
+        let automation: Option<String> = tx
+            .query_row(
+                "SELECT grants.label FROM subscriptions
+             JOIN grants ON json_extract(subscriptions.data,'$.digest')=grants.digest
+             WHERE subscriptions.source=? LIMIT 1",
+                [key],
+                |r| r.get(0),
+            )
+            .optional()?;
         tx.commit()?;
-        Ok(json!({"trust":policy.trust,"grants":grants,"token":token}))
+        Ok(json!({"trust":policy.trust,"grants":grants,"token":token,"automation":automation}))
     }
 
     pub(crate) fn grant(&self, hash: &str) -> Result<Grant> {
@@ -173,7 +182,7 @@ impl Store {
 impl Service {
     pub fn action(&self, op: Operation, token: Option<String>) -> Result<Value> {
         // A revocation waits for already authorized operations, including file saves.
-        // The scheduler never takes this lock.
+        // Trigger admission takes the same read lock as interactive starts.
         if matches!(
             op,
             Operation::SetTriggers { .. }
@@ -248,6 +257,7 @@ impl Service {
                         !store.has_command(id)?,
                         "Command still stopping. Wait for cancellation before retrying."
                     );
+                    store.check_retry_group(id)?;
                 }
                 let reply = store.intervene(id, op, &actor)?;
                 if cancel && reply.get("run").is_some() {

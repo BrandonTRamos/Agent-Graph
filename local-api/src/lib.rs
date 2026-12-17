@@ -132,6 +132,7 @@ pub enum Operation {
     },
     WorkflowSchema,
     StartWorkflow {
+        trigger: Option<String>,
         source: Source,
         inputs: Value,
         revision: Option<String>,

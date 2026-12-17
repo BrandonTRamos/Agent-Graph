@@ -9,6 +9,12 @@ pub(super) fn validate(def: &Value) -> Result<()> {
         crate::execution::public_data(rule)?;
         let id = rule["id"].as_str().unwrap();
         ensure!(ids.insert(id), "Duplicate Trigger {id}");
+        if rule["kind"] == "schedule" {
+            ensure!(
+                rule["everySeconds"].is_i64(),
+                "Trigger {id}: enter whole seconds without a decimal point"
+            );
+        }
         for name in def["inputs"]["required"].as_array().into_iter().flatten() {
             ensure!(
                 rule["inputs"].get(name.as_str().unwrap()).is_some(),
@@ -47,7 +53,7 @@ fn field<'a>(event: &'a Value, path: &str) -> Option<&'a Value> {
     })
 }
 
-pub(super) fn map(rule: &Value, event: &Value) -> Result<Option<Value>> {
+pub(crate) fn map(rule: &Value, event: &Value) -> Result<Option<Value>> {
     if rule["filter"]
         .as_object()
         .into_iter()
@@ -74,8 +80,8 @@ pub(super) fn map(rule: &Value, event: &Value) -> Result<Option<Value>> {
 pub(super) struct Subscription {
     pub source: Source,
     pub rule: Value,
-    digest: String,
-    generation: u64,
+    pub(super) digest: String,
+    pub(super) generation: u64,
     config: String,
 }
 
@@ -110,7 +116,10 @@ impl Subscription {
         if matches!(inputs, Ok(None)) {
             return Ok(false);
         }
-        let info = json!({"source":self.source,"generation":self.generation,"sourceKind":self.rule["kind"],"trigger":self.rule["id"]});
+        let info = json!({
+            "source":self.source,"generation":self.generation,
+            "sourceKind":self.rule["kind"],"trigger":self.rule["id"]
+        });
         let req = enqueue(
             db,
             &Request {
@@ -163,7 +172,24 @@ impl Service {
                 let due = match rule["kind"].as_str().unwrap() {
                     "schedule" => Some(now() + rule["everySeconds"].as_i64().unwrap() * 1000),
                     "agent" | "manual" => continue,
-                    "workflow" => None,
+                    "workflow" | "webhook" => None,
+                    "github" => {
+                        let path = snapshot
+                            .source
+                            .project
+                            .as_ref()
+                            .and_then(|p| p.to_str())
+                            .context("GitHub polling requires a Project Workflow")?;
+                        ensure!(
+                            tx.query_row(
+                                "SELECT EXISTS(SELECT 1 FROM projects WHERE path=?)",
+                                [path],
+                                |r| r.get::<_, bool>(0)
+                            )?,
+                            "Register the project before polling"
+                        );
+                        Some(now())
+                    }
                     _ => bail!("Unsupported Trigger"),
                 };
                 let subscription = Subscription {
@@ -190,7 +216,7 @@ impl Service {
         let at = now();
         let tx = store.0.transaction()?;
         let due = tx
-            .prepare("SELECT id,data,due FROM subscriptions WHERE due<=? ORDER BY due,id")?
+            .prepare("SELECT id,data,due FROM subscriptions WHERE due<=? AND json_extract(data,'$.rule.kind')='schedule' ORDER BY due,id")?
             .query_map([at], |r| {
                 Ok((
                     r.get::<_, i64>(0)?,
@@ -261,7 +287,11 @@ pub(crate) fn workflow_finished(db: &Connection, run: &crate::Run) -> Result<()>
     for (id, sub) in workflows(db)? {
         if sub.source.project == snapshot.source.project && sub.rule["file"] == snapshot.source.file
         {
-            sub.deliver(db,id,&json!({"kind":"workflow","file":snapshot.source.file,"status":run.status,"runId":run.id,"inputs":snapshot.inputs,"outputs":run.outputs}))?;
+            let event = json!({
+                "kind":"workflow","file":snapshot.source.file,"status":run.status,
+                "runId":run.id,"inputs":snapshot.inputs,"outputs":run.outputs
+            });
+            sub.deliver(db, id, &event)?;
         }
     }
     Ok(())

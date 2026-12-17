@@ -11,6 +11,8 @@ Choose **Open Workflow**, select the scope, enter the absolute repository direct
 
 For a [registered repository](workspaces.md), use the same checkout root in the Project form. Each Run captures the current Workflow files, including uncommitted edits, and creates a private Workspace from the checked-out local branch tip. Retry keeps both the snapshot and the Workspace. The Projects panel's branch and retention controls apply to **Start project Run** only. Global Workflows and unregistered directories still support data and wait Steps without a Workspace. Managed Workspaces cannot serve as Project directories.
 
+See [Triggers and overlap policies](triggers.md) to schedule Runs, map events and inspect queued requests.
+
 ## Visual editor
 
 1. Choose **Open Workflow**, select Global or Project and enter a filename ending in `.workflow.json`. Choose **New Workflow** for an empty canvas, or **Load Workflow** and **Edit Workflow** to change a file.

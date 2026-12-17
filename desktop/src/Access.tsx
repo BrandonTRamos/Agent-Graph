@@ -1,3 +1,4 @@
+import type { Workflow } from "./editor/definition";
 import { useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { ShieldCheck } from "lucide-react";
@@ -11,6 +12,7 @@ const levels = {
   override: "Override",
 };
 interface Access {
+  automation?: string;
   trust: Trust;
   token?: string;
   grants: { label: string; author: boolean; level: keyof typeof levels }[];
@@ -18,9 +20,11 @@ interface Access {
 
 export function WorkflowAccess({
   source,
+  workflow,
   disabled,
 }: {
   source: { file: string; project?: string };
+  workflow?: Workflow;
   disabled: boolean;
 }) {
   const [access, setAccess] = useState<Access>();
@@ -37,6 +41,16 @@ export function WorkflowAccess({
       const reply = await invoke<Access>("act", {
         operation: { op, source, ...fields },
       });
+      if (op === "setTriggers") {
+        setAccess(
+          (previous) =>
+            previous && {
+              ...previous,
+              automation: fields.label as string | undefined,
+            },
+        );
+        return;
+      }
       setAccess(reply);
       choose(reply.trust);
     } catch (e) {
@@ -94,6 +108,73 @@ export function WorkflowAccess({
               >
                 Save trust
               </button>
+              {workflow &&
+                (access.automation ||
+                  workflow.definition.triggers?.some(
+                    (r) => r.kind !== "manual" && r.kind !== "agent",
+                  )) && (
+                  <>
+                    <h2>Automatic Triggers</h2>
+                    <p>
+                      {access.automation
+                        ? "Bound to " + access.automation
+                        : "Disabled"}{" "}
+                      · Review and enable again after rule changes. Enabling
+                      resets timers and polling history.
+                    </p>
+                    <pre style={{ whiteSpace: "pre-wrap" }}>
+                      {JSON.stringify(
+                        {
+                          triggers: workflow.definition.triggers,
+                          overlap: workflow.definition.overlap,
+                        },
+                        null,
+                        2,
+                      )}
+                    </pre>
+                    <form
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        void action("setTriggers", {
+                          revision: workflow.revision,
+                          label: new FormData(e.currentTarget).get("grant"),
+                        });
+                      }}
+                    >
+                      <label>
+                        Operate grant
+                        <select
+                          name="grant"
+                          required
+                          defaultValue={access.automation ?? ""}
+                        >
+                          <option value="">Choose a grant</option>
+                          {access.grants
+                            .filter((g) =>
+                              ["operate", "override"].includes(g.level),
+                            )
+                            .map((g) => (
+                              <option key={g.label}>{g.label}</option>
+                            ))}
+                        </select>
+                      </label>
+                      <button className="btn">Enable Triggers</button>
+                      {access.automation && (
+                        <button
+                          type="button"
+                          className="btn"
+                          onClick={() =>
+                            action("setTriggers", {
+                              revision: workflow.revision,
+                            })
+                          }
+                        >
+                          Disable Triggers
+                        </button>
+                      )}
+                    </form>
+                  </>
+                )}
               <h2>Agent grants</h2>
               {!access.grants.length && <p>No agent grants</p>}
               {access.grants.map((g) => (
