@@ -80,12 +80,17 @@ impl Github {
             journal.begin("push")?,
             "Push uncertain. Inspect GitHub ref before continuing."
         );
-        let _ = self
+        let response = self
             .http
             .post(url)
             .header("Content-Type", "application/x-git-receive-pack-request")
             .header("Authorization", format!("Basic {basic}"))
             .send(&data[..]);
+        if let Ok(response) = response
+            && let status @ (401 | 403 | 405 | 422) = response.status().as_u16()
+        {
+            journal.refused("push", status)?;
+        }
         ensure!(
             self.remote_head(branch)?.as_deref() == Some(head),
             "Push unconfirmed. Check GitHub ref and permissions."
@@ -134,9 +139,9 @@ impl Github {
                 args.get("pull").is_none() && journal.begin("open")?,
                 "Pull request not found. Verify before continuing."
             );
-            match self.request("POST", "/pulls", Some(create)) {
-                Ok(v) => v,
-                Err(_) => self
+            match journal.write(self, "open", "POST", "/pulls", create)? {
+                Some(v) => v,
+                None => self
                     .find_pull(args)?
                     .context("Pull request creation uncertain. Inspect GitHub.")?,
             }
@@ -195,9 +200,10 @@ impl Github {
             }
         };
         if !applied(&data) && journal.begin("edit")? {
-            data = self
-                .request(method, &endpoint, Some(patch.clone()))
-                .or_else(|_| self.get(&path))?;
+            data = match journal.write(self, "edit", method, &endpoint, patch.clone())? {
+                Some(v) => v,
+                None => self.get(&path)?,
+            };
         }
         let mut out = self.pull_output(&data, args)?;
         ensure!(

@@ -44,6 +44,7 @@ pub(crate) enum Failure {
     InvalidOutput,
     Unsupported,
     Absent,
+    Refused { status: u16 },
     Authentication,
     Network,
     RateLimit { reset_at: i64 },
@@ -57,6 +58,7 @@ impl std::fmt::Display for Failure {
             }
             Self::Interrupted => "Command interrupted. Inspect the retained Workspace before retrying.",
             Self::Unknown => "Outcome unknown. Inspect the external system before resuming.",
+            Self::Refused{status}=>return write!(f,"GitHub refused this write (HTTP {status}). Check permissions and requirements before retrying."),
             Self::Absent => "Verification confirmed that the write did not occur.",
             Self::Authentication => "Authentication failed. Sign in again.",
             Self::Network => "Network request failed",

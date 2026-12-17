@@ -31,6 +31,7 @@ impl Run {
             Some(Failure::InvalidOutput) => ("invalidOutput", None, 1),
             Some(Failure::Unsupported) => ("sessionUnavailable", None, 0),
             Some(Failure::Unknown) => ("unknown", None, 0),
+            Some(Failure::Refused { .. }) => ("refused", None, 0),
             Some(Failure::Absent) => ("network", None, 3),
             Some(Failure::Authentication) => ("authentication", None, 0),
             None if operation.is_some() && category == "invalidOutput" => {

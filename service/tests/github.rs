@@ -584,7 +584,7 @@ async fn uncertain_write_never_repeats_on_operator_retry() {
         json!({"op":"startWorkflow","source":source,"inputs":{}}),
     )
     .await;
-    assert_eq!(replacement["request"]["status"], "failed", "{replacement}");
+    assert_eq!(replacement["request"]["status"], "queued", "{replacement}");
     assert!(
         replacement["request"]["reason"]
             .as_str()
@@ -1005,4 +1005,33 @@ fn receive_pack(server: &std::path::Path, data: Value) {
         .unwrap();
     let result = git.wait_with_output().unwrap();
     assert!(result.status.success(), "{result:?}");
+}
+
+#[tokio::test]
+async fn definitive_refusal_allows_a_guarded_new_attempt() {
+    let mut first = true;
+    let f = Fixture::new(move |route, _| {
+        assert_eq!(route, "POST /repos/test/demo/issues");
+        if std::mem::take(&mut first) {
+            Some((422, json!({"message":"Validation Failed"})))
+        } else {
+            ok(json!({"number":32,"title":"Bug","body":"","state":"open"}))
+        }
+    })
+    .await;
+    f.start(vec![step(
+        "create",
+        "maintainer",
+        json!({"action":"createIssue","title":"Bug"}),
+    )])
+    .await;
+    let run = f.done().await;
+    assert_eq!(run["status"], "failed", "{run}");
+    let retry = request(&f.state, json!({"op":"retry","id":run["id"]})).await;
+    assert!(retry["run"].is_object(), "{retry}");
+    let run = f.done().await;
+    assert_eq!(
+        run["steps"][0]["attempts"][1]["outputs"]["issue"], 32,
+        "{run}"
+    );
 }

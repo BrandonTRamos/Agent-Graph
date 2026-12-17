@@ -35,12 +35,14 @@ impl Github {
     pub(super) fn merge(&self, args: &Value, journal: &Journal) -> Result<Value> {
         let mut out = self.inspect(args)?;
         if out["status"] == "passed" && journal.begin("merge")? {
-            let response = self.request(
+            let response = journal.write(
+                self,
+                "merge",
                 "PUT",
                 &format!("/pulls/{}/merge", args["pull"]),
-                Some(json!({"sha":args["head"]})),
-            );
-            if let Ok(reply) = response
+                json!({"sha":args["head"]}),
+            )?;
+            if let Some(reply) = response
                 && reply["merged"] == true
                 && reply["sha"].as_str().is_some_and(sha)
             {

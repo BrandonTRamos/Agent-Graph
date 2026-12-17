@@ -546,7 +546,7 @@ async fn replace_preserves_an_unresolved_write_for_verification_after_restart() 
     let (write, _lost) = fixture.receive().await;
     assert_eq!(write["action"], "execute");
     let in_flight = request(state, start.clone()).await;
-    assert_eq!(in_flight["request"]["status"], "failed", "{in_flight}");
+    assert_eq!(in_flight["request"]["status"], "queued", "{in_flight}");
     assert_eq!(frame(state).await["runs"][0]["status"], "running");
     drop(service);
     let _service = fixture.launch(2000, "write");
@@ -554,11 +554,18 @@ async fn replace_preserves_an_unresolved_write_for_verification_after_restart() 
     assert_eq!(check["key"], write["key"]);
     let paused = fixture.until("interventionRequired").await;
     let replacement = request(state, start.clone()).await;
-    assert_eq!(replacement["request"]["status"], "failed", "{replacement}");
+    assert_eq!(replacement["request"]["status"], "queued", "{replacement}");
     assert_eq!(frame(state).await["runs"], json!([paused]));
     request(state, json!({"op":"resume","id":1})).await;
     let verified = fixture.reply("verify", json!({"outputs":{"id":42}})).await;
     assert_eq!(verified["key"], write["key"]);
     fixture.until("succeeded").await;
-    assert_eq!(request(state, start).await["run"]["id"], 2);
+    let mut watch = connect(state, json!({"op":"watch","after":0})).await;
+    loop {
+        let msg = receive(&mut watch).await;
+        if msg["runs"][0]["id"] == 2 {
+            assert_eq!(msg["runs"].as_array().unwrap().len(), 2);
+            break;
+        }
+    }
 }

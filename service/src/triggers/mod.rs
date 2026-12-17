@@ -228,6 +228,7 @@ impl Service {
                 previous
             };
             if policy == "replace" && (!active.is_empty() || !previous.is_empty()) {
+                let mut unresolved = false;
                 for &run_id in &active {
                     let mut run = store.load_run(run_id)?;
                     if let Some(digest) = &request.digest {
@@ -236,10 +237,35 @@ impl Service {
                             "Replacement needs Operate for the active Run"
                         );
                     }
-                    ensure!(
-                        !run.uncertain_effect(),
-                        "Verify the external operation before replacing this Run"
-                    );
+                    unresolved |= run.uncertain_effect();
+                }
+                if unresolved {
+                    let tx = store.0.transaction()?;
+                    for prior in previous {
+                        finish(
+                            &tx,
+                            prior,
+                            "skipped",
+                            "Superseded by a newer replacement",
+                            None,
+                        )?;
+                    }
+                    let reply = if tx
+                        .execute("UPDATE requests SET queued=1 WHERE id=? AND queued=0", [id])?
+                        == 1
+                    {
+                        record(
+                            &tx,
+                            id,
+                            "queued",
+                            "Verify the external operation before replacing this Run",
+                            None,
+                        )?
+                    } else {
+                        Value::Null
+                    };
+                    tx.commit()?;
+                    return Ok(reply);
                 }
                 for &run_id in &active {
                     if matches!(

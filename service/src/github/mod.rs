@@ -46,6 +46,31 @@ impl Journal<'_> {
             |row| row.get(0),
         )?)
     }
+    // Only a direct refusal of this exact mutation can release its intent.
+    // Transport errors, invalid replies and negative observations leave it intact.
+    fn refused(&self, operation: &str, status: u16) -> Result<()> {
+        self.service.store.lock().unwrap().0.execute(
+            "DELETE FROM github_writes WHERE key=?",
+            [format!("{}-{operation}", self.identity)],
+        )?;
+        Err(Failure::Refused { status }.into())
+    }
+    fn write(
+        &self,
+        gh: &Github,
+        operation: &str,
+        method: &str,
+        path: &str,
+        body: Value,
+    ) -> Result<Option<Value>> {
+        let result = gh.request(method, path, Some(body));
+        if let Err(error) = &result
+            && let Some(Failure::Refused { status }) = error.downcast_ref()
+        {
+            self.refused(operation, *status)?;
+        }
+        Ok(result.ok())
+    }
     fn begin(&self, operation: &str) -> Result<bool> {
         let store = self.service.store.lock().unwrap();
         ensure!(
@@ -265,6 +290,9 @@ impl Github {
                     .unwrap_or(now + 60_000);
                 return Err(Failure::RateLimit { reset_at }.into());
             }
+            status @ (401 | 403 | 405 | 422) if method != "GET" && path != "/graphql" => {
+                return Err(Failure::Refused { status }.into());
+            }
             401 | 403 => return Err(Failure::Authentication.into()),
             502..=504 if method == "GET" || path == "/graphql" => {
                 return Err(Failure::Network.into());
@@ -290,6 +318,12 @@ pub fn execute(ws: &Workspace, args: &Value, profile: &Value, journal: Journal) 
     let service = journal.service;
     let prefix = format!("{}-*", journal.identity);
     let result = execute_inner(ws, args, profile, journal);
+    if result
+        .as_ref()
+        .is_err_and(|e| matches!(e.downcast_ref::<Failure>(), Some(Failure::Refused { .. })))
+    {
+        return result;
+    }
     if result.as_ref().is_ok_and(|v| v["status"] != "uncertain") {
         return result;
     }
@@ -337,7 +371,8 @@ fn execute_inner(ws: &Workspace, args: &Value, profile: &Value, journal: Journal
                         args["body"].as_str().unwrap_or_default()
                     ));
                     if journal.begin("create")?
-                        && let Ok(data) = gh.request("POST", "/issues", Some(patch.clone()))
+                        && let Some(data) =
+                            journal.write(&gh, "create", "POST", "/issues", patch.clone())?
                     {
                         data
                     } else {
@@ -370,9 +405,11 @@ fn execute_inner(ws: &Workspace, args: &Value, profile: &Value, journal: Journal
                         let matches =
                             |v: &Value| patch.as_object().unwrap().iter().all(|(k, x)| v[k] == *x);
                         if !matches(&data) && journal.begin("edit")? {
-                            data = gh
-                                .request("PATCH", &path, Some(patch.clone()))
-                                .or_else(|_| gh.get(&path))?;
+                            data =
+                                match journal.write(&gh, "edit", "PATCH", &path, patch.clone())? {
+                                    Some(v) => v,
+                                    None => gh.get(&path)?,
+                                };
                         }
                         ensure!(
                             matches(&data) && data["number"] == args["issue"],
