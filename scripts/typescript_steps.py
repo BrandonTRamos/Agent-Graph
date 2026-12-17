@@ -41,6 +41,6 @@ def exercise_typescript(app, home):
     app.click("Approve")
     app.expect("Succeeded", "TypeScript finished")
     app.click("Data")
-    app.expect("count", "21", "answer", "42")
+    app.expect("Count", "21", "Answer", "42")
     app.click("Details")
     app.expect("double.ts", "export default")

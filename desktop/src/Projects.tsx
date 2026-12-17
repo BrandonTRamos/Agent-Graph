@@ -1,6 +1,6 @@
 import { invokeOperation as invoke } from "./service";
 import { useEffect, useState } from "react";
-import { GitBranch } from "lucide-react";
+import { FolderGit2, GitBranch, Play, RefreshCw } from "lucide-react";
 import type { Run } from "./service";
 import "./projects.css";
 
@@ -17,7 +17,8 @@ export interface Workspace {
   cleaned: boolean;
   recovered: boolean;
 }
-interface Project {
+export interface Project {
+  workflows?: string[];
   id: number;
   path: string;
   error?: string;
@@ -87,10 +88,10 @@ function Readiness({ project }: { project: number }) {
   }
   return (
     <>
-      <button type="button" onClick={() => void check()}>
-        Check providers and GitHub
+      <button className="btn" type="button" onClick={() => void check()}>
+        Check providers &amp; GitHub
       </button>
-      <div aria-live="polite">
+      <div className="readiness" aria-live="polite">
         {result.map((line) => (
           <p key={line}>{line}</p>
         ))}
@@ -98,216 +99,306 @@ function Readiness({ project }: { project: number }) {
     </>
   );
 }
-export function Projects({
-  connected,
-  select,
-}: {
-  connected: boolean;
-  select: (id: number) => void;
-}) {
-  const [open, setOpen] = useState(false);
+export function projectName(path: string) {
+  return path.split("/").pop() || path;
+}
+
+export function useProjects(connected: boolean) {
   const [list, setList] = useState<Project[]>([]);
-  const [selected, setSelected] = useState<number>();
-  const [mode, setMode] = useState<Mode>("isolated");
   const [error, setError] = useState("");
-  const [busy, setBusy] = useState(false);
+  const [loading, setLoading] = useState(true);
   const [refresh, reload] = useState(0);
-  const project = list.find((p) => p.id === selected) ?? list[0];
+
   useEffect(() => {
-    if (!open || !connected) return;
+    if (!connected) return;
     let active = true;
+    setLoading(true);
+    setError("");
     request<{ projects: Project[] }>("projects")
       .then(({ projects }) => {
         if (active) setList(projects);
       })
       .catch((e) => {
         if (active) setError(String(e));
+      })
+      .finally(() => {
+        if (active) setLoading(false);
       });
     return () => {
       active = false;
     };
-  }, [connected, open, refresh]);
+  }, [connected, refresh]);
 
-  async function submit(task: () => Promise<void>) {
+  return {
+    list,
+    error,
+    loading,
+    version: refresh,
+    refresh: () => reload((n) => n + 1),
+  };
+}
+
+export function Projects({
+  connected,
+  registry,
+  filter,
+  select,
+  onRegistered,
+  viewWorkflows,
+}: {
+  connected: boolean;
+  registry: ReturnType<typeof useProjects>;
+  filter: string;
+  select: (id: number) => void;
+  onRegistered: (path: string) => void;
+  viewWorkflows: (path: string) => void;
+}) {
+  const [selected, setSelected] = useState(filter);
+  const [sampleError, setSampleError] = useState("");
+  const [mode, setMode] = useState<Mode>("isolated");
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    setSelected(filter);
+    setMode("isolated");
+    setSampleError("");
+  }, [filter]);
+  const list = registry.list.filter((p) => !filter || p.path === filter);
+  const project = registry.list.find((p) => p.path === selected && !p.error);
+
+  async function submit(task: () => Promise<void>, report = setError) {
     setBusy(true);
-    setError("");
+    report("");
     try {
       await task();
     } catch (e) {
-      setError(String(e));
+      report(String(e));
     } finally {
       setBusy(false);
     }
   }
 
   return (
-    <details
-      className="projects"
-      open={open}
-      onToggle={(e) => setOpen(e.currentTarget.open)}
-    >
-      <summary>Projects</summary>
-      <fieldset disabled={busy || !connected}>
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            const form = e.currentTarget;
-            const path = new FormData(form).get("repository");
-            void submit(async () => {
-              const { project } = await request<{ project: Project }>(
-                "registerProject",
-                { path },
-              );
-              setSelected(project.id);
-              reload((n) => n + 1);
-              setMode("isolated");
-              form.reset();
-            });
-          }}
-        >
-          <input
-            name="repository"
-            required
-            aria-label="Repository path"
-            placeholder="/home/user/project"
-          />
-          <button>Register</button>
-          <button
-            type="button"
-            onClick={() => {
-              setError("");
-              reload((n) => n + 1);
+    <div className="dashboard projects">
+      <section>
+        <h2>Register Project</h2>
+        <fieldset className="box summary" disabled={busy || !connected}>
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              const form = e.currentTarget;
+              const path = new FormData(form).get("repository");
+              void submit(async () => {
+                const { project } = await request<{ project: Project }>(
+                  "registerProject",
+                  { path },
+                );
+                setSelected(project.path);
+                onRegistered(project.path);
+                setSampleError("");
+                registry.refresh();
+                setMode("isolated");
+                form.reset();
+              });
             }}
           >
-            Refresh
-          </button>
-        </form>
-        {error && <p role="alert">{error}</p>}
-        {project && (
-          <>
-            <label>
-              Repository
-              <select
-                value={project.id}
-                onChange={(e) => {
-                  setSelected(Number(e.target.value));
-                  setMode("isolated");
-                  setError("");
-                }}
-              >
-                {list.map((p) => (
-                  <option value={p.id} key={p.id}>
-                    {p.path}
-                  </option>
+            <input
+              name="repository"
+              required
+              aria-label="Repository path"
+              placeholder="/home/user/project"
+            />
+            <button className="btn primary">Register</button>
+            <button
+              className="btn"
+              type="button"
+              onClick={() => {
+                setError("");
+                registry.refresh();
+              }}
+            >
+              <RefreshCw /> Refresh
+            </button>
+          </form>
+        </fieldset>
+        {(error || registry.error) && (
+          <p role="alert">{error || registry.error}</p>
+        )}
+      </section>
+      <section>
+        <h2>
+          Registered projects <span className="count">{list.length}</span>
+        </h2>
+        {list.map((p) => (
+          <div className="box summary project-card" key={p.id}>
+            <span className="symbol">
+              <FolderGit2 />
+            </span>
+            <div className="copy">
+              <b>{projectName(p.path)}</b>
+              <small>{p.path}</small>
+              {p.error ? (
+                <p role="alert">{p.error}</p>
+              ) : (
+                <div className="row project-meta">
+                  <GitBranch /> {p.branch ?? "Detached HEAD"} ·{" "}
+                  <code>{p.head.slice(0, 10)}</code>
+                  <span
+                    className={p.dirty ? "status paused" : "status succeeded"}
+                  >
+                    <i />
+                    {p.dirty ? "Dirty" : "Clean"}
+                  </span>
+                  · {p.workflows?.length ?? 0}{" "}
+                  {p.workflows?.length === 1
+                    ? "workflow file"
+                    : "workflow files"}
+                </div>
+              )}
+            </div>
+            <button className="btn" onClick={() => viewWorkflows(p.path)}>
+              View workflows
+            </button>
+            {!p.error && (
+              <fieldset disabled={!connected}>
+                <Readiness project={p.id} />
+              </fieldset>
+            )}
+          </div>
+        ))}
+        {!list.length && !registry.error && (
+          <p className="box empty">
+            {!connected
+              ? "Waiting for service…"
+              : registry.loading
+                ? "Loading projects…"
+                : filter
+                  ? "No registered project matches this filter."
+                  : "Register a Git checkout above to see its workflows."}
+          </p>
+        )}
+      </section>
+      <details className="box summary test-service">
+        <summary>Test service (Wait sample)</summary>
+        <fieldset disabled={busy || !connected}>
+          <label>
+            Repository
+            <select
+              value={project?.path ?? ""}
+              onChange={(e) => {
+                setSelected(e.target.value);
+                setMode("isolated");
+                setSampleError("");
+              }}
+            >
+              <option value="">Local (no repository)</option>
+              {registry.list
+                .filter((p) => !p.error)
+                .map((p) => (
+                  <option key={p.id}>{p.path}</option>
                 ))}
-              </select>
-            </label>
-            {project.error ? (
-              <p role="alert">{project.error}</p>
-            ) : (
-              <>
-                <p>
-                  {project.branch ?? "Detached HEAD"} ·{" "}
-                  {project.head.slice(0, 12)} ·{" "}
-                  {project.dirty ? "Uncommitted changes" : "Clean files"}
-                </p>
-                <Readiness key={project.id} project={project.id} />
-                <form
-                  key={project.id}
-                  onSubmit={(e) => {
-                    e.preventDefault();
-                    const data = new FormData(e.currentTarget);
-                    void submit(async () => {
-                      const { run } = await request<{ run: Run }>(
-                        "startProject",
-                        {
-                          project: project.id,
-                          mode,
-                          branch: data.get("branch"),
-                          seconds: Number(data.get("seconds")),
-                          retentionDays:
-                            mode === "isolated"
-                              ? Number(data.get("days"))
-                              : undefined,
-                        },
-                      );
-                      select(run.id);
-                      setOpen(false);
+            </select>
+          </label>
+          <form
+            key={project?.id ?? "local"}
+            onSubmit={(e) => {
+              e.preventDefault();
+              const data = new FormData(e.currentTarget);
+              void submit(async () => {
+                const seconds = Number(data.get("seconds"));
+                const { run } = project
+                  ? await request<{ run: Run }>("startProject", {
+                      project: project.id,
+                      mode,
+                      branch: data.get("branch"),
+                      seconds,
+                      retentionDays:
+                        mode === "isolated"
+                          ? Number(data.get("days"))
+                          : undefined,
+                    })
+                  : await invoke<{ run: Run }>("act", {
+                      operation: { op: "start", seconds },
                     });
-                  }}
-                >
+                select(run.id);
+              }, setSampleError);
+            }}
+          >
+            {project && (
+              <>
+                <label>
+                  Workspace
+                  <select
+                    value={mode}
+                    onChange={(e) => setMode(e.target.value as Mode)}
+                  >
+                    <option value="isolated">Isolated</option>
+                    <option value="existing">Existing branch</option>
+                    <option value="current">Current checkout</option>
+                  </select>
+                </label>
+                {mode !== "current" && (
                   <label>
-                    Workspace
+                    {mode === "existing" ? "Branch" : "Base"}
                     <select
-                      value={mode}
-                      onChange={(e) => setMode(e.target.value as Mode)}
+                      name="branch"
+                      required
+                      defaultValue={project.branch ?? ""}
                     >
-                      <option value="isolated">Isolated</option>
-                      <option value="existing">Existing branch</option>
-                      <option value="current">Current checkout</option>
+                      {!project.branch && (
+                        <option value="">Select branch</option>
+                      )}
+                      {project.branches.map((b) => (
+                        <option key={b}>{b}</option>
+                      ))}
                     </select>
                   </label>
-                  {mode !== "current" && (
-                    <label>
-                      {mode === "existing" ? "Branch" : "Base"}
-                      <select
-                        name="branch"
-                        required
-                        defaultValue={project.branch ?? ""}
-                      >
-                        {!project.branch && (
-                          <option value="">Select branch</option>
-                        )}
-                        {project.branches.map((b) => (
-                          <option key={b}>{b}</option>
-                        ))}
-                      </select>
-                    </label>
-                  )}
-                  {mode === "isolated" && (
-                    <label>
-                      Keep failed or cancelled work (days)
-                      <input
-                        name="days"
-                        type="number"
-                        min={0}
-                        max={65535}
-                        required
-                        defaultValue={7}
-                      />
-                    </label>
-                  )}
+                )}
+                {mode === "isolated" && (
                   <label>
-                    Wait (s)
+                    Keep failed or cancelled work (days)
                     <input
-                      name="seconds"
+                      name="days"
                       type="number"
-                      min={1}
-                      max={86400}
+                      min={0}
+                      max={65535}
                       required
-                      defaultValue={30}
+                      defaultValue={7}
                     />
                   </label>
-                  <button className="primary">Start project Run</button>
-                </form>
-                {mode === "current" && (
-                  <p>
-                    Steps use your original checkout, including any local
-                    changes.
-                  </p>
-                )}
-                {mode === "existing" && (
-                  <p>
-                    Continue the branch in a private copy. The source stays
-                    untouched.
-                  </p>
                 )}
               </>
             )}
-          </>
-        )}
-      </fieldset>
-    </details>
+            <label>
+              Wait (s)
+              <input
+                name="seconds"
+                type="number"
+                min={1}
+                max={86400}
+                required
+                defaultValue={30}
+              />
+            </label>
+            <button className="btn primary">
+              <Play />
+              {project ? "Start project Run" : "Start Run"}
+            </button>
+          </form>
+          {sampleError && <p role="alert">{sampleError}</p>}
+          {project && mode === "current" && (
+            <p>
+              Steps use your original checkout, including any local changes.
+            </p>
+          )}
+          {project && mode === "existing" && (
+            <p>
+              Continue the branch in a private copy. The source stays untouched.
+            </p>
+          )}
+        </fieldset>
+      </details>
+    </div>
   );
 }
 
@@ -319,13 +410,14 @@ export function WorkspacePanel({
   connected: boolean;
 }) {
   const ws = run.workspace;
+  const [expanded, setExpanded] = useState(false);
   const [info, setInfo] = useState<Inspection>();
   const [error, setError] = useState("");
   const [confirm, setConfirm] = useState(false);
   const [busy, setBusy] = useState(false);
   const [refresh, reload] = useState(0);
   useEffect(() => {
-    if (!connected || !ws || ws.cleaned) return;
+    if (!expanded || !connected || !ws || ws.cleaned) return;
     let active = true;
     setInfo(undefined);
     setConfirm(false);
@@ -339,7 +431,15 @@ export function WorkspacePanel({
     return () => {
       active = false;
     };
-  }, [run.id, run.status, ws?.cleaned, ws?.recovered, connected, refresh]);
+  }, [
+    expanded,
+    run.id,
+    run.status,
+    ws?.cleaned,
+    ws?.recovered,
+    connected,
+    refresh,
+  ]);
   if (!ws) return null;
   async function change(op: import("./service").ProjectOp) {
     setBusy(true);
@@ -357,11 +457,12 @@ export function WorkspacePanel({
   const finished = run.finishedAt != null;
   const owned = ws.mode !== "current";
   return (
-    <section className="workspace">
-      <h3>
-        <GitBranch /> Workspace · Run #{run.id}
-      </h3>
-      <div>
+    <details
+      className="workspace"
+      onToggle={(e) => setExpanded(e.currentTarget.open)}
+    >
+      <summary>
+        <GitBranch /> Workspace ·
         <strong>
           {
             {
@@ -372,6 +473,10 @@ export function WorkspacePanel({
           }{" "}
           · {ws.branch}
         </strong>
+        {ws.cleaned && " · Cleaned"}
+        {error && " · Check workspace"}
+      </summary>
+      <div>
         <p>
           {ws.source} · {ws.target} @ {ws.base.slice(0, 12)}
         </p>
@@ -447,6 +552,6 @@ export function WorkspacePanel({
           </>
         )}
       </div>
-    </section>
+    </details>
   );
 }

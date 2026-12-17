@@ -1,3 +1,4 @@
+mod catalog;
 mod check;
 pub mod parallel;
 mod prompts;

@@ -1,6 +1,11 @@
 {
   "version": 1,
   "name": "Repair until approved",
+  "description": "Repeat implementation, build, tests and review until a commit is approved. Pause after five unsuccessful attempts and verify the checkout before handing off the approved commit.",
+  "metadata": {
+    "role": "subworkflow",
+    "internal": true
+  },
   "inputs": {
     "type": "object",
     "properties": {
@@ -43,6 +48,14 @@
   "steps": [
     {
       "id": "repairLoop",
+      "name": "Repair until approved",
+      "position": {
+        "editorGroup": "1. Repair & Review"
+      },
+      "metadata": {
+        "summary": "Feed the previous failure or review findings into each attempt and pause at the five-pass limit.",
+        "internal": false
+      },
       "subworkflow": {
         "scope": "project",
         "file": "repair-pass.workflow.json",
@@ -83,12 +96,23 @@
       },
       "next": [
         {
-          "to": "ready"
+          "to": "ready",
+          "metadata": {
+            "label": "Approved"
+          }
         }
       ]
     },
     {
       "id": "ready",
+      "name": "Verify the approved checkout",
+      "position": {
+        "editorGroup": "2. Final Check"
+      },
+      "metadata": {
+        "summary": "Confirm the working tree is clean and still points to the approved commit.",
+        "internal": true
+      },
       "profile": "readOnly",
       "command": {
         "argv": [

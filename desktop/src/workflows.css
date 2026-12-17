@@ -1,0 +1,103 @@
+.library-tools {
+  margin-bottom: 22px;
+}
+.library-tools label {
+  position: relative;
+  flex: 1 1 180px;
+}
+.library-tools label svg {
+  position: absolute;
+  left: 11px;
+  top: calc(50% - 8px);
+  color: var(--quiet);
+}
+.library-tools input {
+  padding-left: 34px;
+  width: 100%;
+}
+.library-tools [aria-pressed] {
+  border-radius: 20px;
+}
+.workflow-card {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  overflow-wrap: anywhere;
+}
+.workflow-card .copy {
+  flex-basis: 190px;
+}
+.workflow-card .copy b {
+  font-size: 14px;
+}
+.workflow-card p:not([role]) {
+  font-size: 13px;
+}
+.workflow-pipeline,
+.workflow-pipeline > li,
+.workflow-pipeline span {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+.workflow-pipeline {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  flex-wrap: wrap;
+  font-size: 12px;
+  row-gap: 7px;
+}
+.workflow-pipeline span,
+.workflow-pipeline small,
+.used-by,
+.helper-badge {
+  border-radius: 12px;
+  padding: 4px 10px;
+  background: var(--raised);
+  border: 1px solid var(--line);
+}
+.workflow-pipeline b,
+.helper-badge {
+  color: var(--violet);
+}
+.workflow-pipeline svg {
+  width: 13px;
+  height: 13px;
+  color: var(--quiet);
+}
+.workflow-pipeline span svg {
+  color: var(--gold);
+}
+.workflow-pipeline small,
+.used-by {
+  background: none;
+  color: var(--sub);
+}
+.helper-badge,
+.used-by {
+  font-size: 11px;
+  justify-self: start;
+  padding-block: 2px;
+}
+.workflow-links,
+.hidden-workflows,
+.workflows .empty {
+  color: var(--sub);
+  font-size: 12px;
+}
+.workflow-links button,
+.workflows .empty button {
+  color: var(--violet);
+  display: inline;
+  overflow-wrap: anywhere;
+}
+.workflow-links button:focus-visible,
+.workflows .empty button:focus-visible {
+  outline: 2px solid var(--violet);
+  outline-offset: 3px;
+}
+.hidden-workflows {
+  margin-top: 12px;
+  padding: 6px;
+}

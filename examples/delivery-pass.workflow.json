@@ -1,6 +1,11 @@
 {
   "version": 1,
   "name": "Review, publish and check",
+  "description": "Run one delivery attempt. Get an approved fix, ask before publishing it, request GitHub reviews and return the PR checks to the calling workflow.",
+  "metadata": {
+    "role": "subworkflow",
+    "internal": true
+  },
   "inputs": {
     "type": "object",
     "properties": {
@@ -56,6 +61,14 @@
   "steps": [
     {
       "id": "repair",
+      "name": "Get an approved fix",
+      "position": {
+        "editorGroup": "1. Prepare the Fix"
+      },
+      "metadata": {
+        "summary": "Repeat implementation, tests and independent review using any CI failures from the previous delivery attempt.",
+        "internal": false
+      },
       "subworkflow": {
         "scope": "project",
         "file": "repair-loop.workflow.json",
@@ -92,15 +105,29 @@
           "when": {
             "ref": "steps.repair.outputs.approved",
             "equals": true
+          },
+          "metadata": {
+            "label": "Approved"
           }
         },
         {
-          "to": "unapproved"
+          "to": "unapproved",
+          "metadata": {
+            "label": "Approval missing"
+          }
         }
       ]
     },
     {
       "id": "unapproved",
+      "name": "Block unapproved changes",
+      "position": {
+        "editorGroup": "1. Prepare the Fix"
+      },
+      "metadata": {
+        "summary": "Stop publication if the repair loop returns without approval.",
+        "internal": true
+      },
       "profile": "readOnly",
       "command": {
         "argv": [
@@ -139,12 +166,23 @@
       },
       "next": [
         {
-          "to": "choose"
+          "to": "choose",
+          "metadata": {
+            "label": "Approval required"
+          }
         }
       ]
     },
     {
       "id": "choose",
+      "name": "Choose how to publish",
+      "position": {
+        "editorGroup": "2. Publish PR"
+      },
+      "metadata": {
+        "summary": "Open a PR on the first pass and update it on later passes.",
+        "internal": true
+      },
       "result": {},
       "outputs": {
         "type": "object",
@@ -157,15 +195,29 @@
           "when": {
             "ref": "loop.index",
             "equals": 1
+          },
+          "metadata": {
+            "label": "Open new PR"
           }
         },
         {
-          "to": "update"
+          "to": "update",
+          "metadata": {
+            "label": "Update existing PR"
+          }
         }
       ]
     },
     {
       "id": "publish",
+      "name": "Open the pull request",
+      "position": {
+        "editorGroup": "2. Publish PR"
+      },
+      "metadata": {
+        "summary": "Ask for permission to publish the reviewed commit and open a PR for the issue.",
+        "internal": false
+      },
       "profile": "maintainer",
       "github": {
         "action": "publish",
@@ -199,13 +251,24 @@
       },
       "next": [
         {
-          "to": "pull"
+          "to": "pull",
+          "metadata": {
+            "label": "PR opened"
+          }
         }
       ],
       "approval": "Publish the reviewed head and open the pull request?"
     },
     {
       "id": "update",
+      "name": "Update the pull request",
+      "position": {
+        "editorGroup": "2. Publish PR"
+      },
+      "metadata": {
+        "summary": "Ask for permission to advance the same PR to the newly reviewed commit.",
+        "internal": false
+      },
       "profile": "maintainer",
       "github": {
         "action": "publish",
@@ -241,13 +304,24 @@
       },
       "next": [
         {
-          "to": "pull"
+          "to": "pull",
+          "metadata": {
+            "label": "PR updated"
+          }
         }
       ],
       "approval": "Fast-forward the same pull request to this freshly reviewed fix?"
     },
     {
       "id": "pull",
+      "name": "Confirm the PR number",
+      "position": {
+        "editorGroup": "2. Publish PR"
+      },
+      "metadata": {
+        "summary": "Require exactly one PR number from the open or update step.",
+        "internal": true
+      },
       "profile": "readOnly",
       "scriptFile": "published-pull.ts",
       "typescript": {
@@ -285,12 +359,23 @@
       },
       "next": [
         {
-          "to": "request"
+          "to": "request",
+          "metadata": {
+            "label": "PR identified"
+          }
         }
       ]
     },
     {
       "id": "request",
+      "name": "Request GitHub reviews",
+      "position": {
+        "editorGroup": "3. Check Reviews & CI"
+      },
+      "metadata": {
+        "summary": "Invite the configured GitHub reviewers to inspect the published change.",
+        "internal": false
+      },
       "profile": "maintainer",
       "github": {
         "action": "requestReviews",
@@ -321,12 +406,23 @@
       },
       "next": [
         {
-          "to": "inspect"
+          "to": "inspect",
+          "metadata": {
+            "label": "Reviews requested"
+          }
         }
       ]
     },
     {
       "id": "inspect",
+      "name": "Check reviews and CI",
+      "position": {
+        "editorGroup": "3. Check Reviews & CI"
+      },
+      "metadata": {
+        "summary": "Wait up to 30 minutes for checks and review on the published commit and report the outcome.",
+        "internal": false
+      },
       "profile": "readOnly",
       "github": {
         "action": "inspectPull",

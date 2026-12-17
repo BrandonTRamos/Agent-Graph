@@ -490,3 +490,307 @@ async fn desktop_lists_saved_project_workflows_without_following_links() {
         json!(["a.workflow.json", "b.workflow.json"])
     );
 }
+
+#[tokio::test]
+async fn catalog_resolves_calls_by_scope_and_summarizes_steps() {
+    let state = TempDir::new().unwrap();
+    let _service = launch(&state);
+    let a = repo();
+    let b = repo();
+    let project = register(&state, &a).await;
+    let other = register(&state, &b).await;
+    let global = state.path().join("agent-graph/workflows");
+    let local = a.path().join(".agent-graph/workflows");
+    let unrelated = b.path().join(".agent-graph/workflows");
+    for dir in [&global, &local, &unrelated] {
+        fs::create_dir_all(dir).unwrap();
+        fs::write(dir.join("pass.workflow.json"), r#"{"name":"Pass"}"#).unwrap();
+    }
+    let parent = json!({
+        "name":"Deliver", "description":"Publish a reviewed change.",
+        "inputs":{"properties":{"request":{}, "base":{}}}, "triggers":[{}],
+        "steps":[
+            {"id":"route"},
+            {"id":"validate","command":{},"metadata":{"internal":true}},
+            {"id":"run","name":"Retry delivery","position":{"editorGroup":"Delivery"},
+             "metadata":{"summary":"Retry until approved."},"approval":"Proceed?",
+             "subworkflow":{"scope":"project","file":"pass.workflow.json"},"loop":{"maxIterations":4}},
+            {"id":"global","subworkflow":{"scope":"global","file":"pass.workflow.json"}},
+            {"id":"again","subworkflow":{"scope":"global","file":"pass.workflow.json"}},
+            {"id":"result","metadata":{"internal":false}}
+        ]
+    });
+    fs::write(local.join("z.workflow.json"), parent.to_string()).unwrap();
+    fs::write(global.join("a.workflow.json"), json!({
+        "name":"Audit","steps":[{"id":"check","subworkflow":{"scope":"global","file":"pass.workflow.json"}}]
+    }).to_string()).unwrap();
+
+    let reply = request(&state, json!({"op":"listWorkflows"})).await;
+    let entries = reply["workflows"].as_array().unwrap();
+    assert_eq!(entries.len(), 5, "{reply}");
+    assert!(
+        entries[..3]
+            .windows(2)
+            .all(|pair| pair[0]["projectName"].as_str() <= pair[1]["projectName"].as_str())
+    );
+    let local: Vec<_> = entries
+        .iter()
+        .filter(|e| e["projectId"] == project["id"])
+        .collect();
+    let delivery = local[0];
+    assert_eq!(
+        delivery["source"],
+        json!({"project":project["path"],"file":"z.workflow.json"})
+    );
+    assert_eq!(delivery["scope"], "project");
+    assert_eq!(
+        delivery["projectName"],
+        a.path().file_name().unwrap().to_str().unwrap()
+    );
+    assert_eq!(delivery["name"], "Deliver");
+    assert_eq!(delivery["description"], parent["description"]);
+    assert_eq!(delivery["isSubworkflow"], false);
+    assert_eq!(delivery["usedBy"], json!([]));
+    assert_eq!(delivery["stepCount"], 6);
+    assert_eq!(delivery["keyStepCount"], 4);
+    assert_eq!(delivery["inputCount"], 2);
+    assert_eq!(delivery["triggerCount"], 1);
+    assert_eq!(delivery["hasApprovals"], true);
+    assert_eq!(
+        delivery["steps"][0],
+        json!({"id":"route","kind":"data","internal":true,"approval":false})
+    );
+    assert_eq!(delivery["steps"][1]["internal"], true);
+    assert_eq!(
+        delivery["steps"][2],
+        json!({
+            "id":"run","kind":"loop","name":"Retry delivery","group":"Delivery",
+            "summary":"Retry until approved.","internal":false,"approval":true,
+            "subworkflowFile":"pass.workflow.json","subworkflowScope":"project","loopMaxIterations":4
+        })
+    );
+    assert_eq!(delivery["steps"][3]["kind"], "subworkflow");
+    assert_eq!(delivery["steps"][5]["internal"], false);
+    assert_eq!(
+        delivery["subworkflows"],
+        json!([
+            {"stepId":"run","stepName":"Retry delivery","file":"pass.workflow.json","scope":"project","isLoop":true},
+            {"stepId":"global","file":"pass.workflow.json","scope":"global","isLoop":false},
+            {"stepId":"again","file":"pass.workflow.json","scope":"global","isLoop":false}
+        ])
+    );
+    assert_eq!(local[1]["usedBy"], json!(["Deliver"]));
+    assert_eq!(local[1]["isSubworkflow"], true);
+    let sibling = entries
+        .iter()
+        .find(|e| e["projectId"] == other["id"])
+        .unwrap();
+    assert_eq!(sibling["usedBy"], json!([]));
+    assert_eq!(sibling["isSubworkflow"], false);
+    assert_eq!(entries[3]["name"], "Audit");
+    assert_eq!(
+        entries[4],
+        json!({
+            "name":"Pass","source":{"file":"pass.workflow.json"},"scope":"global",
+            "steps":[],"subworkflows":[],"stepCount":0,"keyStepCount":0,"inputCount":0,
+            "triggerCount":0,"hasApprovals":false,"isSubworkflow":true,"usedBy":["Audit","Deliver"]
+        })
+    );
+}
+
+#[tokio::test]
+async fn catalog_handles_invalid_json_and_skips_links_and_missing_folders() {
+    use std::os::unix::fs::symlink;
+    let state = TempDir::new().unwrap();
+    let _service = launch(&state);
+    let repo = repo();
+    register(&state, &repo).await;
+    let list = json!({"op":"listWorkflows"});
+    assert_eq!(request(&state, list.clone()).await, json!({"workflows":[]}));
+    let dir = state.path().join("agent-graph/workflows");
+    fs::create_dir_all(&dir).unwrap();
+    fs::create_dir_all(repo.path().join(".agent-graph")).unwrap();
+    symlink(&dir, repo.path().join(".agent-graph/workflows")).unwrap();
+    fs::write(dir.join("broken-file.workflow.json"), "{").unwrap();
+    fs::write(dir.join("ignore.json"), "{}").unwrap();
+    fs::create_dir(dir.join("dir.workflow.json")).unwrap();
+    symlink("broken-file.workflow.json", dir.join("link.workflow.json")).unwrap();
+    fs::write(
+        dir.join("internal.workflow.json"),
+        r#"{"metadata":{"internal":true}}"#,
+    )
+    .unwrap();
+    fs::write(
+        dir.join("helper.workflow.json"),
+        json!({
+            "description":"  ","metadata":{"role":"subworkflow"},
+            "steps":[{"id":"r","review":{},"agent":{}},{"id":"a","agent":{}},
+                {"id":"g","github":{}},{"id":"d","typescript":{},"profile":"deployment"},
+                {"id":"t","typescript":{}},{"id":"c","command":{}},
+                {"id":"p","parallel":{}},{"id":"w","waitSeconds":0,"approval":""}]
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let reply = request(&state, list).await;
+    let entries = reply["workflows"].as_array().unwrap();
+    assert_eq!(entries.len(), 3, "{reply}");
+    assert_eq!(entries[0]["name"], "Broken file");
+    assert!(entries[0]["error"].is_string());
+    assert_eq!(entries[0]["steps"], json!([]));
+    assert_eq!(entries[1]["name"], "Helper");
+    assert!(entries[1].get("description").is_none());
+    assert_eq!(entries[1]["isSubworkflow"], true);
+    assert_eq!(entries[1]["hasApprovals"], false);
+    let kinds: Vec<_> = entries[1]["steps"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| s["kind"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        kinds,
+        [
+            "review",
+            "agent",
+            "github",
+            "deployment",
+            "typescript",
+            "command",
+            "parallel",
+            "wait"
+        ]
+    );
+    assert_eq!(entries[2]["isSubworkflow"], true);
+}
+
+#[tokio::test]
+async fn catalog_requires_the_desktop_even_with_an_override_grant() {
+    use futures_util::SinkExt;
+    use tokio_tungstenite::tungstenite::{Message, client::IntoClientRequest};
+
+    let state = TempDir::new().unwrap();
+    let service = launch(&state);
+    let grant = request(
+        &state,
+        json!({"op":"grant","source":{"file":"release.workflow.json"},
+        "label":"Supervisor","level":"override","author":true}),
+    )
+    .await;
+    let token = grant["token"].as_str().unwrap();
+    drop(service);
+    let _service = launch_unprivileged(&state);
+    let list = json!({"op":"listWorkflows"});
+    assert!(request(&state, list.clone()).await["error"].is_string());
+    let socket = tokio::net::UnixStream::connect(state.path().join("agent-graph/control.sock"))
+        .await
+        .unwrap();
+    let mut req = "ws://localhost/".into_client_request().unwrap();
+    req.headers_mut()
+        .insert("authorization", format!("Bearer {token}").parse().unwrap());
+    let (mut client, _) = tokio_tungstenite::client_async(req, socket).await.unwrap();
+    client.send(Message::text(list.to_string())).await.unwrap();
+    assert_eq!(
+        receive(&mut client).await,
+        json!({"error":"This operation requires a person using the desktop"})
+    );
+}
+
+#[tokio::test]
+async fn catalog_finds_helpers_inside_parallel_paths_without_inflating_step_counts() {
+    let state = TempDir::new().unwrap();
+    let _service = launch(&state);
+    let dir = state.path().join("agent-graph/workflows");
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(dir.join("helper.workflow.json"), "{}").unwrap();
+    let call = json!({"id":"check","subworkflow":{"scope":"global","file":"helper.workflow.json"}});
+    let parent = json!({"name":"Batch","steps":[
+        {"id":"each","parallel":{"collection":"{{ inputs.items }}","steps":[call]}},
+        {"id":"fixed","parallel":{"branches":[{"id":"one","steps":[{"id":"inner","parallel":{"steps":[call]}}]}]}}
+    ]});
+    fs::write(dir.join("batch.workflow.json"), parent.to_string()).unwrap();
+    let reply = request(&state, json!({"op":"listWorkflows"})).await;
+    let entries = &reply["workflows"];
+    assert_eq!(entries[0]["stepCount"], 2);
+    assert_eq!(entries[0]["subworkflows"].as_array().unwrap().len(), 2);
+    assert_eq!(entries[1]["usedBy"], json!(["Batch"]));
+    assert_eq!(entries[1]["isSubworkflow"], true);
+}
+
+#[tokio::test]
+async fn catalog_allows_a_symlinked_config_home_but_not_workflow_directories() {
+    use std::os::unix::fs::symlink;
+    let root = TempDir::new().unwrap();
+    let config = TempDir::new_in(root.path()).unwrap();
+    let state = TempDir::new_in(root.path()).unwrap();
+    fs::remove_dir(state.path()).unwrap();
+    symlink(config.path(), state.path()).unwrap();
+    // launch sets both XDG_CONFIG_HOME and XDG_STATE_HOME to state.path().
+    let _service = launch(&state);
+    let dir = config.path().join("agent-graph/workflows");
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(dir.join("global.workflow.json"), "{}").unwrap();
+    let list = json!({"op":"listWorkflows"});
+    let reply = request(&state, list.clone()).await;
+    assert_eq!(reply["workflows"][0]["name"], "Global", "{reply}");
+
+    let moved = config.path().join("elsewhere");
+    fs::rename(&dir, &moved).unwrap();
+    symlink(&moved, &dir).unwrap();
+    assert_eq!(request(&state, list.clone()).await, json!({"workflows":[]}));
+
+    fs::remove_file(&dir).unwrap();
+    fs::rename(&moved, &dir).unwrap();
+    let agent = config.path().join("agent-graph");
+    fs::rename(&agent, &moved).unwrap();
+    symlink(moved, agent).unwrap();
+    assert_eq!(request(&state, list).await, json!({"workflows":[]}));
+}
+
+#[tokio::test]
+async fn catalog_ignores_self_calls_and_keeps_explicit_workflows_runnable() {
+    let state = TempDir::new().unwrap();
+    let _service = launch(&state);
+    let dir = state.path().join("agent-graph/workflows");
+    fs::create_dir_all(&dir).unwrap();
+    let caller = json!({"steps":[
+        {"id":"self","subworkflow":{"scope":"global","file":"caller.workflow.json"}},
+        {"id":"other","subworkflow":{"scope":"global","file":"other.workflow.json"}}
+    ]});
+    fs::write(dir.join("caller.workflow.json"), caller.to_string()).unwrap();
+    fs::write(
+        dir.join("other.workflow.json"),
+        r#"{"metadata":{"role":"workflow"}}"#,
+    )
+    .unwrap();
+    let reply = request(&state, json!({"op":"listWorkflows"})).await;
+    let entries = &reply["workflows"];
+    assert_eq!(entries[0]["usedBy"], json!([]));
+    assert_eq!(entries[0]["isSubworkflow"], false);
+    assert_eq!(entries[1]["usedBy"], json!(["Caller"]));
+    assert_eq!(entries[1]["isSubworkflow"], false);
+}
+
+#[tokio::test]
+async fn catalog_reports_fifos_and_oversize_files_without_blocking() {
+    let state = TempDir::new().unwrap();
+    let _service = launch(&state);
+    let dir = state.path().join("agent-graph/workflows");
+    fs::create_dir_all(&dir).unwrap();
+    assert!(
+        std::process::Command::new("mkfifo")
+            .arg(dir.join("fifo.workflow.json"))
+            .status()
+            .unwrap()
+            .success()
+    );
+    let exact = String::from("{}") + &" ".repeat(1024 * 1024 - 2);
+    fs::write(dir.join("exact.workflow.json"), &exact).unwrap();
+    fs::write(dir.join("large.workflow.json"), exact + " ").unwrap();
+    let reply = request(&state, json!({"op":"listWorkflows"})).await;
+    let entries = &reply["workflows"];
+    assert_eq!(entries[0]["name"], "Exact");
+    assert!(entries[0].get("error").is_none());
+    assert_eq!(entries[1]["error"], "Expected a regular workflow file");
+    assert_eq!(entries[2]["error"], "Workflow exceeds 1 MiB");
+}

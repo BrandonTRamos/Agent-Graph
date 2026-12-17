@@ -1,6 +1,7 @@
-import { useState } from "react";
+import { useState, useEffect, useRef } from "react";
 import { invokeOperation as invoke } from "../service";
 import { Fields, Mapping, parseValue, variables } from "./Fields";
+import { changeCondition, conditionLabel } from "./definition";
 import type { Definition, Step, Schema, Workflow } from "./definition";
 
 const empty: Schema = { type: "object", properties: {} };
@@ -58,16 +59,25 @@ export function CallSetup({
   step,
   update,
   project,
+  onOpenSubworkflow,
 }: {
   draft: Definition;
   step: Step;
   update: (value: Partial<Step>) => void;
   project?: string;
+  onOpenSubworkflow: (step: Step) => void;
 }) {
   const call = step.subworkflow!;
   const [inputs, setInputs] = useState<Schema>();
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const current = useRef(true);
+  useEffect(() => {
+    current.current = true;
+    return () => {
+      current.current = false;
+    };
+  }, []);
   async function load() {
     setBusy(true);
     setError("");
@@ -79,6 +89,7 @@ export function CallSetup({
       const { definition } = await invoke<Workflow>("act", {
         operation: { op: "loadWorkflow", source },
       });
+      if (!current.current) return;
       if (!definition.outputs)
         throw "Declare Workflow outputs in the child first.";
       setInputs(definition.inputs);
@@ -90,6 +101,15 @@ export function CallSetup({
     }
   }
   const loop = step.loop;
+  const atLimit =
+    loop?.onLimit === "fail"
+      ? "fail the run"
+      : loop?.onLimit === "fallback"
+        ? "go to " +
+          (draft.steps.find((s) => s.id === loop.fallback)?.name ||
+            loop.fallback ||
+            "the fallback step")
+        : "pause for an extension";
   const options = variables(draft, step, true);
   const type = options.find((v) => v.path === loop?.until.ref)?.type;
   return (
@@ -122,9 +142,16 @@ export function CallSetup({
             }}
           />
         </label>
-        <button onClick={load} disabled={!call.file}>
-          Load contract
-        </button>
+        <div className="ed-call-actions">
+          <button onClick={load} disabled={!call.file}>
+            Load contract
+          </button>
+          {call.file && (
+            <button onClick={() => onOpenSubworkflow(step)}>
+              Open subworkflow in editor
+            </button>
+          )}
+        </div>
         {error && <p role="alert">{error}</p>}
         {inputs ? (
           Object.entries(inputs.properties).map(([name, field]) => (
@@ -150,13 +177,20 @@ export function CallSetup({
       </fieldset>
       {loop && (
         <>
+          <p className="ed-summary">
+            Repeat up to {loop.maxIterations ?? 5} times until{" "}
+            {conditionLabel(loop.until)}. If the limit is reached, {atLimit}.
+          </p>
           <label>
             Stop when
             <select
               value={loop.until.ref}
               onChange={(e) =>
                 update({
-                  loop: { ...loop, until: { ref: e.target.value, equals: "" } },
+                  loop: {
+                    ...loop,
+                    until: changeCondition(loop.until, e.target.value, false),
+                  },
                 })
               }
             >
@@ -175,9 +209,11 @@ export function CallSetup({
                 update({
                   loop: {
                     ...loop,
-                    until: e.target.checked
-                      ? { ref: loop.until.ref, exists: true }
-                      : { ref: loop.until.ref, equals: "" },
+                    until: changeCondition(
+                      loop.until,
+                      loop.until.ref,
+                      e.target.checked,
+                    ),
                   },
                 })
               }

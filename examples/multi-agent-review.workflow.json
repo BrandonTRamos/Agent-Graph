@@ -1,6 +1,11 @@
 {
   "version": 1,
   "name": "Multi-Agent Review",
+  "description": "Compare a proposed commit with its base using two or three reviewers. Apply the selected review strategy and return the verdict, findings and individual reports.",
+  "metadata": {
+    "role": "subworkflow",
+    "internal": true
+  },
   "inputs": {
     "type": "object",
     "properties": {
@@ -41,6 +46,14 @@
   "steps": [
     {
       "id": "evaluate",
+      "name": "Review the change and decide",
+      "position": {
+        "editorGroup": "1. Independent Review"
+      },
+      "metadata": {
+        "summary": "Collect each reviewer\u2019s findings and explain why the commit is approved or needs changes.",
+        "internal": false
+      },
       "profile": "readOnly",
       "review": {
         "repository": "{{ inputs.repository }}",

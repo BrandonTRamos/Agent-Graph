@@ -125,11 +125,6 @@ dialog.editor {
   width: 26px;
   height: 26px;
 }
-.ed-library svg.lucide-timer,
-.ed-symbol:has(.lucide-timer) {
-  background: #87c5ff1a;
-  color: #87c5ff;
-}
 .ed-inspector label {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -180,9 +175,12 @@ dialog.editor {
   position: absolute !important;
   inset: 0;
 }
+/* React Flow positions edges in an empty absolute container. Percentage
+   SVG dimensions resolve to zero there and Chromium skips painting paths. */
 .ed-stage .react-flow__edges svg {
-  width: 100%;
-  height: 100%;
+  width: 1px;
+  height: 1px;
+  overflow: visible;
 }
 .ed-card {
   padding: 11px 12px;
@@ -468,4 +466,189 @@ dialog.editor {
 .command-row textarea {
   resize: vertical;
   font-family: monospace;
+}
+
+.ed-crumbs,
+.ed-call-actions {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+.ed-crumbs {
+  color: var(--sub);
+}
+.ed-crumbs h1 {
+  color: var(--ink);
+}
+.ed-crumbs button {
+  max-width: 48%;
+  padding: 3px 2px;
+  color: var(--violet);
+}
+.ed-crumbs button span,
+.ed-after,
+.ed-overview button > span:last-child > * {
+  display: block;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.ed-crumbs svg,
+.ed-symbol,
+.ed-library svg.lucide {
+  flex-shrink: 0;
+}
+.ed-after {
+  font-size: 12px;
+  color: var(--sub);
+}
+.ed-library small {
+  color: var(--quiet);
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+  margin-top: 10px;
+}
+.ed-library button {
+  padding: 5px;
+}
+.ed-symbol.kind-Review,
+.ed-symbol.kind-GitHub,
+.ed-symbol.kind-Parallel {
+  color: var(--mint);
+}
+.ed-symbol.kind-Command,
+.ed-symbol.kind-Deployment,
+.ed-approval {
+  color: var(--orange);
+}
+.ed-symbol.kind-Data {
+  color: var(--sub);
+}
+.ed-symbol.kind-Wait,
+.ed-symbol.kind-TypeScript,
+.ed-library svg.lucide-timer {
+  color: var(--ed-blue);
+}
+.ed-frame {
+  --ed-blue: #87c5ff;
+}
+.light .ed-frame {
+  --ed-blue: #246798;
+}
+.ed-symbol,
+.ed-library svg.lucide {
+  background: color-mix(in srgb, currentColor 12%, transparent);
+}
+.ed-card.internal:not([aria-current="true"]):not(:hover) {
+  opacity: 0.76;
+  border-style: dashed;
+  box-shadow: none;
+}
+.ed-approval {
+  display: flex;
+}
+.ed-card:has(.ed-drill, .ed-approval) {
+  gap: 6px;
+  padding-inline: 8px;
+}
+.ed-card .ed-drill,
+.ed-tools .ed-focus {
+  border-radius: 20px;
+  padding: 4px 7px;
+  font-size: 11px;
+  color: var(--violet);
+  background: color-mix(in srgb, var(--violet) 12%, transparent);
+}
+.ed-tools .ed-focus[aria-pressed="true"] {
+  background: var(--violet);
+  color: var(--bg);
+}
+.ed-tools button:last-child {
+  border-color: var(--line);
+}
+.ed-stage .react-flow__edge-textbg {
+  fill: var(--bg);
+  stroke: var(--line);
+}
+.ed-stage .react-flow__edge-text {
+  fill: var(--mint);
+  font-size: 11px;
+  font-weight: 500;
+}
+.ed-stage .ed-recovery .react-flow__edge-path {
+  stroke: var(--orange);
+  stroke-dasharray: 6 4;
+  stroke-linejoin: round;
+}
+.ed-stage .ed-recovery .react-flow__edge-text {
+  fill: var(--orange);
+}
+.ed-section {
+  border-top: 1px solid var(--line);
+  margin-top: 18px;
+  padding-top: 14px;
+}
+.ed-section > b,
+.ed-section > small,
+.ed-overview small {
+  display: block;
+}
+.ed-section > b {
+  margin-bottom: 4px;
+  font-size: 14px;
+}
+.ed-overview {
+  margin: 8px 0 18px;
+}
+.ed-overview button {
+  width: 100%;
+  padding: 6px 2px;
+  text-align: left;
+}
+.ed-overview button > span:last-child {
+  min-width: 0;
+}
+.ed-overview small {
+  margin-top: 2px;
+}
+.ed-summary {
+  margin: 8px 0;
+  padding: 8px 10px;
+  border-left: 2px solid var(--mint);
+  border-radius: 4px;
+  background: var(--raised);
+  color: var(--ink);
+  overflow-wrap: anywhere;
+  font-size: 12px;
+}
+.ed-summary.ed-fallback {
+  border-color: var(--orange);
+}
+.ed-call-actions {
+  flex-wrap: wrap;
+}
+.ed-call-actions button,
+.ed-reviewer summary {
+  cursor: pointer;
+  color: var(--violet);
+}
+.ed-call-actions button {
+  background: var(--raised);
+  padding: 6px;
+}
+.ed-reviewer {
+  margin: 8px 0;
+  padding: 8px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 900px) {
+  .ed-after {
+    display: none;
+  }
+  .ed-library {
+    overflow-x: auto;
+  }
 }

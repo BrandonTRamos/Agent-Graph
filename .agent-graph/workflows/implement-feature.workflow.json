@@ -1,6 +1,10 @@
 {
   "version": 1,
   "name": "Agent Graph · Implement feature",
+  "description": "Check GitHub access and the isolated run branch. Allow up to four passes to implement the change, build and test it, get independent reviews, and publish or update a PR for Linux CI. Merge the reviewed commit once checks pass.",
+  "metadata": {
+    "role": "workflow"
+  },
   "inputs": {
     "type": "object",
     "properties": {
@@ -18,6 +22,14 @@
   "steps": [
     {
       "id": "access",
+      "name": "Check GitHub access",
+      "position": {
+        "editorGroup": "1. Preflight"
+      },
+      "metadata": {
+        "summary": "Confirm that GitHub allows pushes to Agent Graph.",
+        "internal": false
+      },
       "profile": "readOnly",
       "github": {
         "action": "readiness",
@@ -37,12 +49,23 @@
       },
       "next": [
         {
-          "to": "preflight"
+          "to": "preflight",
+          "metadata": {
+            "label": "Push access confirmed"
+          }
         }
       ]
     },
     {
       "id": "preflight",
+      "name": "Read the checkout",
+      "position": {
+        "editorGroup": "1. Preflight"
+      },
+      "metadata": {
+        "summary": "Get the starting commit and current branch from Git.",
+        "internal": true
+      },
       "profile": "readOnly",
       "command": {
         "argv": [
@@ -81,12 +104,23 @@
       },
       "next": [
         {
-          "to": "prepare"
+          "to": "prepare",
+          "metadata": {
+            "label": "Checkout identified"
+          }
         }
       ]
     },
     {
       "id": "prepare",
+      "name": "Validate the run branch",
+      "position": {
+        "editorGroup": "1. Preflight"
+      },
+      "metadata": {
+        "summary": "Require an isolated run branch and set main as the merge target.",
+        "internal": true
+      },
       "profile": "readOnly",
       "outputs": {
         "type": "object",
@@ -109,7 +143,10 @@
       },
       "next": [
         {
-          "to": "delivery"
+          "to": "delivery",
+          "metadata": {
+            "label": "Branch verified"
+          }
         }
       ],
       "scriptFile": "prepare.ts",
@@ -132,6 +169,14 @@
     },
     {
       "id": "delivery",
+      "name": "Build, review and publish the change",
+      "position": {
+        "editorGroup": "2. Build, Review & CI"
+      },
+      "metadata": {
+        "summary": "Use test failures, review findings and CI results to guide each new pass. Pause after four unsuccessful passes.",
+        "internal": false
+      },
       "subworkflow": {
         "scope": "project",
         "file": "feature-pass.workflow.json",
@@ -167,7 +212,10 @@
       },
       "next": [
         {
-          "to": "merge"
+          "to": "merge",
+          "metadata": {
+            "label": "Linux CI passed"
+          }
         }
       ],
       "loop": {
@@ -181,6 +229,14 @@
     },
     {
       "id": "merge",
+      "name": "Merge the reviewed PR",
+      "position": {
+        "editorGroup": "3. Merge"
+      },
+      "metadata": {
+        "summary": "Merge the exact commit that passed review and Linux CI into main.",
+        "internal": false
+      },
       "profile": "maintainer",
       "github": {
         "action": "merge",

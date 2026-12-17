@@ -88,6 +88,7 @@ pub enum Operation {
         path: PathBuf,
     },
     Projects,
+    ListWorkflows,
     GithubReadiness {
         project: i64,
     },

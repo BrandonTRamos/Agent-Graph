@@ -52,9 +52,9 @@ def exercise_commands(app, home):
     assert "planted-canary" not in json.dumps(observation)
     assert observation["runs"][0]["steps"][0]["attempts"][0]["outputs"]["stdout"] == "verified\n[Redacted]\n"
     app.click("Details")
-    app.expect("developer", "Allowed resources", "network", "false", "gcc")
+    app.expect("developer", "Allowed resources", "Network", "false", "gcc")
     app.click("Data")
-    app.expect("durationMs", "timedOut", "verified", "diagnostic")
+    app.expect("Duration ms", "Timed out", "verified", "diagnostic")
 
     # Reuse the editor-authored command as a Loop body and inspect its history.
     folder = repo / ".agent-graph/workflows"
@@ -80,11 +80,15 @@ def exercise_commands(app, home):
         app.click("Approve")
         if reason == "Approve parent":
             app.expect("Review execution", "Iteration 1", "body.workflow.json")
-    app.expect("Succeeded", "Iteration 2 · " + step["id"], "Exit code 0", "verified", "diagnostic")
+    app.expect("Succeeded", "Iteration 2 · Stopping condition met")
     assert "planted-canary" not in app.text()
     app.click("Iterations")
     app.click("Iteration 1")
     app.expect("Stopping condition unmet", "verified", "[Redacted]")
+    app.click("Iteration 2")
+    app.click("Inspect in graph →")
+    app.expect("Pass 2 · Succeeded", step["id"], "Exit code 0", "verified", "diagnostic")
+    assert "planted-canary" not in app.text()
 
     # Inspect a completed recovery through both installed clients.
     review = {"id": "review", "prompt": "Review", "result": {}, "outputs": outputs,
@@ -174,6 +178,7 @@ def disconnected_implementation(app, home):
     (folder / file).write_text(json.dumps(definition))
 
     def fill(name, value):
+        app.evaluate("document.getElementsByName(arguments[0])[0].scrollIntoView({block: 'center'})", name)
         field = app.element(f"//input[@name='{name}']")
         app.call(field + "/clear", {})
         app.call(field + "/value", {"text": value})

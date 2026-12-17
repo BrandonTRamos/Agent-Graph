@@ -9,6 +9,7 @@ import {
 } from "lucide-react";
 import {
   reason,
+  stateOf,
   latest,
   projectOf,
   workflowOf,
@@ -16,14 +17,66 @@ import {
   Status,
   Time,
 } from "./presentation";
-import type { Run } from "./service";
+import { restricted } from "./evidence";
+import type { Run, Step } from "./service";
 
-export type View = "Dashboard" | "Inbox" | "Runs";
+export type View = "Dashboard" | "Workflows" | "Inbox" | "Runs" | "Projects";
 interface Entry {
   run: Run;
   decision?: { title: string; stepId: string };
 }
 type Open = (id: number, step?: string) => void;
+
+function stepName(snapshot: Run["snapshot"], id: string) {
+  return snapshot?.definition.steps?.find((step) => step.id === id)?.name || id;
+}
+
+function laneTitle(step: Step, snapshot: Run["snapshot"]): string {
+  const name = stepName(snapshot, step.id);
+  const iterations = step.iterations ?? [];
+  const child = iterations.at(-1);
+  if (!child || restricted(child)) return name;
+
+  const pass = name + " · Pass " + iterations.length;
+  const inner =
+    child.steps.find(
+      (s) => !restricted(s) && stateOf(child, s) === "running",
+    ) ?? child.steps[child.current ?? 0];
+  if (!inner || restricted(inner)) return pass;
+  const attempt = inner.attempts.at(-1);
+  if (attempt && restricted(attempt)) return pass;
+  return (
+    pass +
+    " · " +
+    laneTitle(inner, child.snapshot ?? snapshot?.children?.[step.id])
+  );
+}
+
+export function attentionEntries(runs: Run[]) {
+  return runs.flatMap<Entry>((run) =>
+    run.authorization?.pending
+      ? [
+          {
+            run,
+            decision: {
+              title:
+                run.authorization.pending.kind === "start"
+                  ? "Review execution"
+                  : run.authorization.pending.kind === "fullAccess"
+                    ? "Authorize Full access"
+                    : "Review gate · " +
+                      stepName(run.snapshot, run.authorization.pending.stepId),
+              stepId: run.authorization.pending.stepId,
+            },
+          },
+        ]
+      : run.decisions?.length
+        ? run.decisions.map((decision) => ({ run, decision }))
+        : run.status === "paused"
+          ? [{ run }]
+          : [],
+  );
+}
 
 function List({
   label,
@@ -49,8 +102,11 @@ function List({
         )}
         {entries.map(({ run, decision }) => {
           const active = run.steps.filter(
-            (step) => latest(step)?.status === "running",
+            (step) => stateOf(run, step) === "running",
           );
+          const completed = run.steps.filter((step) =>
+            ["succeeded", "skipped"].includes(stateOf(run, step)),
+          ).length;
           const name = decision?.title ?? title(run);
           const Icon = decision ? ShieldCheck : run.seconds ? Timer : Layers;
           return (
@@ -72,6 +128,13 @@ function List({
                     {projectOf(run)} · #{run.id} · {workflowOf(run)}
                   </small>
                 </span>
+                {!decision &&
+                  run.status === "running" &&
+                  run.steps.length > 0 && (
+                    <small className="run-progress">
+                      {completed} / {run.steps.length} steps
+                    </small>
+                  )}
                 {decision ? (
                   <span className="btn">Review</span>
                 ) : (
@@ -86,11 +149,10 @@ function List({
                     <button
                       key={step.id}
                       className="lane"
-                      aria-label={step.id}
                       onClick={() => open(run.id, step.id)}
                     >
                       <CodeXml />
-                      <b>{step.id}</b>
+                      <b>{laneTitle(step, run.snapshot)}</b>
                       <span className="copy">{reason(latest(step))}</span>
                       <AudioLines />
                       <ChevronRight />
@@ -115,28 +177,7 @@ export function Dashboard({
   runs: Run[];
   open: Open;
 }) {
-  const decisions = runs.flatMap<Entry>((run) =>
-    run.authorization?.pending
-      ? [
-          {
-            run,
-            decision: {
-              title:
-                run.authorization.pending.kind === "start"
-                  ? "Review execution"
-                  : run.authorization.pending.kind === "fullAccess"
-                    ? "Authorize Full access"
-                    : "Review gate · " + run.authorization.pending.stepId,
-              stepId: run.authorization.pending.stepId,
-            },
-          },
-        ]
-      : run.decisions?.length
-        ? run.decisions.map((decision) => ({ run, decision }))
-        : run.status === "paused"
-          ? [{ run }]
-          : [],
-  );
+  const decisions = attentionEntries(runs);
   const entries = runs.map((run) => ({ run }));
   const recent = entries.filter(
     ({ run }) => !["running", "paused", "waiting"].includes(run.status),

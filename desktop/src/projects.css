@@ -1,6 +1,4 @@
-.projects {
-  margin: 14px 22px;
-}
+.workspace summary,
 .projects summary {
   cursor: pointer;
   font-weight: 600;
@@ -13,7 +11,7 @@
   align-items: center;
   gap: 10px;
   padding: 0;
-  margin: 10px 0 0;
+  margin: 0;
   min-width: 0;
 }
 .projects form {
@@ -43,8 +41,66 @@
   max-width: 100%;
   padding: 6px;
 }
+.projects fieldset.box {
+  margin-top: 10px;
+  padding: 14px 17px;
+  border: 1px solid var(--line);
+}
+.project-card {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+}
+.project-card .copy {
+  flex-basis: 190px;
+}
+.project-card fieldset {
+  display: contents;
+}
+.project-meta {
+  margin-top: 8px;
+  font-size: 12px;
+  color: var(--sub);
+}
+.readiness:not(:empty) {
+  flex-basis: 100%;
+  overflow-wrap: anywhere;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+}
+.readiness:empty {
+  display: none;
+}
+.test-service {
+  margin-top: 22px;
+  color: var(--sub);
+}
+.test-service fieldset,
+.workspace fieldset {
+  margin-top: 12px;
+}
 .workspace {
   overflow-wrap: anywhere;
+  overflow: auto;
+  max-height: 34vh;
+  border-bottom: 1px solid var(--line);
+}
+.workspace summary {
+  padding: 9px 18px;
+  color: var(--sub);
+  font-size: 12px;
+  font-weight: 400;
+}
+.workspace summary svg {
+  vertical-align: middle;
+  margin-inline: 4px;
+  color: var(--violet);
+}
+.workspace button {
+  padding: 6px 12px;
+  border: 1px solid var(--line);
+  background: var(--raised);
+  border-radius: 7px;
 }
 .workspace > div {
   padding: 0 18px 14px;

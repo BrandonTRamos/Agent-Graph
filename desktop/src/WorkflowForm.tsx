@@ -1,6 +1,6 @@
 import type { Activity, TriggerActivity } from "./service";
 import { createPortal } from "react-dom";
-import { useImperativeHandle, type Ref } from "react";
+import { useImperativeHandle, useEffect, type Ref } from "react";
 import { WorkflowAccess } from "./Access";
 import { lazy, Suspense, useRef, useState } from "react";
 import { invokeOperation as invoke } from "./service";
@@ -67,6 +67,9 @@ function parse(form: HTMLFormElement, fields: Record<string, Field>) {
 
 export interface EditorHandle {
   edit: (source: Source, step?: string) => void;
+  openWorkflow: (source: Source) => void;
+  manageAccess: (source: Source) => void;
+  createNew: (project?: string) => void;
 }
 export function WorkflowForm({
   ref,
@@ -74,16 +77,20 @@ export function WorkflowForm({
   suspended,
   disabled,
   onStart,
+  onSaved,
 }: {
   events: Activity[];
   ref?: Ref<EditorHandle>;
   suspended?: boolean;
   disabled: boolean;
   onStart: (id: number) => void;
+  onSaved: () => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [workflow, setWorkflow] = useState<Workflow>();
   const [saved, setSaved] = useState<Source[]>([]);
+  const [mode, setMode] = useState<"open" | "new" | "access">("open");
+  const [checkout, setCheckout] = useState("Generated branch");
   async function open() {
     dialog.current?.showModal();
     setSaved([]);
@@ -100,7 +107,7 @@ export function WorkflowForm({
       // Manual paths remain available when the project list is unavailable.
     }
   }
-  async function load(selected: Source) {
+  async function load(selected: Source, edit?: { step?: string }) {
     setError("");
     setBusy(true);
     try {
@@ -110,6 +117,11 @@ export function WorkflowForm({
       setSource(selected);
       setProjectScope(!!selected.project);
       setWorkflow(loaded);
+      setCheckout("Generated branch");
+      if (edit) {
+        setDirectEdit(edit);
+        setEditing(true);
+      }
     } catch (e) {
       setError(String(e));
     } finally {
@@ -123,34 +135,52 @@ export function WorkflowForm({
   const [session, reset] = useState(0);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const [fromRun, returnToRun] = useState<{ step?: string }>();
+  const [directEdit, setDirectEdit] = useState<{ step?: string }>();
+  function begin(source: Source, next: typeof mode = "open") {
+    if (busy || disabled) return false;
+    setMode(next);
+    setManaging(false);
+    setError("");
+    setSource(source);
+    setTrigger("");
+    showHistory(false);
+    setWorkflow(undefined);
+    setProjectScope(!!source.project);
+    reset((n) => n + 1);
+    dialog.current?.showModal();
+    return true;
+  }
   useImperativeHandle(ref, () => ({
-    async edit(source, step) {
-      if (busy || disabled) return;
-      setBusy(true);
-      setManaging(false);
-      setError("");
-      setSource(source);
-      setTrigger("");
-      showHistory(false);
-      setWorkflow(undefined);
-      setProjectScope(!!source.project);
-      dialog.current?.showModal();
-      try {
-        setWorkflow(
-          await invoke<Workflow>("act", {
-            operation: { op: "loadWorkflow", source },
-          }),
-        );
-        returnToRun({ step });
-        setEditing(true);
-      } catch (e) {
-        setError(String(e));
-      } finally {
-        setBusy(false);
-      }
+    edit(source, step) {
+      if (begin(source)) void load(source, { step });
+    },
+    openWorkflow(source) {
+      if (begin(source)) void load(source);
+    },
+    manageAccess(source) {
+      if (begin(source, "access")) void load(source);
+    },
+    createNew(project) {
+      begin({ project, file: "" }, "new");
     },
   }));
+  // WorkflowAccess owns its disclosure and fetches grants only on expansion.
+  useEffect(() => {
+    if (mode === "access" && !busy && !disabled) {
+      dialog.current
+        ?.querySelector<HTMLButtonElement>(
+          '.workflow-access > button[aria-expanded="false"]',
+        )
+        ?.click();
+    }
+  }, [mode, busy, disabled]);
+  const definition = workflow?.definition;
+  const description =
+    definition &&
+    "description" in definition &&
+    typeof definition.description === "string"
+      ? definition.description
+      : undefined;
   const schema = workflow?.definition.inputs;
   const [trigger, setTrigger] = useState("");
   const [history, showHistory] = useState(false);
@@ -214,7 +244,7 @@ export function WorkflowForm({
           return;
         }
         setManaging(false);
-        if (action === "new") {
+        if (mode === "new" || action === "new") {
           setSource(source);
           setEditing(true);
           return;
@@ -238,7 +268,12 @@ export function WorkflowForm({
         <dialog
           className={editing ? "editor" : "workflow"}
           ref={dialog}
-          onClose={() => reset((n) => n + 1)}
+          onClose={() => {
+            reset((n) => n + 1);
+            if (mode === "access") setWorkflow(undefined);
+            setMode("open");
+            setManaging(false);
+          }}
           aria-labelledby="workflow-title"
           onCancel={(e) => {
             if (busy || editing) e.preventDefault();
@@ -250,10 +285,14 @@ export function WorkflowForm({
                 source={source}
                 initial={workflow}
                 disabled={disabled}
-                selectedStep={fromRun?.step}
-                onExit={(saved, test) => {
-                  if (fromRun && !test) dialog.current?.close();
-                  returnToRun(undefined);
+                selectedStep={directEdit?.step}
+                onExit={(saved, test, changed?: boolean) => {
+                  if (changed || saved?.revision !== workflow?.revision)
+                    onSaved?.();
+                  if (saved) setMode("open");
+                  setCheckout("Generated branch");
+                  if (directEdit && !test) dialog.current?.close();
+                  setDirectEdit(undefined);
                   setWorkflow(saved);
                   setTrigger("");
                   setEditing(false);
@@ -265,7 +304,12 @@ export function WorkflowForm({
             <>
               <div className="row">
                 <h1 id="workflow-title">
-                  {workflow?.definition.name ?? "Open Workflow"}
+                  {mode === "access"
+                    ? "Workflow access"
+                    : mode === "new"
+                      ? "New Workflow"
+                      : (workflow?.definition.name ??
+                        (busy ? "Opening workflow…" : "Open Workflow"))}
                 </h1>
                 <button
                   className="btn"
@@ -275,264 +319,302 @@ export function WorkflowForm({
                   Close
                 </button>
               </div>
-              <form
-                key={workflow?.revision ?? "source"}
-                onChange={() => setManaging(false)}
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  void submit(
-                    e.currentTarget,
-                    (e.nativeEvent as SubmitEvent).submitter?.getAttribute(
-                      "value",
-                    ),
-                  );
-                }}
-              >
-                <fieldset disabled={busy}>
-                  {schema ? (
-                    <>
-                      <small>
-                        {source?.project ?? "Global"} · {source?.file}
-                      </small>
-                      {!!manual?.length && (
+              {mode === "access" && source ? (
+                <>
+                  <small>
+                    {source.project ?? "Global"} · {source.file}
+                  </small>
+                  {error && <p role="alert">{error}</p>}
+                  {!busy && (
+                    <WorkflowAccess
+                      source={source}
+                      workflow={workflow}
+                      disabled={disabled}
+                      key={session}
+                    />
+                  )}
+                </>
+              ) : (
+                <form
+                  key={session + "-" + (workflow?.revision ?? "source")}
+                  onChange={() => setManaging(false)}
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    void submit(
+                      e.currentTarget,
+                      (e.nativeEvent as SubmitEvent).submitter?.getAttribute(
+                        "value",
+                      ),
+                    );
+                  }}
+                >
+                  <fieldset disabled={busy}>
+                    {schema ? (
+                      <>
+                        <small>
+                          {source?.project ?? "Global"} · {source?.file}
+                        </small>
+                        {description && <p>{description}</p>}
+                        {!!manual?.length && (
+                          <label>
+                            Manual Trigger
+                            <select
+                              value={trigger}
+                              onChange={(e) => setTrigger(e.target.value)}
+                            >
+                              <option value="">Direct inputs</option>
+                              {manual.map((r) => (
+                                <option key={r.id}>{r.id}</option>
+                              ))}
+                            </select>
+                          </label>
+                        )}
+                        {trigger ? (
+                          <label>
+                            Event data · JSON
+                            <textarea name="event" defaultValue="{}" />
+                          </label>
+                        ) : (
+                          Object.entries(schema.properties).map(
+                            ([name, field]) => {
+                              const required =
+                                schema.required?.includes(name) ?? false;
+                              return (
+                                <label key={name}>
+                                  <span>
+                                    {field.title ?? name}
+                                    {required ? " *" : ""} · {field.type}
+                                  </span>
+                                  {control(name, field, required)}
+                                  {field.description && (
+                                    <small>{field.description}</small>
+                                  )}
+                                </label>
+                              );
+                            },
+                          )
+                        )}
+                      </>
+                    ) : (
+                      <>
+                        {mode === "open" && saved.length > 0 && (
+                          <label>
+                            Saved project workflows
+                            <select
+                              value=""
+                              onChange={(e) => {
+                                if (e.target.value)
+                                  void load(saved[Number(e.target.value)]);
+                              }}
+                            >
+                              <option value="">Choose a workflow…</option>
+                              {saved.map(({ project, file }, index) => (
+                                <option key={index} value={index}>
+                                  {project?.split("/").pop()} · {file}
+                                </option>
+                              ))}
+                            </select>
+                          </label>
+                        )}
                         <label>
-                          Manual Trigger
+                          Scope
                           <select
-                            value={trigger}
-                            onChange={(e) => setTrigger(e.target.value)}
+                            value={projectScope ? "project" : "global"}
+                            onChange={(e) =>
+                              setProjectScope(e.target.value === "project")
+                            }
                           >
-                            <option value="">Direct inputs</option>
-                            {manual.map((r) => (
-                              <option key={r.id}>{r.id}</option>
-                            ))}
+                            <option value="global">Global</option>
+                            <option value="project">Project</option>
                           </select>
                         </label>
-                      )}
-                      {trigger ? (
+                        {projectScope && (
+                          <label>
+                            Repository directory
+                            <input
+                              required
+                              name="project"
+                              defaultValue={source?.project}
+                              placeholder="/home/me/project"
+                            />
+                          </label>
+                        )}
                         <label>
-                          Event data · JSON
-                          <textarea name="event" defaultValue="{}" />
-                        </label>
-                      ) : (
-                        Object.entries(schema.properties).map(
-                          ([name, field]) => {
-                            const required =
-                              schema.required?.includes(name) ?? false;
-                            return (
-                              <label key={name}>
-                                <span>
-                                  {field.title ?? name}
-                                  {required ? " *" : ""} · {field.type}
-                                </span>
-                                {control(name, field, required)}
-                                {field.description && (
-                                  <small>{field.description}</small>
-                                )}
-                              </label>
-                            );
-                          },
-                        )
-                      )}
-                    </>
-                  ) : (
-                    <>
-                      {saved.length > 0 && (
-                        <label>
-                          Saved project workflows
-                          <select
-                            value=""
-                            onChange={(e) => {
-                              if (e.target.value)
-                                void load(saved[Number(e.target.value)]);
-                            }}
-                          >
-                            <option value="">Choose a workflow…</option>
-                            {saved.map(({ project, file }, index) => (
-                              <option key={index} value={index}>
-                                {project?.split("/").pop()} · {file}
-                              </option>
-                            ))}
-                          </select>
-                        </label>
-                      )}
-                      <label>
-                        Scope
-                        <select
-                          value={projectScope ? "project" : "global"}
-                          onChange={(e) =>
-                            setProjectScope(e.target.value === "project")
-                          }
-                        >
-                          <option value="global">Global</option>
-                          <option value="project">Project</option>
-                        </select>
-                      </label>
-                      {projectScope && (
-                        <label>
-                          Repository directory
+                          Workflow file
                           <input
                             required
-                            name="project"
-                            defaultValue={source?.project}
-                            placeholder="/home/me/project"
+                            name="file"
+                            defaultValue={source?.file}
+                            placeholder="review.workflow.json"
                           />
                         </label>
-                      )}
-                      <label>
-                        Workflow file
-                        <input
-                          required
-                          name="file"
-                          defaultValue={source?.file}
-                          placeholder="review.workflow.json"
-                        />
-                      </label>
-                      <small>
-                        {projectScope
-                          ? "From .agent-graph/workflows in the repository"
-                          : "From agent-graph/workflows in your configuration directory"}
-                      </small>
-                    </>
-                  )}
-                  {workflow &&
-                    source?.project &&
-                    schema?.properties.repository &&
-                    schema.properties.base &&
-                    schema.properties.target && (
-                      <button
-                        type="button"
-                        className="btn"
-                        onClick={async (e) => {
-                          const form = e.currentTarget.form!;
-                          try {
-                            const { projects } = await invoke<{
-                              projects: {
-                                id: number;
-                                path: string;
-                                head: string;
-                                branch: string;
-                              }[];
-                            }>("act", { operation: { op: "projects" } });
-                            const project = projects.find(
-                              (p) => p.path === source.project,
-                            );
-                            if (!project?.head || !project.branch)
-                              throw Error(
-                                "Register a Project with a checked-out branch first",
-                              );
-                            const fill = (key: string, value: string) => {
-                              const input = form.elements.namedItem(key);
-                              if (input instanceof HTMLInputElement)
-                                input.value = value;
-                            };
-                            fill("base", project.head);
-                            fill("target", project.branch);
-                            fill(
-                              "branch",
-                              "agent-graph/" + crypto.randomUUID(),
-                            );
-                            const { repositories } = await invoke<{
-                              repositories: { repository: string }[];
-                            }>("act", {
-                              operation: {
-                                op: "githubReadiness",
-                                project: project.id,
-                              },
-                            });
-                            if (repositories.length !== 1)
-                              throw Error(
-                                "Choose a granted repository in Projects and enter its name here",
-                              );
-                            fill("repository", repositories[0].repository);
-                            setError("");
-                          } catch (e) {
-                            setError(String(e));
-                          }
-                        }}
-                      >
-                        Fill from Project
-                      </button>
+                        <small>
+                          {projectScope
+                            ? "From .agent-graph/workflows in the repository"
+                            : "From agent-graph/workflows in your configuration directory"}
+                        </small>
+                      </>
                     )}
-                  {workflow && source?.project && (
-                    <fieldset>
-                      <legend>Workspace</legend>
-                      <label>
-                        Checkout
-                        <select name="workspace-mode">
-                          <option value="isolated">Generated branch</option>
-                          <option value="existing">
-                            Existing branch in a private copy
-                          </option>
-                          <option value="current">
-                            Current checkout (read-only)
-                          </option>
-                        </select>
-                      </label>
-                      <label>
-                        Local branch (leave blank for current)
-                        <input name="workspace-branch" />
-                      </label>
-                      <label>
-                        Retention days
-                        <input
-                          type="number"
-                          name="workspace-days"
-                          placeholder="7"
-                          min="0"
-                          max="65535"
-                        />
-                      </label>
-                    </fieldset>
-                  )}
-                  {workflow && (
-                    <button
-                      type="button"
-                      className="btn"
-                      onClick={() => setEditing(true)}
-                    >
-                      Edit Workflow
-                    </button>
-                  )}
-                  {error && <p role="alert">{error}</p>}
-                  <div className="row">
+                    {workflow &&
+                      source?.project &&
+                      schema?.properties.repository &&
+                      schema.properties.base &&
+                      schema.properties.target && (
+                        <button
+                          type="button"
+                          className="btn"
+                          onClick={async (e) => {
+                            const form = e.currentTarget.form!;
+                            try {
+                              const { projects } = await invoke<{
+                                projects: {
+                                  id: number;
+                                  path: string;
+                                  head: string;
+                                  branch: string;
+                                }[];
+                              }>("act", { operation: { op: "projects" } });
+                              const project = projects.find(
+                                (p) => p.path === source.project,
+                              );
+                              if (!project?.head || !project.branch)
+                                throw Error(
+                                  "Register a Project with a checked-out branch first",
+                                );
+                              const fill = (key: string, value: string) => {
+                                const input = form.elements.namedItem(key);
+                                if (input instanceof HTMLInputElement)
+                                  input.value = value;
+                              };
+                              fill("base", project.head);
+                              fill("target", project.branch);
+                              fill(
+                                "branch",
+                                "agent-graph/" + crypto.randomUUID(),
+                              );
+                              const { repositories } = await invoke<{
+                                repositories: { repository: string }[];
+                              }>("act", {
+                                operation: {
+                                  op: "githubReadiness",
+                                  project: project.id,
+                                },
+                              });
+                              if (repositories.length !== 1)
+                                throw Error(
+                                  "Choose a granted repository in Projects and enter its name here",
+                                );
+                              fill("repository", repositories[0].repository);
+                              setError("");
+                            } catch (e) {
+                              setError(String(e));
+                            }
+                          }}
+                        >
+                          Fill from Project
+                        </button>
+                      )}
+                    {workflow && source?.project && (
+                      <details className="workflow-advanced">
+                        <summary>Workspace options · {checkout}</summary>
+                        <label>
+                          Checkout
+                          <select
+                            name="workspace-mode"
+                            onChange={(e) =>
+                              setCheckout(e.target.selectedOptions[0].text)
+                            }
+                          >
+                            <option value="isolated">Generated branch</option>
+                            <option value="existing">
+                              Existing branch in a private copy
+                            </option>
+                            <option value="current">
+                              Current checkout (read-only)
+                            </option>
+                          </select>
+                        </label>
+                        <label>
+                          Local branch (leave blank for current)
+                          <input name="workspace-branch" />
+                        </label>
+                        <label>
+                          Retention days
+                          <input
+                            type="number"
+                            name="workspace-days"
+                            placeholder="7"
+                            min="0"
+                            max="65535"
+                          />
+                        </label>
+                      </details>
+                    )}
                     {workflow && (
                       <button
-                        className="btn"
                         type="button"
-                        onClick={() => {
-                          setWorkflow(undefined);
-                          setTrigger("");
-                          showHistory(false);
-                          setError("");
-                        }}
+                        className="btn"
+                        onClick={() => setEditing(true)}
                       >
-                        Change Workflow
+                        Edit Workflow
                       </button>
                     )}
-                    <button className="btn primary" disabled={disabled}>
-                      {workflow ? (
-                        <>
-                          <Play />
-                          Start Workflow
-                        </>
-                      ) : (
-                        "Load Workflow"
+                    {error && <p role="alert">{error}</p>}
+                    <div className="row">
+                      {workflow && (
+                        <button
+                          className="btn"
+                          type="button"
+                          onClick={() => {
+                            setWorkflow(undefined);
+                            setTrigger("");
+                            showHistory(false);
+                            setError("");
+                          }}
+                        >
+                          Change Workflow
+                        </button>
                       )}
-                    </button>
-                    {!workflow && (
-                      <button className="btn" value="new" disabled={disabled}>
-                        New Workflow
+                      {mode === "new" ? (
+                        <button
+                          className="btn primary"
+                          value="new"
+                          disabled={disabled}
+                        >
+                          Create Workflow
+                        </button>
+                      ) : (
+                        <button className="btn primary" disabled={disabled}>
+                          {workflow ? (
+                            <>
+                              <Play />
+                              Start Workflow
+                            </>
+                          ) : (
+                            "Load Workflow"
+                          )}
+                        </button>
+                      )}
+                      {!workflow && mode === "open" && (
+                        <button className="btn" value="new" disabled={disabled}>
+                          New Workflow
+                        </button>
+                      )}
+                    </div>
+                    {!workflow && mode === "open" && (
+                      <button
+                        className="btn"
+                        value="access"
+                        disabled={disabled}
+                      >
+                        Manage access
                       </button>
                     )}
-                  </div>
-                  {!workflow && (
-                    <button className="btn" value="access" disabled={disabled}>
-                      Manage access
-                    </button>
-                  )}
-                </fieldset>
-              </form>
-              {workflow &&
+                  </fieldset>
+                </form>
+              )}
+              {mode !== "access" &&
+              workflow &&
               (workflow.definition.triggers?.length ||
                 workflow.definition.overlap ||
                 activity.length) ? (
@@ -582,7 +664,7 @@ export function WorkflowForm({
                   after creation to allow edits.
                 </small>
               )}
-              {(workflow || managing) && source && (
+              {mode !== "access" && (workflow || managing) && source && (
                 <WorkflowAccess
                   workflow={workflow}
                   key={session + (managing ? "-source" : "-loaded")}

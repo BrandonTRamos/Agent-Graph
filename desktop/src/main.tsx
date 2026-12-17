@@ -5,14 +5,16 @@ import React, { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import {
   GitBranch,
-  Play,
+  FolderGit2,
+  Workflow,
   LayoutDashboard,
   Activity as ActivityIcon,
   Inbox,
   ArrowLeft,
 } from "lucide-react";
 import { useService, type Run, type Activity, type Action } from "./service";
-import { Projects, WorkspacePanel } from "./Projects";
+import { WorkflowsView } from "./WorkflowsView";
+import { Projects, WorkspacePanel, useProjects, projectName } from "./Projects";
 import { WorkflowForm, type EditorHandle } from "./WorkflowForm";
 import {
   Status,
@@ -22,7 +24,7 @@ import {
   projectOf,
   workflowOf,
 } from "./presentation";
-import { Dashboard, type View } from "./Dashboard";
+import { Dashboard, attentionEntries, type View } from "./Dashboard";
 import "./style.css";
 import { atEvent, Modes, Scrubber } from "./Replay";
 import { restricted, visibleActivity } from "./evidence";
@@ -54,7 +56,16 @@ function App() {
   }>();
   const [project, filter] = useState("");
   const [view, navigate] = useState<View>("Dashboard");
-  const projects = [...new Set(runs.map(projectOf))].sort();
+  const registry = useProjects(connected);
+  const projects = [
+    ...new Set([...registry.list.map((p) => p.path), ...runs.map(projectOf)]),
+  ].sort();
+  const names = projects.map(projectName);
+  const label = (path: string) => {
+    if (view === "Workflows" && path === "Local") return "Global";
+    const name = projectName(path);
+    return names.indexOf(name) === names.lastIndexOf(name) ? name : path;
+  };
   const visible = runs.filter((r) => !project || projectOf(r) === project);
   const live = runs.find((r) => r.id === selected?.id);
   const [cursor, setCursor] = useState<number>();
@@ -95,7 +106,14 @@ function App() {
   const source = run?.snapshot?.source;
   const settings = useLayout(live?.id);
   const { layout } = settings;
-  const pages = { Dashboard: LayoutDashboard, Inbox, Runs: ActivityIcon };
+  const pending = attentionEntries(runs).length;
+  const pages = {
+    Dashboard: LayoutDashboard,
+    Workflows: Workflow,
+    Inbox,
+    Runs: ActivityIcon,
+    Projects: FolderGit2,
+  };
   return (
     <>
       {!run && layout.sidebar && (
@@ -112,10 +130,16 @@ function App() {
                   key={page}
                   aria-current={view === page}
                   title={page}
-                  onClick={() => navigate(page)}
+                  onClick={() => {
+                    if (page === "Projects") registry.refresh();
+                    navigate(page);
+                  }}
                 >
                   <Icon />
                   <span>{page}</span>
+                  {page === "Inbox" && pending > 0 && (
+                    <small className="inbox-count">{pending}</small>
+                  )}
                 </button>
               );
             })}
@@ -129,7 +153,7 @@ function App() {
                   onClick={() => filter(name)}
                 >
                   <i />
-                  {name || "All projects"}
+                  <span>{name ? label(name) : "All projects"}</span>
                 </button>
               ))}
             </div>
@@ -208,7 +232,9 @@ function App() {
           >
             <option value="">All projects</option>
             {projects.map((name) => (
-              <option key={name}>{name}</option>
+              <option value={name} key={name}>
+                {label(name)}
+              </option>
             ))}
           </select>
           <WorkflowForm
@@ -217,38 +243,9 @@ function App() {
             ref={editor}
             disabled={disabled || replaying}
             onStart={open}
+            onSaved={registry.refresh}
           />
-          {!replaying && (
-            <form
-              onSubmit={async (e) => {
-                e.preventDefault();
-                const seconds = Number(
-                  new FormData(e.currentTarget).get("seconds"),
-                );
-                const id = await act({ op: "start", seconds });
-                if (id) open(id);
-              }}
-            >
-              <label>
-                Wait{" "}
-                <input
-                  name="seconds"
-                  type="number"
-                  min={1}
-                  max={86400}
-                  required
-                  defaultValue={30}
-                />{" "}
-                s
-              </label>
-              <button className="btn primary" disabled={disabled || replaying}>
-                <Play />
-                Start Run
-              </button>
-            </form>
-          )}
         </header>
-        {!run && <Projects connected={connected} select={open} />}
         {run && !replaying && (
           <WorkspacePanel key={run.id} run={run} connected={connected} />
         )}
@@ -288,6 +285,32 @@ function App() {
               cursor={current}
             />
           </React.Suspense>
+        ) : view === "Workflows" ? (
+          <WorkflowsView
+            editor={editor}
+            connected={connected}
+            disabled={disabled}
+            project={project}
+            registry={registry}
+            showProjects={() => {
+              filter("");
+              navigate("Projects");
+            }}
+          />
+        ) : view === "Projects" ? (
+          <Projects
+            connected={connected}
+            registry={registry}
+            filter={project}
+            select={open}
+            onRegistered={(path) => {
+              if (project) filter(path);
+            }}
+            viewWorkflows={(path) => {
+              filter(path);
+              navigate("Workflows");
+            }}
+          />
         ) : (
           <Dashboard view={view} runs={visible} open={open} />
         )}
