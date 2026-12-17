@@ -87,8 +87,13 @@ impl Github {
             .header("Authorization", format!("Basic {basic}"))
             .send(&data[..]);
         if let Ok(mut response) = response {
+            if let Some(failure) = rate_limit(&response) {
+                journal.refused("push", failure)?;
+            }
             match response.status().as_u16() {
-                status @ (401 | 403 | 404 | 405 | 409 | 422) => journal.refused("push", status)?,
+                status @ (401 | 403 | 404 | 405 | 409 | 422) => {
+                    journal.refused("push", Failure::Refused { status })?
+                }
                 200 if response
                     .headers()
                     .get("content-type")
@@ -101,7 +106,7 @@ impl Github {
                         .read_to_vec()
                         && rejected_ref(&body, branch).is_some()
                     {
-                        journal.refused("push", 200)?;
+                        journal.refused("push", Failure::Refused { status: 200 })?;
                     }
                 }
                 _ => {}

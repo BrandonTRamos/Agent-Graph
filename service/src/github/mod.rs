@@ -73,13 +73,13 @@ impl Journal<'_> {
     }
     // Only a direct refusal of this exact mutation can release its intent.
     // Transport errors, invalid replies and negative observations leave it intact.
-    fn refused(&self, operation: &str, status: u16) -> Result<()> {
+    fn refused(&self, operation: &str, failure: Failure) -> Result<()> {
         self.service
             .store
             .lock()
             .unwrap()
             .release_refused(&format!("{}-{operation}", self.identity))?;
-        Err(Failure::Refused { status }.into())
+        Err(failure.into())
     }
     fn write(
         &self,
@@ -91,9 +91,10 @@ impl Journal<'_> {
     ) -> Result<Option<Value>> {
         let result = gh.request(method, path, Some(body));
         if let Err(error) = &result
-            && let Some(Failure::Refused { status }) = error.downcast_ref()
+            && let Some(failure @ (Failure::Refused { .. } | Failure::RateLimit { .. })) =
+                error.downcast_ref()
         {
-            self.refused(operation, *status)?;
+            self.refused(operation, *failure)?;
         }
         Ok(result.ok())
     }
@@ -324,30 +325,11 @@ impl Github {
     }
     fn request(&self, method: &str, path: &str, body: Option<Value>) -> Result<Value> {
         let mut response = self.send(method, path, body)?;
-        let seconds = |name: &str| {
-            response
-                .headers()
-                .get(name)?
-                .to_str()
-                .ok()?
-                .parse::<i64>()
-                .ok()?
-                .checked_mul(1000)
-        };
-        let limited = seconds("x-ratelimit-remaining") == Some(0)
-            || response.headers().contains_key("retry-after");
+        if let Some(failure) = rate_limit(&response) {
+            return Err(failure.into());
+        }
         match response.status().as_u16() {
             200..=299 => (),
-            n if n == 429 || (n == 403 && limited) => {
-                let now = crate::now();
-                let reset_at = seconds("x-ratelimit-reset")
-                    .into_iter()
-                    .chain(seconds("retry-after").and_then(|ms| now.checked_add(ms)))
-                    .filter(|t| crate::valid_reset(*t, now))
-                    .max()
-                    .unwrap_or(now + 60_000);
-                return Err(Failure::RateLimit { reset_at }.into());
-            }
             status @ (401 | 403 | 404 | 405 | 409 | 422)
                 if method != "GET" && path != "/graphql" =>
             {
@@ -530,4 +512,31 @@ pub(crate) fn events(project: &std::path::Path, rule: &Value) -> Result<Vec<Valu
         }
     }
     Ok(events)
+}
+
+fn rate_limit(response: &ureq::http::Response<ureq::Body>) -> Option<Failure> {
+    let seconds = |name: &str| {
+        response
+            .headers()
+            .get(name)?
+            .to_str()
+            .ok()?
+            .parse::<i64>()
+            .ok()?
+            .checked_mul(1000)
+    };
+    let limited = seconds("x-ratelimit-remaining") == Some(0)
+        || response.headers().contains_key("retry-after");
+    if response.status() == 429 || (response.status() == 403 && limited) {
+        let now = crate::now();
+        let reset_at = seconds("x-ratelimit-reset")
+            .into_iter()
+            .chain(seconds("retry-after").and_then(|ms| now.checked_add(ms)))
+            .filter(|t| crate::valid_reset(*t, now))
+            .max()
+            .unwrap_or(now + 60_000);
+        Some(Failure::RateLimit { reset_at })
+    } else {
+        None
+    }
 }

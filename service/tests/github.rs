@@ -1161,3 +1161,50 @@ async fn polling_fixture(policy: Option<&str>) -> (Fixture, Value) {
     assert_eq!(reply["enabled"], true, "{reply}");
     (fixture, source)
 }
+
+#[tokio::test]
+async fn a_rate_limited_write_waits_for_reset_and_renews_the_gate() {
+    let mut limited = true;
+    let mut f = Fixture::new(move |route, _| {
+        assert_eq!(route, "POST /repos/test/demo/issues");
+        if std::mem::take(&mut limited) {
+            Some((429, json!({})))
+        } else {
+            ok(json!({"number":33,"title":"Bug","body":"","state":"open"}))
+        }
+    })
+    .await;
+    let mut create = step(
+        "create",
+        "maintainer",
+        json!({"action":"createIssue","title":"Bug"}),
+    );
+    create["approval"] = json!("Request permission");
+    f.start(vec![create]).await;
+    let first = f.done().await;
+    approve(&f.state, &first).await;
+    let mut watch = connect(&f.state, json!({"op":"watch","after":0})).await;
+    loop {
+        let frame = receive(&mut watch).await;
+        let run = &frame["runs"][0];
+        assert_eq!(run["status"], "running", "{run}");
+        if run["retryAt"].is_number() {
+            assert_eq!(run["retryAt"], 2000000000000_i64);
+            break;
+        }
+    }
+    drop(f._service);
+    f._service = launch_at(&f.state, Some(2000000000000));
+    let second = f.done().await;
+    assert_eq!(second["authorization"]["pending"]["kind"], "gate");
+    assert_ne!(
+        first["authorization"]["pending"]["id"],
+        second["authorization"]["pending"]["id"]
+    );
+    approve(&f.state, &second).await;
+    let run = f.done().await;
+    assert_eq!(
+        run["steps"][0]["attempts"][1]["outputs"]["issue"], 33,
+        "{run}"
+    );
+}
