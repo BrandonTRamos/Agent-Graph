@@ -11,6 +11,10 @@ impl super::Service {
     pub fn workflow_action(&self, op: Operation) -> Result<Value> {
         match op {
             Operation::LoadWorkflow { source } => load(&source),
+            Operation::ValidateWorkflow { source, definition } => {
+                validate(&definition, &path(&source, false)?)?;
+                Ok(json!({"valid":true}))
+            }
             Operation::SaveWorkflow {
                 source,
                 definition,

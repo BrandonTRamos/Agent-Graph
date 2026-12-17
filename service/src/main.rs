@@ -103,6 +103,7 @@ async fn serve(stream: UnixStream, service: Arc<Service>) -> Result<()> {
             Operation::Watch { .. } => unreachable!(),
             Operation::WorkflowSchema => workflow::schema(),
             Operation::LoadWorkflow { .. }
+            | Operation::ValidateWorkflow { .. }
             | Operation::SaveWorkflow { .. }
             | Operation::StartWorkflow { .. } => {
                 let owner = service.clone();

@@ -55,6 +55,10 @@ pub enum Operation {
         inputs: Value,
         revision: Option<String>,
     },
+    ValidateWorkflow {
+        source: Source,
+        definition: Value,
+    },
     LoadWorkflow {
         source: Source,
     },

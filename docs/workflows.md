@@ -29,6 +29,7 @@ Use the [local WebSocket](linux.md#public-local-protocol). A Global source is `{
 | --- | --- |
 | `workflowSchema` | Returns the shared schema. |
 | `loadWorkflow` | Pass `source`. Returns the validated `definition`, referenced `files` and the definition file's SHA-256 `revision`. |
+| `validateWorkflow` | Pass `source` and the complete draft `definition`. Checks paths, referenced files, schemas and graph rules without saving or starting a Run. Returns `{"valid":true}` or the same error as save. |
 | `saveWorkflow` | Pass `source` and the complete `definition`. Omit `revision` to create. For an update, send the last loaded revision. A conflict requires reloading and reconciling edits. Returns the same fields as load. |
 | `startWorkflow` | Pass `source` and `inputs`. Include the loaded `revision` to reject a stale form. A new Run reads the current files. The response includes `run.snapshot`. |
 | `watch` | Each `routed` event records `stepId`, the evaluated `conditions` with rules, values and matches, and `to` (null for an exit). Validated outputs appear on Attempts. |
