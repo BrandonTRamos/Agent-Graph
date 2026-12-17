@@ -6,10 +6,7 @@
     "properties": {
       "repository": {
         "type": "string",
-        "enum": [
-          "EXAMPLE/agent-graph-delivery-test"
-        ],
-        "default": "EXAMPLE/agent-graph-delivery-test"
+        "pattern": "^[A-Za-z0-9_-]+/[A-Za-z0-9_-][A-Za-z0-9_.-]*$"
       },
       "issue": {
         "type": "integer",
@@ -35,6 +32,10 @@
         "type": "string",
         "pattern": "\\S",
         "maxLength": 255
+      },
+      "target": {
+        "type": "string",
+        "minLength": 1
       }
     },
     "required": [
@@ -44,7 +45,8 @@
       "branch",
       "buildCommand",
       "testCommand",
-      "environment"
+      "environment",
+      "target"
     ],
     "additionalProperties": false
   },
@@ -54,7 +56,7 @@
       "profile": "readOnly",
       "github": {
         "action": "readiness",
-        "repository": "EXAMPLE/agent-graph-delivery-test"
+        "repository": "{{ inputs.repository }}"
       },
       "outputs": {
         "type": "object",
@@ -83,7 +85,7 @@
       "profile": "readOnly",
       "github": {
         "action": "readIssue",
-        "repository": "EXAMPLE/agent-graph-delivery-test",
+        "repository": "{{ inputs.repository }}",
         "issue": "{{ inputs.issue }}"
       },
       "outputs": {
@@ -181,7 +183,8 @@
           "buildCommand": "{{ inputs.buildCommand }}",
           "testCommand": "{{ inputs.testCommand }}",
           "title": "{{ steps.issue.outputs.title }}",
-          "body": "{{ steps.issue.outputs.body }}"
+          "body": "{{ steps.issue.outputs.body }}",
+          "target": "{{ inputs.target }}"
         }
       },
       "outputs": {
@@ -227,11 +230,11 @@
       "profile": "maintainer",
       "github": {
         "action": "merge",
-        "repository": "EXAMPLE/agent-graph-delivery-test",
+        "repository": "{{ inputs.repository }}",
         "pull": "{{ steps.delivery.outputs.pull }}",
         "base": "{{ inputs.base }}",
         "branch": "{{ inputs.branch }}",
-        "target": "main",
+        "target": "{{ inputs.target }}",
         "head": "{{ steps.delivery.outputs.reviewedHead }}",
         "reviewedHead": "{{ steps.delivery.outputs.reviewedHead }}"
       },
@@ -263,7 +266,7 @@
       "profile": "readOnly",
       "github": {
         "action": "verifyDeployment",
-        "repository": "EXAMPLE/agent-graph-delivery-test",
+        "repository": "{{ inputs.repository }}",
         "mergeRevision": "{{ steps.merge.outputs.mergeRevision }}",
         "environment": "{{ inputs.environment }}",
         "timeoutSeconds": 1800

@@ -199,7 +199,8 @@
     "github": {
       "type": "object", "additionalProperties": false, "required": ["repository","action"],
       "properties": {
-        "repository": {"type":"string","pattern":"^[A-Za-z0-9_-]+/[A-Za-z0-9_-][A-Za-z0-9_.-]*$"},
+        "repository": {"type":"string","pattern":"^([A-Za-z0-9_-]+/[A-Za-z0-9_-][A-Za-z0-9_.-]*|[{][{].+[}][}])$"},
+        "waitForReview":{"type":"boolean"},
         "action": {"enum":["readiness","readIssue","createIssue","updateIssue","inspectPull","verifyDeployment","merge","publish","updatePull","requestReviews"]},
         "issue": {"type":["integer","string"]}, "pull": {"type":["integer","string"]},
         "head":{"type":"string"}, "base":{"type":"string"}, "reviewedHead":{"type":"string"},

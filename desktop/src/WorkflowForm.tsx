@@ -346,6 +346,19 @@ export function WorkflowForm({
                       </small>
                     </>
                   )}
+                  {workflow && source?.project && schema?.properties.repository && schema.properties.base && schema.properties.target && <button type="button" className="btn" onClick={async e=>{
+                    const form=e.currentTarget.form!;
+                    try{
+                      const {projects}=await invoke<{projects:{id:number;path:string;head:string;branch:string}[]}>("act",{operation:{op:"projects"}});
+                      const project=projects.find(p=>p.path===source.project);
+                      if(!project?.head || !project.branch) throw Error("Register a Project with a checked-out branch first");
+                      const fill=(key:string,value:string)=>{ const input=form.elements.namedItem(key); if(input instanceof HTMLInputElement)input.value=value; };
+                      fill("base",project.head); fill("target",project.branch);fill("branch","agent-graph/"+crypto.randomUUID());
+                      const {repositories}=await invoke<{repositories:{repository:string}[]}>("act",{operation:{op:"githubReadiness",project:project.id}});
+                      if(repositories.length!==1)throw Error("Choose a granted repository in Projects and enter its name here");
+                      fill("repository",repositories[0].repository);setError("");
+                    }catch(e){setError(String(e))}
+                  }}>Fill from Project</button>}
                   {workflow && source?.project && <fieldset>
                     <legend>Workspace</legend>
                     <label>Checkout<select name="workspace-mode">

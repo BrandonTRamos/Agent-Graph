@@ -156,7 +156,6 @@ async fn example(mut f: Fixture, bare: &TempDir) -> Fixture {
         let mut def: Value = serde_json::from_str(
             &fs::read_to_string(assets.join(file))
                 .unwrap()
-                .replace("EXAMPLE/agent-graph-delivery-test", "test/demo")
                 .replace("EXAMPLE-REVIEWER", "qa"),
         )
         .unwrap();
@@ -197,7 +196,7 @@ async fn example(mut f: Fixture, bare: &TempDir) -> Fixture {
         .await;
     }
     let started=request(&f.state,json!({"op":"startWorkflow","source":{"project":project,"file":root},"inputs":{
-        "repository":"test/demo","issue":482,"base":base,"branch":"agent-graph/test","environment":"Test East",
+        "repository":"test/demo","target":"main","issue":482,"base":base,"branch":"agent-graph/test","environment":"Test East",
         "buildCommand":"gcc test.c -o export-test","testCommand":"./export-test"}})).await;
     assert_eq!(started["run"]["status"], "running", "{started}");
     assert_ne!(started["run"]["workspace"]["path"], json!(project));

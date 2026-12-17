@@ -6,10 +6,7 @@
     "properties": {
       "repository": {
         "type": "string",
-        "enum": [
-          "EXAMPLE/agent-graph-delivery-test"
-        ],
-        "default": "EXAMPLE/agent-graph-delivery-test"
+        "pattern": "^[A-Za-z0-9_-]+/[A-Za-z0-9_-][A-Za-z0-9_.-]*$"
       },
       "issue": {
         "type": "integer",
@@ -37,6 +34,10 @@
       },
       "body": {
         "type": "string"
+      },
+      "target": {
+        "type": "string",
+        "minLength": 1
       }
     },
     "required": [
@@ -47,7 +48,8 @@
       "buildCommand",
       "testCommand",
       "title",
-      "body"
+      "body",
+      "target"
     ],
     "additionalProperties": false
   },
@@ -167,11 +169,11 @@
       "profile": "maintainer",
       "github": {
         "action": "publish",
-        "repository": "EXAMPLE/agent-graph-delivery-test",
+        "repository": "{{ inputs.repository }}",
         "issue": "{{ inputs.issue }}",
         "title": "{{ inputs.title }}",
         "reviewedHead": "{{ steps.repair.outputs.reviewedHead }}",
-        "target": "main",
+        "target": "{{ inputs.target }}",
         "base": "{{ inputs.base }}",
         "branch": "{{ inputs.branch }}",
         "head": "{{ steps.repair.outputs.reviewedHead }}"
@@ -207,13 +209,13 @@
       "profile": "maintainer",
       "github": {
         "action": "publish",
-        "repository": "EXAMPLE/agent-graph-delivery-test",
+        "repository": "{{ inputs.repository }}",
         "pull": "{{ loop.previous.inspect.outputs.pull ?? 0 }}",
         "previousHead": "{{ loop.previous.inspect.outputs.head ?? \"\" }}",
         "issue": "{{ inputs.issue }}",
         "title": "{{ inputs.title }}",
         "reviewedHead": "{{ steps.repair.outputs.reviewedHead }}",
-        "target": "main",
+        "target": "{{ inputs.target }}",
         "base": "{{ inputs.base }}",
         "branch": "{{ inputs.branch }}",
         "head": "{{ steps.repair.outputs.reviewedHead }}"
@@ -292,11 +294,11 @@
       "profile": "maintainer",
       "github": {
         "action": "requestReviews",
-        "repository": "EXAMPLE/agent-graph-delivery-test",
+        "repository": "{{ inputs.repository }}",
         "reviewers": [
           "EXAMPLE-REVIEWER"
         ],
-        "target": "main",
+        "target": "{{ inputs.target }}",
         "base": "{{ inputs.base }}",
         "branch": "{{ inputs.branch }}",
         "head": "{{ steps.repair.outputs.reviewedHead }}",
@@ -328,13 +330,14 @@
       "profile": "readOnly",
       "github": {
         "action": "inspectPull",
-        "repository": "EXAMPLE/agent-graph-delivery-test",
+        "repository": "{{ inputs.repository }}",
         "timeoutSeconds": 1800,
-        "target": "main",
+        "target": "{{ inputs.target }}",
         "base": "{{ inputs.base }}",
         "branch": "{{ inputs.branch }}",
         "head": "{{ steps.repair.outputs.reviewedHead }}",
-        "pull": "{{ steps.pull.outputs.pull }}"
+        "pull": "{{ steps.pull.outputs.pull }}",
+        "waitForReview": true
       },
       "outputs": {
         "type": "object",
@@ -355,7 +358,8 @@
             "type": "string",
             "enum": [
               "passed",
-              "failed"
+              "failed",
+              "changesRequested"
             ]
           }
         },
