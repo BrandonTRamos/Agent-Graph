@@ -1,14 +1,13 @@
+import { Canvas } from "../Canvas";
 import { arrange, routes } from "./definition";
 import {
-  ReactFlow,
   Handle,
   Position,
-  Controls,
   type XYPosition,
   type Node,
   type NodeProps,
 } from "@xyflow/react";
-import "@xyflow/react/dist/style.css";
+
 import {
   ChevronRight,
   ChevronDown,
@@ -234,14 +233,10 @@ export function Graph({ draft, selected, select, connect, edit }: Props) {
       {!nodes.length ? (
         <strong>Add your first Step</strong>
       ) : (
-        <ReactFlow
+        <Canvas
           nodes={nodes}
           nodeTypes={nodeTypes}
           edges={edges}
-          fitView
-          fitViewOptions={{ maxZoom: 1.1 }}
-          deleteKeyCode={null}
-          multiSelectionKeyCode={null}
           onNodesChange={(changes) => {
             let dragging = false;
             const moved = new Map<string, XYPosition>();
@@ -281,9 +276,7 @@ export function Graph({ draft, selected, select, connect, edit }: Props) {
             if (node.type === "editorStep") select(node.id);
           }}
           onPaneClick={() => select("")}
-        >
-          <Controls showInteractive={false} orientation="horizontal" />
-        </ReactFlow>
+        />
       )}
     </div>
   );

@@ -115,7 +115,22 @@ export interface Step extends Visibility, Definition {
   attempts: Attempt[];
 }
 export interface Activity extends Visibility {
-  data?: unknown;
+  data?: Visibility & {
+    request?: string;
+    stdout?: string;
+    stderr?: string;
+    exitCode?: number;
+    timedOut?: boolean;
+  };
+  head?: string;
+  rule?: string;
+  specialty?: string;
+  verdict?: string;
+  decision?: string;
+  timedOut?: boolean;
+  outputs?: unknown;
+  outcome?: string;
+  limit?: number;
   github?: unknown;
   callPath?: {
     file: string;

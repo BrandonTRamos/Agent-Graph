@@ -53,6 +53,33 @@ Select an Iteration and Attempt to read its Activity. **Stop following** holds y
 
 The installed smoke test first drives a disposable service. It then starts a separate scripted Watch endpoint on the same temporary socket to exercise pending decisions, a failed assertion, concurrent reviewers, restricted evidence and reconnect with overlapping events. These scenarios test the client. They do not start real agents or grant approvals.
 
+### Desktop layout and Replay
+
+The footer holds open Run tabs, the theme switch and panel controls. The app reopens on the dashboard with the saved tabs, panel sizes, visibility, theme and graph positions. Drag a panel edge or focus it and use the arrow keys. Use **Split inspector** to pin a Step next to another Step. Each pane has its own timeline, follow control and Attempt selection.
+
+| Shortcut | Action |
+| --- | --- |
+| Ctrl+B | Toggle the dashboard sidebar |
+| Ctrl+I | Toggle the Run inspector |
+| Ctrl+J | Toggle Terminal, Logs and Diagnostics |
+| Alt+↑ / Alt+↓ | Select the previous or next Step |
+| ← / → on the Replay slider | Move by one public event |
+| Esc | Return to the Run list |
+
+**Edit** loads the current Workflow file and selects the corresponding Step when available. **Live** and **Replay** share the Run Snapshot. Replay starts at the last visible event. Drag the slider or use the previous and next buttons to follow the ordered history across Steps, branches and nested calls. Incoming events extend the slider without advancing the selection. Events with the same timestamp retain service order. All three bottom views respect the Replay cursor.
+
+**Terminal** follows output from Command Steps and agent tools as it arrives. Use **Stop following output** to keep your place and **Resume following output** to jump to the latest line. The panel is read-only. To reply to an agent question, open the question notification or select the Step in **Live**. Replay shows the recorded conversation without session controls.
+
+The client reconstructs activity from public events. Completed Attempt results become visible at the corresponding completion event. Evidence without a historical source stays unavailable. Return to **Live** for pending decisions and Run controls.
+
+### Notifications
+
+Open the bell and select **Preferences**. Choose a Workflow, enable event types, group related alerts by Run and category, and set quiet hours in local time. A window can cross midnight. Equal start and end times silence banners all day. Quiet hours leave the alerts in the notification list. Click an alert to open its decision or Step timeline.
+
+Banners work in the running desktop app. Optional **Linux notifications** use `notify-send` with action support (Ubuntu package `libnotify-bin`). The system notification includes the Run number and category only. The Open action requires a desktop notification daemon with action support. The installed smoke uses a private replacement for this command.
+
+The [Replay exercise](../scripts/replay.py) supplies representative Watch events for two reviewers on one commit, interleaved messages, split verdicts, questions, deployment failures, rate limits, authentication, stalls and thresholds. These events demonstrate client behavior while provider and delivery integrations are in development. They do not certify a provider, GitHub deployment or Linux notification daemon.
+
 ## Public local protocol
 
 The service owns a private per-user directory at `$XDG_STATE_HOME/agent-graph`. The desktop and other local clients connect over WebSocket on the Unix socket `control.sock`. No TCP listener or browser endpoint is needed. The installed desktop controls demo Runs and projects. Other clients need a [Workflow grant](workflows.md#trust-and-agent-grants). Send one JSON text request per connection.

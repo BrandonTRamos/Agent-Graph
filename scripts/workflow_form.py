@@ -43,3 +43,18 @@ def exercise_workflow_form(app, home):
     fill("decisionReason", "Release inputs checked")
     app.click("Approve")
     app.expect("Run #3", "Succeeded", "Release checklist")
+
+    # Edits load the latest file. Live and Replay keep using the original graph.
+    workflow["steps"][0]["name"] = "New preparation"
+    (folder / "release.workflow.json").write_text(json.dumps(workflow))
+    assert app.evaluate("return !!document.querySelector('button[aria-label=Edit]')"), "Missing Edit"
+    app.click("Edit")
+    app.expect("New preparation", "Canvas", "Save")
+    app.click("Close editor")
+    app.expect("Run #3", "Prepare")
+    app.click("Replay")
+    app.expect("Succeeded", "Prepare")
+    assert "New preparation" not in app.text()
+    app.click("Data")
+    app.expect("release", "42")
+    app.click("Live")
