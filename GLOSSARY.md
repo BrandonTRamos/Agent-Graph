@@ -24,7 +24,7 @@ A rule that requests a **Run** when a matching event occurs. It can filter event
 The rule that determines how a **Workflow** handles a new run request while a matching **Run** is active.
 
 **Run**:
-One execution of a **Workflow**. Starting the same **Workflow** twice creates two separate **Runs**.
+One execution of a **Workflow** or the built-in **Wait sample**. Starting the same **Workflow** twice creates two separate **Runs**.
 
 **Workspace**:
 The working copy of a project's files that **Steps** use during a **Run**.

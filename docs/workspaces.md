@@ -8,7 +8,7 @@ Install Git at `/usr/bin/git`. Open **Projects**, enter the absolute path to the
 | --- | --- | --- |
 | Isolated (default) | A new branch and private working tree from the selected local branch tip. | After a successful Run and verified merge, or after the failed or cancelled Run retention period if safe. |
 | Existing branch | A private working tree with the same branch name and starting commit. Changes stay in that copy. | Disabled. Manual cleanup affects only the private copy. |
-| Current checkout | The registered directory including local changes. Only one active Run can use this directory. | Never. Manual removal is also unavailable. |
+| Current checkout | The registered directory read-only, including local changes. Only one active Run can use this directory. | Never. Manual removal is also unavailable. |
 
 Private copies live under the service state directory in `workspaces/`. Each has a separate Git directory and object database, with no configured remote or shared writable refs. Budget disk space for the selected history. The service copies committed files only. It does not publish commits or grant a writer access to the original repository. Process isolation and validated import of writer commits are separate execution responsibilities.
 

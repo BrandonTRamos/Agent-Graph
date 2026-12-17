@@ -547,7 +547,7 @@ impl Service {
             [id],
             |r| r.get(0),
         )?;
-        anyhow::ensure!(active, "Command cancelled");
+        anyhow::ensure!(active, "Step cancelled");
         if let Some((channel, data)) = chunk {
             let mut event = run.work_event("commandOutput", now());
             event[channel] = json!(data);

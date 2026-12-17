@@ -1,16 +1,16 @@
 # Isolate code changes by run
 
-By default, each run that modifies code gets its own Git worktree and branch so concurrent runs can edit files independently. Sequential steps share the run's workspace unless the workflow explicitly assigns a different one.
+By default, each run that modifies code gets its own private Git working tree and branch so concurrent runs can edit files independently. Sequential steps share the run's workspace unless the workflow explicitly assigns a different one.
 
 | Workspace mode | Behavior |
 | --- | --- |
-| Isolated (default) | Create a new worktree and branch for the run. |
-| Existing branch | Continue work on a specified branch. |
-| Current workspace | Work directly in a specified existing checkout. |
+| Isolated (default) | Create a new private working tree and branch for the run. |
+| Existing branch | Start a private writable copy at the specified branch commit. The original branch stays unchanged. |
+| Current workspace | Inspect a specified existing checkout read-only, including local changes. |
 
 ## Parallel agents
 
-When multiple agents work on code in parallel, each agent that can modify code automatically receives a separate worktree and branch. Read-only agents can share a workspace. An integration step combines the parallel branches into the run's parent branch before downstream steps use the combined changes.
+When multiple agents work on code in parallel, each agent that can modify code automatically receives a separate private working tree and branch. Read-only agents can share a workspace. An integration step combines the parallel branches into the run's parent branch before downstream steps use the combined changes.
 
 ## Integration conflicts
 
@@ -18,7 +18,7 @@ The integration step merges clean branches automatically and assigns conflicts t
 
 ## Workspace cleanup
 
-By default, Agent Graph removes generated worktrees and branches after a successful merge. It retains workspaces from failed or cancelled runs for seven days before considering them for cleanup. Users can configure these defaults and inspect, recover, or clean up retained worktrees from the workspace management screen.
+By default, Agent Graph removes generated working trees and branches after a successful merge. It retains workspaces from failed or cancelled runs for seven days before considering them for cleanup. Users can configure these defaults and inspect, recover, or clean up retained working trees from the workspace management screen.
 
 Automatic cleanup never removes pre-existing workspaces or branches. Uncommitted or unmerged work remains protected regardless of its age until the user explicitly discards it or it is safely merged.
 

@@ -56,7 +56,7 @@ impl std::fmt::Display for Failure {
             Self::Unsupported => {
                 "The provider cannot safely reattach this session. Inspect outstanding activity."
             }
-            Self::Interrupted => "Command interrupted. Inspect the retained Workspace before retrying.",
+            Self::Interrupted => "Step interrupted. Inspect the retained Workspace before retrying.",
             Self::Unknown => "Outcome unknown. Inspect the external system before resuming.",
             Self::Refused{status:200}=>"GitHub rejected the push. Check branch rules and permissions before retrying.",
             Self::Refused{status}=>return write!(f,"GitHub refused this write (HTTP {status}). Check permissions and requirements before retrying."),
