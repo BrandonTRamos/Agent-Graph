@@ -1,6 +1,6 @@
 # Agent Graph
 
-Agent Graph is a native application in development for coordinating coding agents, builds, reviews, and deployments. Users and agents will edit the same workflow through a visual graph, version-controlled JSON files, or MCP. A persistent service will keep runs going when every client disconnects.
+Agent Graph is a native application in development for coordinating coding agents, builds, reviews, and deployments. Users and agents edit the same workflow through a visual graph, version-controlled JSON files, or [MCP](docs/mcp.md). A persistent service keeps runs going when every client disconnects.
 
 **[Build and install on Linux](docs/linux.md)** to try the first Workflow. Start a wait, close the app, and return to inspect the completed Run. You can also pause, resume, cancel and retry.
 

@@ -265,6 +265,7 @@ impl Branch {
             status: Status::Running,
             output: None,
             outputs: None,
+            intervention: None,
             error: None,
             prompt: None,
         });

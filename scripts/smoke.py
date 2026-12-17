@@ -10,6 +10,7 @@ import time
 from urllib import request, error
 
 from monitor import monitor
+from mcp_smoke import check_mcp
 from approvals import check_approvals
 from workflow_editor import exercise_editor
 from composition import exercise_composition
@@ -158,6 +159,7 @@ def smoke(home):
             app.click("Dashboard")
             exercise_editor(app, home)
             exercise_composition(app, home)
+            check_mcp(app, home)
             app.close()
             service.terminate()
             service.wait(timeout=5)

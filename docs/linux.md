@@ -34,7 +34,7 @@ systemctl --user is-enabled agent-graph.service
 systemctl --user status agent-graph.service
 ```
 
-The installer copies both executables into `~/.local/bin`, registers a desktop launcher, enables the systemd user unit and restarts it. Reinstalling keeps your data. Linger starts your user manager at boot and keeps it running after logout. This applies to all your enabled user services and may require administrator authorization. Check for `Linger=yes` and an enabled, active unit. Without linger, automatic start waits for login. The home directory must be available at boot.
+The installer copies the desktop, service and [MCP adapter](mcp.md) into `~/.local/bin`, registers a desktop launcher, enables the systemd user unit and restarts it. Reinstalling keeps your data. Linger starts your user manager at boot and keeps it running after logout. This applies to all your enabled user services and may require administrator authorization. Check for `Linger=yes` and an enabled, active unit. Without linger, automatic start waits for login. The home directory must be available at boot.
 
 1. Launch **Agent Graph** from the application menu or run `~/.local/bin/agent-graph`. Choose a duration and select **Start Run**. Note the Run ID.
 2. Close the desktop while the wait is active. Reopen after its deadline. Select the Run under **Recent runs** and inspect both Steps. Verify the same Run, timestamps, output and single completion in Activity.

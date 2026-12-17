@@ -110,6 +110,7 @@ impl Run {
                     status: Status::Running,
                     output: None,
                     outputs: None,
+                    intervention: None,
                     error: None,
                     prompt,
                 });
@@ -157,7 +158,15 @@ impl Run {
                     Err(error) => Err(error),
                 }
             } else {
-                result(def, &context)
+                match step
+                    .attempts
+                    .last()
+                    .and_then(|a| a.intervention.as_ref())
+                    .and_then(|i| i.outputs.clone())
+                {
+                    Some(outputs) => Ok(outputs),
+                    None => result(def, &context),
+                }
             };
             let attempt = step.attempts.last_mut().unwrap();
             attempt.finished_at = Some(at);
@@ -216,6 +225,15 @@ impl Run {
             if def.get("next").is_some() || fallback.is_some() {
                 let mut route = self.event("routed", at);
                 route["conditions"] = json!(conditions);
+                let choice = self.steps[self.current]
+                    .attempts
+                    .last()
+                    .and_then(|a| a.intervention.as_ref())
+                    .and_then(|i| i.branch.as_deref());
+                if let Some(to) = choice {
+                    route["originalTo"] = json!(destination);
+                    destination = Some(to);
+                }
                 route["to"] = json!(destination);
                 events.push(route);
             }
