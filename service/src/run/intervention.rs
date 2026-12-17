@@ -34,25 +34,52 @@ impl Store {
         );
         let snapshot = run.snapshot.as_ref().context("Choose a Workflow Run")?;
         let definitions = snapshot.definition["steps"].as_array().unwrap();
-        // Even changing an upstream output can route around a later gate.
-        // Only allow plain, unprotected data graphs. New Step kinds default to denied.
-        ensure!(
-            definitions.iter().all(|s| s.get("result").is_some()
-                && s.as_object().unwrap().keys().all(|k| matches!(
-                    k.as_str(),
-                    "id" | "name"
-                        | "metadata"
-                        | "position"
-                        | "prompt"
-                        | "promptFile"
-                        | "waitSeconds"
-                        | "outputs"
-                        | "result"
-                        | "next"
-                ))),
-            "Overrides require a data Workflow without protected or external Steps"
-        );
         let def = &definitions[run.current];
+        // Follow every possible edge, including recovery, not just the chosen
+        // destination. An adjusted result may only feed unprotected data.
+        let mut pending = vec![def];
+        let mut seen = std::collections::HashSet::new();
+        while let Some(node) = pending.pop() {
+            if !seen.insert(node["id"].as_str().unwrap()) {
+                continue;
+            }
+            let target = std::ptr::eq(node, def);
+            ensure!(
+                node.get("approval").is_none()
+                    && node["profile"] != "fullAccess"
+                    && (node.get("result").is_some()
+                        || (target
+                            && (node.get("command").is_some() || node.get("agent").is_some()))),
+                "Intervention would affect a protected or external Step"
+            );
+            for dest in node["next"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|edge| &edge["to"])
+                .chain(
+                    node["recovery"]
+                        .as_object()
+                        .into_iter()
+                        .flatten()
+                        .filter_map(|(_, rule)| rule.get("fallback")),
+                )
+            {
+                pending.push(
+                    definitions
+                        .iter()
+                        .find(|d| d["id"] == *dest)
+                        .context("Missing destination")?,
+                );
+            }
+        }
+        crate::execution::public_data(&json!([reason, instructions, outputs]))?;
+        if workflow::executable(def) {
+            ensure!(
+                instructions.is_none(),
+                "Use live session actions to send instructions"
+            );
+        }
         let mut event = run.event("overridden", now());
         let step = &mut run.steps[run.current];
         ensure!(
@@ -63,7 +90,7 @@ impl Store {
             .attempts
             .last_mut()
             .filter(|a| a.status == Status::Running)
-            .context("Select an active wait Attempt")?;
+            .context("Select an active Attempt")?;
         ensure!(!reason.trim().is_empty(), "Explain the Intervention");
         ensure!(
             instructions.is_some() || outputs.is_some() || branch.is_some(),

@@ -843,3 +843,25 @@ async fn parallel_subworkflow_writers_integrate_only_after_validation() {
     assert_eq!(batch["integration"]["status"], "integrated");
     assert!(!f.repo.path().join("src/a").exists());
 }
+
+#[tokio::test]
+async fn mixed_workflow_override_preserves_command_evidence_and_only_changes_data() {
+    let f = Fixture::new().await;
+    let mut check = step("echo real; sleep 1");
+    check["next"] = json!([{"to":"show"}]);
+    f.run(json!([check,{"id":"show","result":{"s":"{{ steps.check.outputs.stdout }}"},"outputs":{"type":"object","properties":{"s":{"type":"string"}}}}])).await;
+    request(&f.state, json!({"op":"pause","id":1})).await;
+    let change = json!({"op":"overrideStep","id":1,"stepId":"check","attempt":1,"reason":"alternative display","outputs":{"stdout":"adjusted","stderr":"","exitCode":0,"durationMs":1,"timedOut":false}});
+    let reply = request(&f.state, change).await;
+    assert!(reply["run"].is_object(), "{reply}");
+    request(&f.state, json!({"op":"resume","id":1})).await;
+    let run = f.done().await;
+    assert_eq!(
+        run["steps"][0]["attempts"][0]["outputs"]["stdout"],
+        "real\n"
+    );
+    assert_eq!(
+        run["steps"][1]["attempts"][0]["outputs"]["s"], "adjusted",
+        "{run}"
+    );
+}

@@ -78,7 +78,7 @@ impl Run {
 
         let mut context = json!({"inputs":snapshot.inputs,"steps":{},"loop":iteration.unwrap_or_else(||json!({"index":1,"history":[]}))});
         for step in &self.steps {
-            if let Some(outputs) = step.attempts.last().and_then(|a| a.outputs.as_ref()) {
+            if let Some(outputs) = step.attempts.last().and_then(Attempt::effective_outputs) {
                 context["steps"][&step.id] = json!({"outputs":outputs});
             }
         }
@@ -327,10 +327,24 @@ impl Run {
                     return;
                 }
             };
-            context["steps"][&step.id] = json!({"outputs":outputs});
+            let effective = attempt
+                .intervention
+                .as_ref()
+                .and_then(|i| i.outputs.as_ref())
+                .unwrap_or(&outputs);
+            context["steps"][&step.id] = json!({"outputs":effective});
             let repair = def.get("command").is_some() && outputs["exitCode"] != 0;
             let repair_reason =
                 repair.then(|| format!("Command exited with status {}", outputs["exitCode"]));
+            if repair && attempt.intervention.is_some() {
+                self.fail_step(
+                    "testFailure",
+                    "A failed command cannot be overridden".into(),
+                    at,
+                    events,
+                );
+                return;
+            }
             if repair {
                 fallback = def["recovery"]["testFailure"]["fallback"].as_str();
                 if fallback.is_none() && !super::command::routes_exit(def, &outputs["exitCode"]) {

@@ -96,6 +96,14 @@ struct Attempt {
 }
 
 impl Attempt {
+    fn effective_outputs(&self) -> Option<&Value> {
+        self.outputs.as_ref().map(|v| {
+            self.intervention
+                .as_ref()
+                .and_then(|i| i.outputs.as_ref())
+                .unwrap_or(v)
+        })
+    }
     fn unresolved_external(&self) -> bool {
         self.deployment.is_none()
             && self.external.as_ref().is_some_and(|op| {
@@ -114,6 +122,11 @@ impl Attempt {
 impl Run {
     // Only the broker records a Journal Attempt. User data or a review
     // verdict with the same JSON shape cannot authorize removal.
+    pub(crate) fn adjusted(&self) -> bool {
+        self.steps
+            .iter()
+            .any(|s| s.attempts.iter().any(|a| a.intervention.is_some()))
+    }
     pub(crate) fn verified_merge(&self, head: &str, target: &str) -> bool {
         self.steps.iter().any(|step| {
             step.iterations

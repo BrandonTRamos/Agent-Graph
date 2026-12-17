@@ -282,6 +282,9 @@ fn check_cycle(db: &Connection, source: &Source) -> Result<()> {
 // Enqueue in the terminal Run transaction. A crash cannot lose the event or
 // observe the old Run as active after consuming the event.
 pub(crate) fn workflow_finished(db: &Connection, run: &crate::Run) -> Result<()> {
+    if run.adjusted() {
+        return Ok(());
+    }
     let Some(snapshot) = &run.snapshot else {
         return Ok(());
     };
