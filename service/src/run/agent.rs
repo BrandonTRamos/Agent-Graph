@@ -28,7 +28,7 @@ impl provider::Host for ToolContext<'_> {
         Ok(())
     }
     fn input(&self) -> Result<Option<Value>> {
-        if self.scope.is_some() || self.run.worker_index().is_some() {
+        if self.scope.is_some() {
             return Ok(None);
         }
         let input: Option<String> = self
@@ -71,15 +71,6 @@ impl provider::Host for ToolContext<'_> {
                 data.remove("actions");
             }
         }
-        if self.run.worker_index().is_some() {
-            ensure!(
-                kind != "sessionWaiting",
-                "Parallel session needs operator input. Inspect the Workspace before retrying."
-            );
-            if let Some(data) = event["data"].as_object_mut() {
-                data.remove("actions");
-            }
-        }
         if self.scope.is_none()
             && matches!(kind, "sessionStarted" | "sessionWaiting" | "sessionBusy")
         {
@@ -89,7 +80,7 @@ impl provider::Host for ToolContext<'_> {
                 "Session cancelled"
             );
             let tx = store.transaction()?;
-            let attempt = run.worker_attempt(self.run)?;
+            let attempt = run.active_attempt_mut().context("Missing active Attempt")?;
             if let Some(index) = self.reviewer {
                 attempt.resources.as_mut().unwrap()["round"]["reviewers"][index]["session"] =
                     event["data"].clone();

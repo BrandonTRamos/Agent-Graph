@@ -1,0 +1,1859 @@
+{
+  "events": [
+    {
+      "actor": "local user",
+      "at": 1797550764568,
+      "attempt": 1,
+      "kind": "started",
+      "runId": 1,
+      "stepId": "repeat"
+    },
+    {
+      "at": 1797550764568,
+      "attempt": 1,
+      "decision": "1-1-76d5077ab79cbec98e8c83969fc58037eac83de8f4bb6cd7bd45de5c2a26323c",
+      "kind": "approvalRequested",
+      "runId": 1,
+      "scope": "start",
+      "stepId": "repeat"
+    },
+    {
+      "actor": "local user",
+      "at": 1797550764576,
+      "attempt": 1,
+      "decision": "1-1-76d5077ab79cbec98e8c83969fc58037eac83de8f4bb6cd7bd45de5c2a26323c",
+      "kind": "approved",
+      "reason": "Test fixture",
+      "remember": false,
+      "runId": 1,
+      "scope": "start",
+      "stepId": "repeat"
+    },
+    {
+      "at": 1797550764576,
+      "attempt": 1,
+      "callPath": [
+        {
+          "attempt": 1,
+          "file": "leaf.workflow.json",
+          "iteration": 1,
+          "stepId": "work"
+        }
+      ],
+      "decision": "1-2-5ead8ef08dc630f7b77c9a0cc964d1f7eb29fae2396bd35f5c44ce46cbc47b4e",
+      "kind": "approvalRequested",
+      "project": null,
+      "runId": 1,
+      "scope": "start",
+      "stepId": "repeat"
+    },
+    {
+      "actor": "local user",
+      "at": 1797550764581,
+      "attempt": 2,
+      "decision": "1-2-5ead8ef08dc630f7b77c9a0cc964d1f7eb29fae2396bd35f5c44ce46cbc47b4e",
+      "kind": "approved",
+      "reason": "Test fixture",
+      "remember": false,
+      "runId": 1,
+      "scope": "start",
+      "stepId": "repeat"
+    },
+    {
+      "at": 1797550764581,
+      "attempt": 1,
+      "callPath": [
+        {
+          "attempt": 1,
+          "file": "leaf.workflow.json",
+          "iteration": 1,
+          "stepId": "work"
+        }
+      ],
+      "kind": "stepSucceeded",
+      "project": null,
+      "runId": 1,
+      "stepId": "repeat"
+    },
+    {
+      "at": 1797550764581,
+      "attempt": 1,
+      "callPath": [
+        {
+          "attempt": 1,
+          "file": "leaf.workflow.json",
+          "iteration": 1,
+          "stepId": "work"
+        }
+      ],
+      "kind": "callSucceeded",
+      "project": null,
+      "runId": 1,
+      "stepId": "repeat"
+    },
+    {
+      "at": 1797550764581,
+      "attempt": 1,
+      "iteration": 1,
+      "kind": "loopEvaluated",
+      "limit": 5,
+      "outcome": "repeat",
+      "project": null,
+      "reason": "Stopping condition unmet",
+      "remaining": 4,
+      "rule": {
+        "equals": 3,
+        "ref": "steps.repeat.outputs.n"
+      },
+      "runId": 1,
+      "stepId": "repeat",
+      "value": 1
+    },
+    {
+      "at": 1797550764581,
+      "attempt": 1,
+      "callPath": [
+        {
+          "attempt": 1,
+          "file": "leaf.workflow.json",
+          "iteration": 2,
+          "stepId": "work"
+        }
+      ],
+      "kind": "stepSucceeded",
+      "project": null,
+      "runId": 1,
+      "stepId": "repeat"
+    },
+    {
+      "at": 1797550764581,
+      "attempt": 1,
+      "callPath": [
+        {
+          "attempt": 1,
+          "file": "leaf.workflow.json",
+          "iteration": 2,
+          "stepId": "work"
+        }
+      ],
+      "kind": "callSucceeded",
+      "project": null,
+      "runId": 1,
+      "stepId": "repeat"
+    },
+    {
+      "at": 1797550764581,
+      "attempt": 1,
+      "iteration": 2,
+      "kind": "loopEvaluated",
+      "limit": 5,
+      "outcome": "repeat",
+      "project": null,
+      "reason": "Stopping condition unmet",
+      "remaining": 3,
+      "rule": {
+        "equals": 3,
+        "ref": "steps.repeat.outputs.n"
+      },
+      "runId": 1,
+      "stepId": "repeat",
+      "value": 2
+    },
+    {
+      "at": 1797550764581,
+      "attempt": 1,
+      "callPath": [
+        {
+          "attempt": 1,
+          "file": "leaf.workflow.json",
+          "iteration": 3,
+          "stepId": "work"
+        }
+      ],
+      "kind": "stepSucceeded",
+      "project": null,
+      "runId": 1,
+      "stepId": "repeat"
+    },
+    {
+      "at": 1797550764581,
+      "attempt": 1,
+      "callPath": [
+        {
+          "attempt": 1,
+          "file": "leaf.workflow.json",
+          "iteration": 3,
+          "stepId": "work"
+        }
+      ],
+      "kind": "callSucceeded",
+      "project": null,
+      "runId": 1,
+      "stepId": "repeat"
+    },
+    {
+      "at": 1797550764581,
+      "attempt": 1,
+      "iteration": 3,
+      "kind": "loopEvaluated",
+      "limit": 5,
+      "outcome": "exit",
+      "project": null,
+      "reason": "Stopping condition met",
+      "remaining": 2,
+      "rule": {
+        "equals": 3,
+        "ref": "steps.repeat.outputs.n"
+      },
+      "runId": 1,
+      "stepId": "repeat",
+      "value": 3
+    },
+    {
+      "at": 1797550764581,
+      "attempt": 1,
+      "kind": "stepSucceeded",
+      "runId": 1,
+      "stepId": "repeat"
+    },
+    {
+      "at": 1797550764581,
+      "attempt": 1,
+      "kind": "succeeded",
+      "runId": 1,
+      "stepId": "repeat"
+    },
+    {
+      "actor": "local user",
+      "at": 1797550764588,
+      "attempt": 1,
+      "kind": "started",
+      "runId": 2,
+      "stepId": "fan"
+    },
+    {
+      "at": 1797550764588,
+      "attempt": 1,
+      "decision": "2-1-c3dd3ffc569cffe3ad8a7aa55cd6cdaf88e7375eb374de24687b5cf82cd1edd3",
+      "kind": "approvalRequested",
+      "runId": 2,
+      "scope": "start",
+      "stepId": "fan"
+    },
+    {
+      "actor": "local user",
+      "at": 1797550764592,
+      "attempt": 1,
+      "decision": "2-1-c3dd3ffc569cffe3ad8a7aa55cd6cdaf88e7375eb374de24687b5cf82cd1edd3",
+      "kind": "approved",
+      "reason": "Test fixture",
+      "remember": false,
+      "runId": 2,
+      "scope": "start",
+      "stepId": "fan"
+    },
+    {
+      "at": 1797550764592,
+      "attempt": 1,
+      "branchAttempt": 1,
+      "branchId": "a",
+      "branchStepId": "call",
+      "kind": "branchStepStarted",
+      "project": null,
+      "runId": 2,
+      "stepId": "fan"
+    },
+    {
+      "at": 1797550764592,
+      "attempt": 1,
+      "branchAttempt": 1,
+      "branchId": "a",
+      "branchStepId": "call",
+      "callPath": [
+        {
+          "attempt": 1,
+          "file": "leaf.workflow.json",
+          "iteration": 1,
+          "stepId": "work"
+        }
+      ],
+      "kind": "stepSucceeded",
+      "project": null,
+      "runId": 2,
+      "stepId": "fan"
+    },
+    {
+      "at": 1797550764592,
+      "attempt": 1,
+      "branchAttempt": 1,
+      "branchId": "a",
+      "branchStepId": "call",
+      "callPath": [
+        {
+          "attempt": 1,
+          "file": "leaf.workflow.json",
+          "iteration": 1,
+          "stepId": "work"
+        }
+      ],
+      "kind": "callSucceeded",
+      "project": null,
+      "runId": 2,
+      "stepId": "fan"
+    },
+    {
+      "at": 1797550764592,
+      "attempt": 1,
+      "branchAttempt": 1,
+      "branchId": "a",
+      "branchStepId": "call",
+      "kind": "branchStepSucceeded",
+      "project": null,
+      "runId": 2,
+      "stepId": "fan"
+    },
+    {
+      "at": 1797550764592,
+      "attempt": 1,
+      "branchAttempt": 1,
+      "branchId": "a",
+      "branchStepId": "call",
+      "kind": "branchSucceeded",
+      "project": null,
+      "runId": 2,
+      "stepId": "fan"
+    },
+    {
+      "at": 1797550764592,
+      "attempt": 1,
+      "branchAttempt": 1,
+      "branchId": "b",
+      "branchStepId": "data",
+      "kind": "branchStepStarted",
+      "project": null,
+      "runId": 2,
+      "stepId": "fan"
+    },
+    {
+      "at": 1797550764592,
+      "attempt": 1,
+      "branchAttempt": 1,
+      "branchId": "b",
+      "branchStepId": "data",
+      "kind": "branchStepSucceeded",
+      "project": null,
+      "runId": 2,
+      "stepId": "fan"
+    },
+    {
+      "at": 1797550764592,
+      "attempt": 1,
+      "branchAttempt": 1,
+      "branchId": "b",
+      "branchStepId": "data",
+      "kind": "branchSucceeded",
+      "project": null,
+      "runId": 2,
+      "stepId": "fan"
+    },
+    {
+      "at": 1797550764592,
+      "attempt": 1,
+      "kind": "stepSucceeded",
+      "runId": 2,
+      "stepId": "fan"
+    },
+    {
+      "at": 1797550764592,
+      "attempt": 1,
+      "kind": "succeeded",
+      "runId": 2,
+      "stepId": "fan"
+    },
+    {
+      "actor": "local user",
+      "at": 1797550764598,
+      "attempt": 1,
+      "kind": "started",
+      "runId": 3,
+      "stepId": "repeat"
+    },
+    {
+      "at": 1797550764598,
+      "attempt": 1,
+      "decision": "3-1-94f39c5d9d323641a8fccfe129fda4f4c55ae02f026dc6d46c778154506a0ff4",
+      "kind": "approvalRequested",
+      "runId": 3,
+      "scope": "start",
+      "stepId": "repeat"
+    },
+    {
+      "actor": "local user",
+      "at": 1797550764602,
+      "attempt": 1,
+      "decision": "3-1-94f39c5d9d323641a8fccfe129fda4f4c55ae02f026dc6d46c778154506a0ff4",
+      "kind": "approved",
+      "reason": "Test fixture",
+      "remember": false,
+      "runId": 3,
+      "scope": "start",
+      "stepId": "repeat"
+    },
+    {
+      "at": 1797550764602,
+      "attempt": 1,
+      "callPath": [
+        {
+          "attempt": 1,
+          "file": "leaf.workflow.json",
+          "iteration": 1,
+          "stepId": "work"
+        }
+      ],
+      "kind": "stepSucceeded",
+      "project": null,
+      "runId": 3,
+      "stepId": "repeat"
+    },
+    {
+      "at": 1797550764602,
+      "attempt": 1,
+      "callPath": [
+        {
+          "attempt": 1,
+          "file": "leaf.workflow.json",
+          "iteration": 1,
+          "stepId": "work"
+        }
+      ],
+      "kind": "callSucceeded",
+      "project": null,
+      "runId": 3,
+      "stepId": "repeat"
+    },
+    {
+      "at": 1797550764602,
+      "attempt": 1,
+      "iteration": 1,
+      "kind": "loopEvaluated",
+      "limit": 1,
+      "outcome": "pause",
+      "project": null,
+      "reason": "Loop limit reached. Extend or cancel",
+      "remaining": 0,
+      "rule": {
+        "equals": 9,
+        "ref": "steps.repeat.outputs.n"
+      },
+      "runId": 3,
+      "stepId": "repeat",
+      "value": 1
+    },
+    {
+      "actor": "local user",
+      "at": 1797550764606,
+      "attempt": 1,
+      "kind": "started",
+      "runId": 4,
+      "stepId": "call"
+    },
+    {
+      "at": 1797550764606,
+      "attempt": 1,
+      "decision": "4-1-3184878c78b33f1f80838dce74254da46c4d3306f96fddfbe47257a6ae4bf6c3",
+      "kind": "approvalRequested",
+      "runId": 4,
+      "scope": "start",
+      "stepId": "call"
+    },
+    {
+      "actor": "local user",
+      "at": 1797550764609,
+      "attempt": 1,
+      "decision": "4-1-3184878c78b33f1f80838dce74254da46c4d3306f96fddfbe47257a6ae4bf6c3",
+      "kind": "approved",
+      "reason": "Test fixture",
+      "remember": false,
+      "runId": 4,
+      "scope": "start",
+      "stepId": "call"
+    },
+    {
+      "at": 1797550764609,
+      "attempt": 1,
+      "callPath": [
+        {
+          "attempt": 1,
+          "file": "gated.workflow.json",
+          "iteration": 1,
+          "stepId": "work"
+        }
+      ],
+      "decision": "4-2-6fcad7380fd60aa842f261c3d9f0be6245997e3f1b2c8f9ab45dd7167aa25af7",
+      "kind": "approvalRequested",
+      "project": null,
+      "runId": 4,
+      "scope": "start",
+      "stepId": "call"
+    },
+    {
+      "actor": "local user",
+      "at": 1797550764613,
+      "attempt": 2,
+      "decision": "4-2-6fcad7380fd60aa842f261c3d9f0be6245997e3f1b2c8f9ab45dd7167aa25af7",
+      "kind": "approved",
+      "reason": "Test fixture",
+      "remember": false,
+      "runId": 4,
+      "scope": "start",
+      "stepId": "call"
+    },
+    {
+      "at": 1797550764613,
+      "attempt": 1,
+      "callPath": [
+        {
+          "attempt": 1,
+          "file": "gated.workflow.json",
+          "iteration": 1,
+          "stepId": "work"
+        }
+      ],
+      "decision": "4-3-6fcad7380fd60aa842f261c3d9f0be6245997e3f1b2c8f9ab45dd7167aa25af7",
+      "kind": "approvalRequested",
+      "project": null,
+      "runId": 4,
+      "scope": "gate",
+      "stepId": "call"
+    },
+    {
+      "actor": "local user",
+      "at": 1797550764618,
+      "attempt": 1,
+      "kind": "started",
+      "runId": 5,
+      "stepId": "call"
+    },
+    {
+      "at": 1797550764618,
+      "attempt": 1,
+      "decision": "5-1-7e2e8a115a68aa85bd2877647fd4d72475e2f9e870cf814f6c4b4cb6cf62162c",
+      "kind": "approvalRequested",
+      "runId": 5,
+      "scope": "start",
+      "stepId": "call"
+    },
+    {
+      "actor": "local user",
+      "at": 1797550764622,
+      "attempt": 1,
+      "decision": "5-1-7e2e8a115a68aa85bd2877647fd4d72475e2f9e870cf814f6c4b4cb6cf62162c",
+      "kind": "approved",
+      "reason": "Test fixture",
+      "remember": false,
+      "runId": 5,
+      "scope": "start",
+      "stepId": "call"
+    },
+    {
+      "at": 1797550764622,
+      "attempt": 1,
+      "callPath": [
+        {
+          "attempt": 1,
+          "file": "waiting.workflow.json",
+          "iteration": 1,
+          "stepId": "pause"
+        }
+      ],
+      "decision": "5-2-5ce74830a9b5597e776a791712a9f6025c7a46ce4b98bac684fa884867cbe6f3",
+      "kind": "approvalRequested",
+      "project": null,
+      "runId": 5,
+      "scope": "start",
+      "stepId": "call"
+    },
+    {
+      "actor": "local user",
+      "at": 1797550764627,
+      "attempt": 2,
+      "decision": "5-2-5ce74830a9b5597e776a791712a9f6025c7a46ce4b98bac684fa884867cbe6f3",
+      "kind": "approved",
+      "reason": "Test fixture",
+      "remember": false,
+      "runId": 5,
+      "scope": "start",
+      "stepId": "call"
+    },
+    {
+      "at": 1797550764627,
+      "attempt": 1,
+      "callPath": [
+        {
+          "attempt": 1,
+          "file": "waiting.workflow.json",
+          "iteration": 1,
+          "stepId": "pause"
+        }
+      ],
+      "kind": "stepStarted",
+      "project": null,
+      "runId": 5,
+      "stepId": "call"
+    }
+  ],
+  "generatedFrom": "bd65868",
+  "runs": [
+    {
+      "due": null,
+      "id": 1,
+      "state": {
+        "authorization": {
+          "changes": null,
+          "fullAccess": false,
+          "gatePassed": false,
+          "generation": 0,
+          "pending": null,
+          "revision": "76d5077ab79cbec98e8c83969fc58037eac83de8f4bb6cd7bd45de5c2a26323c",
+          "sequence": 2,
+          "trust": "onChange"
+        },
+        "coordinator": "pop-os",
+        "current": 0,
+        "finishedAt": 1797550764581,
+        "id": 1,
+        "remainingEffects": null,
+        "seconds": 0,
+        "snapshot": {
+          "children": {
+            "repeat": {
+              "definition": {
+                "inputs": {
+                  "properties": {
+                    "n": {
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "n"
+                  ],
+                  "type": "object"
+                },
+                "name": "Leaf",
+                "outputs": {
+                  "properties": {
+                    "n": {
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "n"
+                  ],
+                  "type": "object"
+                },
+                "result": {
+                  "n": "{{ steps.work.outputs.n }}"
+                },
+                "steps": [
+                  {
+                    "id": "work",
+                    "outputs": {
+                      "properties": {
+                        "n": {
+                          "type": "integer"
+                        }
+                      },
+                      "required": [
+                        "n"
+                      ],
+                      "type": "object"
+                    },
+                    "prompt": "Pass {{ loop.index }}",
+                    "result": {
+                      "n": "{{ loop.index }}"
+                    }
+                  }
+                ],
+                "version": 1
+              },
+              "files": {},
+              "inputs": null,
+              "revision": "3936303da82ce55a24cd68d71c3cd96eb88b072e6da5bfad3fe2bfb439fef2a8",
+              "source": {
+                "file": "leaf.workflow.json",
+                "project": null
+              }
+            }
+          },
+          "definition": {
+            "inputs": {
+              "properties": {
+                "n": {
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "n"
+              ],
+              "type": "object"
+            },
+            "name": "Until",
+            "steps": [
+              {
+                "id": "repeat",
+                "loop": {
+                  "maxIterations": 5,
+                  "until": {
+                    "equals": 3,
+                    "ref": "steps.repeat.outputs.n"
+                  }
+                },
+                "outputs": {
+                  "properties": {
+                    "n": {
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "n"
+                  ],
+                  "type": "object"
+                },
+                "subworkflow": {
+                  "file": "leaf.workflow.json",
+                  "inputs": {
+                    "n": "{{ inputs.n }}"
+                  },
+                  "scope": "global"
+                }
+              }
+            ],
+            "version": 1
+          },
+          "files": {},
+          "inputs": {
+            "n": 3
+          },
+          "revision": "0c14935942a8a60993ba747584d894fb2a6d975370ac3f1f5950f694ff714914",
+          "source": {
+            "file": "until.workflow.json",
+            "project": null
+          }
+        },
+        "startedAt": 1797550764568,
+        "status": "succeeded",
+        "steps": [
+          {
+            "attempts": [
+              {
+                "dueAt": 1797550764576,
+                "finishedAt": 1797550764581,
+                "number": 1,
+                "output": null,
+                "outputs": {
+                  "n": 3
+                },
+                "startedAt": 1797550764576,
+                "status": "succeeded"
+              }
+            ],
+            "host": "pop-os",
+            "id": "repeat",
+            "iterations": [
+              {
+                "authorization": {
+                  "changes": null,
+                  "fullAccess": false,
+                  "gatePassed": false,
+                  "generation": 0,
+                  "pending": null,
+                  "revision": "5ead8ef08dc630f7b77c9a0cc964d1f7eb29fae2396bd35f5c44ce46cbc47b4e",
+                  "sequence": 2,
+                  "trust": "onChange"
+                },
+                "coordinator": "pop-os",
+                "current": 0,
+                "finishedAt": 1797550764581,
+                "id": 1,
+                "inputs": {
+                  "n": 3
+                },
+                "outputs": {
+                  "n": 1
+                },
+                "remainingEffects": null,
+                "seconds": 0,
+                "startedAt": 1797550764576,
+                "status": "succeeded",
+                "steps": [
+                  {
+                    "attempts": [
+                      {
+                        "dueAt": 1797550764581,
+                        "finishedAt": 1797550764581,
+                        "number": 1,
+                        "output": null,
+                        "outputs": {
+                          "n": 1
+                        },
+                        "prompt": "Pass 1",
+                        "startedAt": 1797550764581,
+                        "status": "succeeded"
+                      }
+                    ],
+                    "host": "pop-os",
+                    "id": "work"
+                  }
+                ]
+              },
+              {
+                "authorization": {
+                  "changes": null,
+                  "fullAccess": false,
+                  "gatePassed": false,
+                  "generation": 0,
+                  "pending": null,
+                  "revision": "5ead8ef08dc630f7b77c9a0cc964d1f7eb29fae2396bd35f5c44ce46cbc47b4e",
+                  "sequence": 2,
+                  "trust": "onChange"
+                },
+                "coordinator": "pop-os",
+                "current": 0,
+                "finishedAt": 1797550764581,
+                "id": 1,
+                "inputs": {
+                  "n": 3
+                },
+                "outputs": {
+                  "n": 2
+                },
+                "remainingEffects": null,
+                "seconds": 0,
+                "startedAt": 1797550764581,
+                "status": "succeeded",
+                "steps": [
+                  {
+                    "attempts": [
+                      {
+                        "dueAt": 1797550764581,
+                        "finishedAt": 1797550764581,
+                        "number": 1,
+                        "output": null,
+                        "outputs": {
+                          "n": 2
+                        },
+                        "prompt": "Pass 2",
+                        "startedAt": 1797550764581,
+                        "status": "succeeded"
+                      }
+                    ],
+                    "host": "pop-os",
+                    "id": "work"
+                  }
+                ]
+              },
+              {
+                "authorization": {
+                  "changes": null,
+                  "fullAccess": false,
+                  "gatePassed": false,
+                  "generation": 0,
+                  "pending": null,
+                  "revision": "5ead8ef08dc630f7b77c9a0cc964d1f7eb29fae2396bd35f5c44ce46cbc47b4e",
+                  "sequence": 2,
+                  "trust": "onChange"
+                },
+                "coordinator": "pop-os",
+                "current": 0,
+                "finishedAt": 1797550764581,
+                "id": 1,
+                "inputs": {
+                  "n": 3
+                },
+                "outputs": {
+                  "n": 3
+                },
+                "remainingEffects": null,
+                "seconds": 0,
+                "startedAt": 1797550764581,
+                "status": "succeeded",
+                "steps": [
+                  {
+                    "attempts": [
+                      {
+                        "dueAt": 1797550764581,
+                        "finishedAt": 1797550764581,
+                        "number": 1,
+                        "output": null,
+                        "outputs": {
+                          "n": 3
+                        },
+                        "prompt": "Pass 3",
+                        "startedAt": 1797550764581,
+                        "status": "succeeded"
+                      }
+                    ],
+                    "host": "pop-os",
+                    "id": "work"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "due": null,
+      "id": 2,
+      "state": {
+        "authorization": {
+          "changes": null,
+          "fullAccess": false,
+          "gatePassed": false,
+          "generation": 0,
+          "pending": null,
+          "revision": "c3dd3ffc569cffe3ad8a7aa55cd6cdaf88e7375eb374de24687b5cf82cd1edd3",
+          "sequence": 1,
+          "trust": "onChange"
+        },
+        "coordinator": "pop-os",
+        "current": 0,
+        "finishedAt": 1797550764592,
+        "id": 2,
+        "remainingEffects": null,
+        "seconds": 0,
+        "snapshot": {
+          "children": {
+            "fan:a:call": {
+              "definition": {
+                "inputs": {
+                  "properties": {
+                    "n": {
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "n"
+                  ],
+                  "type": "object"
+                },
+                "name": "Leaf",
+                "outputs": {
+                  "properties": {
+                    "n": {
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "n"
+                  ],
+                  "type": "object"
+                },
+                "result": {
+                  "n": "{{ steps.work.outputs.n }}"
+                },
+                "steps": [
+                  {
+                    "id": "work",
+                    "outputs": {
+                      "properties": {
+                        "n": {
+                          "type": "integer"
+                        }
+                      },
+                      "required": [
+                        "n"
+                      ],
+                      "type": "object"
+                    },
+                    "prompt": "Pass {{ loop.index }}",
+                    "result": {
+                      "n": "{{ loop.index }}"
+                    }
+                  }
+                ],
+                "version": 1
+              },
+              "files": {},
+              "inputs": null,
+              "revision": "3936303da82ce55a24cd68d71c3cd96eb88b072e6da5bfad3fe2bfb439fef2a8",
+              "source": {
+                "file": "leaf.workflow.json",
+                "project": null
+              }
+            }
+          },
+          "definition": {
+            "inputs": {
+              "properties": {
+                "n": {
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "n"
+              ],
+              "type": "object"
+            },
+            "name": "Path",
+            "steps": [
+              {
+                "id": "fan",
+                "outputs": {
+                  "properties": {
+                    "results": {
+                      "items": {
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "outputs": {
+                            "type": "object"
+                          }
+                        },
+                        "type": "object"
+                      },
+                      "type": "array"
+                    }
+                  },
+                  "required": [
+                    "results"
+                  ],
+                  "type": "object"
+                },
+                "parallel": {
+                  "branches": [
+                    {
+                      "id": "a",
+                      "steps": [
+                        {
+                          "id": "call",
+                          "outputs": {
+                            "properties": {
+                              "n": {
+                                "type": "integer"
+                              }
+                            },
+                            "required": [
+                              "n"
+                            ],
+                            "type": "object"
+                          },
+                          "subworkflow": {
+                            "file": "leaf.workflow.json",
+                            "inputs": {
+                              "n": "{{ inputs.n }}"
+                            },
+                            "scope": "global"
+                          }
+                        }
+                      ]
+                    },
+                    {
+                      "id": "b",
+                      "steps": [
+                        {
+                          "id": "data",
+                          "outputs": {
+                            "properties": {
+                              "n": {
+                                "type": "integer"
+                              }
+                            },
+                            "required": [
+                              "n"
+                            ],
+                            "type": "object"
+                          },
+                          "result": {
+                            "n": 2
+                          }
+                        }
+                      ]
+                    }
+                  ],
+                  "concurrency": 2
+                }
+              }
+            ],
+            "version": 1
+          },
+          "files": {},
+          "inputs": {
+            "n": 3
+          },
+          "revision": "de9a3b84b2374763c08227d5367327956c9be752fe2214ddb431c85e10df8b3b",
+          "source": {
+            "file": "path.workflow.json",
+            "project": null
+          }
+        },
+        "startedAt": 1797550764588,
+        "status": "succeeded",
+        "steps": [
+          {
+            "attempts": [
+              {
+                "dueAt": 1797550764592,
+                "finishedAt": 1797550764592,
+                "number": 1,
+                "output": null,
+                "outputs": {
+                  "results": [
+                    {
+                      "id": "a",
+                      "outputs": {
+                        "n": 1
+                      }
+                    },
+                    {
+                      "id": "b",
+                      "outputs": {
+                        "n": 2
+                      }
+                    }
+                  ]
+                },
+                "startedAt": 1797550764592,
+                "status": "succeeded"
+              }
+            ],
+            "host": "pop-os",
+            "id": "fan",
+            "parallel": {
+              "branches": [
+                {
+                  "current": 0,
+                  "id": "a",
+                  "milestones": [],
+                  "status": "succeeded",
+                  "steps": [
+                    {
+                      "attempts": [
+                        {
+                          "dueAt": 1797550764592,
+                          "finishedAt": 1797550764592,
+                          "number": 1,
+                          "output": null,
+                          "outputs": {
+                            "n": 1
+                          },
+                          "startedAt": 1797550764592,
+                          "status": "succeeded"
+                        }
+                      ],
+                      "host": "pop-os",
+                      "id": "call",
+                      "iterations": [
+                        {
+                          "authorization": {
+                            "changes": null,
+                            "fullAccess": false,
+                            "gatePassed": false,
+                            "generation": 0,
+                            "pending": null,
+                            "revision": "5ead8ef08dc630f7b77c9a0cc964d1f7eb29fae2396bd35f5c44ce46cbc47b4e",
+                            "sequence": 1,
+                            "trust": "onChange"
+                          },
+                          "coordinator": "pop-os",
+                          "current": 0,
+                          "finishedAt": 1797550764592,
+                          "id": 2,
+                          "inputs": {
+                            "n": 3
+                          },
+                          "outputs": {
+                            "n": 1
+                          },
+                          "remainingEffects": null,
+                          "seconds": 0,
+                          "startedAt": 1797550764592,
+                          "status": "succeeded",
+                          "steps": [
+                            {
+                              "attempts": [
+                                {
+                                  "dueAt": 1797550764592,
+                                  "finishedAt": 1797550764592,
+                                  "number": 1,
+                                  "output": null,
+                                  "outputs": {
+                                    "n": 1
+                                  },
+                                  "prompt": "Pass 1",
+                                  "startedAt": 1797550764592,
+                                  "status": "succeeded"
+                                }
+                              ],
+                              "host": "pop-os",
+                              "id": "work"
+                            }
+                          ]
+                        }
+                      ]
+                    }
+                  ],
+                  "waitingFor": []
+                },
+                {
+                  "current": 0,
+                  "id": "b",
+                  "milestones": [],
+                  "status": "succeeded",
+                  "steps": [
+                    {
+                      "attempts": [
+                        {
+                          "dueAt": 1797550764592,
+                          "finishedAt": 1797550764592,
+                          "number": 1,
+                          "output": null,
+                          "outputs": {
+                            "n": 2
+                          },
+                          "startedAt": 1797550764592,
+                          "status": "succeeded"
+                        }
+                      ],
+                      "host": "pop-os",
+                      "id": "data"
+                    }
+                  ],
+                  "waitingFor": []
+                }
+              ],
+              "concurrency": 2,
+              "dispatch": false,
+              "failurePolicy": "continueIndependent"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "due": null,
+      "id": 3,
+      "state": {
+        "authorization": {
+          "changes": null,
+          "fullAccess": false,
+          "gatePassed": false,
+          "generation": 0,
+          "pending": null,
+          "revision": "94f39c5d9d323641a8fccfe129fda4f4c55ae02f026dc6d46c778154506a0ff4",
+          "sequence": 2,
+          "trust": "onChange"
+        },
+        "coordinator": "pop-os",
+        "current": 0,
+        "finishedAt": null,
+        "id": 3,
+        "loopPause": {
+          "id": "3-loop-2",
+          "limit": 1,
+          "stepId": "repeat",
+          "until": {
+            "equals": 9,
+            "ref": "steps.repeat.outputs.n"
+          }
+        },
+        "remainingEffects": null,
+        "seconds": 0,
+        "snapshot": {
+          "children": {
+            "repeat": {
+              "definition": {
+                "inputs": {
+                  "properties": {
+                    "n": {
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "n"
+                  ],
+                  "type": "object"
+                },
+                "name": "Leaf",
+                "outputs": {
+                  "properties": {
+                    "n": {
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "n"
+                  ],
+                  "type": "object"
+                },
+                "result": {
+                  "n": "{{ steps.work.outputs.n }}"
+                },
+                "steps": [
+                  {
+                    "id": "work",
+                    "outputs": {
+                      "properties": {
+                        "n": {
+                          "type": "integer"
+                        }
+                      },
+                      "required": [
+                        "n"
+                      ],
+                      "type": "object"
+                    },
+                    "prompt": "Pass {{ loop.index }}",
+                    "result": {
+                      "n": "{{ loop.index }}"
+                    }
+                  }
+                ],
+                "version": 1
+              },
+              "files": {},
+              "inputs": null,
+              "revision": "3936303da82ce55a24cd68d71c3cd96eb88b072e6da5bfad3fe2bfb439fef2a8",
+              "source": {
+                "file": "leaf.workflow.json",
+                "project": null
+              }
+            }
+          },
+          "definition": {
+            "inputs": {
+              "properties": {
+                "n": {
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "n"
+              ],
+              "type": "object"
+            },
+            "name": "Limit",
+            "steps": [
+              {
+                "id": "repeat",
+                "loop": {
+                  "maxIterations": 1,
+                  "until": {
+                    "equals": 9,
+                    "ref": "steps.repeat.outputs.n"
+                  }
+                },
+                "outputs": {
+                  "properties": {
+                    "n": {
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "n"
+                  ],
+                  "type": "object"
+                },
+                "subworkflow": {
+                  "file": "leaf.workflow.json",
+                  "inputs": {
+                    "n": "{{ inputs.n }}"
+                  },
+                  "scope": "global"
+                }
+              }
+            ],
+            "version": 1
+          },
+          "files": {},
+          "inputs": {
+            "n": 3
+          },
+          "revision": "62b3bcaa9a4b2015d800a8ae2fed40204df0f359433b4fea56f430a3facf7e38",
+          "source": {
+            "file": "limit.workflow.json",
+            "project": null
+          }
+        },
+        "startedAt": 1797550764598,
+        "status": "paused",
+        "steps": [
+          {
+            "attempts": [
+              {
+                "dueAt": 1797550764602,
+                "finishedAt": null,
+                "number": 1,
+                "output": null,
+                "startedAt": 1797550764602,
+                "status": "running"
+              }
+            ],
+            "host": "pop-os",
+            "id": "repeat",
+            "iterations": [
+              {
+                "authorization": {
+                  "changes": null,
+                  "fullAccess": false,
+                  "gatePassed": false,
+                  "generation": 0,
+                  "pending": null,
+                  "revision": "5ead8ef08dc630f7b77c9a0cc964d1f7eb29fae2396bd35f5c44ce46cbc47b4e",
+                  "sequence": 1,
+                  "trust": "onChange"
+                },
+                "coordinator": "pop-os",
+                "current": 0,
+                "finishedAt": 1797550764602,
+                "id": 3,
+                "inputs": {
+                  "n": 3
+                },
+                "outputs": {
+                  "n": 1
+                },
+                "remainingEffects": null,
+                "seconds": 0,
+                "startedAt": 1797550764602,
+                "status": "succeeded",
+                "steps": [
+                  {
+                    "attempts": [
+                      {
+                        "dueAt": 1797550764602,
+                        "finishedAt": 1797550764602,
+                        "number": 1,
+                        "output": null,
+                        "outputs": {
+                          "n": 1
+                        },
+                        "prompt": "Pass 1",
+                        "startedAt": 1797550764602,
+                        "status": "succeeded"
+                      }
+                    ],
+                    "host": "pop-os",
+                    "id": "work"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "due": null,
+      "id": 4,
+      "state": {
+        "authorization": {
+          "changes": null,
+          "fullAccess": false,
+          "gatePassed": false,
+          "generation": 0,
+          "pending": {
+            "call": {
+              "inputs": {
+                "n": 3
+              },
+              "iteration": 1,
+              "revision": "6fcad7380fd60aa842f261c3d9f0be6245997e3f1b2c8f9ab45dd7167aa25af7",
+              "stepId": "work",
+              "trust": "onChange"
+            },
+            "changes": [],
+            "depth": 1,
+            "detail": "Check the leaf",
+            "id": "4-3-6fcad7380fd60aa842f261c3d9f0be6245997e3f1b2c8f9ab45dd7167aa25af7",
+            "kind": "gate",
+            "source": {
+              "file": "gated.workflow.json",
+              "project": null
+            },
+            "stepId": "call"
+          },
+          "revision": "3184878c78b33f1f80838dce74254da46c4d3306f96fddfbe47257a6ae4bf6c3",
+          "sequence": 3,
+          "trust": "onChange"
+        },
+        "coordinator": "pop-os",
+        "current": 0,
+        "finishedAt": null,
+        "id": 4,
+        "remainingEffects": null,
+        "seconds": 0,
+        "snapshot": {
+          "children": {
+            "call": {
+              "definition": {
+                "inputs": {
+                  "properties": {
+                    "n": {
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "n"
+                  ],
+                  "type": "object"
+                },
+                "name": "Leaf",
+                "outputs": {
+                  "properties": {
+                    "n": {
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "n"
+                  ],
+                  "type": "object"
+                },
+                "result": {
+                  "n": "{{ steps.work.outputs.n }}"
+                },
+                "steps": [
+                  {
+                    "approval": "Check the leaf",
+                    "id": "work",
+                    "outputs": {
+                      "properties": {
+                        "n": {
+                          "type": "integer"
+                        }
+                      },
+                      "required": [
+                        "n"
+                      ],
+                      "type": "object"
+                    },
+                    "prompt": "Pass {{ loop.index }}",
+                    "result": {
+                      "n": "{{ loop.index }}"
+                    }
+                  }
+                ],
+                "version": 1
+              },
+              "files": {},
+              "inputs": null,
+              "revision": "270b8f965c08e43212cc4ae36ac9222faaf04a00ca8ea94bcca9ded9b78db295",
+              "source": {
+                "file": "gated.workflow.json",
+                "project": null
+              }
+            }
+          },
+          "definition": {
+            "inputs": {
+              "properties": {
+                "n": {
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "n"
+              ],
+              "type": "object"
+            },
+            "name": "Gate",
+            "steps": [
+              {
+                "id": "call",
+                "outputs": {
+                  "properties": {
+                    "n": {
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "n"
+                  ],
+                  "type": "object"
+                },
+                "subworkflow": {
+                  "file": "gated.workflow.json",
+                  "inputs": {
+                    "n": "{{ inputs.n }}"
+                  },
+                  "scope": "global"
+                }
+              }
+            ],
+            "version": 1
+          },
+          "files": {},
+          "inputs": {
+            "n": 3
+          },
+          "revision": "acd205d4eeade75d5d785ad70e1b7a00740617f9c5fae668c30cafe43416e50b",
+          "source": {
+            "file": "gate.workflow.json",
+            "project": null
+          }
+        },
+        "startedAt": 1797550764606,
+        "status": "paused",
+        "steps": [
+          {
+            "attempts": [
+              {
+                "dueAt": 1797550764609,
+                "finishedAt": null,
+                "number": 1,
+                "output": null,
+                "startedAt": 1797550764609,
+                "status": "running"
+              }
+            ],
+            "host": "pop-os",
+            "id": "call",
+            "iterations": [
+              {
+                "authorization": {
+                  "changes": null,
+                  "fullAccess": false,
+                  "gatePassed": false,
+                  "generation": 0,
+                  "pending": null,
+                  "revision": "6fcad7380fd60aa842f261c3d9f0be6245997e3f1b2c8f9ab45dd7167aa25af7",
+                  "sequence": 3,
+                  "trust": "onChange"
+                },
+                "coordinator": "pop-os",
+                "current": 0,
+                "finishedAt": null,
+                "id": 4,
+                "inputs": {
+                  "n": 3
+                },
+                "remainingEffects": null,
+                "seconds": 0,
+                "startedAt": 1797550764609,
+                "status": "paused",
+                "steps": [
+                  {
+                    "attempts": [],
+                    "host": "pop-os",
+                    "id": "work"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "due": 1797554364627,
+      "id": 5,
+      "state": {
+        "authorization": {
+          "changes": null,
+          "fullAccess": false,
+          "gatePassed": false,
+          "generation": 0,
+          "pending": null,
+          "revision": "7e2e8a115a68aa85bd2877647fd4d72475e2f9e870cf814f6c4b4cb6cf62162c",
+          "sequence": 2,
+          "trust": "onChange"
+        },
+        "coordinator": "pop-os",
+        "current": 0,
+        "finishedAt": null,
+        "id": 5,
+        "remainingEffects": null,
+        "seconds": 0,
+        "snapshot": {
+          "children": {
+            "call": {
+              "definition": {
+                "inputs": {
+                  "properties": {
+                    "n": {
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "n"
+                  ],
+                  "type": "object"
+                },
+                "name": "Leaf",
+                "outputs": {
+                  "properties": {
+                    "n": {
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "n"
+                  ],
+                  "type": "object"
+                },
+                "result": {
+                  "n": "{{ steps.work.outputs.n }}"
+                },
+                "steps": [
+                  {
+                    "id": "pause",
+                    "next": [
+                      {
+                        "to": "work"
+                      }
+                    ],
+                    "outputs": {
+                      "properties": {},
+                      "type": "object"
+                    },
+                    "result": {},
+                    "waitSeconds": 3600
+                  },
+                  {
+                    "id": "work",
+                    "outputs": {
+                      "properties": {
+                        "n": {
+                          "type": "integer"
+                        }
+                      },
+                      "required": [
+                        "n"
+                      ],
+                      "type": "object"
+                    },
+                    "result": {
+                      "n": "{{ inputs.n }}"
+                    }
+                  }
+                ],
+                "version": 1
+              },
+              "files": {},
+              "inputs": null,
+              "revision": "4106bba4c93cbe2f65e8137998db0d02e23cc115a24f6e1551c6512f5be86f0a",
+              "source": {
+                "file": "waiting.workflow.json",
+                "project": null
+              }
+            }
+          },
+          "definition": {
+            "inputs": {
+              "properties": {
+                "n": {
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "n"
+              ],
+              "type": "object"
+            },
+            "name": "Wait",
+            "steps": [
+              {
+                "id": "call",
+                "outputs": {
+                  "properties": {
+                    "n": {
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "n"
+                  ],
+                  "type": "object"
+                },
+                "subworkflow": {
+                  "file": "waiting.workflow.json",
+                  "inputs": {
+                    "n": "{{ inputs.n }}"
+                  },
+                  "scope": "global"
+                }
+              }
+            ],
+            "version": 1
+          },
+          "files": {},
+          "inputs": {
+            "n": 3
+          },
+          "revision": "89b1e51bd1e87d159adb0508f19aa39036eadabd0b9ce1707d42c08858a26660",
+          "source": {
+            "file": "wait.workflow.json",
+            "project": null
+          }
+        },
+        "startedAt": 1797550764618,
+        "status": "running",
+        "steps": [
+          {
+            "attempts": [
+              {
+                "dueAt": 1797550764622,
+                "finishedAt": null,
+                "number": 1,
+                "output": null,
+                "startedAt": 1797550764622,
+                "status": "running"
+              }
+            ],
+            "host": "pop-os",
+            "id": "call",
+            "iterations": [
+              {
+                "authorization": {
+                  "changes": null,
+                  "fullAccess": false,
+                  "gatePassed": false,
+                  "generation": 0,
+                  "pending": null,
+                  "revision": "5ce74830a9b5597e776a791712a9f6025c7a46ce4b98bac684fa884867cbe6f3",
+                  "sequence": 2,
+                  "trust": "onChange"
+                },
+                "coordinator": "pop-os",
+                "current": 0,
+                "finishedAt": null,
+                "id": 5,
+                "inputs": {
+                  "n": 3
+                },
+                "remainingEffects": null,
+                "seconds": 0,
+                "startedAt": 1797550764622,
+                "status": "running",
+                "steps": [
+                  {
+                    "attempts": [
+                      {
+                        "dueAt": 1797554364627,
+                        "finishedAt": null,
+                        "number": 1,
+                        "output": null,
+                        "startedAt": 1797550764627,
+                        "status": "running"
+                      }
+                    ],
+                    "host": "pop-os",
+                    "id": "pause"
+                  },
+                  {
+                    "attempts": [],
+                    "host": "pop-os",
+                    "id": "work"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}

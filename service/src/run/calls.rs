@@ -1,4 +1,4 @@
-use super::{Run, Snapshot, Status, Step, graph};
+use super::{Run, Snapshot, Status, Step};
 use crate::approval::{Authorization, Policy};
 use anyhow::Result;
 use serde_json::{Value, json};
@@ -11,7 +11,7 @@ impl Run {
         let mut auth = self.authorization.as_mut().unwrap();
         let mut step = &mut self.steps[self.current];
         for _ in 0..depth {
-            snapshot = &snapshot.children[step.call_key()];
+            snapshot = &snapshot.children[&step.id];
             let child = step.iterations.last_mut().unwrap();
             auth = child.authorization.as_mut().unwrap();
             step = &mut child.steps[child.current];
@@ -34,21 +34,6 @@ impl Step {
             .collect();
         json!({"index":index,"previous":history.last().map(|r|&r["steps"]),"history":history})
     }
-
-    // What a Subworkflow call's input mapping and until see. Inside the body,
-    // previous refers to individual Steps. At the call boundary only the
-    // declared return value is in scope.
-    fn boundary(&self, context: &Value, iteration: &Value, looping: bool) -> Value {
-        let mut view = context.clone();
-        if looping {
-            let history = &iteration["history"];
-            view["loop"] = json!({"index":iteration["index"],"history":history,"previous":{}});
-            if let Some(previous) = history.as_array().unwrap().last() {
-                view["loop"]["previous"][&self.id] = json!({"outputs":previous["outputs"]});
-            }
-        }
-        view
-    }
 }
 
 pub(super) struct Call<'a> {
@@ -63,15 +48,12 @@ pub(super) struct Call<'a> {
 }
 
 impl Call<'_> {
-    // Reuse the graph scheduler within one Run. Child events carry the
-    // entire path while the outer Step remains the desktop selection.
+    // Reuse the graph scheduler for each pass. Pass events carry the
+    // entire path while the Loop Step remains the desktop selection.
     fn advance_child(&mut self, step: &mut Step, snapshot: &Snapshot, index: usize, scope: Value) {
         let child = step.iterations.last_mut().unwrap();
         // Store one snapshot per call site, shared by all its Iterations.
-        let frozen = child.snapshot.get_or_insert_with(|| snapshot.clone());
-        if let Some(inputs) = &child.inputs {
-            frozen.inputs = inputs.clone();
-        }
+        child.snapshot.get_or_insert_with(|| snapshot.clone());
         child.authorization.as_mut().unwrap().sequence = self.auth.sequence;
         let start = self.events.len();
         child.status = if *self.status == Status::Paused {
@@ -103,11 +85,7 @@ impl Call<'_> {
         self.auth.sequence = auth.sequence;
         if let Some(mut pending) = auth.pending.take() {
             if pending.source.is_none() {
-                auth.identify(
-                    &mut pending,
-                    snapshot,
-                    child.inputs.as_ref().unwrap_or(&Value::Null),
-                );
+                auth.identify(&mut pending, snapshot);
                 pending.call.as_mut().unwrap()["iteration"] = json!(index);
             }
             pending.depth += 1;
@@ -123,10 +101,15 @@ impl Call<'_> {
         def: &Value,
         context: &Value,
     ) -> Result<Option<(Value, bool)>> {
+        // A Run stored before Workflows stopped calling other Workflows.
+        anyhow::ensure!(
+            crate::workflow::body(def).is_some(),
+            "Step {} calls another Workflow, which Agent Graph no longer runs. Inspect this Run or start a new one.",
+            step.id
+        );
         let config = &def["loop"];
-        // An inline body runs as an anonymous child under the file's approval.
+        // Each pass runs as an anonymous child under the file's approval.
         // A pass ends by routing back to the Loop, which asks for another.
-        let inline = crate::workflow::body(def).is_some();
         let limit = step
             .limit
             .unwrap_or_else(|| config["maxIterations"].as_f64().unwrap_or(5.) as usize);
@@ -143,7 +126,7 @@ impl Call<'_> {
                 }
                 self.auth.sequence += 1;
                 *self.pause = Some(
-                    json!({"id":format!("{}-loop-{}",self.id,self.auth.sequence),"stepId":step.id,"limit":limit,"until":def["loop"]["until"]}),
+                    json!({"id":format!("{}-loop-{}",self.id,self.auth.sequence),"stepId":step.id,"limit":limit}),
                 );
                 *self.status = Status::Paused;
                 return Ok(None);
@@ -154,13 +137,7 @@ impl Call<'_> {
                 .is_none_or(|c| c.status == Status::Succeeded);
             let index = step.iterations.len() + usize::from(fresh);
             let iteration = step.iteration(index, &snapshot.definition["steps"]);
-            // An inline pass shares the caller's scope and has no boundary.
-            let mut view = if inline {
-                Value::Null
-            } else {
-                step.boundary(context, &iteration, def.get("loop").is_some())
-            };
-            if fresh && inline {
+            if fresh {
                 if *self.status == Status::Paused {
                     return Ok(None);
                 }
@@ -174,41 +151,15 @@ impl Call<'_> {
                     self.auth.pass(&policy),
                 );
                 step.iterations.push(pass);
-            } else if fresh {
-                if *self.status == Status::Paused {
-                    return Ok(None);
-                }
-                let inputs = crate::workflow::resolve_references(
-                    &def["subworkflow"]["inputs"],
-                    &snapshot.definition["inputs"],
-                    "inputs",
-                    &|text, _| Ok(graph::resolve(&view, text)),
-                )?;
-                snapshot.validate_inputs(&inputs)?;
-                let policy = Policy::load(self.db, &snapshot.key())?;
-                let auth = Authorization::new(snapshot, policy);
-                let mut run = Run::new_graph(
-                    self.id,
-                    step.host.clone(),
-                    self.at,
-                    snapshot.clone(),
-                    None,
-                    auth,
-                );
-                run.inputs = Some(inputs);
-                step.iterations.push(run);
             }
-            let scope = if inline {
-                json!({"inputs":context["inputs"],"steps":context["steps"],"loop":iteration})
-            } else {
-                json!({"inputs":step.iterations.last().unwrap().inputs,"steps":{},"loop":iteration})
-            };
+            // A pass shares the caller's scope.
+            let scope =
+                json!({"inputs":context["inputs"],"steps":context["steps"],"loop":iteration});
             self.advance_child(step, snapshot, index, scope);
             let child = step.iterations.last_mut().unwrap();
             match child.status {
                 Status::Succeeded => {}
-                Status::Failed if inline => anyhow::bail!("Loop {} pass {index} failed", step.id),
-                Status::Failed => anyhow::bail!("Subworkflow {} failed", snapshot.source.file),
+                Status::Failed => anyhow::bail!("Loop {} pass {index} failed", step.id),
                 Status::Paused => {
                     *self.pause = child.loop_pause.take();
                     *self.status = Status::Paused;
@@ -216,26 +167,7 @@ impl Call<'_> {
                 }
                 _ => return Ok(None),
             }
-            let outputs = child.outputs.clone().unwrap_or_default();
-            let Some(config) = def.get("loop") else {
-                return Ok(Some((outputs, false)));
-            };
-            let mut event = json!({
-                "at":self.at, "kind":"loopEvaluated", "runId":self.id,
-                "project":self.project, "stepId":step.id, "attempt":step.attempts.len(),
-                "iteration":index, "limit":limit, "remaining":limit.saturating_sub(index),
-            });
-            let done = if inline {
-                !child.repeat
-            } else {
-                crate::workflow::instance(&def["outputs"], &outputs)?;
-                view["steps"][&step.id] = json!({"outputs":outputs});
-                let rule = &config["until"];
-                let (_, value, done) = graph::condition(&view, rule);
-                event["rule"] = rule.clone();
-                event["value"] = json!(value);
-                done
-            };
+            let done = !child.repeat;
             let outcome = if done {
                 "exit"
             } else if index >= limit {
@@ -244,21 +176,21 @@ impl Call<'_> {
                 "repeat"
             };
             let reason = match outcome {
-                "exit" if inline => "Pass ended without routing back",
-                "repeat" if inline => "Pass routed back for another",
-                "exit" => "Stopping condition met",
-                "repeat" => "Stopping condition unmet",
+                "exit" => "Pass ended without routing back",
+                "repeat" => "Pass routed back for another",
                 "fallback" => "Loop limit reached. Taking fallback",
                 "fail" => "Loop limit reached. Failing Run",
                 _ => "Loop limit reached. Extend or cancel",
             };
-            event["outcome"] = json!(outcome);
-            event["reason"] = json!(reason);
-            self.events.push(event);
+            self.events.push(json!({
+                "at":self.at, "kind":"loopEvaluated", "runId":self.id,
+                "project":self.project, "stepId":step.id, "attempt":step.attempts.len(),
+                "iteration":index, "limit":limit, "remaining":limit.saturating_sub(index),
+                "outcome":outcome, "reason":reason,
+            }));
             if done || outcome == "fallback" {
-                // Later Steps read an inline body's final pass directly.
-                let outputs = if inline { json!({}) } else { outputs };
-                return Ok(Some((outputs, !done)));
+                // Later Steps read the final pass directly.
+                return Ok(Some((json!({}), !done)));
             }
         }
     }

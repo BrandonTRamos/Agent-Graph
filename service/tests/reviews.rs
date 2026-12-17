@@ -45,7 +45,8 @@ impl Fixture {
         .unwrap();
         let save=request(&state,json!({"op":"saveWorkflow","source":{"project":p,"file":"review.workflow.json"},"definition":def})).await;
         assert!(save["revision"].is_string(), "{save}");
-        let caller = json!({"version":1,"name":"Delivery","inputs":def["inputs"],"steps":[{"id":"assess","subworkflow":{"file":"review.workflow.json","scope":"project","inputs":def["steps"][0]["review"]},"outputs":def["outputs"]}]});
+        // One pass of an inline Loop keeps the review one level down, as a delivery pass does.
+        let caller = json!({"version":1,"name":"Delivery","inputs":def["inputs"],"steps":[{"id":"assess","loop":{"maxIterations":1,"steps":def["steps"]}}],"outputs":def["outputs"],"result":def["result"]});
         let save=request(&state,json!({"op":"saveWorkflow","source":{"project":p,"file":"parent.workflow.json"},"definition":caller})).await;
         assert!(save["revision"].is_string(), "{save}");
         Self {
@@ -136,10 +137,10 @@ async fn codex_and_claude_review_the_same_pinned_revision() {
         );
     }
     assert_eq!(rows[1]["report"]["verdict"], "approve");
-    assert!(partial["runs"][0]["steps"][0]["attempts"][0]["outputs"].is_null());
+    assert!(partial["runs"][0]["outputs"].is_null());
     f.reply(&partial, 0, "requestChanges").await;
     let done = until(&mut c, finished).await;
-    let out = &done["runs"][0]["steps"][0]["attempts"][0]["outputs"];
+    let out = &done["runs"][0]["outputs"];
     assert_eq!(out["verdict"], "requestChanges");
     assert_eq!(out["reviewedHead"], f.head);
     assert_eq!(out["findings"][0]["reviewer"], "one");
@@ -180,7 +181,7 @@ async fn unsupported_review_assignment_never_substitutes_another_session() {
                     "Unsupported model or effort"
                 })
         );
-        assert!(done["runs"][0]["steps"][0]["attempts"][0]["outputs"].is_null());
+        assert!(done["runs"][0]["outputs"].is_null());
     }
 }
 
@@ -212,7 +213,7 @@ async fn overlapping_fresh_read_only_sessions_return_attributed_split_decision()
     assert!(waiting(&partial, 0));
     f.reply(&partial, 0, "requestChanges").await;
     let done = until(&mut c, finished).await;
-    let out = &done["runs"][0]["steps"][0]["attempts"][0]["outputs"];
+    let out = &done["runs"][0]["outputs"];
     assert_eq!(out["verdict"], "requestChanges", "{done}");
     assert_eq!(out["reviewedHead"], f.head);
     assert_eq!(out["findings"][0]["reviewer"], "one");
@@ -233,7 +234,7 @@ async fn recovery_keeps_only_valid_reports_for_the_same_revision() {
     })
     .await;
     assert!(round(&scheduled)["reviewers"][1]["report"].is_null());
-    assert!(scheduled["runs"][0]["steps"][0]["attempts"][0]["outputs"].is_null());
+    assert!(scheduled["runs"][0]["outputs"].is_null());
     drop(f.service);
     f.service = Fixture::launch(&f.state, 2000);
     let mut c = connect(&f.state, json!({"op":"watch","after":0})).await;
@@ -307,7 +308,7 @@ async fn sequential_critique_sees_first_report_and_unanimity_keeps_disagreement(
     );
     f.reply(&second, 1, "approve").await;
     let done = until(&mut c, finished).await;
-    let out = &done["runs"][0]["steps"][0]["attempts"][0]["outputs"];
+    let out = &done["runs"][0]["outputs"];
     assert_eq!(out["verdict"], "requestChanges");
     assert_eq!(
         out["reports"][1]["critique"],
@@ -328,7 +329,7 @@ async fn adjudicator_gets_both_reports_and_must_explain_the_decision() {
     assert!(prompt.contains("Missing user ID") && prompt.contains("Checked Concurrency"));
     f.reply(&judge, 2, "approve").await;
     let done = until(&mut c, finished).await;
-    let out = &done["runs"][0]["steps"][0]["attempts"][0]["outputs"];
+    let out = &done["runs"][0]["outputs"];
     assert_eq!(out["verdict"], "approve", "{out}");
     assert_eq!(
         out["rationale"],
@@ -349,7 +350,7 @@ async fn moving_candidate_during_review_blocks_approval_and_new_head_needs_fresh
     f.reply(&partial, 1, "approve").await;
     let stale = until(&mut c, finished).await;
     assert_eq!(stale["runs"][0]["status"], "failed");
-    assert!(stale["runs"][0]["steps"][0]["attempts"][0]["outputs"].is_null());
+    assert!(stale["runs"][0]["outputs"].is_null());
     git(
         f.repo.path(),
         &["commit", "--allow-empty", "-m", "replacement"],
@@ -367,10 +368,7 @@ async fn moving_candidate_during_review_blocks_approval_and_new_head_needs_fresh
         f.reply(&fresh, i, "approve").await;
     }
     let done = until(&mut c, finished).await;
-    assert_eq!(
-        done["runs"][0]["steps"][0]["attempts"][0]["outputs"]["approved"],
-        true
-    );
+    assert_eq!(done["runs"][0]["outputs"]["approved"], true);
 }
 
 #[tokio::test]
@@ -506,7 +504,7 @@ async fn reviewer_sign_in_does_not_clear_another_reviewers_quota_reset() {
         f.reply(&both, 0, "quota").await;
         f.reply(&both, 1, "expired").await;
         let paused = until(&mut c, |m| m["runs"][0]["status"] == "paused").await;
-        assert!(paused["runs"][0]["steps"][0]["attempts"][0]["outputs"].is_null());
+        assert!(paused["runs"][0]["outputs"].is_null());
         let resumed = request(&f.state, json!({"op":"resume","id":1})).await;
         assert_eq!(resumed["run"]["status"], "running");
         let pending = until(&mut c, |m| {

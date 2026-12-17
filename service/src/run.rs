@@ -21,8 +21,6 @@ pub struct Run {
     #[serde(skip_serializing_if = "Option::is_none")]
     retry_at: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    inputs: Option<Value>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) outputs: Option<Value>,
     // A Loop pass that ended by routing back to its Loop, asking for another.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -251,7 +249,6 @@ impl Run {
             id,
             loop_pause: None,
             retry_at: None,
-            inputs: None,
             outputs: None,
             repeat: false,
             workspace: None,

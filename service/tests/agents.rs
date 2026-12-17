@@ -540,7 +540,7 @@ async fn nested_json_credential_is_rejected_before_history_or_streams() {
 }
 
 #[tokio::test]
-async fn global_prompt_impact_includes_registered_project_callers() {
+async fn prompt_impact_lists_the_workflows_beside_the_prompt() {
     let f = Fixture::new(false).await;
     let source = json!({"file":"review.workflow.json"});
     let prompt = json!({"op":"prompt","source":source,"file":"review.md"});
@@ -548,30 +548,23 @@ async fn global_prompt_impact_includes_registered_project_callers() {
     create["text"] = json!("check");
     assert!(request(&f.state, create).await["revision"].is_string());
     let record = json!({"type":"object","properties":{}});
-    let mut def = json!({"version":1,"name":"Review","inputs":record,"result":{},"outputs":record,"steps":[{"id":"review","promptFile":"review.md","result":{},"outputs":record}]});
-    let save = request(
-        &f.state,
-        json!({"op":"saveWorkflow","source":source,"definition":def}),
-    )
-    .await;
-    assert!(save["revision"].is_string(), "{save}");
-    def["steps"] = json!([{"id":"call","subworkflow":{"file":"review.workflow.json","scope":"global","inputs":{}},"outputs":record}]);
-    let project = json!({"file":"caller.workflow.json","project":f.repo.path()});
-    let save = request(
-        &f.state,
-        json!({"op":"saveWorkflow","source":project,"definition":def}),
-    )
-    .await;
-    assert!(save["revision"].is_string(), "{save}");
+    for file in ["review.workflow.json", "second.workflow.json"] {
+        let def = json!({"version":1,"name":"Review","inputs":record,"steps":[{"id":"review","promptFile":"review.md","result":{},"outputs":record}]});
+        let save = request(
+            &f.state,
+            json!({"op":"saveWorkflow","source":{"file":file},"definition":def}),
+        )
+        .await;
+        assert!(save["revision"].is_string(), "{save}");
+    }
     let impact = request(&f.state, prompt).await;
-    assert!(
-        impact["workflows"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|item| item.as_str().unwrap().ends_with("caller.workflow.json")),
-        "{impact}"
-    );
+    let listed: Vec<_> = impact["workflows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|item| item.as_str().unwrap().rsplit('/').next().unwrap())
+        .collect();
+    assert!(listed.contains(&"second.workflow.json"), "{impact}");
 }
 
 #[tokio::test]
@@ -609,29 +602,17 @@ async fn a_retry_without_resume_gets_a_new_conversation_and_stale_input_is_refus
 }
 
 #[tokio::test]
-async fn repeated_call_keeps_frozen_prompts_and_one_fresh_conversation_per_iteration() {
+async fn each_loop_pass_gets_one_fresh_conversation() {
     let f = Fixture::new(false).await;
-    let body = agent("review", "iteration {{ loop.index }}");
-    let outputs = body["outputs"].clone();
-    let source = json!({"project":f.repo.path(),"file":"review.workflow.json"});
-    let def = json!({"version":1,"name":"Review","inputs":{"type":"object","properties":{}},"steps":[body],"outputs":outputs,"result":{"answer":"{{ steps.review.outputs.answer }}"}});
-    let saved = request(
-        &f.state,
-        json!({"op":"saveWorkflow","source":source,"definition":def}),
-    )
-    .await;
-    assert!(saved.get("revision").is_some(), "{saved}");
-    request(
-        &f.state,
-        json!({"op":"setTrust","source":source,"trust":"trusted"}),
-    )
-    .await;
-    f.run(json!([{"id":"loop","subworkflow":{"scope":"project","file":"review.workflow.json","inputs":{}},"loop":{"until":{"ref":"loop.index","equals":2}},"outputs":outputs}])).await;
+    let mut body = agent("review", "iteration {{ loop.index }}");
+    body["next"] = json!([{"to":"loop","when":{"ref":"loop.index","equals":1}}]);
+    f.run(json!([{"id":"loop","loop":{"maxIterations":2,"steps":[body]}}]))
+        .await;
     let done = f.done().await;
     assert_eq!(done["status"], "succeeded", "{done}");
-    let calls = &done["steps"][0]["iterations"];
-    let first = &calls[0]["steps"][0]["attempts"][0];
-    let second = &calls[1]["steps"][0]["attempts"][0];
+    let passes = &done["steps"][0]["iterations"];
+    let first = &passes[0]["steps"][0]["attempts"][0];
+    let second = &passes[1]["steps"][0]["attempts"][0];
     assert_eq!(first["outputs"]["answer"], "iteration 1");
     assert_eq!(second["outputs"]["answer"], "iteration 2");
     assert_ne!(first["session"]["id"], second["session"]["id"]);
@@ -905,25 +886,15 @@ async fn only_an_explicit_continuation_uses_the_same_step_in_the_previous_iterat
     let mut implement = agent("implement", "Fix {{ loop.index }}");
     implement["agent"]["resume"] = json!("loop.previous");
     implement["next"] = json!([{"to":"independent"}]);
-    let independent = agent("independent", "fresh");
-    let source = json!({"file":"body.workflow.json","project":f.repo.path()});
-    let dispatch = json!({"id":"dispatch","result":{},"outputs":{"type":"object","properties":{}},
+    let mut independent = agent("independent", "fresh");
+    independent["next"] =
+        json!([{"to":"stop","when":{"ref":"loop.index","equals":4}},{"to":"repair"}]);
+    let empty = json!({"type":"object","properties":{}});
+    let dispatch = json!({"id":"dispatch","result":{},"outputs":empty,
         "next":[{"to":"independent","when":{"ref":"loop.index","equals":3}},{"to":"implement"}]});
-    let body = json!({"name":"Repair","version":1,"inputs":{"type":"object","properties":{}},
-        "steps":[dispatch,implement,independent],"outputs":independent["outputs"],"result":{"answer":"{{ steps.independent.outputs.answer }}"}});
-    let save = request(
-        &f.state,
-        json!({"op":"saveWorkflow","source":source,"definition":body}),
-    )
-    .await;
-    assert!(save["revision"].is_string(), "{save}");
-    request(
-        &f.state,
-        json!({"op":"setTrust","source":source,"trust":"trusted"}),
-    )
-    .await;
-    f.run(json!([{"id":"repair","subworkflow":{"scope":"project","file":"body.workflow.json","inputs":{}},
-        "loop":{"until":{"ref":"loop.index","equals":4}},"outputs":body["outputs"]}])).await;
+    let stop = json!({"id":"stop","result":{},"outputs":empty});
+    f.run(json!([{"id":"repair","loop":{"maxIterations":4,"steps":[dispatch,implement,independent,stop]}}]))
+        .await;
     let run = f.done().await;
     assert_eq!(run["status"], "succeeded", "{run}");
     let passes = &run["steps"][0]["iterations"];

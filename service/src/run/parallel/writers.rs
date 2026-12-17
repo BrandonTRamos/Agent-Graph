@@ -51,24 +51,6 @@ impl Run {
     ) -> Result<()> {
         let batch = self.batch_mut()?;
         batch.dispatch = false;
-        for f in batch.workers.drain(..) {
-            let a = batch.branches[f.index].leaf();
-            if a.outputs.is_none() && a.error.is_none() {
-                let failure = if a
-                    .external
-                    .as_ref()
-                    .is_some_and(|e| e.kind == Kind::LocalSession)
-                {
-                    Failure::Unsupported
-                } else {
-                    Failure::Interrupted
-                };
-                a.error = Some(failure.to_string());
-                a.external
-                    .get_or_insert_with(|| External::new(Kind::Command))
-                    .failure = Some(failure);
-            }
-        }
         if let Some(error) = error {
             if let Some(join) = &mut batch.integration {
                 join.status = IntegrationStatus::Paused;
@@ -167,9 +149,6 @@ impl Service {
             .parallel
             .as_ref()
             .unwrap();
-        if !batch.workers.is_empty() {
-            return self.execute_calls(run.id, &batch.workers);
-        }
         let base = parent.clean_head()?;
         // A stop can land after the fast-forward but before the integrated
         // event. Only acknowledge the exact commit whose validation passed.
@@ -483,78 +462,5 @@ impl Run {
         }
         workspaces.retain(|w| !w.cleaned);
         workspaces
-    }
-}
-
-impl Service {
-    // Resolve the active path before executing a nested Step. Only the
-    // worker's local view changes. The durable parent retains its own checkout.
-    pub(in crate::run) fn dispatch_workspace(&self, run: &Run) -> Result<Option<Workspace>> {
-        let mut workspace = run.workspace.clone();
-        let mut node = run;
-        let Some(mut snapshot) = run.snapshot.as_ref() else {
-            return Ok(workspace);
-        };
-        let mut depth = 0;
-        while let Some(child) = node.steps[node.current].iterations.last() {
-            let step = &node.steps[node.current];
-            if let Some(batch) = &step.parallel
-                && let Some(focus) = &batch.focus
-            {
-                let branch = &batch.branches[focus.index];
-                let config = &snapshot.definition["steps"][node.current]["parallel"];
-                let path =
-                    crate::workflow::parallel::path(config, &config["branches"][focus.index]);
-                let writes = path["steps"].as_array().unwrap().iter().any(|s| {
-                    s["profile"] == "developer"
-                        || (s.get("subworkflow").is_some()
-                            && snapshot.children
-                                [&crate::workflow::parallel::key(&step.id, path, s)]
-                                .has_executable_where(|v| {
-                                    v["profile"] == "developer"
-                                        || v["profile"]["workspace"] == "write"
-                                }))
-                });
-                if let Some(ws) = &branch.workspace {
-                    workspace = Some(ws.clone());
-                } else if writes {
-                    let parent = workspace
-                        .as_ref()
-                        .context("Parallel writers require a Project")?;
-                    let base = parent.clean_head()?;
-                    let (ws, guard) = parent.fork(&base, &execution::history(parent, &base)?)?;
-                    let mut store = self.store.lock().unwrap();
-                    let mut latest = store.load_run(run.id)?;
-                    ensure!(
-                        matches!(latest.status, Status::Running | Status::Paused),
-                        "Run cancelled"
-                    );
-                    let mut active = &mut latest;
-                    for _ in 0..depth {
-                        active = active.steps[active.current]
-                            .iterations
-                            .last_mut()
-                            .context("Missing invocation")?;
-                    }
-                    let b = active.steps[active.current]
-                        .parallel
-                        .as_mut()
-                        .context("Missing Parallel Branch")?;
-                    b.branches[focus.index].workspace = Some(ws.clone());
-                    let mut event = run.work_event("branchWorkspace", now());
-                    event["workspace"] = json!(ws);
-                    let tx = store.transaction()?;
-                    Store::save(&tx, &latest, vec![event])?;
-                    tx.commit()?;
-                    let _ = guard.keep();
-                    self.changes.send_replace(());
-                    workspace = Some(ws);
-                }
-            }
-            snapshot = &snapshot.children[step.call_key()];
-            node = child;
-            depth += 1;
-        }
-        Ok(workspace)
     }
 }

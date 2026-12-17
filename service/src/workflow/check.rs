@@ -213,20 +213,7 @@ impl<'a> Availability<'a> {
     }
 }
 
-pub fn graph(
-    definition: &Value,
-    files: &super::Files,
-    children: &std::collections::BTreeMap<String, super::Snapshot>,
-) -> Result<()> {
-    // A caller's literals and assets enter the same snapshot and approval diff
-    // as a command in its descendants. Reject credentials before saving either.
-    if children
-        .values()
-        .any(|child| child.has_executable_where(|_| true))
-    {
-        crate::execution::reject_credentials(definition)?;
-        crate::execution::reject_credentials(&serde_json::json!(files))?;
-    }
+pub fn graph(definition: &Value, files: &super::Files) -> Result<()> {
     record(&definition["inputs"]).context("inputs")?;
     let mut all = Owners::new();
     owners(&definition["steps"], None, &mut all)?;
@@ -234,7 +221,7 @@ pub fn graph(
     initial.declare("inputs", &definition["inputs"]);
     initial.declare("loop", &LOOP);
     initial.previous(&definition["steps"]);
-    let ends = walk(&all, files, &definition["steps"], None, children, initial)?;
+    let ends = walk(&all, files, &definition["steps"], None, initial)?;
     if definition.get("outputs").is_some()
         && let Some(fields) = ends.exit
     {
@@ -258,7 +245,6 @@ fn walk<'a>(
     files: &'a super::Files,
     steps: &'a Value,
     scope: Option<&'a str>,
-    children: &'a std::collections::BTreeMap<String, super::Snapshot>,
     start: Availability<'a>,
 ) -> Result<Ends<'a>> {
     let steps = steps.as_array().unwrap();
@@ -353,9 +339,26 @@ fn walk<'a>(
             }
         }
         if let Some(config) = step.get("review") {
+            // A reviewer's area is instructions, so it may embed references.
+            let mut config = config.clone();
+            for (n, row) in config["reviewers"]
+                .as_array_mut()
+                .into_iter()
+                .flatten()
+                .enumerate()
+            {
+                if let Some(text) = row["area"].as_str().filter(|t| t.contains("{{")) {
+                    super::interpolate(text, |reference| {
+                        fields.check(reference, None)?;
+                        Ok(String::new())
+                    })
+                    .with_context(|| format!("Step {id}.review.reviewers[{n}].area"))?;
+                    row["area"] = serde_json::json!("area");
+                }
+            }
             mapping(
                 &fields,
-                config,
+                &config,
                 &crate::run::review::CONTRACT["inputs"],
                 &format!("Step {id}.review"),
             )?;
@@ -374,36 +377,13 @@ fn walk<'a>(
         // receives a final pass that asked for another.
         let mut repeated = None;
         if let Some(body) = super::body(step) {
-            let ends = walk(
-                owners,
-                files,
-                body,
-                Some(id),
-                &children[id].children,
-                fields.pass(body),
-            )?;
+            let ends = walk(owners, files, body, Some(id), fields.pass(body))?;
             let absent = || Availability {
                 unreachable: true,
                 ..fields.clone()
             };
             repeated = Some(ends.again.map_or_else(absent, |a| a.scoped(&fields)));
             fields = ends.exit.map_or_else(absent, |e| e.scoped(&fields));
-        } else if let Some(child) = children.get(id) {
-            let label = format!("Step {id}.subworkflow");
-            ensure!(
-                child.definition.get("outputs").is_some(),
-                "{label}: child must declare outputs and result"
-            );
-            ensure!(
-                child.definition["outputs"] == step["outputs"],
-                "{label}: outputs must match child Workflow outputs"
-            );
-            mapping(
-                &fields,
-                &step["subworkflow"]["inputs"],
-                &child.definition["inputs"],
-                &format!("{label}.inputs"),
-            )?;
         }
         if let Some(config) = step.get("typescript") {
             let label = format!("Step {id}.typescript.inputs");
@@ -418,12 +398,7 @@ fn walk<'a>(
             mapping(&fields, &config["inputs"], &config["inputSchema"], &label)?;
         }
         if let Some(config) = step.get("parallel") {
-            let writes = super::parallel::agents(step).any(|s| s["profile"] == "developer")
-                || super::parallel::calls(step).any(|(key, _)| {
-                    children[&key].has_executable_where(|s| {
-                        s["profile"] == "developer" || s["profile"]["workspace"] == "write"
-                    })
-                });
+            let writes = super::parallel::agents(step).any(|s| s["profile"] == "developer");
             ensure!(
                 writes == config.get("integration").is_some(),
                 "Step {id}.parallel: configure integration.validation exactly when there are writers"
@@ -463,25 +438,13 @@ fn walk<'a>(
                 record(item).context("collection items")?;
                 let mut local = fields.clone();
                 local.declare("item", item);
-                check_path(
-                    id,
-                    children,
-                    config,
-                    &format!("Step {id}, collection"),
-                    local,
-                )?;
+                check_path(config, &format!("Step {id}, collection"), local)?;
             } else {
                 super::parallel::dependencies(config, config["branches"].as_array().unwrap())
                     .with_context(|| format!("Step {id}.parallel"))?;
                 for branch in config["branches"].as_array().unwrap() {
                     let name = branch["id"].as_str().unwrap();
-                    check_path(
-                        id,
-                        children,
-                        branch,
-                        &format!("Step {id}, branch {name}"),
-                        fields.clone(),
-                    )?;
+                    check_path(branch, &format!("Step {id}, branch {name}"), fields.clone())?;
                 }
             }
         }
@@ -531,25 +494,6 @@ fn walk<'a>(
             branch.arrive(&mut paths[dest], &mut incoming[dest], dest, &mut ready);
         }
         fields.declare(&format!("steps.{id}.outputs"), &step["outputs"]);
-        if let Some(until) = step["loop"].get("until") {
-            let path = until["ref"].as_str().unwrap();
-            let label = format!("Step {id}.loop.until");
-            let schema = fields
-                .possible
-                .get(path)
-                .with_context(|| format!("{label}: unavailable reference {path}"))?;
-            if let Some(expected) = until.get("equals") {
-                instance(schema, expected).context(label.clone())?;
-                if let Some(value) = until.get("fallback") {
-                    instance(schema, value).context(label)?;
-                } else {
-                    ensure!(
-                        fields.certain.contains(path),
-                        "{label}: {path} may be missing"
-                    );
-                }
-            }
-        }
         let can_exit = step["next"]
             .as_array()
             .and_then(|v| v.last())
@@ -618,13 +562,7 @@ fn walk<'a>(
     })
 }
 
-fn check_path<'a>(
-    outer: &str,
-    children: &std::collections::BTreeMap<String, super::Snapshot>,
-    branch: &'a Value,
-    label: &str,
-    mut fields: Availability<'a>,
-) -> Result<()> {
+fn check_path<'a>(branch: &'a Value, label: &str, mut fields: Availability<'a>) -> Result<()> {
     let mut ids = HashSet::new();
     static BRANCH: std::sync::LazyLock<Value> = std::sync::LazyLock::new(|| {
         serde_json::json!({
@@ -649,23 +587,6 @@ fn check_path<'a>(
                 Ok(String::new())
             })
             .with_context(|| format!("{label}.prompt"))?;
-        }
-        if let Some(call) = inner.get("subworkflow") {
-            let child = &children[&super::parallel::key(outer, branch, inner)];
-            ensure!(
-                child.definition["outputs"] == inner["outputs"],
-                "{label}: outputs must match child Workflow outputs"
-            );
-            mapping(
-                &fields,
-                &call["inputs"],
-                &child.definition["inputs"],
-                &label,
-            )?;
-            ensure!(
-                !child.has_executable_where(|s| s["profile"] == "fullAccess"),
-                "Parallel calls require isolated profiles"
-            );
         }
         record(&inner["outputs"]).context(label.clone())?;
         super::resolve_references(

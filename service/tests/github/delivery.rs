@@ -129,8 +129,6 @@ async fn example(mut f: Fixture, bare: &TempDir) -> Fixture {
     );
     fs::write(bare.path().join("refs/heads/main"), format!("{base}\n")).unwrap();
     let assets = Path::new(env!("CARGO_MANIFEST_DIR")).join("../examples");
-    let dir = project.join(".agent-graph/workflows");
-    fs::create_dir_all(&dir).unwrap();
     let node = Command::new("node")
         .args(["-p", "process.execPath"])
         .output()
@@ -146,18 +144,15 @@ async fn example(mut f: Fixture, bare: &TempDir) -> Fixture {
             );
     });
     let root = "issue-to-pr.workflow.json";
-    for file in [
-        "repair-loop.workflow.json",
-        "delivery-pass.workflow.json",
-        root,
-    ] {
+    {
+        let file = root;
         let mut def: Value = serde_json::from_str(
             &fs::read_to_string(assets.join(file))
                 .unwrap()
                 .replace("EXAMPLE-REVIEWER", "qa"),
         )
         .unwrap();
-        scripted(&mut def["steps"], &assets, &dir);
+        scripted(&mut def["steps"]);
         let source = json!({"project":project,"file":file});
         let saved = request(
             &f.state,
@@ -220,15 +215,19 @@ async fn issue_to_pr_retests_and_reviews_a_ci_fix_then_verifies_only_the_merge()
             assert_eq!(replies, 3);
             assert_eq!(gates, ["publish", "update", "merge", "merge", "merge"]);
             assert_eq!(retries, 3);
-            assert_eq!(passes.len(), 2);
+            // A failed test, requested changes, failed CI, then the merged pass.
+            assert_eq!(passes.len(), 4);
             assert!(pending);
             let s = remote.lock().unwrap();
             assert_eq!((s.opened, s.merges, s.heads.len()), (1, 1, 2));
             assert_ne!(s.heads[0], s.heads[1]);
-            for (pass, head) in passes.iter().zip(&s.heads) {
-                assert_eq!(pass["outputs"]["reviewedHead"], *head);
-                assert_eq!(pass["outputs"]["pull"], 7);
+            for (pass, head) in passes[2..].iter().zip(&s.heads) {
+                let reviewed = &step(pass, "review")["attempts"][0]["outputs"]["reviewedHead"];
+                assert_eq!(reviewed, head);
+                assert_eq!(step(pass, "publish")["attempts"][0]["outputs"]["pull"], 7);
             }
+            // The last pass found the PR the CI-failed pass published.
+            assert_eq!(step(&passes[3], "pr")["attempts"][0]["outputs"]["pull"], 7);
             assert_eq!(run["outputs"]["mergeRevision"], MERGED);
             assert_eq!(
                 run["outputs"]["deploymentUrl"],
@@ -270,7 +269,7 @@ async fn issue_to_pr_retests_and_reviews_a_ci_fix_then_verifies_only_the_merge()
             assert_eq!(gate["kind"], "gate");
             let name = if gate["stepId"] == "merge" {
                 "merge"
-            } else if passes.len() == 1 {
+            } else if gates.is_empty() {
                 "publish"
             } else {
                 "update"
@@ -278,7 +277,7 @@ async fn issue_to_pr_retests_and_reviews_a_ci_fix_then_verifies_only_the_merge()
             gates.push(name);
             assert_eq!(remote.lock().unwrap().heads.len(), (gates.len() - 1).min(2));
             let pass = passes.last().unwrap();
-            let head = step(pass, "repair")["attempts"][0]["outputs"]["reviewedHead"]
+            let head = step(pass, "review")["attempts"][0]["outputs"]["reviewedHead"]
                 .as_str()
                 .unwrap();
             assert!(gate["detail"].as_str().unwrap().contains(head));
@@ -292,17 +291,7 @@ async fn issue_to_pr_retests_and_reviews_a_ci_fix_then_verifies_only_the_merge()
             assert!(r["run"].is_object(), "{r}");
             continue;
         }
-        let Some(pass) = passes.last() else { continue };
-        let repair = &step(pass, "repair")["iterations"][0];
-        if repair.is_null() {
-            continue;
-        }
-        let Some(local) = step(repair, "repairLoop")["iterations"]
-            .as_array()
-            .and_then(|p| p.last())
-        else {
-            continue;
-        };
+        let Some(local) = passes.last() else { continue };
         let round = &step(local, "review")["attempts"][0]["resources"]["round"];
         let reviewers = &round["reviewers"];
         if !(0..2).all(|i| reviewers[i]["session"]["request"] == "Verdict?") {
@@ -338,14 +327,11 @@ async fn issue_to_pr_retests_and_reviews_a_ci_fix_then_verifies_only_the_merge()
     }
 }
 
-// Copy scripts and replace providers in every Step, including Loop bodies.
-fn scripted(steps: &mut Value, assets: &Path, dir: &Path) {
+// Replace providers in every Step, including Loop bodies.
+fn scripted(steps: &mut Value) {
     for step in steps.as_array_mut().unwrap() {
         if let Some(body) = step.pointer_mut("/loop/steps") {
-            scripted(body, assets, dir);
-        }
-        if let Some(script) = step["scriptFile"].as_str() {
-            fs::copy(assets.join(script), dir.join(script)).unwrap();
+            scripted(body);
         }
         if step["id"] == "implement" {
             step["agent"]["provider"] = json!("scripted");

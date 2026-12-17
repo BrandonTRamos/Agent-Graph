@@ -3,7 +3,6 @@ use anyhow::{Result, ensure};
 use serde::Serialize;
 use serde_json::{Value, json};
 use std::{
-    collections::{BTreeMap, BTreeSet},
     fs,
     io::Read,
     path::{Path, PathBuf},
@@ -34,37 +33,8 @@ struct Entry {
     input_count: usize,
     trigger_count: usize,
     has_approvals: bool,
-    subworkflows: Vec<Call>,
-    used_by: BTreeSet<String>,
-    is_subworkflow: bool,
-    #[serde(skip)]
-    explicit_workflow: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     error: Option<String>,
-}
-
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct Call {
-    step_id: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    step_name: Option<String>,
-    file: String,
-    scope: String,
-    is_loop: bool,
-}
-
-impl Call {
-    fn from_step(step: &Value) -> Option<Self> {
-        let call = step.get("subworkflow")?;
-        Some(Self {
-            step_id: step["id"].as_str()?.into(),
-            step_name: step["name"].as_str().map(str::to_owned),
-            file: call["file"].as_str()?.into(),
-            scope: call["scope"].as_str()?.into(),
-            is_loop: step.get("loop").is_some(),
-        })
-    }
 }
 
 impl Service {
@@ -90,30 +60,6 @@ impl Service {
             }
         }
 
-        // A project reference is relative to the caller. Only global calls cross projects.
-        let mut parents = BTreeMap::<_, BTreeSet<_>>::new();
-        for entry in &entries {
-            for call in &entry.subworkflows {
-                let project = match call.scope.as_str() {
-                    "global" => None,
-                    "project" if entry.project_id.is_some() => entry.project_id,
-                    _ => continue,
-                };
-                if project == entry.project_id && entry.source.file == call.file {
-                    continue;
-                }
-                parents
-                    .entry((project, call.file.clone()))
-                    .or_default()
-                    .insert(entry.name.clone());
-            }
-        }
-        for entry in &mut entries {
-            if let Some(names) = parents.remove(&(entry.project_id, entry.source.file.clone())) {
-                entry.used_by = names;
-                entry.is_subworkflow |= !entry.explicit_workflow;
-            }
-        }
         entries.sort_by(|a, b| a.sort_key().cmp(&b.sort_key()));
         Ok(json!({"workflows":entries}))
     }
@@ -210,12 +156,12 @@ impl Entry {
         def: &Value,
         error: Option<String>,
     ) -> Self {
-        let mut steps = vec![];
-        let mut subworkflows = vec![];
-        for step in def["steps"].as_array().into_iter().flatten() {
-            steps.push(catalog_step(step));
-            collect_calls(step, &mut subworkflows);
-        }
+        let steps: Vec<_> = def["steps"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(catalog_step)
+            .collect();
         Self {
             source: CatalogSource {
                 project: project.map(|(_, path)| path.to_owned()),
@@ -243,29 +189,7 @@ impl Entry {
                 .as_object()
                 .map_or(0, |p| p.len()),
             trigger_count: def["triggers"].as_array().map_or(0, Vec::len),
-            subworkflows,
-            used_by: BTreeSet::new(),
-            explicit_workflow: def["metadata"]["role"] == "workflow",
-            is_subworkflow: def["metadata"]["role"] == "subworkflow"
-                || def["metadata"]["internal"] == true,
             error,
-        }
-    }
-}
-
-// Count only top-level steps in the outline, but resolve calls at every depth.
-fn collect_calls(step: &Value, calls: &mut Vec<Call>) {
-    calls.extend(Call::from_step(step));
-    for nested in step["loop"]["steps"].as_array().into_iter().flatten() {
-        collect_calls(nested, calls);
-    }
-    if let Some(parallel) = step.get("parallel") {
-        for branch in
-            std::iter::once(parallel).chain(parallel["branches"].as_array().into_iter().flatten())
-        {
-            for nested in branch["steps"].as_array().into_iter().flatten() {
-                collect_calls(nested, calls);
-            }
         }
     }
 }
@@ -274,7 +198,6 @@ fn collect_calls(step: &Value, calls: &mut Vec<Call>) {
 fn catalog_step(step: &Value) -> Value {
     let kind = [
         "loop",
-        "subworkflow",
         "review",
         "agent",
         "github",
@@ -302,8 +225,6 @@ fn catalog_step(step: &Value) -> Value {
         "internal":internal,
         "summary":step["metadata"]["summary"].as_str(),
         "approval":nonempty(&step["approval"]).is_some(),
-        "subworkflowFile":step["subworkflow"]["file"].as_str(),
-        "subworkflowScope":step["subworkflow"]["scope"].as_str(),
         "loopMaxIterations":step["loop"]["maxIterations"].as_i64(),
     });
     summary.as_object_mut().unwrap().retain(|_, v| !v.is_null());

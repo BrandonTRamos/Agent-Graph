@@ -130,6 +130,7 @@ pub(crate) fn gate(args: &Value, approval: &str) -> Option<String> {
     let head = args["head"].as_str().filter(|v| sha(v))?;
     let pull = args["pull"]
         .as_u64()
+        .filter(|n| *n > 0)
         .map(|n| format!("#{n}"))
         .unwrap_or_default();
     Some(format!("{repo}{pull} · {head} · {approval}"))
@@ -418,7 +419,22 @@ pub fn execute(ws: &Workspace, args: &Value, profile: &Value, journal: Journal) 
     result
 }
 
+// A publish with pull 0 and an empty previousHead has no PR yet: it opens one.
+// One Step can then open the PR in the first pass and update it in later ones.
+fn first_publish(args: &Value) -> Option<Value> {
+    if args["action"] != "publish" || args["pull"] != 0 || args["previousHead"] != "" {
+        return None;
+    }
+    let mut args = args.clone();
+    let fields = args.as_object_mut()?;
+    fields.remove("pull");
+    fields.remove("previousHead");
+    Some(args)
+}
+
 fn execute_inner(ws: &Workspace, args: &Value, profile: &Value, journal: Journal) -> Result<Value> {
+    let opening = first_publish(args);
+    let args = opening.as_ref().unwrap_or(args);
     validate(args, profile, |_, _| bail!("Invalid resolved GitHub input"))?;
     let gh = Github::open(&ws.source, args, profile)?;
     let repo = &gh.grant.repository;

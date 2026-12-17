@@ -42,18 +42,20 @@ impl Store {
         // A Loop body is part of its file. Data it changes reaches every
         // Step of that file, not only the Steps of the body.
         let mut snapshot = run.snapshot.as_ref().unwrap();
-        let mut file = snapshot;
+        let file = snapshot;
         let mut step = &mut run.steps[run.current];
         while !step.iterations.is_empty() {
+            // A Run stored before Workflows stopped calling other Workflows.
             let inline = snapshot.definition["steps"]
                 .as_array()
                 .unwrap()
                 .iter()
-                .any(|s| s["id"] == step.call_key() && workflow::body(s).is_some());
-            snapshot = &snapshot.children[step.call_key()];
-            if !inline {
-                file = snapshot;
-            }
+                .any(|s| s["id"] == step.id && workflow::body(s).is_some());
+            ensure!(
+                inline,
+                "This Run calls another Workflow, which Agent Graph no longer runs"
+            );
+            snapshot = &snapshot.children[&step.id];
             let child = step.iterations.last_mut().unwrap();
             step = &mut child.steps[child.current];
         }

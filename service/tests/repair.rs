@@ -35,13 +35,8 @@ struct Fixture {
     service: Service,
     client: Client,
 }
-fn repair(run: &Value) -> &Value {
-    &step(run, "repair")["iterations"][0]
-}
 fn passes(run: &Value) -> &Vec<Value> {
-    step(repair(run), "repairLoop")["iterations"]
-        .as_array()
-        .unwrap()
+    step(run, "repairLoop")["iterations"].as_array().unwrap()
 }
 fn step<'a>(run: &'a Value, id: &str) -> &'a Value {
     run["steps"]
@@ -60,36 +55,13 @@ fn last(step: &Value) -> &Value {
 fn round(pass: &Value) -> &Value {
     &last(step(pass, "review"))["resources"]["round"]
 }
-// Call the reusable example from a separate Workflow. A local marker
-// stands in for the first publishing action and checks the returned head.
-fn caller() -> Value {
-    let child = example("repair-loop.workflow.json");
-    let inputs: serde_json::Map<_, _> = child["inputs"]["required"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|name| {
-            (
-                name.as_str().unwrap().to_owned(),
-                json!(format!("{{{{ inputs.{} }}}}", name.as_str().unwrap())),
-            )
-        })
-        .collect();
-    json!({
-        "version":1, "name":"Local delivery", "inputs":child["inputs"],
-        "steps":[{
-            "id":"repair",
-            "subworkflow":{"scope":"project","file":"repair-loop.workflow.json","inputs":inputs},
-            "outputs":child["outputs"],
-            "next":[{"to":"deliver","when":{"ref":"steps.repair.outputs.approved","equals":true}}]
-        },{
-            "id":"deliver","profile":"developer","outputs":child["steps"][1]["outputs"],
-            "command":{"argv":["sh","-ec",r#"test "$(git rev-parse HEAD)" = "$AG_HEAD" && echo "$AG_HEAD" >> delivered"#],
-                "resolveEnvironment":true,"environment":{"AG_HEAD":"{{ steps.repair.outputs.reviewedHead }}"}}
-        }],
-        "result":{"approved":"{{ steps.repair.outputs.approved }}","reviewedHead":"{{ steps.repair.outputs.reviewedHead }}"},
-        "outputs":child["outputs"]
-    })
+// A local marker after the example's final check stands in for the first
+// publishing action and checks the approved head.
+fn deliver() -> Value {
+    let checked = example("repair-loop.workflow.json")["steps"][1]["outputs"].clone();
+    json!({"id":"deliver","profile":"developer","outputs":checked,
+        "command":{"argv":["sh","-ec",r#"test "$(git rev-parse HEAD)" = "$AG_HEAD" && echo "$AG_HEAD" >> delivered"#],
+            "resolveEnvironment":true,"environment":{"AG_HEAD":"{{ steps.accepted.outputs.reviewedHead }}"}}})
 }
 impl Fixture {
     async fn start(limit: u32, test: &str, on_limit: &str) -> Self {
@@ -104,54 +76,49 @@ impl Fixture {
         git(p, &["commit", "-m", "regression harness"]);
         let base = git(p, &["rev-parse", "HEAD"]);
         request(&state, json!({"op":"registerProject","path":p})).await;
-        let root = "local-delivery.workflow.json";
-        for file in ["repair-loop.workflow.json", root] {
-            let mut def = if file == root {
-                caller()
+        let root = "repair-loop.workflow.json";
+        let mut def = example(root);
+        def["steps"][1]["next"] = json!([{"to":"deliver"}]);
+        def["steps"].as_array_mut().unwrap().push(deliver());
+        let steps = def["steps"][0]["loop"]["steps"].as_array_mut().unwrap();
+        let agent = &mut steps[0]["agent"];
+        assert_eq!(agent["provider"], "codex");
+        agent["provider"] = json!("scripted");
+        agent["model"] = json!("fixture");
+        let reviewers =
+            &mut steps.iter_mut().find(|s| s["id"] == "review").unwrap()["review"]["reviewers"];
+        assert_eq!(reviewers[0]["provider"], "codex");
+        assert_eq!(reviewers[1]["provider"], "claude");
+        for row in reviewers.as_array_mut().unwrap() {
+            row["provider"] = if row["provider"] == "claude" {
+                json!("scripted-claude")
             } else {
-                example(file)
+                json!("scripted")
             };
-            if file == "repair-loop.workflow.json" {
-                let steps = def["steps"][0]["loop"]["steps"].as_array_mut().unwrap();
-                let agent = &mut steps[0]["agent"];
-                assert_eq!(agent["provider"], "codex");
-                agent["provider"] = json!("scripted");
-                agent["model"] = json!("fixture");
-                let reviewers = &mut steps.iter_mut().find(|s| s["id"] == "review").unwrap()["review"]
-                    ["reviewers"];
-                assert_eq!(reviewers[0]["provider"], "codex");
-                assert_eq!(reviewers[1]["provider"], "claude");
-                for row in reviewers.as_array_mut().unwrap() {
-                    row["provider"] = if row["provider"] == "claude" {
-                        json!("scripted-claude")
-                    } else {
-                        json!("scripted")
-                    };
-                    row["model"] = json!("fixture");
-                    row["effort"] = json!("high");
-                }
-            }
-            if file == "repair-loop.workflow.json" {
-                def["steps"][0]["loop"]["maxIterations"] = json!(limit);
-                def["steps"][0]["loop"]["onLimit"] = json!(on_limit);
-                if on_limit == "fallback" {
-                    def["steps"][0]["loop"]["fallback"] = json!("stop");
-                    def["steps"].as_array_mut().unwrap().push(json!({"id":"stop","result":{},"outputs":{"type":"object","properties":{}}}));
-                }
-            }
-            let source = json!({"file":file,"project":p});
-            let save = request(
-                &state,
-                json!({"op":"saveWorkflow","source":source,"definition":def}),
-            )
-            .await;
-            assert!(save["revision"].is_string(), "{file}: {save}");
-            request(
-                &state,
-                json!({"op":"setTrust","source":source,"trust":"trusted"}),
-            )
-            .await;
+            row["model"] = json!("fixture");
+            row["effort"] = json!("high");
         }
+        def["steps"][0]["loop"]["maxIterations"] = json!(limit);
+        def["steps"][0]["loop"]["onLimit"] = json!(on_limit);
+        if on_limit == "fallback" {
+            def["steps"][0]["loop"]["fallback"] = json!("stop");
+            def["steps"]
+                .as_array_mut()
+                .unwrap()
+                .push(json!({"id":"stop","result":{},"outputs":{"type":"object","properties":{}}}));
+        }
+        let source = json!({"file":root,"project":p});
+        let save = request(
+            &state,
+            json!({"op":"saveWorkflow","source":source,"definition":def}),
+        )
+        .await;
+        assert!(save["revision"].is_string(), "{save}");
+        request(
+            &state,
+            json!({"op":"setTrust","source":source,"trust":"trusted"}),
+        )
+        .await;
         let started = request(
             &state,
             json!({"op":"startWorkflow","source":{"file":root,"project":p},"inputs":{
@@ -174,14 +141,15 @@ impl Fixture {
             let msg = receive(&mut self.client).await;
             let run = &msg["runs"][0];
             if !last(step(run, "deliver")).is_null() {
-                let outputs = &last(step(run, "repair"))["outputs"];
-                assert_eq!(outputs["approved"], true);
-                assert_eq!(last(step(repair(run), "ready"))["status"], "succeeded");
-                let candidate = round(passes(run).last().unwrap());
-                assert_eq!(candidate["head"], outputs["reviewedHead"]);
+                let pass = passes(run).last().unwrap();
+                assert_eq!(last(step(pass, "review"))["outputs"]["approved"], true);
+                let reviewed = &last(step(pass, "accepted"))["outputs"]["reviewedHead"];
+                assert_eq!(last(step(run, "ready"))["status"], "succeeded");
+                let candidate = round(pass);
+                assert_eq!(candidate["head"], *reviewed);
                 for i in 0..2 {
                     let report = &candidate["reviewers"][i]["report"];
-                    assert_eq!(report["head"], outputs["reviewedHead"]);
+                    assert_eq!(report["head"], *reviewed);
                     assert_eq!(report["verdict"], "approve");
                 }
             }
@@ -308,7 +276,7 @@ async fn duplicate_exports_require_a_passing_rebuild_and_two_new_approvals() {
         .filter(|e| e["kind"] == "routed" && e["to"] == "repairLoop")
         .collect();
     assert_eq!(routes.len(), 2);
-    assert_eq!(routes[0]["callPath"][1]["stepId"], "test");
+    assert_eq!(routes[0]["callPath"][0]["stepId"], "test");
     assert_eq!(routes[0]["reason"], "Command exited with status 1");
     assert_eq!(
         routes[1]["conditions"][0]["rule"]["ref"],
@@ -397,10 +365,10 @@ async fn overrun_never_exports_an_unapproved_head_even_when_the_fallback_succeed
         let mut f = Fixture::start(1, "./export-test", policy).await;
         let blocked = f.until(|r| r["status"] == status).await;
         assert_eq!(passes(&blocked).len(), 1);
-        assert!(last(step(repair(&blocked), "ready")).is_null());
+        assert!(last(step(&blocked, "ready")).is_null());
         assert!(last(step(&blocked, "deliver")).is_null());
         if policy == "fallback" {
-            assert_eq!(last(step(repair(&blocked), "stop"))["status"], "succeeded");
+            assert_eq!(last(step(&blocked, "stop"))["status"], "succeeded");
             // No commit was approved, so none is handed off.
             assert_eq!(blocked["outputs"]["reviewedHead"], "");
             assert_eq!(blocked["outputs"]["approved"], false);
@@ -426,8 +394,8 @@ async fn a_rejected_commit_is_not_handed_off_when_the_limit_fallback_succeeds() 
     );
     assert_eq!(last(step(pass, "review"))["outputs"]["approved"], false);
     assert!(last(step(pass, "accepted")).is_null());
-    assert_eq!(last(step(repair(&done), "stop"))["status"], "succeeded");
-    assert!(last(step(repair(&done), "ready")).is_null());
+    assert_eq!(last(step(&done, "stop"))["status"], "succeeded");
+    assert!(last(step(&done, "ready")).is_null());
     assert!(last(step(&done, "deliver")).is_null());
     assert_eq!(done["outputs"]["approved"], false);
     assert_eq!(done["outputs"]["reviewedHead"], "");
