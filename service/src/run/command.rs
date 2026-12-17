@@ -145,7 +145,19 @@ impl Store {
                 tx.commit()?;
                 continue;
             }
-            self.finish_command(id, Err(Failure::Interrupted.into()))?;
+            if run
+                .pending_command()
+                .is_some_and(|(_, s, _)| s.get("agent").is_some())
+            {
+                self.finish_command(
+                    id,
+                    Err(anyhow::anyhow!(
+                        "Session interrupted. Inspect the retained Workspace before retrying."
+                    )),
+                )?;
+            } else {
+                self.finish_command(id, Err(Failure::Interrupted.into()))?;
+            }
         }
         Ok(())
     }
@@ -154,6 +166,7 @@ impl Store {
         let mut run = self.load_run(id)?;
         let tx = self.0.transaction()?;
         tx.execute("DELETE FROM commands WHERE id=?", [id])?;
+        tx.execute("DELETE FROM session_input WHERE id=?", [id])?;
         if let Some((invocation, step, _)) = run.pending_command() {
             let op = invocation.operation();
             let remote = op.kind != Kind::Command;
@@ -163,11 +176,14 @@ impl Store {
                 tx.commit()?;
                 return Ok(());
             };
+            let agent = step.get("agent").is_some();
             let at = now();
             let mut event = run.command_event("commandFinished", at);
             let github = step.get("github").is_some();
             let script = step.get("typescript").is_some();
-            if github {
+            if agent {
+                event["kind"] = json!("sessionFinished");
+            } else if github {
                 event["kind"] = json!("githubFinished");
             } else if script {
                 event["kind"] = json!("scriptFinished");
@@ -189,10 +205,13 @@ impl Store {
                             .into(),
                     )
                 }
-                Ok(Completion::Output(out)) if !script && !github && !remote => command_failure(out),
+                Ok(Completion::Output(out)) if !script && !github && !remote && !agent => command_failure(out),
                 _ => None,
             };
             let a = run.active_attempt_mut().unwrap();
+            if let Some(session) = a.session.as_mut() {
+                session["actions"] = json!([]);
+            }
             if let Some(d) = &mut a.deployment {
                 event["operation"] = d.operation.clone();
                 match &result {
@@ -234,6 +253,11 @@ impl Store {
                 }
             }
             match result {
+                Ok(Completion::Output(out)) if agent => {
+                    event["kind"] = json!("agentResult");
+                    event["result"] = out.clone();
+                    a.outputs = Some(out);
+                }
                 Ok(Completion::Output(out)) if script || (remote && !github) => {
                     a.outputs = Some(out)
                 }
@@ -349,7 +373,10 @@ impl Service {
             }
             return Ok(Completion::Output(result));
         }
-        if invocation.operation().kind != Kind::Command && step.get("github").is_none() {
+        if invocation.operation().kind != Kind::Command
+            && step.get("github").is_none()
+            && step.get("agent").is_none()
+        {
             let attempt = invocation.steps[invocation.current]
                 .attempts
                 .last()
@@ -359,9 +386,11 @@ impl Service {
                 .execute(&run, attempt.prompt.as_deref())
                 .map(Completion::Output);
         }
-        let ws = run.workspace.as_ref().context(
-            "Register the repository and start a Project Workflow to use a Command Step or GitHub Step",
-        )?;
+        let ws = run
+            .workspace
+            .as_ref()
+            .context("Register the repository and start a Project Workflow to execute this Step")?;
+
         if step.get("github").is_some() {
             let attempt = invocation.steps[invocation.current]
                 .attempts
@@ -394,6 +423,9 @@ impl Service {
         }
         execution::resources(&step["profile"])?;
         ws.verify()?;
+        if step.get("agent").is_some() {
+            return self.agent(&run, invocation, step).map(Completion::Output);
+        }
         execution::run(
             ws,
             &step["profile"],

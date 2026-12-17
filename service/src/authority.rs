@@ -180,9 +180,12 @@ impl Service {
         }
         // Creating a file can replace a deleted import. Keep the new file and
         // the retirement of its predecessor's grants invisible to other actions.
-        let creating = matches!(op, Operation::SaveWorkflow { revision: None, .. });
-        let _write = creating.then(|| self.permissions.write().unwrap());
-        let _read = (!creating).then(|| self.permissions.read().unwrap());
+        let editing = matches!(
+            op,
+            Operation::SaveWorkflow { .. } | Operation::Prompt { .. }
+        );
+        let _write = editing.then(|| self.permissions.write().unwrap());
+        let _read = (!editing).then(|| self.permissions.read().unwrap());
         let grant = token
             .map(|hash| self.store.lock().unwrap().grant(&hash))
             .transpose()?;
@@ -199,7 +202,9 @@ impl Service {
                 }))
             }
             Operation::WorkflowSchema => Ok(crate::workflow::schema()),
-            Operation::LoadWorkflow { .. }
+            Operation::Providers => Ok(crate::provider::list()),
+            Operation::Prompt { .. }
+            | Operation::LoadWorkflow { .. }
             | Operation::ValidateWorkflow { .. }
             | Operation::SaveWorkflow { .. }
             | Operation::StartWorkflow { .. } => self.workflow_action(op, grant.as_ref()),
@@ -242,6 +247,17 @@ impl Service {
                 }
                 Ok(reply)
             }
+            Operation::SessionAction { id, .. } => {
+                let mut store = self.store.lock().unwrap();
+                if let Some(g) = grant {
+                    ensure!(
+                        g.level >= Level::Override
+                            && store.load_run(id).is_ok_and(|run| g.permits(&run)),
+                        "Override grant required for this Run"
+                    );
+                }
+                store.session_action(op, &actor)
+            }
             Operation::OverrideStep { id, .. } => {
                 let mut store = self.store.lock().unwrap();
                 if let Some(g) = grant {
@@ -268,7 +284,8 @@ impl Grant {
             Operation::StartWorkflow { .. } => {
                 ensure!(self.level >= Level::Operate, "Operate grant required")
             }
-            Operation::LoadWorkflow { .. }
+            Operation::Prompt { .. }
+            | Operation::LoadWorkflow { .. }
             | Operation::ValidateWorkflow { .. }
             | Operation::SaveWorkflow { .. } => {
                 ensure!(self.author, "Authoring grant required")

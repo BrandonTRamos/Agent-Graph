@@ -13,6 +13,14 @@ use std::{
 // Classic BPF for seccomp_data. Reject alternate ABIs before matching syscall
 // numbers. No sockets (including Unix), async syscall submission or host tracing.
 fn filter(children: bool, threads: bool) -> Result<File> {
+    syscall_filter(children, threads, false)
+}
+pub(crate) fn controller_filter() -> Result<File> {
+    syscall_filter(false, true, true)
+}
+// Only the trusted controller may open sockets. Both V8 and Codex need
+// threads, and neither is permitted to fork subprocesses.
+fn syscall_filter(children: bool, threads: bool, controller: bool) -> Result<File> {
     ensure!(
         cfg!(target_arch = "x86_64"),
         "Unsupported sandbox architecture"
@@ -47,6 +55,9 @@ fn filter(children: bool, threads: bool) -> Result<File> {
         libc::SYS_mount,
         libc::SYS_open_by_handle_at,
     ] {
+        if controller && matches!(nr, libc::SYS_socket | libc::SYS_socketpair) {
+            continue;
+        }
         emit(0x15, 0, 1, nr as u32)?;
         emit(6, 0, 0, libc::SECCOMP_RET_ERRNO | libc::EPERM as u32)?;
     }

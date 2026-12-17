@@ -153,6 +153,7 @@ impl Run {
                     output: None,
                     outputs: None,
                     intervention: None,
+                    session: None,
                     error: None,
                     prompt,
                     profile: def.get("profile").cloned(),
@@ -177,7 +178,7 @@ impl Run {
                             .expect("validated GitHub references"),
                         )
                     } else {
-                        def.get("command").and_then(|_| crate::execution::resources(&def["profile"]).ok())
+                        def.get("command").or(def.get("agent")).and_then(|_| crate::execution::resources(&def["profile"]).ok())
                     },
                 });
                 if crate::workflow::executable(def)
@@ -264,6 +265,8 @@ impl Run {
                                 "github"
                             } else if def.get("typescript").is_some() {
                                 "typescript"
+                            } else if def.get("agent").is_some() {
+                                "agent"
                             } else {
                                 "command"
                             }

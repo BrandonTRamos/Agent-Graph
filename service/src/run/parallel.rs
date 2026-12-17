@@ -266,6 +266,7 @@ impl Branch {
             output: None,
             outputs: None,
             intervention: None,
+            session: None,
             error: None,
             prompt: None,
             profile: None,

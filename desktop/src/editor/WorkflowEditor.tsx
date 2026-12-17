@@ -1,3 +1,4 @@
+import { agentStep } from "./Agent";
 import { githubStep } from "./GitHub";
 import { commandStep } from "./Command";
 import { useState, useEffect, useRef } from "react";
@@ -143,6 +144,7 @@ export default function WorkflowEditor({
   }
   function add(
     kind:
+      | "Agent"
       | "Wait"
       | "Data"
       | "GitHub"
@@ -159,14 +161,16 @@ export default function WorkflowEditor({
       id,
       name: kind,
       ...(kind === "Wait" ? { waitSeconds: 1 } : {}),
-      ...(kind === "GitHub"
-        ? githubStep()
-        : kind === "Command"
-          ? commandStep()
-          : {
-              outputs: { type: "object", properties: {} },
-              result: call || kind === "TypeScript" ? undefined : {},
-            }),
+      ...(kind === "Agent"
+        ? agentStep()
+        : kind === "GitHub"
+          ? githubStep()
+          : kind === "Command"
+            ? commandStep()
+            : {
+                outputs: { type: "object", properties: {} },
+                result: call || kind === "TypeScript" ? undefined : {},
+              }),
       position: { x: 0, y: draft.steps.length * 120 },
     };
     if (kind === "TypeScript") {
@@ -333,6 +337,7 @@ export default function WorkflowEditor({
             </button>
             <button onClick={() => add("Subworkflow")}>Subworkflow</button>
             <button onClick={() => add("Loop")}>Loop</button>
+            <button onClick={() => add("Agent")}>Agent</button>
             <button onClick={() => add("TypeScript")}>TypeScript</button>
             <button onClick={() => add("Command")}>
               <Terminal />
@@ -383,7 +388,14 @@ export default function WorkflowEditor({
           <div className="ed-inspector">
             {step ? (
               <Inspector
-                project={source.project}
+                source={source}
+                promptSaved={(text) => {
+                  if (saved && step.promptFile)
+                    setSaved({
+                      ...saved,
+                      files: { ...saved.files, [step.promptFile]: text },
+                    });
+                }}
                 routing={routing}
                 key={step.id + saved?.revision + routing + generation}
                 draft={draft}

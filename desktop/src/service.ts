@@ -20,6 +20,7 @@ interface Recovery extends Visibility {
 export interface Attempt extends Visibility {
   recovery?: Recovery;
   external?: { action: "execute" | "reattach" | "verify" };
+  session?: import("./Session").Session;
   workspace?: string;
   profile?: import("./editor/Command").Profile;
   resources?: Record<string, unknown>;
@@ -125,6 +126,7 @@ export interface Step extends Visibility, Definition {
 }
 export interface Activity extends Visibility {
   recovery?: Recovery;
+  data?: unknown;
   github?: unknown;
   callPath?: {
     file: string;
