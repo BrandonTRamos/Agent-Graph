@@ -4,6 +4,8 @@ Agent Graph is a planned native application for coordinating coding agents, buil
 
 The project is in design. The [glossary](GLOSSARY.md) defines the shared vocabulary, and the [architecture decisions](docs/adr/) record the design and its trade-offs.
 
+Read the [MVP1 specification](docs/specs/mvp1.md) for the Linux release, from a GitHub issue through parallel review, CI, merge, and verified deployment. [Issue #6](https://github.com/BrandonTRamos/Agent-Graph/issues/6) tracks delivery.
+
 ## Interactive design studies
 
 [Browse the screenshot gallery and screen inventory](docs/design/README.md) or select a preview below to see it at full resolution.
