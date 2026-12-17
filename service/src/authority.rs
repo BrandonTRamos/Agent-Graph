@@ -226,7 +226,21 @@ impl Service {
                         "Operate grant required for this Run"
                     );
                 }
-                store.intervene(id, op, &actor)
+                let cancel = matches!(op, Operation::Cancel { .. });
+                if matches!(op, Operation::Retry { .. }) {
+                    ensure!(
+                        !store.has_command(id)?,
+                        "Command still stopping. Wait for cancellation before retrying."
+                    );
+                }
+                let reply = store.intervene(id, op, &actor)?;
+                if cancel && reply.get("run").is_some() {
+                    self.reschedule.notify_one();
+                    while store.has_command(id)? {
+                        store = self.commands_finished.wait(store).unwrap();
+                    }
+                }
+                Ok(reply)
             }
             Operation::OverrideStep { id, .. } => {
                 let mut store = self.store.lock().unwrap();

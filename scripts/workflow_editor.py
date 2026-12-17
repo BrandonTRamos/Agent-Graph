@@ -161,6 +161,7 @@ def exercise_editor(app, home):
     app.click("Edit Workflow")
     app.expect("Parallel delivery simulation")
     click_label("Step delivery")
+    app.expect("Parallel Step", "Step name")
     fill("stepName", "Ship")
     app.click("Save")
     app.expect("Saved")

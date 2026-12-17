@@ -12,7 +12,8 @@ type Status =
   | "skipped";
 export interface Attempt extends Visibility {
   workspace?: string;
-  profile?: string;
+  profile?: import("./editor/Command").Profile;
+  resources?: Record<string, unknown>;
   branch?: string;
   subworkflow?: string;
   model?: string;
@@ -93,6 +94,7 @@ export interface Run extends Visibility {
 export interface Definition {
   loop?: import("./editor/definition").Step["loop"];
   subworkflow?: import("./editor/definition").Step["subworkflow"];
+  command?: import("./editor/Command").Command;
   id: string;
   name?: string;
   position?: { x: number; y: number };

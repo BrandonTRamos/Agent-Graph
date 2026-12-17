@@ -8,7 +8,7 @@ Use a Linux desktop with systemd user sessions, a current stable Rust toolchain 
 
 ```sh
 apt-get update
-apt-get install -y git build-essential pkg-config libwebkit2gtk-4.1-dev libgtk-3-dev \
+apt-get install -y git bubblewrap gcc-13 build-essential pkg-config libwebkit2gtk-4.1-dev libgtk-3-dev \
   libssl-dev librsvg2-dev xvfb xauth dbus-daemon webkit2gtk-driver desktop-file-utils python3 python3-websockets
 ```
 
@@ -22,7 +22,7 @@ cargo test --locked
 scripts/smoke.sh
 ```
 
-The service tests need only Rust and a C toolchain. They run real service processes with disposable state and use the public socket. The smoke test stages the release in a temporary home, validates the desktop launcher and systemd unit, starts its own service and drives the installed Tauri binary under Xvfb with WebKitWebDriver. It never contacts the user service manager.
+The [Command Step](commands.md) tests require x86-64 Linux, the Ubuntu 24.04 GCC 13 toolchain layout, Git, util-linux, bubblewrap with `--bind-fd`, `--disable-userns` and `--seccomp` support (0.11 tested), unprivileged user namespaces and seccomp. Check the installed bubblewrap version before running the tests. A Host that denies namespace creation cannot run restricted commands. They run real service processes with disposable state and use the public socket. The smoke test stages the release in a temporary home, validates the desktop launcher and systemd unit, starts its own service and drives the installed Tauri binary under Xvfb with WebKitWebDriver. It never contacts the user service manager.
 
 ## Install and start automatically
 

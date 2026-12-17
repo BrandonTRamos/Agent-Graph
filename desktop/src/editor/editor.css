@@ -445,3 +445,27 @@ dialog.editor {
     justify-content: flex-end;
   }
 }
+.command-row,
+.command-tools,
+.command-tools label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.command-row label {
+  min-width: 0;
+  flex: 1;
+  margin: 8px 0;
+}
+.command-tools {
+  flex-wrap: wrap;
+  margin: 10px 0;
+}
+.ed-inspector .command-tools label {
+  display: flex;
+  margin: 0;
+}
+.command-row textarea {
+  resize: vertical;
+  font-family: monospace;
+}

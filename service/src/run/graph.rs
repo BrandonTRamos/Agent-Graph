@@ -8,9 +8,12 @@ impl Run {
         host: String,
         at: i64,
         snapshot: Snapshot,
-        workspace: Option<crate::workspace::Workspace>,
+        mut workspace: Option<crate::workspace::Workspace>,
         authorization: crate::approval::Authorization,
     ) -> (Self, Vec<Value>) {
+        if let Some(ws) = &mut workspace {
+            ws.sandbox_git = snapshot.has_command_where(|step| step["profile"] != "readOnly");
+        }
         let mut run = Self::new_graph(id, host, at, snapshot, workspace, authorization);
         let mut events = vec![run.event("started", at)];
         run.advance(db, at, &mut events);
@@ -113,8 +116,12 @@ impl Run {
                     intervention: None,
                     error: None,
                     prompt,
+                    profile: def.get("profile").cloned(),
+                    resources: def
+                        .get("command")
+                        .and_then(|_| crate::execution::resources(&def["profile"]).ok()),
                 });
-                if due_at > at {
+                if def.get("command").is_some() || due_at > at {
                     events.push(self.event("stepStarted", at));
                     return;
                 }
@@ -141,6 +148,15 @@ impl Run {
                     }
                     Ok(None) => return,
                     Err(error) => Err(error),
+                }
+            } else if def.get("command").is_some() {
+                let attempt = step.attempts.last().unwrap();
+                if let Some(error) = &attempt.error {
+                    Err(anyhow::anyhow!("{error}"))
+                } else if let Some(out) = &attempt.outputs {
+                    Ok(out.clone())
+                } else {
+                    return;
                 }
             } else if def.get("parallel").is_some() {
                 let event = json!({"runId":self.id,"stepId":step.id,"attempt":step.attempts.len(),"at":at,"project":self.workspace.as_ref().map(|ws|ws.project)});
@@ -176,7 +192,9 @@ impl Run {
             }) {
                 Ok(v) => v,
                 Err(error) => {
-                    let reason = if def.get("parallel").is_some() {
+                    let reason = if def.get("command").is_some() {
+                        format!("Step {}.command: {error:#}", step.id)
+                    } else if def.get("parallel").is_some() {
                         format!("Step {}.parallel: {error:#}", step.id)
                     } else {
                         format!("Step {}.outputs{error}", step.id)
@@ -193,9 +211,27 @@ impl Run {
                 }
             };
             context["steps"][&step.id] = json!({"outputs":outputs});
+            let repair = def.get("command").is_some() && outputs["exitCode"] != 0;
+            if repair {
+                attempt.error = Some(format!(
+                    "Command exited with status {}. Following its recovery route.",
+                    outputs["exitCode"]
+                ));
+            }
             attempt.outputs = Some(outputs);
-            attempt.status = Status::Succeeded;
-            events.push(self.event("stepSucceeded", at));
+            attempt.status = if repair {
+                Status::Failed
+            } else {
+                Status::Succeeded
+            };
+            events.push(self.event(
+                if repair {
+                    "stepFailed"
+                } else {
+                    "stepSucceeded"
+                },
+                at,
+            ));
             let mut conditions = Vec::new();
             let mut destination = fallback;
             for edge in def["next"].as_array().into_iter().flatten() {

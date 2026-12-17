@@ -1,7 +1,8 @@
 import { CallSetup } from "./Composition";
+import { CommandFields } from "./Command";
 import { Routes } from "./Routes";
 import { useState } from "react";
-import { Braces, Timer, Trash2 } from "lucide-react";
+import { Terminal, Braces, Timer, Trash2 } from "lucide-react";
 import type { Definition, Step } from "./definition";
 import { Expression, Fields, Mapping, variables } from "./Fields";
 
@@ -31,7 +32,13 @@ export function Inspector({
     <>
       <div className="ed-row">
         <span className="ed-symbol">
-          {step.waitSeconds ? <Timer /> : <Braces />}
+          {step.command ? (
+            <Terminal />
+          ) : step.waitSeconds ? (
+            <Timer />
+          ) : (
+            <Braces />
+          )}
         </span>
         <div>
           <b>
@@ -39,11 +46,13 @@ export function Inspector({
               ? "Loop"
               : step.subworkflow
                 ? "Subworkflow"
-                : step.parallel
-                  ? "Parallel"
-                  : step.waitSeconds
-                    ? "Wait"
-                    : "Data"}{" "}
+                : step.command
+                  ? "Command"
+                  : step.parallel
+                    ? "Parallel"
+                    : step.waitSeconds
+                      ? "Wait"
+                      : "Data"}{" "}
             Step
           </b>
           <small>{step.id}</small>
@@ -101,6 +110,8 @@ export function Inspector({
           </datalist>
           {step.subworkflow ? (
             <CallSetup {...{ draft, step, update, project }} />
+          ) : step.command ? (
+            <CommandFields step={step} update={update} />
           ) : !step.result ? (
             <pre>{JSON.stringify(step.parallel, null, 2)}</pre>
           ) : (

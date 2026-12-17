@@ -101,6 +101,15 @@ pub fn graph(
     files: &super::Files,
     children: &std::collections::BTreeMap<String, super::Snapshot>,
 ) -> Result<()> {
+    // A caller's literals and assets enter the same snapshot and approval diff
+    // as a command in its descendants. Reject credentials before saving either.
+    if children
+        .values()
+        .any(|child| child.has_command_where(|_| true))
+    {
+        crate::execution::public_data(definition)?;
+        crate::execution::public_data(&serde_json::json!(files))?;
+    }
     record(&definition["inputs"]).context("inputs")?;
     let steps = definition["steps"].as_array().unwrap();
     let mut ids = HashMap::new();

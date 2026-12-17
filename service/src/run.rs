@@ -1,4 +1,5 @@
 mod calls;
+mod command;
 mod graph;
 mod intervention;
 mod parallel;
@@ -73,6 +74,10 @@ struct Attempt {
     error: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     prompt: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    profile: Option<Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    resources: Option<Value>,
 }
 
 impl Run {
@@ -110,6 +115,8 @@ impl Run {
                         intervention: None,
                         error: None,
                         prompt: None,
+                        profile: None,
+                        resources: None,
                     }],
                 },
                 Step {
@@ -125,7 +132,7 @@ impl Run {
     }
 
     pub fn due(&self) -> Option<i64> {
-        if !matches!(self.status, Status::Running | Status::Paused) {
+        if !matches!(self.status, Status::Running | Status::Paused) || self.command_pending() {
             return None;
         }
         let step = &self.steps[self.current];
@@ -177,7 +184,10 @@ impl Run {
         while let Some(child) = active.iterations.last() {
             active = &child.steps[child.current];
         }
-        if self.status != Status::Running || (active.parallel.is_none() && self.due().is_some()) {
+        if self.status != Status::Running
+            || self.command_pending()
+            || (active.parallel.is_none() && self.due().is_some())
+        {
             return;
         }
         if self.snapshot.is_some() {
@@ -200,6 +210,8 @@ impl Run {
             intervention: None,
             error: None,
             prompt: None,
+            profile: None,
+            resources: None,
         });
         events.push(
             json!({"kind":"succeeded","at":at,"runId":self.id,"stepId":"report","attempt":1}),
@@ -282,6 +294,8 @@ impl Run {
                         intervention: None,
                         error: None,
                         prompt: None,
+                        profile: None,
+                        resources: None,
                     });
                 }
                 "retried"
