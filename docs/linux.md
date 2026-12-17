@@ -9,7 +9,7 @@ Use a Linux desktop with systemd user sessions, a current stable Rust toolchain 
 ```sh
 apt-get update
 apt-get install -y git build-essential pkg-config libwebkit2gtk-4.1-dev libgtk-3-dev \
-  libssl-dev librsvg2-dev xvfb xauth dbus-daemon webkit2gtk-driver desktop-file-utils python3
+  libssl-dev librsvg2-dev xvfb xauth dbus-daemon webkit2gtk-driver desktop-file-utils python3 python3-websockets
 ```
 
 Run the following as the desktop user from the checkout. The native build embeds the compiled React interface, so rebuild the frontend first after UI changes.
@@ -37,13 +37,21 @@ systemctl --user status agent-graph.service
 The installer copies both executables into `~/.local/bin`, registers a desktop launcher, enables the systemd user unit and restarts it. Reinstalling keeps your data. Linger starts your user manager at boot and keeps it running after logout. This applies to all your enabled user services and may require administrator authorization. Check for `Linger=yes` and an enabled, active unit. Without linger, automatic start waits for login. The home directory must be available at boot.
 
 1. Launch **Agent Graph** from the application menu or run `~/.local/bin/agent-graph`. Choose a duration and select **Start Run**. Note the Run ID.
-2. Close the desktop while the wait is active. Reopen after its deadline. Verify the same Run, timestamps, output and single completion in Activity.
+2. Close the desktop while the wait is active. Reopen after its deadline. Select the Run under **Recent runs** and inspect both Steps. Verify the same Run, timestamps, output and single completion in Activity.
 3. Start another Run and pause it. The active wait continues. The report Step waits for **Resume**. Cancel an active wait and select **Retry** to see both Attempts.
 4. To verify boot recovery, start a longer wait, reboot, then inspect `journalctl --user -b -u agent-graph.service` and reopen the desktop. Verify the same deadline and Attempt. An overdue wait completes after service startup. A paused Run still needs **Resume**.
 
 For diagnosis, use `journalctl --user -u agent-graph.service`. Check that the app and service use the same absolute `XDG_STATE_HOME` (default `~/.local/state`). Stop and disable the service with `systemctl --user disable --now agent-graph.service`. This leaves history in place.
 
 See [Projects and Git Workspaces](workspaces.md) to register repositories, choose a Workspace and recover retained work.
+
+## Monitor a Run
+
+Filter **Dashboard**, **Inbox** or **Runs** by project. Select a decision or an active Step to jump directly to its inspector. A failed Run opens on its failed Step. Use **Alt+↑** and **Alt+↓** to switch Steps, **Esc** to return, and drag the divider or focus it and press **←** or **→** to resize. The app remembers the split.
+
+Select an Iteration and Attempt to read its Activity. **Stop following** holds your place while new events arrive. **Resume following** scrolls to the end of the selected history. **Data**, **Changes** and **Details** show the evidence available for that Attempt. A missing field is unavailable. An empty result means the service supplied a value.
+
+The installed smoke test first drives a disposable service. It then starts a separate scripted Watch endpoint on the same temporary socket to exercise pending decisions, a failed assertion, concurrent reviewers, restricted evidence and reconnect with overlapping events. These scenarios test the client. They do not start real agents or grant approvals.
 
 ## Public local protocol
 

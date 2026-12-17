@@ -1,0 +1,168 @@
+"""Drive the installed desktop against representative Watch frames on a private socket."""
+import asyncio
+import json
+
+from websockets import unix_serve
+
+
+START = 1797500000000
+
+
+def step(name, status, **context):
+    attempt = dict(number=1, status=status, startedAt=START, **context)
+    return dict(id=name, host="linux-01", attempts=[attempt])
+
+
+def run(number, project, title, status, steps):
+    return dict(id=number, project=project, title=title, workflow="Issue to PR",
+                coordinator="linux-01", startedAt=START, status=status, steps=steps)
+
+
+def event(seq, step_id, message, **details):
+    return dict(seq=seq, at=START + seq * 1000, runId=184, stepId=step_id,
+                attempt=1, kind="command", message=message) | details
+
+
+async def monitor(app, socket_path):
+    connections = asyncio.Queue()
+
+    async def watch(ws):
+        await connections.put((ws, json.loads(await ws.recv())))
+        await ws.wait_closed()
+
+    async def connect(after):
+        ws, request = await asyncio.wait_for(connections.get(), 10)
+        assert request == {"op": "watch", "after": after}, request
+        return ws
+
+    steps = [step("Implement fix", "succeeded"),
+             step("Run tests", "failed", reason="Concurrent requests failed",
+                  routing="Exit code 1 routes back to Implement fix", finishedAt=START + 3000)]
+    failed = run(184, "Relay", "Prevent duplicate exports", "failed", steps)
+    deploy = run(183, "FilmHub", "Deploy & verify", "paused", [
+        step("Build", "succeeded"), step("Approval", "waiting", reason="Awaiting owner approval")])
+    secret = "NEVER_SHOW_THIS"
+    deploy["decisions"] = [dict(stepId="Approval", title="Approve production deploy"),
+                           dict(stepId="Approval", title=secret, visibility="restricted")]
+    review = run(185, "Relay", "Fix duplicate exports", "running", [
+        step("Run tests", "succeeded"),
+        step("Codex", "running", reason="Tracing the export key"),
+        step("Claude Code", "running", reason="Checking concurrent requests"),
+        step("Evaluate reviews", "waiting", reason="Both approvals required")])
+    review["steps"][0]["next"] = [{"to": "Codex"}, {"to": "Claude Code"}]
+    for reviewer in review["steps"][1:3]:
+        reviewer["next"] = [{"to": "Evaluate reviews"}]
+    branch = run(186, "Relay", "Route tests", "succeeded", [
+        step("Check", "succeeded"), dict(id="Publish", host="linux-01", attempts=[]),
+        step("Repair", "succeeded")])
+    branch["snapshot"] = dict(definition=dict(name="Route tests", steps=[
+        dict(id="Check", next=[dict(to="Publish"), dict(to="Repair")]),
+        dict(id="Publish"), dict(id="Repair")]))
+    runs = [branch, review, failed, deploy]
+    assertion = event(1, "Run tests", "Concurrent requests", exitCode=1,
+                      stderr="FAIL tests/export.test.ts:42\nExpected jobs.length to be 1\nReceived 2")
+
+    async with unix_serve(watch, path=socket_path, close_timeout=0.2):
+        await asyncio.to_thread(app.launch)
+        ws = await connect(0)
+        await ws.send(json.dumps(dict(cursor=1, runs=runs, events=[assertion])))
+        await asyncio.to_thread(app.expect, "Needs attention", "Active runs", "Recent runs",
+                                "Prevent duplicate exports", "Failed", "Relay")
+        assert secret not in app.evaluate("return document.body.innerHTML")
+        app.click("Prevent duplicate exports")
+        app.expect("Implement fix", "Run tests", "Concurrent requests failed",
+                   "Exit code 1 routes back to Implement fix", "tests/export.test.ts:42",
+                   "Expected jobs.length to be 1", "Received 2", "Duration 3 s")
+        app.click("Dashboard")
+        app.click("Approve production deploy")
+        app.expect("Run #183", "Awaiting owner approval")
+        app.click("Dashboard")
+        app.click("Relay")
+        app.expect("Fix duplicate exports", "Tracing the export key", "Checking concurrent requests")
+        assert "Approve production deploy" not in app.text()
+        app.click("Claude Code")
+        app.expect("Run #185", "Checking concurrent requests", "Evaluate reviews")
+        codex = review["steps"][1]
+        codex["attempts"][0].update(status="failed", iteration=1, reason="Review interrupted")
+        codex["attempts"].append(dict(number=2, iteration=1, startedAt=START + 42000,
+                                      status="running", reason="Reading tests"))
+        history = [event(i, "Codex", f"Inspect file {i}", runId=185, iteration=1)
+                   for i in range(2, 42)]
+        history.append(event(42, "Claude Code", "Concurrent requests passed", runId=185))
+        history.append(event(43, "Codex", "Retry started", runId=185, iteration=1, attempt=2))
+        await ws.send(json.dumps(dict(cursor=43, runs=runs, events=history)))
+        await asyncio.to_thread(app.expect, "Concurrent requests passed")
+        assert "Retry started" not in app.text()
+        app.click("Codex")
+        app.expect("Retry started")
+        app.click("Iteration 1 · Attempt 1")
+        app.expect("Review interrupted", "Inspect file 41", "Iteration 1")
+        app.click("Stop following")
+        pane = "const list = document.querySelector('[aria-label=Timeline]');"
+        assert app.evaluate(pane + "list.scrollTop = 75; return list.scrollTop") == 75
+        await ws.close()
+        app.expect("Offline")
+        ws = await connect(43)
+        codex["attempts"].append(dict(number=1, iteration=2, startedAt=START + 44000,
+                                      status="running", reason="Checking fix"))
+        missed = event(44, "Codex", "Recheck export", runId=185, iteration=2)
+        await ws.send(json.dumps(dict(cursor=44, runs=runs, events=[history[-1], missed])))
+        await asyncio.to_thread(app.expect, "Connected", "Checking fix", "Inspect file 41")
+        assert app.evaluate(pane + "return list.scrollTop") == 75
+        assert "Recheck export" not in app.text()
+        app.click("Resume following")
+        app.expect("Inspect file 41")
+        assert app.evaluate(pane + "return list.scrollTop + list.clientHeight >= list.scrollHeight - 1")
+        app.click("Iteration 1 · Attempt 2")
+        assert app.text().count("Retry started") == 1
+        app.click("Iteration 2 · Attempt 1")
+        app.expect("Recheck export")
+        assert "Inspect file 41" not in app.text()
+        codex["attempts"][-1].update(
+            workspace="/work/relay", branch="fix/482", profile="Read-only", subworkflow="Multi-Agent Review",
+            inputs=[dict(value="e862f10", source="Implement fix.outputs.head"),
+                    dict(value=secret, sensitive=True)],
+            outputs=dict(approved=False, apiKey=secret),
+            artifacts=[], diff="+  return jobs.insertOrGet(key);")
+        restricted = event(45, "Codex", secret, runId=185, iteration=2, visibility="restricted",
+                           stdout=secret)
+        tool = event(46, "Codex", "Read test", runId=185, iteration=2, kind="tool",
+                     tool="read_file", arguments=dict(path="export.ts", password=secret),
+                     result="Found two jobs", stdout="Authorization: Bearer " + secret)
+        await ws.send(json.dumps(dict(cursor=46, runs=runs, events=[restricted, tool])))
+        await asyncio.to_thread(app.expect, "Read test", "read_file", "export.ts", "Found two jobs",
+                                "Restricted")
+        assert secret not in app.evaluate("return document.body.innerHTML")
+        app.click("Data")
+        app.expect("Implement fix.outputs.head", "e862f10", "approved", "false", "Redacted")
+        assert secret not in app.evaluate("return document.body.innerHTML")
+        app.click("Changes")
+        app.expect("Artifacts", "Empty", "return jobs.insertOrGet(key)")
+        app.click("Details")
+        app.expect("/work/relay", "fix/482", "Read-only", "Multi-Agent Review")
+        app.click("Evaluate reviews")
+        app.expect("Both approvals required")
+        app.click("Changes")
+        app.expect("Unavailable")
+        route = event(47, "Check", "Condition evaluated", runId=186, kind="routed",
+                      to="Repair", conditions=[dict(rule={"ref": "steps.Check.outputs.passed",
+                                                          "equals": True},
+                                                    value=False, matched=False)])
+        await ws.send(json.dumps(dict(cursor=47, runs=runs, events=[route])))
+        app.click("Dashboard")
+        app.click("Route tests")
+        app.expect("Skipped", "steps.Check.outputs.passed", "false", "→ Repair")
+        app.click("Publish")
+        app.expect("Check selected Repair", "Skipped", "No activity recorded")
+        app.evaluate("""window.dispatchEvent(new KeyboardEvent("keydown", {key:"ArrowDown", altKey:true}))""")
+        app.expect("Host · linux-01")
+        assert app.evaluate("return document.querySelector('aside h1').textContent") == "Repair"
+        divider = "const divider=document.querySelector('[role=separator]');"
+        app.evaluate(divider + """
+            divider.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowRight',bubbles:true}))
+        """)
+        app.evaluate("window.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape'}))")
+        app.expect("Dashboard")
+        app.click("Route tests")
+        assert app.evaluate(divider + "return divider.getAttribute('aria-valuenow')") == "46"
+        app.close()
