@@ -68,8 +68,13 @@ struct Fixture {
     service: Service,
     client: Client,
 }
+fn repair(run: &Value) -> &Value {
+    &step(run, "repair")["iterations"][0]
+}
 fn passes(run: &Value) -> &Vec<Value> {
-    run["steps"][0]["iterations"].as_array().unwrap()
+    step(repair(run), "repairLoop")["iterations"]
+        .as_array()
+        .unwrap()
 }
 fn step<'a>(run: &'a Value, id: &str) -> &'a Value {
     run["steps"]
@@ -88,6 +93,27 @@ fn last(step: &Value) -> &Value {
 fn round(pass: &Value) -> &Value {
     &last(&step(pass, "review")["iterations"][0]["steps"][0])["resources"]["round"]
 }
+// Call the reusable example from a separate Workflow. A local marker
+// stands in for the first publishing action and checks the returned head.
+fn caller() -> Value {
+    let child = example("repair-loop.workflow.json");
+    json!({
+        "version":1, "name":"Local delivery", "inputs":child["inputs"],
+        "steps":[{
+            "id":"repair",
+            "subworkflow":{"scope":"project","file":"repair-loop.workflow.json",
+                "inputs":child["steps"][0]["subworkflow"]["inputs"]},
+            "outputs":child["outputs"],
+            "next":[{"to":"deliver","when":{"ref":"steps.repair.outputs.approved","equals":true}}]
+        },{
+            "id":"deliver","profile":"developer","outputs":child["steps"][1]["outputs"],
+            "command":{"argv":["sh","-ec",r#"test "$(git rev-parse HEAD)" = "$AG_HEAD" && echo "$AG_HEAD" >> delivered"#],
+                "resolveEnvironment":true,"environment":{"AG_HEAD":"{{ steps.repair.outputs.reviewedHead }}"}}
+        }],
+        "result":{"approved":"{{ steps.repair.outputs.approved }}","reviewedHead":"{{ steps.repair.outputs.reviewedHead }}"},
+        "outputs":child["outputs"]
+    })
+}
 impl Fixture {
     async fn start(limit: u32, test: &str, on_limit: &str) -> Self {
         let state = TempDir::new().unwrap();
@@ -101,13 +127,18 @@ impl Fixture {
         git(p, &["commit", "-m", "regression harness"]);
         let base = git(p, &["rev-parse", "HEAD"]);
         request(&state, json!({"op":"registerProject","path":p})).await;
-        let root = "repair-loop.workflow.json";
+        let root = "local-delivery.workflow.json";
         for file in [
             "multi-agent-review.workflow.json",
             "repair-pass.workflow.json",
+            "repair-loop.workflow.json",
             root,
         ] {
-            let mut def = example(file);
+            let mut def = if file == root {
+                caller()
+            } else {
+                example(file)
+            };
             if file == "repair-pass.workflow.json" {
                 let steps = def["steps"].as_array_mut().unwrap();
                 let agent = &mut steps[0]["agent"];
@@ -128,21 +159,13 @@ impl Fixture {
                     row["effort"] = json!("high");
                 }
             }
-            if file == root {
+            if file == "repair-loop.workflow.json" {
                 def["steps"][0]["loop"]["maxIterations"] = json!(limit);
                 def["steps"][0]["loop"]["onLimit"] = json!(on_limit);
                 if on_limit == "fallback" {
                     def["steps"][0]["loop"]["fallback"] = json!("stop");
                     def["steps"].as_array_mut().unwrap().push(json!({"id":"stop","result":{},"outputs":{"type":"object","properties":{}}}));
                 }
-                // Local observable stand-in at the actual delivery boundary.
-                let mut delivery = def["steps"][1].clone();
-                delivery["id"] = json!("deliver");
-                delivery["profile"] = json!("developer");
-                delivery["command"] =
-                    json!({"argv":["sh","-ec","git rev-parse HEAD >> delivered"]});
-                def["steps"][1]["next"] = json!([{"to":"deliver"}]);
-                def["steps"].as_array_mut().unwrap().push(delivery);
             }
             let source = json!({"file":file,"project":p});
             let save = request(
@@ -183,8 +206,8 @@ impl Fixture {
             }
             assert_eq!(run["status"], "running", "{run}");
             if !last(step(run, "deliver")).is_null() {
-                assert_eq!(last(step(run, "repairLoop"))["outputs"]["approved"], true);
-                assert_eq!(last(step(run, "ready"))["status"], "succeeded");
+                assert_eq!(last(step(run, "repair"))["outputs"]["approved"], true);
+                assert_eq!(last(step(repair(run), "ready"))["status"], "succeeded");
             }
         }
     }
@@ -305,7 +328,7 @@ async fn duplicate_exports_require_a_passing_rebuild_and_two_new_approvals() {
         .filter(|e| e["kind"] == "routed" && e["to"] == "repair")
         .collect();
     assert_eq!(routes.len(), 2);
-    assert_eq!(routes[0]["callPath"][0]["stepId"], "test");
+    assert_eq!(routes[0]["callPath"][1]["stepId"], "test");
     assert_eq!(routes[0]["reason"], "Command exited with status 1");
     assert_eq!(
         routes[1]["conditions"][0]["rule"]["ref"],
@@ -376,10 +399,10 @@ async fn overrun_never_exports_an_unapproved_head_even_when_the_fallback_succeed
         let mut f = Fixture::start(1, "./export-test", policy).await;
         let blocked = f.until(|r| r["status"] == status).await;
         assert_eq!(passes(&blocked).len(), 1);
-        assert!(last(step(&blocked, "ready")).is_null());
+        assert!(last(step(repair(&blocked), "ready")).is_null());
         assert!(last(step(&blocked, "deliver")).is_null());
         if policy == "fallback" {
-            assert_eq!(last(step(&blocked, "stop"))["status"], "succeeded");
+            assert_eq!(last(step(repair(&blocked), "stop"))["status"], "succeeded");
             assert_eq!(blocked["outputs"]["reviewedHead"], "");
             assert_eq!(blocked["outputs"]["approved"], false);
         } else {
