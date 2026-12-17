@@ -1,4 +1,5 @@
 mod graph;
+mod parallel;
 use crate::workflow::Snapshot;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -37,6 +38,8 @@ struct Step {
     id: String,
     host: String,
     attempts: Vec<Attempt>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    parallel: Option<parallel::Batch>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -71,6 +74,7 @@ impl Run {
             snapshot: None,
             steps: vec![
                 Step {
+                    parallel: None,
                     id: "wait".into(),
                     host: host.clone(),
                     attempts: vec![Attempt {
@@ -86,6 +90,7 @@ impl Run {
                     }],
                 },
                 Step {
+                    parallel: None,
                     id: "report".into(),
                     host,
                     attempts: vec![],
@@ -95,7 +100,11 @@ impl Run {
     }
 
     pub fn due(&self) -> Option<i64> {
-        let attempt = self.steps[self.current].attempts.last()?;
+        let step = &self.steps[self.current];
+        let attempt = step.attempts.last()?;
+        if let Some(batch) = &step.parallel {
+            return batch.due();
+        }
         (attempt.status == Status::Running).then_some(attempt.due_at)
     }
 
@@ -123,7 +132,9 @@ impl Run {
     }
 
     fn advance(&mut self, at: i64, events: &mut Vec<Value>) {
-        if self.status != Status::Running || self.due().is_some() {
+        if self.status != Status::Running
+            || (self.steps[self.current].parallel.is_none() && self.due().is_some())
+        {
             return;
         }
         if self.snapshot.is_some() {
@@ -201,6 +212,11 @@ impl Run {
             }
             _ => return Err("Action unavailable for this Run status"),
         };
+        if matches!(kind, "retried" | "resumed")
+            && let Some(batch) = &mut self.steps[self.current].parallel
+        {
+            batch.recover();
+        }
         let mut event = self.event(kind, at);
         if kind == "retried" && self.snapshot.is_some() {
             event["attempt"] = json!(self.steps[self.current].attempts.len() + 1);
@@ -209,7 +225,13 @@ impl Run {
         if let Some(effects) = &self.remaining_effects {
             event["remainingEffects"] = json!(effects);
         }
-        let mut events = vec![event];
+        let mut events = vec![];
+        if kind == "cancelled"
+            && let Some(batch) = &mut self.steps[self.current].parallel
+        {
+            batch.cancel(at, &event, &mut events);
+        }
+        events.push(event);
         self.advance(at, &mut events);
         Ok(events)
     }

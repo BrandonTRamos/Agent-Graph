@@ -1,4 +1,5 @@
 mod check;
+pub mod parallel;
 use agent_graph_api::{Operation, Source};
 use anyhow::{Context, Result, ensure};
 pub use check::instance;
@@ -196,6 +197,7 @@ fn capture(source: Source, inputs: Value, expected: Option<String>) -> Result<Sn
     );
     let definition = loaded["definition"].take();
     check::instance(&definition["inputs"], &inputs).context("inputs")?;
+    parallel::check_inputs(&definition, &inputs)?;
     let files = serde_json::from_value(loaded["files"].take())?;
     Ok(Snapshot {
         source,

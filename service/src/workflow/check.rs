@@ -116,6 +116,45 @@ pub fn graph(definition: &Value, files: &super::Files) -> Result<()> {
         let step = &steps[index];
         let id = step["id"].as_str().unwrap();
         let mut fields = paths[index].take().unwrap();
+        if let Some(config) = step.get("parallel") {
+            let results = &step["outputs"]["properties"]["results"];
+            ensure!(
+                results["type"] == "array"
+                    && step["outputs"]["required"]
+                        .as_array()
+                        .is_some_and(|r| r.iter().any(|v| v == "results")),
+                "Step {id}: require an outputs.results array"
+            );
+            if let Some(collection) = config["collection"].as_str() {
+                fields
+                    .check(collection, None)
+                    .with_context(|| format!("Step {id}.parallel.collection"))?;
+                let schema = fields.possible[super::Reference::parse(collection)?.path];
+                let item = &schema["items"];
+                ensure!(
+                    schema["type"] == "array"
+                        && item["type"] == "object"
+                        && item["properties"].is_object()
+                        && item["properties"]["id"]["type"] == "string"
+                        && item["required"]
+                            .as_array()
+                            .is_some_and(|r| r.iter().any(|v| v == "id")),
+                    "Step {id}: collection needs typed object items with a required string id"
+                );
+                // An item participates in the same field-reference contract as inputs.
+                record(item).context("collection items")?;
+                let mut local = fields.clone();
+                local.declare("item", item);
+                check_path(config, &format!("Step {id}, collection"), local)?;
+            } else {
+                super::parallel::dependencies(config, config["branches"].as_array().unwrap())
+                    .with_context(|| format!("Step {id}.parallel"))?;
+                for branch in config["branches"].as_array().unwrap() {
+                    let name = branch["id"].as_str().unwrap();
+                    check_path(branch, &format!("Step {id}, branch {name}"), fields.clone())?;
+                }
+            }
+        }
         super::map_result(
             &step["result"],
             &step["outputs"],
@@ -174,6 +213,40 @@ pub fn graph(definition: &Value, files: &super::Files) -> Result<()> {
             "Step {}.next: cycle or unreachable Step",
             step["id"]
         );
+    }
+    Ok(())
+}
+
+fn check_path<'a>(branch: &'a Value, label: &str, mut fields: Availability<'a>) -> Result<()> {
+    let mut ids = HashSet::new();
+    static BRANCH: std::sync::LazyLock<Value> = std::sync::LazyLock::new(|| {
+        serde_json::json!({
+            "properties":{"attempt":{"type":"integer"},"id":{"type":"string"}},"required":["attempt","id"]
+        })
+    });
+    fields.declare("branch", &BRANCH);
+    let mut milestones = HashSet::new();
+    for inner in branch["steps"].as_array().unwrap() {
+        let name = inner["id"].as_str().unwrap();
+        let label = format!("{label}, Step {name}");
+        ensure!(ids.insert(name), "{label}: duplicate Step");
+        if let Some(milestone) = inner["milestone"].as_str() {
+            ensure!(
+                milestones.insert(milestone),
+                "{label}: duplicate milestone {milestone}"
+            );
+        }
+        record(&inner["outputs"]).context(label.clone())?;
+        super::map_result(
+            &inner["result"],
+            &inner["outputs"],
+            &label,
+            &|text, target| {
+                fields.check(text, Some(target))?;
+                Ok(Value::Null)
+            },
+        )?;
+        fields.declare(&format!("path.{name}.outputs"), &inner["outputs"]);
     }
     Ok(())
 }
