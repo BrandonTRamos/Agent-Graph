@@ -321,6 +321,22 @@ async fn merge_refuses_stale_unknown_pending_failed_and_unreviewed_revisions() {
     }
 }
 #[tokio::test]
+async fn confirmed_merge_reports_the_merged_pull_state() {
+    let f = Fixture::new(|path, _| match path {
+        "POST /graphql" => graphql(&evidence()),
+        "PUT /repos/test/demo/pulls/7/merge" => ok(json!({"merged":true,"sha":MERGED})),
+        _ => panic!("{path}"),
+    })
+    .await;
+    f.start(vec![pull("merge")]).await;
+    let run = f.done().await;
+    let out = &run["steps"][0]["attempts"][0]["outputs"];
+    assert_eq!(out["status"], "merged");
+    assert_eq!(out["state"], "MERGED");
+    assert_eq!(out["mergeRevision"], MERGED);
+}
+
+#[tokio::test]
 async fn human_gate_rejection_blocks_merge_and_retry_rechecks_then_reconciles_lost_response() {
     use std::sync::{
         Arc,

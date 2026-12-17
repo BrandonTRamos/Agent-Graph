@@ -47,6 +47,7 @@ impl Github {
                 && reply["sha"].as_str().is_some_and(sha)
             {
                 out["mergeRevision"] = reply["sha"].clone();
+                out["state"] = json!("MERGED");
                 out["status"] = json!("merged");
                 return Ok(out);
             }
