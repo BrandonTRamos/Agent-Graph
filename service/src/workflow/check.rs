@@ -30,6 +30,9 @@ struct Availability<'a> {
     possible: HashMap<String, &'a Value>,
     certain: HashSet<String>,
     sessions: HashSet<String>,
+    // A path that cannot run, such as the exit of a Loop that always repeats.
+    // Its Steps are still checked, but it never weakens a path that can.
+    unreachable: bool,
 }
 
 impl<'a> Availability<'a> {
@@ -44,6 +47,13 @@ impl<'a> Availability<'a> {
     }
 
     fn merge(&mut self, other: Self) {
+        if other.unreachable && !self.unreachable {
+            return;
+        }
+        if self.unreachable && !other.unreachable {
+            *self = other;
+            return;
+        }
         self.possible.extend(other.possible);
         self.sessions.retain(|key| other.sessions.contains(key));
         self.certain.retain(|key| other.certain.contains(key));
@@ -372,13 +382,12 @@ fn walk<'a>(
                 &children[id].children,
                 fields.pass(body),
             )?;
-            repeated = Some(
-                ends.again
-                    .map_or_else(|| fields.clone(), |a| a.scoped(&fields)),
-            );
-            fields = ends
-                .exit
-                .map_or_else(|| fields.clone(), |e| e.scoped(&fields));
+            let absent = || Availability {
+                unreachable: true,
+                ..fields.clone()
+            };
+            repeated = Some(ends.again.map_or_else(absent, |a| a.scoped(&fields)));
+            fields = ends.exit.map_or_else(absent, |e| e.scoped(&fields));
         } else if let Some(child) = children.get(id) {
             let label = format!("Step {id}.subworkflow");
             ensure!(

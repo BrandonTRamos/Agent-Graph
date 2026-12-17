@@ -969,3 +969,72 @@ async fn nesting_counts_loop_bodies_and_calls_up_to_sixteen_levels() {
     let frame = request(&state, json!({"op":"watch","after":0})).await;
     assert_eq!(frame["runs"][0]["status"], "succeeded", "{frame}");
 }
+
+// A Loop that never exits normally, or never repeats, has no such path.
+// Validation merges only the paths that can run.
+#[tokio::test]
+async fn only_paths_a_loop_can_take_reach_later_steps() {
+    let state = TempDir::new().unwrap();
+    let _service = launch(&state);
+    let validate = |def: Value| {
+        let state = &state;
+        async move {
+            request(
+                state,
+                json!({"op":"validateWorkflow","source":{"file":LOOPED},"definition":def}),
+            )
+            .await
+        }
+    };
+    let finish = |mut def: Value, result: Value| {
+        def["outputs"] = record();
+        def["result"] = result;
+        def
+    };
+    // Always repeats: only the limit fallback leaves the Loop.
+    let always = looped(json!([
+        {"id":"spin","loop":{"maxIterations":2,"onLimit":"fallback","fallback":"after","steps":[
+            {"id":"tick","result":{"n":"{{ loop.index }}"},"outputs":record(),"next":[{"to":"spin"}]}
+        ]},"next":[{"to":"done"}]},
+        {"id":"done","result":{"n":5},"outputs":record()},
+        {"id":"after","result":{"n":"{{ steps.tick.outputs.n }}"},"outputs":record()}
+    ]));
+    let def = finish(always.clone(), json!({"n":"{{ steps.after.outputs.n }}"}));
+    assert_eq!(validate(def.clone()).await["valid"], true);
+    let run = run_looped(&state, &def).await;
+    assert_eq!(run["status"], "succeeded", "{run}");
+    assert_eq!(run["outputs"], json!({"n":2}));
+    // The Step behind the impossible exit gives the Workflow nothing to rely on.
+    let def = finish(always, json!({"n":"{{ steps.done.outputs.n }}"}));
+    let reply = validate(def).await;
+    assert!(
+        reply["error"]
+            .as_str()
+            .is_some_and(|e| e.contains("steps.done.outputs.n")),
+        "{reply}"
+    );
+    // Never repeats: the limit fallback cannot be taken.
+    let never = |result: Value| {
+        looped(json!([
+            {"id":"once","loop":{"maxIterations":1,"onLimit":"fallback","fallback":"report","steps":[
+                {"id":"tick","result":{"n":"{{ loop.index }}"},"outputs":record(),
+                 "next":[{"to":"tock","when":{"ref":"inputs.n","equals":0}}]},
+                {"id":"tock","result":{"n":0},"outputs":record()}
+            ]},"next":[{"to":"report"}]},
+            {"id":"report","result":result,"outputs":record()}
+        ]))
+    };
+    let def = never(json!({"n":"{{ steps.tick.outputs.n }}"}));
+    assert_eq!(validate(def.clone()).await["valid"], true);
+    let run = run_looped(&state, &def).await;
+    assert_eq!(run["status"], "succeeded", "{run}");
+    assert_eq!(outputs(&run, "report")["n"], 1);
+    // A body Step skipped on a real exit still needs a guard.
+    let reply = validate(never(json!({"n":"{{ steps.tock.outputs.n }}"}))).await;
+    assert!(
+        reply["error"]
+            .as_str()
+            .is_some_and(|e| e.contains("steps.tock.outputs.n may be missing")),
+        "{reply}"
+    );
+}
