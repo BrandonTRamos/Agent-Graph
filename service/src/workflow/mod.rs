@@ -21,6 +21,7 @@ impl super::Service {
             | Operation::SetTrust { source, .. }
             | Operation::Reimport { source }
             | Operation::LoadWorkflow { source }
+            | Operation::ValidateWorkflow { source, .. }
             | Operation::SaveWorkflow { source, .. }
             | Operation::StartWorkflow { source, .. } => source,
             _ => unreachable!(),
@@ -47,6 +48,10 @@ impl super::Service {
         }
         match op {
             Operation::LoadWorkflow { source } => load(&source),
+            Operation::ValidateWorkflow { source, definition } => {
+                validate(&definition, &path(&source, false)?)?;
+                Ok(json!({"valid":true}))
+            }
             Operation::SaveWorkflow {
                 source,
                 definition,

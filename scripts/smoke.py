@@ -11,6 +11,7 @@ from urllib import request, error
 
 from monitor import monitor
 from approvals import check_approvals
+from workflow_editor import exercise_editor
 from workflow_form import exercise_workflow_form
 from smoke_projects import check_projects
 
@@ -68,11 +69,15 @@ class Desktop:
         return self.session + "/element/" + next(iter(found.values()))
 
     def click(self, label):
-        # React Flow measures cards before displaying them. Wait for the visible control.
+        # A graph control can be visible but clipped until React Flow fits the canvas.
         eventually(lambda: self.evaluate("""
-            return [...document.querySelectorAll('button')].some(b =>
-                (b.getAttribute('aria-label') === arguments[0] || b.textContent.trim() === arguments[0])
-                && b.getClientRects().length && getComputedStyle(b).visibility === 'visible')
+            const button = [...document.querySelectorAll('button')].find(b =>
+                b.getAttribute('aria-label') === arguments[0] || b.textContent.trim() === arguments[0]);
+            if (!button?.getClientRects().length || getComputedStyle(button).visibility !== 'visible')
+                return false;
+            if (!button.closest('.react-flow')) return true;
+            const {x, y, width, height} = button.getBoundingClientRect();
+            return button.contains(document.elementFromPoint(x + width / 2, y + height / 2));
         """, label))
         self.call(self.element(f"//button[normalize-space(.)='{label}' or @aria-label='{label}']") + "/click", {})
 
@@ -149,6 +154,8 @@ def smoke(home):
             app.click("Dashboard")
             check_projects(app, home)
             check_approvals(app, home)
+            app.click("Dashboard")
+            exercise_editor(app, home)
             app.close()
             service.terminate()
             service.wait(timeout=5)

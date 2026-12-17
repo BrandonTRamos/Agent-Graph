@@ -466,3 +466,26 @@ async fn paused_example_preserves_the_selected_path_and_resumes_after_restart() 
     );
     assert_eq!(resumed["run"]["steps"][1]["attempts"], json!([]));
 }
+
+#[tokio::test]
+async fn check_unsaved_graph_and_prompt_paths_without_creating_a_workflow_or_run() {
+    let state = TempDir::new().unwrap();
+    let _service = launch(&state);
+    let mut draft =
+        json!({"op":"validateWorkflow","source":project(&state),"definition":conditional()});
+    let checked = request(&state, draft.clone()).await;
+    assert_eq!(checked, json!({"valid":true}), "{checked}");
+    draft["definition"]["steps"][0]["promptFile"] = json!("../escape.md");
+    let rejected = request(&state, draft).await;
+    assert!(
+        rejected["error"]
+            .as_str()
+            .unwrap()
+            .contains("review.promptFile")
+    );
+    assert!(!state.path().join(".agent-graph").exists());
+    assert_eq!(
+        request(&state, json!({"op":"watch","after":0})).await["cursor"],
+        0
+    );
+}
