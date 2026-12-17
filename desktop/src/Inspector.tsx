@@ -9,33 +9,171 @@ import {
   Time,
   Recovery,
   Status,
-  capitalize,
+  workflowOf,
   stateOf,
   latest,
   reason,
 } from "./presentation";
 import { RunGraph, skipReason } from "./RunGraph";
-import { evidence, redact, restricted } from "./evidence";
+import { redact, restricted } from "./evidence";
 import type { Run, Activity, Step, Attempt } from "./service";
 
 import { labels } from "./activity";
-export default function Inspector({
-  run,
-  events,
-  destination,
-  cursor,
-  onSelection,
-}: {
+import { HumanData as Field } from "./HumanData";
+import {
+  definition,
+  eventStack,
+  hidden,
+  humanize,
+  latestPass,
+  loopLimit,
+  metadataSummary,
+  providerName,
+  resolveScope,
+  scopeEvents,
+  stepKind,
+  stepSummary,
+  stepTitle,
+  type Drill,
+  type RichDefinition,
+} from "./stepMeta";
+
+type InspectorProps = {
   run: Run;
   events: Activity[];
   destination?: { step?: string; event?: Activity };
   onSelection: (id: string) => void;
   cursor?: Activity;
+};
+type OpenGraph = (stepId: string, iteration: number) => void;
+
+export default function Inspector(props: InspectorProps) {
+  if (restricted(props.run)) return <p className="empty">Restricted</p>;
+  const run = props.run;
+  return (
+    <Navigator
+      key={run.id}
+      {...props}
+      run={{
+        ...run,
+        steps: run.steps.filter((s) => !restricted(s)),
+        snapshot: hidden(run.snapshot) ? undefined : run.snapshot,
+      }}
+    />
+  );
+}
+
+function Navigator({
+  run: root,
+  events: history,
+  destination,
+  cursor,
+  onSelection,
+}: InspectorProps) {
+  const focus = cursor ?? destination?.event;
+  const [drillStack, navigate] = useState<Drill[]>(() =>
+    focus ? eventStack(focus) : [],
+  );
+  const [lastTarget, remember] = useState({ destination, seq: cursor?.seq });
+  const [returnTo, restore] = useState<string>();
+  if (
+    lastTarget.destination !== destination ||
+    lastTarget.seq !== cursor?.seq
+  ) {
+    remember({ destination, seq: cursor?.seq });
+    if (cursor || lastTarget.destination !== destination) {
+      navigate(focus ? eventStack(focus) : []);
+      restore(undefined);
+    }
+  }
+  const { run, levels } = resolveScope(root, drillStack);
+  const stack =
+    levels.length === drillStack.length
+      ? drillStack
+      : drillStack.slice(0, levels.length);
+  // Older watch streams may provide review paths but no child runs to open.
+  const events =
+    !levels.length && !root.snapshot && !root.steps.some((s) => s.iterations)
+      ? history
+      : scopeEvents(history, stack, run);
+  const activeFocus = focus && events.find((e) => e.seq === focus.seq);
+  const rootName = redact(
+    root.snapshot?.definition.name || root.title || workflowOf(root),
+  );
+  const trail = [
+    rootName,
+    ...levels.flatMap(({ step, def, iteration }) => [
+      stepTitle(def, step),
+      ...(def?.loop || (step.iterations?.length ?? 0) > 1
+        ? ["Pass " + iteration]
+        : []),
+    ]),
+  ].join(" › ");
+  const open = React.useCallback(
+    (stepId: string, iteration: number) => {
+      restore(undefined);
+      navigate([...stack, { stepId, iteration }]);
+    },
+    [stack],
+  );
+  function jump(depth: number) {
+    restore(stack[depth]?.stepId);
+    navigate(stack.slice(0, depth));
+  }
+  function pass(iteration: number) {
+    restore(undefined);
+    navigate([
+      ...stack.slice(0, -1),
+      { ...stack[stack.length - 1], iteration },
+    ]);
+  }
+  return (
+    <Scope
+      key={JSON.stringify(stack)}
+      {...{ run, events, levels, rootName, trail, jump, pass, open }}
+      initial={
+        returnTo ??
+        activeFocus?.stepId ??
+        (!levels.length ? destination?.step : undefined)
+      }
+      alert={cursor ? undefined : activeFocus}
+      cursor={cursor && activeFocus}
+      replay={!!cursor}
+      onSelection={(id) => onSelection(stack[0]?.stepId ?? id)}
+    />
+  );
+}
+
+function Scope({
+  run,
+  events,
+  initial,
+  alert,
+  cursor,
+  onSelection,
+  levels,
+  rootName,
+  trail,
+  jump,
+  pass,
+  open,
+  replay,
+}: Omit<InspectorProps, "destination"> & {
+  initial?: string;
+  alert?: Activity;
+  levels: ReturnType<typeof resolveScope>["levels"];
+  rootName: string;
+  trail: string;
+  jump: (depth: number) => void;
+  pass: (iteration: number) => void;
+  open: OpenGraph;
+  replay: boolean;
 }) {
-  const initial = destination?.step;
-  const alert = destination?.event;
   const lanes = sessions(events);
-  const splitKey = "inspector-split-" + run.id;
+  const splitKey =
+    "inspector-split-" +
+    run.id +
+    levels.map((l) => "/" + l.stepId + "/" + l.iteration).join("");
   const [pinned, pin] = useState(() => localStorage.getItem(splitKey));
   const secondary = run.steps.find((s) => s.id === pinned);
   function split(id: string | null) {
@@ -52,7 +190,9 @@ export default function Inspector({
       initial ??
       run.authorization?.pending?.stepId ??
       run.steps.find((s) => latest(s)?.status === "failed")?.id ??
-      run.steps.find((s) => latest(s)?.status === "running")?.id ??
+      run.steps.find((s) => ["running", "paused"].includes(stateOf(run, s)))
+        ?.id ??
+      run.steps.find((s) => stepKind(definition(run, s), s) !== "data")?.id ??
       run.steps[0]?.id,
   );
   const select = React.useCallback((id: string) => {
@@ -64,12 +204,13 @@ export default function Inspector({
     remember(cursor?.seq);
     if (cursor) select(cursor.stepId);
   }
-  const [target, setTarget] = useState(destination);
-  if (target !== destination) {
-    setTarget(destination);
+  const [target, setTarget] = useState(initial);
+  if (target !== initial) {
+    setTarget(initial);
     if (initial) select(initial);
   }
-  const step = run.steps.find((s) => s.id === selected);
+  const step = run.steps.find((s) => s.id === selected) ?? run.steps[0];
+  if (step && step.id !== selected) select(step.id);
   useEffect(() => onSelection(selected), [selected, onSelection]);
   const [width, resize] = useState(
     () => Number(localStorage.getItem("execution-width")) || 44,
@@ -97,13 +238,13 @@ export default function Inspector({
   return (
     <>
       {run.decisions
-        ?.filter((d) => d.stepId === selected)
+        ?.filter((d) => !restricted(d) && d.stepId === selected)
         .map((d) => (
-          <p key={d.title} className="notice">
-            {d.title}
+          <p key={redact(d.title)} className="notice">
+            {redact(d.title)}
           </p>
         ))}
-      {!cursor &&
+      {!replay &&
         run.status === "paused" &&
         !run.authorization?.pending &&
         !run.loopPause &&
@@ -128,7 +269,7 @@ export default function Inspector({
         )}
       {run.remainingEffects && (
         <p className="notice">
-          {run.remainingEffects.join(", ") || "No remaining effects"}
+          {redact(run.remainingEffects.join(", ")) || "No remaining effects"}
         </p>
       )}
       <div
@@ -142,6 +283,8 @@ export default function Inspector({
           events={events}
           selected={selected}
           select={select}
+          {...{ levels, rootName, jump, pass }}
+          onDrillIn={open}
         />
         <div
           role="separator"
@@ -180,7 +323,9 @@ export default function Inspector({
             <Reviews lanes={lanes} select={select} />
           ) : (
             <Panel
-              replay={!!cursor}
+              replay={replay}
+              trail={trail}
+              open={open}
               split={!secondary ? () => split(step.id) : undefined}
               compare={
                 lanes.length > 1 &&
@@ -197,7 +342,9 @@ export default function Inspector({
           )}
           {secondary && (
             <Panel
-              replay={!!cursor}
+              replay={replay}
+              trail={trail}
+              open={open}
               key={"pin-" + secondary.id}
               step={secondary}
               events={events}
@@ -212,15 +359,6 @@ export default function Inspector({
 }
 
 const attemptId = (a: Attempt) => [a.iteration ?? 1, a.number].join("/");
-function Field({ label, value }: { label: string; value: unknown }) {
-  return (
-    <div>
-      <h3>{label}</h3>
-      <pre>{evidence(value)}</pre>
-    </div>
-  );
-}
-
 function ActionsLink({ data }: { data: unknown }) {
   const [status, setStatus] = useState("");
   if (
@@ -255,17 +393,18 @@ function ActionsLink({ data }: { data: unknown }) {
   );
 }
 
-const Event = React.memo(function Event({ event: e }: { event: Activity }) {
+const Event = React.memo(function Event({
+  event: e,
+  path,
+}: {
+  event: Activity;
+  path: string;
+}) {
   if (restricted(e)) return <article>Restricted</article>;
   return (
     <article data-seq={e.seq}>
       <Time at={e.at} /> {redact(e.message ?? labels[e.kind] ?? e.kind)}
-      {e.callPath?.map((call, i) => (
-        <p key={i}>
-          {call.file} · Iteration {call.iteration} · {call.stepId} · Attempt{" "}
-          {call.attempt}
-        </p>
-      ))}
+      {!!e.callPath?.length && <p className="event-path">{path}</p>}
       {e.kind === "loopEvaluated" && (
         <p>
           Iteration {e.iteration} · {redact(e.reason ?? "")}
@@ -275,8 +414,8 @@ const Event = React.memo(function Event({ event: e }: { event: Activity }) {
       {e.scope && <small> · Attempt {e.attempt}</small>}
       {e.actor && (
         <p>
-          {e.actor}
-          {e.scope && " · " + e.scope}
+          {redact(e.actor)}
+          {e.scope && " · " + redact(e.scope)}
           {e.remember && " · Remembered"}
           {e.reason && " · " + redact(e.reason)}
         </p>
@@ -288,7 +427,7 @@ const Event = React.memo(function Event({ event: e }: { event: Activity }) {
           {e.milestone && " · " + redact(e.milestone)}
         </p>
       )}
-      {e.data !== undefined && <pre>{evidence(e.data)}</pre>}
+      {e.data !== undefined && <Field value={e.data} />}
       {e.error && <p role="alert">{redact(e.error)}</p>}
       {e.callPath && <Recovery value={e.recovery} />}
       {e.timedOut && (
@@ -320,7 +459,7 @@ const Event = React.memo(function Event({ event: e }: { event: Activity }) {
           {e.conditions !== undefined && (
             <Field label="Conditions" value={e.conditions} />
           )}
-          <p>→ {e.to ?? "End"}</p>
+          <p>→ {redact(e.to ?? "End")}</p>
         </>
       )}
     </article>
@@ -329,7 +468,29 @@ const Event = React.memo(function Event({ event: e }: { event: Activity }) {
 
 const tabs = ["Activity", "Data", "Changes", "Details"];
 
+function identity(def: RichDefinition | undefined, step: Step) {
+  const kind = stepKind(def, step);
+  switch (kind) {
+    case "agent": {
+      const agent = def?.agent ?? latest(step)?.session;
+      return !hidden(agent) && agent?.provider
+        ? "Agent · " + providerName(agent.provider)
+        : "Agent";
+    }
+    case "github":
+      return stepSummary(def && { ...def, metadata: undefined }, step);
+    case "loop":
+      return `Loop · ${step.iterations?.length ?? 0} / ${loopLimit(def, step)} passes`;
+    case "typescript":
+      return "TypeScript";
+    default:
+      return humanize(kind);
+  }
+}
+
 function Panel({
+  trail,
+  open,
   replay,
   compare,
   split,
@@ -341,6 +502,8 @@ function Panel({
 }: {
   run: Run;
   step: Step;
+  trail: string;
+  open: OpenGraph;
   split?: () => void;
   close?: () => void;
   focus?: Activity;
@@ -383,7 +546,11 @@ function Panel({
     ...tabs,
     ...(step.iterations ? ["Iterations"] : []),
   ];
-  const script = run.snapshot?.definition.steps?.find((s) => s.id === step.id);
+  const script = definition(run, step);
+  const title = stepTitle(script, step);
+  const pass = latestPass(step, run.snapshot?.children?.[step.id]);
+  const kind = stepKind(script, step);
+  const summary = metadataSummary(script);
   const timeline = useRef<HTMLDivElement>(null);
   const id = attempt && attemptId(attempt);
   useLayoutEffect(() => {
@@ -399,7 +566,7 @@ function Panel({
           </button>
         )}
         <div className="row">
-          <h1 className="copy">{capitalize(step.id)}</h1>
+          <h1 className="copy">{title}</h1>
           <Status value={attempt?.status ?? stateOf(run, step)} />
           {split && (
             <button
@@ -420,7 +587,19 @@ function Panel({
             </button>
           )}
         </div>
-        <small>Host · {step.host}</small>
+        <div className="row">
+          <span className={"kind-badge kind-" + kind}>
+            {identity(script, step)}
+          </span>
+          <code className="step-id">{redact(step.id)}</code>
+          <small>Host · {redact(step.host)}</small>
+        </div>
+        {summary && <p>{summary}</p>}
+        {pass && (
+          <button className="open-inner" onClick={() => open(step.id, pass)}>
+            Inspect inner steps →
+          </button>
+        )}
         <div className="row">
           {attempts.map((a) => (
             <button
@@ -489,15 +668,18 @@ function Panel({
         ref={timeline}
       >
         {stream.map((e) => (
-          <Event key={e.seq} event={e} />
+          <Event key={e.seq} event={e} path={trail + " › " + title} />
         ))}
-        {attempt?.session && attempt.status === "running" && (
-          <SessionControls
-            key={attempt.session.turn}
-            id={run.id}
-            session={attempt.session}
-          />
-        )}
+        {!replay &&
+          attempt?.session &&
+          !hidden(attempt.session) &&
+          attempt.status === "running" && (
+            <SessionControls
+              key={attempt.session.turn}
+              id={run.id}
+              session={attempt.session}
+            />
+          )}
         {!stream.length && <p>No activity recorded</p>}
         {attempt?.output != null && (
           <Field label="Output" value={attempt.output} />
@@ -524,15 +706,24 @@ function Panel({
                 (e) => e.stepId === step.id && !restricted(e),
               )}
               snapshot={run.snapshot}
+              onOpenGraph={open}
             />
           )}
           {tab === "Data" && (
             <>
               <Field
                 label="Resolved inputs and sources"
-                value={attempt?.inputs ?? attempt?.resources?.inputs}
+                value={
+                  attempt?.inputs ??
+                  (hidden(attempt?.resources)
+                    ? attempt?.resources
+                    : attempt?.resources?.inputs)
+                }
               />
-              <Field label="Run inputs" value={run.snapshot?.inputs} />
+              <Field
+                label="Run inputs"
+                value={run.inputs ?? run.snapshot?.inputs}
+              />
               <Field label="Prompt" value={attempt?.prompt} />
               <Field
                 label="Validated outputs"
@@ -591,7 +782,11 @@ function Panel({
                 <>
                   <Field
                     label="Input mapping"
-                    value={script.typescript?.inputs}
+                    value={
+                      hidden(script.typescript)
+                        ? script.typescript
+                        : script.typescript?.inputs
+                    }
                   />
                   <Field
                     label={script.scriptFile}
