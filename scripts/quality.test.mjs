@@ -16,8 +16,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { desktopChecks } from "./desktop-checks.mjs";
+import { rustChecks } from "./rust-checks.mjs";
 
 desktopChecks(project);
+rustChecks(project);
 
 // Run the public command on a real, disposable desktop project, using CI's locked install.
 function project(t) {
@@ -39,7 +41,12 @@ function project(t) {
     cpSync(file, path(file), { recursive: true });
   }
   symlinkSync(join(process.cwd(), "desktop/node_modules"), path("desktop/node_modules"));
-  write(".gitignore", "desktop/node_modules\n");
+  write(".gitignore", "desktop/node_modules\n/target/\n");
+  mkdirSync(path("local-api/src"), { recursive: true });
+  write("Cargo.toml", '[workspace]\nmembers = ["local-api"]\nresolver = "2"\n');
+  write("local-api/Cargo.toml", '[package]\nname = "fixture"\nversion = "0.1.0"\nedition = "2024"\n');
+  write("local-api/src/lib.rs", "pub fn ready() {}\n");
+  write("Cargo.lock", 'version = 4\n[[package]]\nname = "fixture"\nversion = "0.1.0"\n');
   write("desktop/src/demo.ts", "export const count: number = 1;\n");
   const git = (...args) => execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
   git("init", "-q");
@@ -86,8 +93,16 @@ test("strict desktop check identifies the checkout and saves positive evidence o
   assert.match(result.report, /PASS TypeScript.*1 file/);
   assert.match(result.report, /PASS ESLint \(1 file/);
   assert.match(result.report, /PASS Prettier \([1-9]\d* files/);
-  const passes = result.output.match(/^PASS /gm).length;
-  assert.ok(result.output.includes(`\n${passes}/${passes} checks passed\n`));
+  assert.match(result.report, /PASS rustfmt.*1 file/);
+  assert.match(result.report, /PASS Clippy.*1 target/);
+  assert.deepEqual(result.output.match(/^PASS \w+/gm), [
+    "PASS TypeScript",
+    "PASS ESLint",
+    "PASS Prettier",
+    "PASS rustfmt",
+    "PASS Clippy",
+  ]);
+  assert.match(result.output, /^5\/5 checks passed$/m);
   assert.equal(git("status", "--porcelain"), "");
 });
 

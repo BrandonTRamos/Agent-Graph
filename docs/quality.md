@@ -6,6 +6,14 @@ Use Linux, Git, Node 22.24.0 with npm, and a writable temporary directory outsid
 npm --prefix desktop ci
 ```
 
+Install Rust 1.100.1 with rustfmt and Clippy. On Ubuntu 24.04, install the native development packages from [Agent Graph Linux](../.github/workflows/ci.yml), including pkg-config and a C toolchain. These commands select Rust in the current shell and fetch the locked Linux dependencies before checking offline. Repeat the fetch after lockfile changes.
+
+```sh
+rustup toolchain install 1.100.1 --profile minimal --component rustfmt --component clippy
+export RUSTUP_TOOLCHAIN=1.100.1
+cargo fetch --locked --target x86_64-unknown-linux-gnu
+```
+
 Run this command after each edit.
 
 ```sh
@@ -13,6 +21,24 @@ scripts/quality
 ```
 
 The command checks the current working tree, including new files under `desktop/src`. It leaves edits and the Git index in place. Strict TypeScript checks use the compiler from the desktop lockfile and write no build output. A clean report identifies the commit. A report marked `local modifications` includes edits beyond that commit. Rerun after committing or changing files.
+
+## Rust checks
+
+Rustfmt checks every tracked or new, non-ignored Rust file with edition 2024, including the desktop's `include!("app.rs")` source. To correct drift, run `rustfmt --edition 2024 <file>` and review the diff.
+
+Clippy runs offline with `--locked --workspace --all-targets --all-features -- -D warnings`. This includes the desktop automation binary, service, shared API and tests. A pass requires a completed Cargo build report and a compiler artifact for each target in Cargo metadata. Failure counts describe the selected targets. The check can stop before compiling them all.
+
+Tauri generates schemas and expects frontend assets during compilation. Quality copies current Rust workspace inputs to a private directory under `target/quality` (or `CARGO_TARGET_DIR`), supplies an empty asset directory there and removes the copy after checking. Cargo keeps its compilation cache. Existing `desktop/dist` and `desktop/src-tauri/gen` stay untouched. CI builds the actual frontend and native client separately.
+
+The shared API crate forbids unsafe code and denies `clippy::unwrap_used`. Use safe operations such as `slice.get(index)`, match missing values or propagate errors with `?`. The regression test in `cargo test --locked -p agent-graph-api --test replies` verifies an invalid bearer token returns a header error before opening a socket.
+
+### Rust baseline and verification
+
+At `cf67fd8`, Rust 1.100.1 reported 119 rustfmt diff hunks across 14 service files. The included desktop file passed separately. Locked Clippy with all targets, all features and denied warnings passed with no findings after supplying an empty frontend directory in a disposable copy. The formatting-only commit `ca2e02a` corrects the drift without exemptions.
+
+The command tests in `node --test scripts/quality.test.mjs` run in Agent Graph Linux. Each pair checks an isolated violation against the actual workspace, then verifies its correction. Formatting drift in the included desktop source exits 1. A boolean assertion comparison in a test, unsafe indexing and an unchecked unwrap in the API each exit 101 with the corresponding rule and location. The command reports setup errors separately when Cargo is interrupted or its output is incomplete.
+
+At `84edcc9` a fresh Linux clone without `dist`, `gen` or a Cargo target cache passed `scripts/quality` in 85.85 seconds, then 13.53 seconds warm. These single observations used cached offline dependencies, the Host's native development overlay and shared CPU. The seven-line report covered 43 TypeScript files, 72 Rust files and 21 Cargo targets. No desktop output directories appeared. A further run with simulated Actions variables preserved the hashes of existing frontend, schema and unrelated target files. All 18 command tests passed locally. These measurements precede the desktop lint integration.
 
 ## Read a result
 

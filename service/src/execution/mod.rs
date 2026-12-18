@@ -181,7 +181,10 @@ pub(crate) fn inspect_tree(ws: &Workspace, finished: bool) -> Result<String> {
             .args(["-ec", script, "check", phase])
             .arg(tmp.path())
             .output()?;
-        ensure!(out.status.success() && out.stderr.is_empty(), "Cannot verify Git state");
+        ensure!(
+            out.status.success() && out.stderr.is_empty(),
+            "Cannot verify Git state"
+        );
         return Ok(String::from_utf8(out.stdout)?.trim().to_owned());
     }
     let out = run(
@@ -236,15 +239,24 @@ pub(crate) fn output_fingerprints(
         "timeoutSeconds":60, "environment":git_env()
     });
     let out = artifact_probe(ws, &config, false)?;
-    ensure!(out["exitCode"] == 0 && out["stderr"] == "", "Cannot verify declared outputs");
+    ensure!(
+        out["exitCode"] == 0 && out["stderr"] == "",
+        "Cannot verify declared outputs"
+    );
     let values: Vec<String> = serde_json::from_str(out["stdout"].as_str().unwrap())?;
-    ensure!(values.len() == roots.len() && values.iter().zip(roots).all(|(v, root)| {
-        let digest = match v.strip_prefix("unverified:") {
-            Some(raw) if refresh.is_some_and(|(changed, _, _)| changed.contains(root)) => raw,
-            _ => v.as_str(),
-        };
-        v == "absent" || digest.len() == 64 && digest.bytes().all(|b| b.is_ascii_hexdigit())
-    }), "Invalid output fingerprint");
+    ensure!(
+        values.len() == roots.len()
+            && values.iter().zip(roots).all(|(v, root)| {
+                let digest = match v.strip_prefix("unverified:") {
+                    Some(raw) if refresh.is_some_and(|(changed, _, _)| changed.contains(root)) => {
+                        raw
+                    }
+                    _ => v.as_str(),
+                };
+                v == "absent" || digest.len() == 64 && digest.bytes().all(|b| b.is_ascii_hexdigit())
+            }),
+        "Invalid output fingerprint"
+    );
     Ok(values)
 }
 

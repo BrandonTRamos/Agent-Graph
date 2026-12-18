@@ -5,6 +5,7 @@ import { realpathSync, writeFileSync } from "node:fs";
 import { constants, tmpdir } from "node:os";
 import { join } from "node:path";
 import { typescript } from "./typescript.mjs";
+import { clippy, installRust, rustfmt } from "./rust.mjs";
 
 process.chdir(join(import.meta.dirname, "../.."));
 function checkout() {
@@ -24,6 +25,8 @@ const checks = [
   ["TypeScript", typescript, "Install locked dependencies with npm --prefix desktop ci."],
   ["ESLint", eslint, "Restore desktop/eslint.config.mjs and run npm --prefix desktop ci."],
   ["Prettier", prettier, "Install locked dependencies with npm --prefix desktop ci."],
+  ["rustfmt", rustfmt, installRust],
+  ["Clippy", clippy, installRust],
 ];
 const lines = [];
 let passed = 0;

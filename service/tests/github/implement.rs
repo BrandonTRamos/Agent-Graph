@@ -253,7 +253,10 @@ async fn deliver(plan: &str, failing: usize, linux: &'static str) -> Delivery {
         if run["status"] == "succeeded" {
             // Only the simulated broker saw the merge. The registered local
             // target still points at the old base.
-            assert_eq!(git(&f.repo, &["rev-parse", "HEAD"]), run["workspace"]["base"]);
+            assert_eq!(
+                git(&f.repo, &["rev-parse", "HEAD"]),
+                run["workspace"]["base"]
+            );
             let info = request(&f.state, json!({"op":"inspectWorkspace","id":run["id"]})).await;
             assert_eq!(info["head"], run["outputs"]["reviewedHead"], "{info}");
             assert!(info["blocked"].is_null(), "{info}");

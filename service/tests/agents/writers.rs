@@ -74,7 +74,11 @@ async fn manual_cleanup_retries_committed_parallel_removal_before_checking_the_p
 
     let f = Fixture::new(false).await;
     let write = "echo done > {{ branch.id }}; git add .; git commit -m {{ branch.id }}";
-    f.run(json!([batch(write, write, "cat left right"), after("cat left right")])).await;
+    f.run(json!([
+        batch(write, write, "cat left right"),
+        after("cat left right")
+    ]))
+    .await;
     let run = settled(&f).await;
     assert_eq!(run["status"], "succeeded", "{run}");
     let parent = path(&run["workspace"]);
@@ -89,22 +93,35 @@ async fn manual_cleanup_retries_committed_parallel_removal_before_checking_the_p
     let clean = json!({"op":"cleanWorkspace","id":run["id"]});
     let mut first = connect(&f.state, clean.clone()).await;
     let reply = live_receive(&mut first).await;
-    assert!(reply["error"].as_str().unwrap().contains("unmerged"), "{reply}");
+    assert!(
+        reply["error"].as_str().unwrap().contains("unmerged"),
+        "{reply}"
+    );
     assert!(!child.exists() && parent.exists());
     let pending = request(&f.state, json!({"op":"inspectWorkspace","id":run["id"]})).await;
     assert_eq!(pending.get("head"), Some(&Value::Null));
-    assert!(pending["blocked"].as_str().unwrap().contains("Parallel Workspace cleanup pending"));
-    let parked = fs::read_dir(child.parent().unwrap()).unwrap()
+    assert!(
+        pending["blocked"]
+            .as_str()
+            .unwrap()
+            .contains("Parallel Workspace cleanup pending")
+    );
+    let parked = fs::read_dir(child.parent().unwrap())
+        .unwrap()
         .map(|entry| entry.unwrap())
         .find(|entry| entry.metadata().unwrap().ino() == inode)
-        .unwrap().path();
+        .unwrap()
+        .path();
     assert!(parked.join("src/test.c").is_file());
     fs::set_permissions(parked.join("src"), permissions).unwrap();
 
     // The retry must finish the committed deletion immediately, but the
     // parent still has to pass its own merge check.
     let retry = request(&f.state, clean.clone()).await;
-    assert!(retry["error"].as_str().unwrap().contains("unmerged"), "{retry}");
+    assert!(
+        retry["error"].as_str().unwrap().contains("unmerged"),
+        "{retry}"
+    );
     assert!(!parked.exists() && parent.join("left").is_file());
     git(f.repo.path(), &["fetch", parent.to_str().unwrap(), "HEAD"]);
     git(f.repo.path(), &["merge", "--ff-only", "FETCH_HEAD"]);
@@ -570,7 +587,8 @@ async fn ignored_edit_in_integrated_writer_blocks_parallel_cleanup() {
     git(f.repo.path(), &["add", ".gitignore"]);
     git(f.repo.path(), &["commit", "-m", "ignore dependencies"]);
     let write = "echo ok > {{ branch.id }}; git add .; git commit -m {{ branch.id }}";
-    f.run(json!([batch(write, write, "true"), after("true")])).await;
+    f.run(json!([batch(write, write, "true"), after("true")]))
+        .await;
     let run = settled(&f).await;
     assert_eq!(run["status"], "succeeded", "{run}");
     let batch = &run["steps"][0]["parallel"];
@@ -579,7 +597,10 @@ async fn ignored_edit_in_integrated_writer_blocks_parallel_cleanup() {
     let draft = writer.join("node_modules/draft");
     fs::write(&draft, "keep").unwrap();
     let blocked = request(&f.state, json!({"op":"cleanWorkspace","id":run["id"]})).await;
-    assert!(blocked["error"].as_str().unwrap().contains("Parallel"), "{blocked}");
+    assert!(
+        blocked["error"].as_str().unwrap().contains("Parallel"),
+        "{blocked}"
+    );
     assert!(path(&batch["branches"][0]["workspace"]).is_dir());
     assert!(path(&batch["integration"]["workspace"]).is_dir());
     assert_eq!(fs::read_to_string(draft).unwrap(), "keep");

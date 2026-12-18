@@ -240,7 +240,9 @@ async fn main() -> Result<()> {
                     eprintln!("Workspace sweep failed. Check service storage.");
                 }
                 sweep
-            }).await.unwrap_or_default();
+            })
+            .await
+            .unwrap_or_default();
             tokio::time::sleep(Duration::from_secs(60)).await;
         }
     });
