@@ -16,7 +16,10 @@ async fn readiness_separates_installation_account_and_exact_model_efforts() {
         assert!(r[id]["reason"].as_str().unwrap().contains("Install"));
         let ready = &r[format!("scripted-{id}")];
         assert_eq!(ready["signedIn"], true, "{r}");
-        assert_eq!(ready["version"], if id == "agy" { "v7.2.3" } else { "42.7.1" });
+        assert_eq!(
+            ready["version"],
+            if id == "agy" { "v7.2.3" } else { "42.7.1" }
+        );
         assert_eq!(
             ready["models"][0],
             json!({"id":(if id=="agy"{"fixture-high"}else{"fixture"}),"efforts":["high"]})
@@ -945,7 +948,11 @@ async fn configured_turn_budget_stops_before_the_next_provider_turn() {
 #[tokio::test]
 async fn cleanup_retires_only_owned_transcripts_and_keeps_session_evidence() {
     let f = Fixture::new(false).await;
-    f.run(json!([agent("edit", "shell: git commit --allow-empty -m tested")])).await;
+    f.run(json!([agent(
+        "edit",
+        "shell: git commit --allow-empty -m tested"
+    )]))
+    .await;
     let run = f.done().await;
     assert_eq!(run["status"], "succeeded", "{run}");
     let ws = Path::new(run["workspace"]["path"].as_str().unwrap());
@@ -964,8 +971,17 @@ async fn cleanup_retires_only_owned_transcripts_and_keeps_session_evidence() {
     assert_eq!(reply["run"]["workspace"]["cleaned"], true, "{reply}");
     assert!(!history.exists() && unrelated.is_dir());
     let frame = receive(&mut f.watch().await).await;
-    assert_eq!(frame["runs"][0]["steps"][0]["attempts"][0]["session"], *session);
-    assert!(frame["events"].as_array().unwrap().iter().any(|e| e["kind"] == "agentResult"));
+    assert_eq!(
+        frame["runs"][0]["steps"][0]["attempts"][0]["session"],
+        *session
+    );
+    assert!(
+        frame["events"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|e| e["kind"] == "agentResult")
+    );
 }
 
 #[cfg(debug_assertions)]
@@ -973,7 +989,14 @@ async fn cleanup_retires_only_owned_transcripts_and_keeps_session_evidence() {
 async fn transcripts_survive_while_retryable_or_recovered() {
     for case in ["failed", "cancelled", "recovered"] {
         let f = Fixture::new(false).await;
-        let mut first = agent("work", if case == "cancelled" { "question" } else { "fresh" });
+        let mut first = agent(
+            "work",
+            if case == "cancelled" {
+                "question"
+            } else {
+                "fresh"
+            },
+        );
         let steps = if case == "failed" {
             first["next"] = json!([{"to":"fail"}]);
             json!([first, {"id":"fail","profile":"readOnly","command":{"argv":["sh","-ec","exit 1"]},
@@ -995,12 +1018,18 @@ async fn transcripts_survive_while_retryable_or_recovered() {
         } else {
             assert_eq!(run["status"], case, "{run}");
         }
-        let history = f.state.path().join("agent-graph/sessions")
-            .join(run["steps"][0]["attempts"][0]["session"]["history"].as_str().unwrap());
+        let history = f.state.path().join("agent-graph/sessions").join(
+            run["steps"][0]["attempts"][0]["session"]["history"]
+                .as_str()
+                .unwrap(),
+        );
         let ws = Path::new(run["workspace"]["path"].as_str().unwrap());
         fs::write(ws.join("draft"), "keep").unwrap();
         drop(f._service);
-        let _restart = launch_at(&f.state, Some(run["finishedAt"].as_i64().unwrap() + 8 * 86_400_000));
+        let _restart = launch_at(
+            &f.state,
+            Some(run["finishedAt"].as_i64().unwrap() + 8 * 86_400_000),
+        );
         let clean = json!({"op":"cleanWorkspace","id":id});
         assert!(request(&f.state, clean.clone()).await["error"].is_string());
         assert!(history.is_dir());

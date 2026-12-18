@@ -893,36 +893,68 @@ async fn sandbox_verifies_large_npm_trees_and_sweeps_only_after_merge() {
     let mut command = step("git commit --allow-empty -m tested");
     command["profile"] = json!("developer");
     // A tracked lock and an offline SDK export, with no network or npm.
-    assert!(std::process::Command::new("python3")
-        .arg(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/workspace_artifacts.py"))
-        .arg(&sdk)
-        .current_dir(f.repo.path())
-        .status().unwrap().success());
+    assert!(
+        std::process::Command::new("python3")
+            .arg(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/tests/workspace_artifacts.py"
+            ))
+            .arg(&sdk)
+            .current_dir(f.repo.path())
+            .status()
+            .unwrap()
+            .success()
+    );
     f.run(json!([command])).await;
     let run = f.done().await;
     assert_eq!(run["status"], "succeeded", "{run}");
     let ws = Path::new(run["workspace"]["path"].as_str().unwrap());
     // Workspaces start with only committed files. Reproduce npm ci output.
     for dir in ["desktop/node_modules", "target"] {
-        assert!(std::process::Command::new("cp").arg("-R")
-            .arg(f.repo.path().join(dir)).arg(ws.join(dir)).status().unwrap().success());
+        assert!(
+            std::process::Command::new("cp")
+                .arg("-R")
+                .arg(f.repo.path().join(dir))
+                .arg(ws.join(dir))
+                .status()
+                .unwrap()
+                .success()
+        );
     }
-    let original = git(ws, &["status", "--porcelain", "--ignored", "-uall", "--ignore-submodules=none"]);
+    let original = git(
+        ws,
+        &[
+            "status",
+            "--porcelain",
+            "--ignored",
+            "-uall",
+            "--ignore-submodules=none",
+        ],
+    );
     assert!(original.len() > 256 * 1024);
     let inspect = json!({"op":"inspectWorkspace","id":run["id"]});
     let info = request(&f.state, inspect.clone()).await;
-    assert_eq!(info["generated"], false, "unmerged copies skip hashing: {info}");
+    assert_eq!(
+        info["generated"], false,
+        "unmerged copies skip hashing: {info}"
+    );
     assert!(info["blocked"].as_str().unwrap().contains("unmerged"));
     git(f.repo.path(), &["fetch", ws.to_str().unwrap(), "HEAD"]);
     git(f.repo.path(), &["merge", "--ff-only", "FETCH_HEAD"]);
     let notes = ws.join("desktop/node_modules/fixture/notes");
     fs::write(&notes, "keep").unwrap();
     let blocked = request(&f.state, json!({"op":"cleanWorkspace","id":run["id"]})).await;
-    assert!(blocked["error"].as_str().unwrap().contains("Ignored"), "{blocked}");
+    assert!(
+        blocked["error"].as_str().unwrap().contains("Ignored"),
+        "{blocked}"
+    );
     assert_eq!(fs::read_to_string(&notes).unwrap(), "keep");
     fs::remove_file(notes).unwrap();
     let info = request(&f.state, inspect).await;
-    assert!(info["blocked"].is_null() && info["dirty"] == false, "{info}");
+    assert!(
+        info["blocked"].is_null() && info["dirty"] == false,
+        "{info}"
+    );
     assert_eq!(info["generated"], true, "{info}");
     drop(f.service);
     let _restart = launch_configured(&f.state, None, true, |cmd| {
@@ -959,10 +991,16 @@ async fn failed_run_keeps_ignored_work_even_after_retention_expires() {
     drop(f.service);
     let _restart = launch_at(&f.state, Some(due + 1));
     let blocked = request(&f.state, inspect).await;
-    assert!(blocked["blocked"].as_str().unwrap().contains("Ignored"), "{blocked}");
+    assert!(
+        blocked["blocked"].as_str().unwrap().contains("Ignored"),
+        "{blocked}"
+    );
     assert!(request(&f.state, json!({"op":"cleanWorkspace","id":id})).await["error"].is_string());
     let ws = Path::new(run["workspace"]["path"].as_str().unwrap());
-    assert_eq!(fs::read_to_string(ws.join("src/node_modules/draft")).unwrap(), "keep\n");
+    assert_eq!(
+        fs::read_to_string(ws.join("src/node_modules/draft")).unwrap(),
+        "keep\n"
+    );
 }
 
 #[tokio::test]
@@ -982,11 +1020,18 @@ async fn check_declared_outputs(tamper: bool) {
     let mut second = first.clone();
     first["next"] = json!([{"to":"again"}]);
     second["id"] = json!("again");
-    second["command"]["argv"][2] = json!("echo final > ../out/result; git commit --allow-empty -m verified");
+    second["command"]["argv"][2] =
+        json!("echo final > ../out/result; git commit --allow-empty -m verified");
     f.run(json!([first, second])).await;
     let run = f.done().await;
     assert_eq!(run["status"], "succeeded", "{run}");
-    assert_eq!(run["workspace"]["outputManifest"]["out"].as_str().unwrap().len(), 64);
+    assert_eq!(
+        run["workspace"]["outputManifest"]["out"]
+            .as_str()
+            .unwrap()
+            .len(),
+        64
+    );
     let ws = Path::new(run["workspace"]["path"].as_str().unwrap());
     git(f.repo.path(), &["fetch", ws.to_str().unwrap(), "HEAD"]);
     git(f.repo.path(), &["merge", "--ff-only", "FETCH_HEAD"]);
@@ -1004,14 +1049,22 @@ async fn check_declared_outputs(tamper: bool) {
         return;
     }
     let blocked = request(&f.state, json!({"op":"cleanWorkspace","id":run["id"]})).await;
-    assert!(blocked["error"].as_str().unwrap().contains("Ignored"), "{blocked}");
-    assert_eq!(fs::read_to_string(ws.join("out/result")).unwrap(), "draft\n");
+    assert!(
+        blocked["error"].as_str().unwrap().contains("Ignored"),
+        "{blocked}"
+    );
+    assert_eq!(
+        fs::read_to_string(ws.join("out/result")).unwrap(),
+        "draft\n"
+    );
 }
 
 #[tokio::test]
 async fn declared_output_does_not_adopt_a_preexisting_ignored_directory() {
     let f = Fixture::new().await;
-    let mut first = step("echo out/ > .gitignore; git add .gitignore; git commit -m ignore; mkdir out; echo keep > out/draft");
+    let mut first = step(
+        "echo out/ > .gitignore; git add .gitignore; git commit -m ignore; mkdir out; echo keep > out/draft",
+    );
     first["profile"] = json!("developer");
     let mut second = first.clone();
     first["next"] = json!([{"to":"build"}]);
@@ -1026,7 +1079,10 @@ async fn declared_output_does_not_adopt_a_preexisting_ignored_directory() {
     git(f.repo.path(), &["merge", "--ff-only", "FETCH_HEAD"]);
     let blocked = request(&f.state, json!({"op":"cleanWorkspace","id":run["id"]})).await;
     assert!(blocked["error"].is_string(), "{blocked}");
-    assert_eq!(fs::read_to_string(ws.join("src/out/draft")).unwrap(), "keep\n");
+    assert_eq!(
+        fs::read_to_string(ws.join("src/out/draft")).unwrap(),
+        "keep\n"
+    );
 }
 
 #[cfg(debug_assertions)]
@@ -1094,15 +1150,21 @@ else:
 "#).unwrap();
     fs::set_permissions(&npm, fs::Permissions::from_mode(0o755)).unwrap();
     f.service = launch_configured(&f.state, None, true, |cmd| {
-        cmd.env_clear().env("PATH", "/usr/bin:/bin")
+        cmd.env_clear()
+            .env("PATH", "/usr/bin:/bin")
             .env("AGENT_GRAPH_TEST_PROVIDER", "1")
             .env("AGENT_GRAPH_DEVELOPER_TOOLS", "sdk,python3");
     });
-    fs::write(f.repo.path().join(".gitignore"), "/target/\ndesktop/dist/\n").unwrap();
+    fs::write(
+        f.repo.path().join(".gitignore"),
+        "/target/\ndesktop/dist/\n",
+    )
+    .unwrap();
     git(f.repo.path(), &["add", ".gitignore"]);
     git(f.repo.path(), &["commit", "-m", "ignore outputs"]);
     let base = git(f.repo.path(), &["rev-parse", "HEAD"]);
-    let mut commit = step(r#"git commit --allow-empty -qm tested; printf %s "$(git rev-parse HEAD)""#);
+    let mut commit =
+        step(r#"git commit --allow-empty -qm tested; printf %s "$(git rev-parse HEAD)""#);
     commit["profile"] = json!("developer");
     commit["next"] = json!([{"to":"install"}]);
     let mut install = json!({"id":"install","profile":"developer",
@@ -1112,7 +1174,8 @@ else:
         "next":[{"to":"build"}]});
     let shipped: Value = serde_json::from_str(include_str!(
         "../../.agent-graph/workflows/implement-feature.workflow.json"
-    )).unwrap();
+    ))
+    .unwrap();
     let mut build = step("");
     build["id"] = json!("build");
     build["profile"] = json!("developer");
@@ -1126,24 +1189,33 @@ else:
         let mut first = build.clone();
         first["id"] = json!("first");
         first["next"] = json!([{"to":"install"}]);
-        install["prompt"] = json!("shell: cp -R /sdk/agent-graph-npm/. /tmp/npm-cache/ && npm ci --cache=/tmp/npm-cache --offline --prefix desktop && git commit --allow-empty -qm revised");
+        install["prompt"] = json!(
+            "shell: cp -R /sdk/agent-graph-npm/. /tmp/npm-cache/ && npm ci --cache=/tmp/npm-cache --offline --prefix desktop && git commit --allow-empty -qm revised"
+        );
         install["next"] = json!([{"to":"revision"}]);
         let mut revision = step(r#"printf %s "$(git rev-parse HEAD)""#);
         revision["id"] = json!("revision");
         revision["next"] = json!([{"to":"build"}]);
         build["command"]["environment"]["AG_PREVIOUS"] = json!("{{ steps.check.outputs.stdout }}");
         build["command"]["environment"]["AG_HEAD"] = json!("{{ steps.revision.outputs.stdout }}");
-        f.run(json!([commit, first, install, revision, build])).await;
+        f.run(json!([commit, first, install, revision, build]))
+            .await;
     } else {
         build["command"]["argv"][2] = json!(include_str!("fixtures/legacy-offline-build.sh"));
         if mode == DeliveryCache::Declared {
             // A legacy agent log survives the older declaring build.
-            build["command"]["disposableOutputs"] = json!(["desktop/node_modules", "desktop/dist", "target/npm-cache"]);
+            build["command"]["disposableOutputs"] =
+                json!(["desktop/node_modules", "desktop/dist", "target/npm-cache"]);
             commit["command"]["disposableOutputs"] = json!(["target/npm-cache"]);
-            commit["command"]["argv"][2] = json!(format!("mkdir -p ../target/npm-cache; {}",
-                commit["command"]["argv"][2].as_str().unwrap()));
+            commit["command"]["argv"][2] = json!(format!(
+                "mkdir -p ../target/npm-cache; {}",
+                commit["command"]["argv"][2].as_str().unwrap()
+            ));
         } else {
-            build["command"].as_object_mut().unwrap().remove("disposableOutputs");
+            build["command"]
+                .as_object_mut()
+                .unwrap()
+                .remove("disposableOutputs");
         }
         f.run(json!([commit, install, build])).await;
     }
@@ -1156,15 +1228,26 @@ else:
         assert!(manifest.get("target/npm-cache").is_none());
         assert_eq!(manifest["desktop/dist"].as_str().unwrap().len(), 64);
     } else {
-        assert_eq!(fs::read_dir(ws.join("target/npm-cache/_logs")).unwrap().count(), 2);
-        assert!(ws.join("target/npm-cache/_update-notifier-last-checked").is_file());
+        assert_eq!(
+            fs::read_dir(ws.join("target/npm-cache/_logs"))
+                .unwrap()
+                .count(),
+            2
+        );
+        assert!(
+            ws.join("target/npm-cache/_update-notifier-last-checked")
+                .is_file()
+        );
     }
     git(f.repo.path(), &["fetch", ws.to_str().unwrap(), "HEAD"]);
     git(f.repo.path(), &["merge", "--ff-only", "FETCH_HEAD"]);
     let inspect = json!({"op":"inspectWorkspace","id":run["id"]});
     if mode == DeliveryCache::Declared {
         let cache = &run["workspace"]["outputManifest"]["target/npm-cache"];
-        assert!(cache.as_str().unwrap().starts_with("unverified:"), "{cache}");
+        assert!(
+            cache.as_str().unwrap().starts_with("unverified:"),
+            "{cache}"
+        );
     } else {
         let extra = if mode == DeliveryCache::Scratch {
             fs::create_dir_all(ws.join("target/npm-cache")).unwrap();
@@ -1174,7 +1257,10 @@ else:
         };
         fs::write(&extra, "keep").unwrap();
         let info = request(&f.state, inspect.clone()).await;
-        assert!(info["blocked"].as_str().unwrap().contains("Ignored"), "{info}");
+        assert!(
+            info["blocked"].as_str().unwrap().contains("Ignored"),
+            "{info}"
+        );
         fs::remove_file(extra).unwrap();
     }
     let info = request(&f.state, inspect).await;
@@ -1196,9 +1282,19 @@ async fn sdk_matches_cannot_override_failed_cancelled_or_recovered_retention() {
     for case in ["failed", "cancelled", "recovered", "succeeded"] {
         let f = Fixture::with_tools("sdk").await;
         let sdk = f.state.path().join("agent-graph/developer-sdk");
-        assert!(std::process::Command::new("python3")
-            .arg(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/workspace_artifacts.py"))
-            .arg(&sdk).arg("10").current_dir(f.repo.path()).status().unwrap().success());
+        assert!(
+            std::process::Command::new("python3")
+                .arg(concat!(
+                    env!("CARGO_MANIFEST_DIR"),
+                    "/tests/workspace_artifacts.py"
+                ))
+                .arg(&sdk)
+                .arg("10")
+                .current_dir(f.repo.path())
+                .status()
+                .unwrap()
+                .success()
+        );
         let mut command = step(match case {
             "cancelled" => "sleep 5",
             "failed" => "exit 1",
@@ -1220,8 +1316,15 @@ async fn sdk_matches_cannot_override_failed_cancelled_or_recovered_retention() {
         }
         let ws = Path::new(run["workspace"]["path"].as_str().unwrap());
         for dir in ["desktop/node_modules", "target"] {
-            assert!(std::process::Command::new("cp").arg("-R")
-                .arg(f.repo.path().join(dir)).arg(ws.join(dir)).status().unwrap().success());
+            assert!(
+                std::process::Command::new("cp")
+                    .arg("-R")
+                    .arg(f.repo.path().join(dir))
+                    .arg(ws.join(dir))
+                    .status()
+                    .unwrap()
+                    .success()
+            );
         }
         let expired = run["finishedAt"].as_i64().unwrap() + 8 * 86_400_000;
         drop(f.service);
@@ -1232,13 +1335,19 @@ async fn sdk_matches_cannot_override_failed_cancelled_or_recovered_retention() {
         assert_eq!(info["generated"], case == "succeeded", "{case} {info}");
         if matches!(case, "failed" | "cancelled") {
             let reason = info["blocked"].as_str().unwrap();
-            assert!(reason.contains("remove only disposable files"), "{case} {info}");
+            assert!(
+                reason.contains("remove only disposable files"),
+                "{case} {info}"
+            );
         }
         let result = request(&f.state, json!({"op":"cleanWorkspace","id":id})).await;
         if case == "succeeded" {
             assert_eq!(result["run"]["workspace"]["cleaned"], true, "{result}");
         } else {
-            assert!(result["error"].as_str().unwrap().contains("Ignored"), "{case} {result}");
+            assert!(
+                result["error"].as_str().unwrap().contains("Ignored"),
+                "{case} {result}"
+            );
             assert!(ws.join("desktop/node_modules/fixture").is_dir());
         }
     }
@@ -1263,7 +1372,11 @@ async fn declaring_build_after_an_intervening_writer_requires_full_replacement()
         last["id"] = json!("rebuild");
         // Touching a surviving note gives it a new ctime, but it still
         // predates this build. Only a genuinely new tree can be enrolled.
-        let prepare = if keep_draft { "touch ../out/notes" } else { "rm ../out/notes" };
+        let prepare = if keep_draft {
+            "touch ../out/notes"
+        } else {
+            "rm ../out/notes"
+        };
         last["command"]["argv"][2] = json!(format!(
             "{prepare}; rm ../out/result; echo rebuilt > ../out/result; git commit --allow-empty -m tested"
         ));

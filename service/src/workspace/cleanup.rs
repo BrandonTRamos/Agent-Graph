@@ -10,9 +10,14 @@ fn rename(from: &Path, to: &Path) -> Result<()> {
     let to = CString::new(to.as_os_str().as_encoded_bytes())?;
     if unsafe {
         libc::renameat2(
-            libc::AT_FDCWD, from.as_ptr(), libc::AT_FDCWD, to.as_ptr(), libc::RENAME_NOREPLACE,
+            libc::AT_FDCWD,
+            from.as_ptr(),
+            libc::AT_FDCWD,
+            to.as_ptr(),
+            libc::RENAME_NOREPLACE,
         )
-    } != 0 {
+    } != 0
+    {
         return Err(std::io::Error::last_os_error().into());
     }
     Ok(())
@@ -27,17 +32,24 @@ fn identity(row: &rusqlite::Row<'_>, index: usize) -> rusqlite::Result<Option<u6
 fn owned(path: &Path, device: u64, inode: u64) -> Result<()> {
     let meta = path.symlink_metadata()?;
     ensure!(
-        meta.is_dir() && meta.dev() == device && meta.ino() == inode
-            && meta.uid() == unsafe { libc::geteuid() } && path.canonicalize()? == path,
+        meta.is_dir()
+            && meta.dev() == device
+            && meta.ino() == inode
+            && meta.uid() == unsafe { libc::geteuid() }
+            && path.canonicalize()? == path,
         "Cleanup directory replaced"
     );
     Ok(())
 }
 
 pub(super) fn stage(db: &Connection, ws: &Workspace) -> Result<Workspace> {
-    let root = agent_graph_api::state_dir()?.canonicalize()?.join("workspaces");
-    ensure!(ws.mode != WorkspaceMode::Current && ws.path.parent() == Some(root.as_path()),
-        "Expected managed Workspace");
+    let root = agent_graph_api::state_dir()?
+        .canonicalize()?
+        .join("workspaces");
+    ensure!(
+        ws.mode != WorkspaceMode::Current && ws.path.parent() == Some(root.as_path()),
+        "Expected managed Workspace"
+    );
     let mut parked = ws.clone();
     parked.path = park(db, &root, &ws.path, ws.inode)?;
     Ok(parked)
@@ -65,15 +77,16 @@ struct Pending {
 }
 
 fn pending(db: &Connection, committed: bool) -> Result<Vec<Pending>> {
-    let mut stmt = db.prepare(
-        "SELECT original,parked,device,inode FROM workspace_cleanup WHERE committed=?",
-    )?;
-    let rows = stmt.query_map([committed], |r| Ok(Pending {
-        original: PathBuf::from(r.get::<_, String>(0)?),
-        parked: PathBuf::from(r.get::<_, String>(1)?),
-        device: r.get::<_, i64>(2)? as u64,
-        inode: r.get::<_, i64>(3)? as u64,
-    }))?;
+    let mut stmt =
+        db.prepare("SELECT original,parked,device,inode FROM workspace_cleanup WHERE committed=?")?;
+    let rows = stmt.query_map([committed], |r| {
+        Ok(Pending {
+            original: PathBuf::from(r.get::<_, String>(0)?),
+            parked: PathBuf::from(r.get::<_, String>(1)?),
+            device: r.get::<_, i64>(2)? as u64,
+            inode: r.get::<_, i64>(3)? as u64,
+        })
+    })?;
     Ok(rows.collect::<Result<Vec<_>, _>>()?)
 }
 
@@ -96,7 +109,10 @@ impl Pending {
     }
 
     fn forget(&self, db: &Connection) -> Result<()> {
-        db.execute("DELETE FROM workspace_cleanup WHERE parked=?", [self.parked.to_str()])?;
+        db.execute(
+            "DELETE FROM workspace_cleanup WHERE parked=?",
+            [self.parked.to_str()],
+        )?;
         Ok(())
     }
 }
@@ -130,7 +146,11 @@ pub(super) fn reap(service: &Service) -> Result<()> {
     let entries = pending(service.store.lock().unwrap().db(), true)?;
     for entry in entries {
         // No Git operations or recursive deletion under the scheduler lock.
-        warn(entry.finish(true).and_then(|_| entry.forget(service.store.lock().unwrap().db())));
+        warn(
+            entry
+                .finish(true)
+                .and_then(|_| entry.forget(service.store.lock().unwrap().db())),
+        );
     }
     Ok(())
 }
@@ -138,8 +158,13 @@ pub(super) fn reap(service: &Service) -> Result<()> {
 pub(super) fn save(store: &mut Store, run: &Run, kind: &str, paths: &[PathBuf]) -> Result<()> {
     let tx = store.transaction()?;
     for path in paths {
-        ensure!(tx.execute("UPDATE workspace_cleanup SET committed=1 WHERE original=?",
-            [path.to_str()])? == 1, "Missing cleanup intent");
+        ensure!(
+            tx.execute(
+                "UPDATE workspace_cleanup SET committed=1 WHERE original=?",
+                [path.to_str()]
+            )? == 1,
+            "Missing cleanup intent"
+        );
     }
     Store::save(&tx, run, vec![run.event(kind, crate::now())])?;
     tx.commit()?;
@@ -158,9 +183,19 @@ pub(super) fn sessions(db: &Connection) -> Result<()> {
                 (json_extract(r.state,'$.status')='succeeded' AND json_extract(r.state,'$.finishedAt')<=?))
            AND coalesce(json_extract(r.state,'$.workspace.recovered'),0)=0
            AND NOT EXISTS (SELECT 1 FROM commands WHERE id=r.id)")?;
-    let rows = stmt.query_map([crate::now().saturating_sub(7 * 86_400_000)], |r| Ok((r.get::<_, String>(0)?, identity(r, 1)?,
-        identity(r, 2)?, r.get::<_, i64>(3)?)))?.collect::<Result<Vec<_>, _>>()?;
-    let root = agent_graph_api::state_dir()?.canonicalize()?.join("sessions");
+    let rows = stmt
+        .query_map([crate::now().saturating_sub(7 * 86_400_000)], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                identity(r, 1)?,
+                identity(r, 2)?,
+                r.get::<_, i64>(3)?,
+            ))
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
+    let root = agent_graph_api::state_dir()?
+        .canonicalize()?
+        .join("sessions");
     for (key, device, inode, finished) in rows {
         if !crate::provider::valid_uuid(&key) {
             continue;
@@ -170,7 +205,8 @@ pub(super) fn sessions(db: &Connection) -> Result<()> {
             Ok(meta) => {
                 // Legacy keys are backed by Host sessionStarted events. Do
                 // not adopt a directory replaced after the Run finished.
-                if inode.is_none() && meta.ctime() * 1000 + meta.ctime_nsec() / 1_000_000 > finished {
+                if inode.is_none() && meta.ctime() * 1000 + meta.ctime_nsec() / 1_000_000 > finished
+                {
                     continue;
                 }
                 let device = device.unwrap_or(root.metadata()?.dev());
@@ -178,16 +214,23 @@ pub(super) fn sessions(db: &Connection) -> Result<()> {
                     continue;
                 }
                 if inode.is_none() {
-                    db.execute("UPDATE session_dirs SET device=?,inode=? WHERE history=?",
-                        (meta.dev() as i64, meta.ino() as i64, &key))?;
+                    db.execute(
+                        "UPDATE session_dirs SET device=?,inode=? WHERE history=?",
+                        (meta.dev() as i64, meta.ino() as i64, &key),
+                    )?;
                 }
                 // Commit retirement while recovery and retry are excluded.
                 // The same journal then handles recursive deletion off-lock.
                 let retire = || -> Result<()> {
                     let parked = park(db, &root, &path, meta.ino())?;
                     let tx = db.unchecked_transaction()?;
-                    ensure!(tx.execute("UPDATE workspace_cleanup SET committed=1 WHERE parked=?",
-                        [parked.to_str()])? == 1, "Missing transcript cleanup intent");
+                    ensure!(
+                        tx.execute(
+                            "UPDATE workspace_cleanup SET committed=1 WHERE parked=?",
+                            [parked.to_str()]
+                        )? == 1,
+                        "Missing transcript cleanup intent"
+                    );
                     tx.execute("DELETE FROM session_dirs WHERE history=?", [&key])?;
                     tx.commit()?;
                     Ok(())
@@ -216,7 +259,8 @@ pub(super) fn install_windows(db: &Connection, id: i64) -> Result<Vec<[i64; 2]>>
           AND json_extract(event,'$.kind') IN ('agentTool','agentToolResult')
           AND json_type(event,'$.reviewerIndex') IS NULL
           AND json_type(event,'$.branchId') IS NULL
-          AND json_type(event,'$.resolutionAttempt') IS NULL ORDER BY seq")?;
+          AND json_type(event,'$.resolutionAttempt') IS NULL ORDER BY seq",
+    )?;
     let mut pending = None;
     let mut windows = vec![];
     for row in stmt.query_map([id], |r| r.get::<_, String>(0))? {
@@ -225,11 +269,18 @@ pub(super) fn install_windows(db: &Connection, id: i64) -> Result<Vec<[i64; 2]>>
         let at = event["at"].as_i64().context("Invalid tool timestamp")?;
         if event["kind"] == "agentTool" {
             let command = event["data"]["command"].as_str().unwrap_or_default();
-            pending = command.lines().any(|line| {
-                line.trim().split([';', '&', '|']).any(|part| part.trim() == INSTALL)
-            }).then_some((scope, at));
+            pending = command
+                .lines()
+                .any(|line| {
+                    line.trim()
+                        .split([';', '&', '|'])
+                        .any(|part| part.trim() == INSTALL)
+                })
+                .then_some((scope, at));
         } else if let Some((start_scope, start)) = pending.take()
-            && scope == start_scope && start <= at && event["data"]["timedOut"] == false
+            && scope == start_scope
+            && start <= at
+            && event["data"]["timedOut"] == false
         {
             windows.push([start, at]);
         }
@@ -241,7 +292,9 @@ pub(super) fn install_windows(db: &Connection, id: i64) -> Result<Vec<[i64; 2]>>
 fn sqlite_preserves_high_inode_bits() {
     let db = Connection::open_in_memory().unwrap();
     for inode in [0, 1 << 63, u64::MAX] {
-        let value = db.query_row("SELECT ?", [inode as i64], |r| identity(r, 0)).unwrap();
+        let value = db
+            .query_row("SELECT ?", [inode as i64], |r| identity(r, 0))
+            .unwrap();
         assert_eq!(value, Some(inode));
     }
 }
@@ -265,7 +318,12 @@ fn interrupted_cleanup_restores_or_finishes_only_the_parked_inode() -> Result<()
         assert_eq!(fs::read_to_string(path.join("keep"))?, "unfinished");
         let parked = park(store.db(), root, &path, inode)?;
         let run = Run::start(1, "host".into(), 1, 1);
-        save(&mut store, &run, "workspaceCleaned", std::slice::from_ref(&path))?;
+        save(
+            &mut store,
+            &run,
+            "workspaceCleaned",
+            std::slice::from_ref(&path),
+        )?;
         parked
     };
     fs::create_dir(&path)?;

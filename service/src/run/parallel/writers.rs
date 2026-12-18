@@ -440,7 +440,10 @@ impl Service {
 
 impl Run {
     pub(crate) fn parallel_workspaces(&mut self) -> Vec<&mut Workspace> {
-        self.all_parallel_workspaces().into_iter().filter(|w| !w.cleaned).collect()
+        self.all_parallel_workspaces()
+            .into_iter()
+            .filter(|w| !w.cleaned)
+            .collect()
     }
 
     // A committed cleanup may still have a parked directory awaiting removal.

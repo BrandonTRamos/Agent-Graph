@@ -9,8 +9,8 @@ use agent_graph_api::WorkspaceMode;
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::{collections::BTreeMap, fs, os::unix::fs::MetadataExt, path::PathBuf};
 use std::time::{Duration, Instant};
+use std::{collections::BTreeMap, fs, os::unix::fs::MetadataExt, path::PathBuf};
 use tempfile::TempDir;
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -301,7 +301,8 @@ impl Workspace {
         if !self.sandbox_git || self.mode != WorkspaceMode::Isolated || self.recovered {
             return None;
         }
-        let roots: Vec<String> = serde_json::from_value(command.get("disposableOutputs")?.clone()).ok()?;
+        let roots: Vec<String> =
+            serde_json::from_value(command.get("disposableOutputs")?.clone()).ok()?;
         let before = crate::execution::output_fingerprints(self, &roots, false, None).ok()?;
         let mut changed = Vec::new();
         for (root, digest) in roots.iter().zip(before) {
@@ -320,9 +321,13 @@ impl Workspace {
         service: &Service,
     ) -> Option<&'static str> {
         if matches!(run.status, Status::Failed | Status::Cancelled) {
-            return Some("Ignored files retained. Save any work you need outside the Workspace, remove only disposable files, then inspect again.");
+            return Some(
+                "Ignored files retained. Save any work you need outside the Workspace, remove only disposable files, then inspect again.",
+            );
         }
-        if !self.sandbox_git || self.mode != WorkspaceMode::Isolated || self.recovered
+        if !self.sandbox_git
+            || self.mode != WorkspaceMode::Isolated
+            || self.recovered
             || parent.is_some_and(|p| p.recovered || p.mode != WorkspaceMode::Isolated)
             || run.status != Status::Succeeded
         {
@@ -333,8 +338,12 @@ impl Workspace {
             let roots: Vec<_> = self.output_manifest.keys().cloned().collect();
             let actual = match crate::execution::output_fingerprints(self, &roots, true, None) {
                 Ok(actual) => actual,
-                Err(e) if e.is::<crate::execution::ArtifactTimeout>() => return Some("Ignored file verification timed out"),
-                Err(_) => return Some("Ignored files outside recorded outputs or unsafe output tree"),
+                Err(e) if e.is::<crate::execution::ArtifactTimeout>() => {
+                    return Some("Ignored file verification timed out");
+                }
+                Err(_) => {
+                    return Some("Ignored files outside recorded outputs or unsafe output tree");
+                }
             };
             for ((root, expected), digest) in self.output_manifest.iter().zip(actual) {
                 if digest == "absent" {
@@ -368,21 +377,35 @@ impl Workspace {
         // call on its own must never opt a fresh Workspace into log cleanup.
         evidence["installs"] = if evidence["windows"].as_array().is_none_or(Vec::is_empty) {
             json!([])
-        } else if let Ok(windows) = cleanup::install_windows(service.store.lock().unwrap().db(), run.id) {
+        } else if let Ok(windows) =
+            cleanup::install_windows(service.store.lock().unwrap().db(), run.id)
+        {
             json!(windows)
         } else {
             return Some("Ignored files retained. Cannot read installation history");
         };
         match crate::execution::verify_artifacts(self, &evidence) {
             Ok(true) => None,
-            Ok(false) if !unverified.is_empty() => Some("Ignored output changed before the build and full replacement could not be verified"),
+            Ok(false) if !unverified.is_empty() => Some(
+                "Ignored output changed before the build and full replacement could not be verified",
+            ),
             Ok(false) => Some("Ignored files could not be verified as generated build outputs"),
-            Err(e) if e.is::<crate::execution::ArtifactTimeout>() => Some("Ignored file verification timed out"),
-            Err(_) => Some("Ignored files retained. Check the original offline SDK export and sandbox availability"),
+            Err(e) if e.is::<crate::execution::ArtifactTimeout>() => {
+                Some("Ignored file verification timed out")
+            }
+            Err(_) => Some(
+                "Ignored files retained. Check the original offline SDK export and sandbox availability",
+            ),
         }
     }
 
-    fn inspect(&self, run: &Run, parent: Option<&Workspace>, service: &Service, automatic: bool) -> Result<Value> {
+    fn inspect(
+        &self,
+        run: &Run,
+        parent: Option<&Workspace>,
+        service: &Service,
+        automatic: bool,
+    ) -> Result<Value> {
         self.verify()?;
         let root = if self.sandbox_git {
             std::path::Path::new("/workspace")
@@ -392,7 +415,11 @@ impl Workspace {
         let mut result = crate::projects::inspect_using(root, |args| self.git(args))?;
         result["path"] = json!(self.path);
         if self.mode == WorkspaceMode::Current {
-            result["dirty"] = json!(!self.git(&["status", "--porcelain", "--ignore-submodules=all"])?.is_empty());
+            result["dirty"] = json!(
+                !self
+                    .git(&["status", "--porcelain", "--ignore-submodules=all"])?
+                    .is_empty()
+            );
             result["blocked"] = json!("Pre-existing checkout");
             result["retainUntil"] = Value::Null;
             return Ok(result);
@@ -402,7 +429,11 @@ impl Workspace {
             Some("Run still active")
         } else if self.git_busy()? {
             Some("Git operation in progress")
-        } else if automatic && parent.is_none() && run.status == Status::Succeeded && head == self.base {
+        } else if automatic
+            && parent.is_none()
+            && run.status == Status::Succeeded
+            && head == self.base
+        {
             Some("No new commit to merge")
         } else if result["branch"] != self.branch
             || self.git(&["for-each-ref", "--count=2", "--format=%(refname)"])?
@@ -411,7 +442,9 @@ impl Workspace {
         {
             Some("Branch changed, extra refs or linked worktrees")
         } else if parent.is_some()
-            && self.git(&["merge-base", "--is-ancestor", &self.base, head]).is_err()
+            && self
+                .git(&["merge-base", "--is-ancestor", &self.base, head])
+                .is_err()
         {
             Some("Parallel history no longer contains its base")
         } else if !self.merged(head, parent, run) {
@@ -424,14 +457,22 @@ impl Workspace {
         if automatic && let Some(reason) = blocked {
             anyhow::bail!("{reason}");
         }
-        let tree = crate::execution::inspect_tree(self, blocked.is_none())
-            .map_err(|error| if automatic { error.context(DeferSweep) } else { error })?;
-        let files = inspect_files(&tree, blocked, || self.ignored_blocker(run, parent, head, service));
+        let tree = crate::execution::inspect_tree(self, blocked.is_none()).map_err(|error| {
+            if automatic {
+                error.context(DeferSweep)
+            } else {
+                error
+            }
+        })?;
+        let files = inspect_files(&tree, blocked, || {
+            self.ignored_blocker(run, parent, head, service)
+        });
         blocked = files.blocked;
-        if blocked.is_none() && (self.git_busy()?
-            || self.git(&["rev-parse", "--verify", "HEAD^{commit}"])? != head
-            || self.git(&["symbolic-ref", "--short", "HEAD"])? != self.branch
-            || !self.merged(head, parent, run))
+        if blocked.is_none()
+            && (self.git_busy()?
+                || self.git(&["rev-parse", "--verify", "HEAD^{commit}"])? != head
+                || self.git(&["symbolic-ref", "--short", "HEAD"])? != self.branch
+                || !self.merged(head, parent, run))
         {
             blocked = Some("Workspace changed. Inspect again.");
         }
@@ -479,7 +520,11 @@ fn inspect_files(
             prior.or(error)
         }
     };
-    FileInspection { clean: matches!(tree, "clean" | "unreachable"), blocked, error }
+    FileInspection {
+        clean: matches!(tree, "clean" | "unreachable"),
+        blocked,
+        error,
+    }
 }
 
 #[test]
@@ -523,7 +568,9 @@ impl Sweep {
     }
 
     fn defer(&mut self, key: (i64, i64), now: Instant) {
-        let delay = self.delays.get(&key)
+        let delay = self
+            .delays
+            .get(&key)
             .map_or(Duration::from_secs(120), |(_, previous)| *previous * 2)
             .min(Duration::from_secs(3600));
         self.delays.insert(key, (now + delay, delay));
@@ -583,10 +630,13 @@ impl Service {
                         json_extract(state,'$.finishedAt') + json_extract(state,'$.workspace.retentionDays') * 86400000 <= ?))
                  ORDER BY id"
             )?;
-            query.query_map([crate::now()], |row| Ok((row.get(0)?, row.get(1)?)))?
+            query
+                .query_map([crate::now()], |row| Ok((row.get(0)?, row.get(1)?)))?
                 .collect::<Result<Vec<(i64, i64)>, _>>()?
         };
-        sweep.delays.retain(|key, _| candidates.binary_search(key).is_ok());
+        sweep
+            .delays
+            .retain(|key, _| candidates.binary_search(key).is_ok());
         for key @ (id, _) in candidates {
             if !sweep.due(key, Instant::now()) {
                 continue;
@@ -606,11 +656,15 @@ impl Service {
         Ok(())
     }
 
-    fn pending_cleanup(&self, ws: &Workspace, children: &[Workspace]) -> Result<Option<&'static str>> {
+    fn pending_cleanup(
+        &self,
+        ws: &Workspace,
+        children: &[Workspace],
+    ) -> Result<Option<&'static str>> {
         let store = self.store.lock().unwrap();
-        let mut pending = store.db().prepare(
-            "SELECT EXISTS(SELECT 1 FROM workspace_cleanup WHERE original=?)",
-        )?;
+        let mut pending = store
+            .db()
+            .prepare("SELECT EXISTS(SELECT 1 FROM workspace_cleanup WHERE original=?)")?;
         for copy in std::iter::once(ws).chain(children) {
             if pending.query_row([copy.path.to_str()], |r| r.get::<_, bool>(0))? {
                 return Ok(Some(if copy.path == ws.path {
@@ -631,7 +685,11 @@ impl Service {
         _guard: &std::sync::MutexGuard<'_, ()>,
     ) -> Result<Value> {
         let mut run = self.store.lock().unwrap().load_run(id)?;
-        let mut children: Vec<_> = run.all_parallel_workspaces().into_iter().map(|w| w.clone()).collect();
+        let mut children: Vec<_> = run
+            .all_parallel_workspaces()
+            .into_iter()
+            .map(|w| w.clone())
+            .collect();
         let ws = run.workspace.as_ref().context("Run has no Workspace")?;
         let clean = matches!(op, Operation::CleanWorkspace { .. });
         // A Parallel copy may have committed its cleanup while the parent
@@ -641,10 +699,13 @@ impl Service {
             self.reclaim_storage();
         }
         if automatic {
-            ensure!(ws.mode == WorkspaceMode::Isolated && !ws.recovered
-                && (run.status == Status::Succeeded
-                    || ws.retain_until(&run).is_some_and(|due| due <= crate::now())),
-                "Retention still active");
+            ensure!(
+                ws.mode == WorkspaceMode::Isolated
+                    && !ws.recovered
+                    && (run.status == Status::Succeeded
+                        || ws.retain_until(&run).is_some_and(|due| due <= crate::now())),
+                "Retention still active"
+            );
         }
         let inspect = matches!(op, Operation::InspectWorkspace { .. });
         if clean || inspect {
@@ -675,10 +736,14 @@ impl Service {
             }
             if !children.is_empty() {
                 info["parallel"] = json!(children);
-                if info["blocked"].is_null() && children.iter().any(|w| {
-                    w.inspect(&run, Some(ws), self, false).map_or(true, |v| !v["blocked"].is_null())
-                }) {
-                    info["blocked"] = json!("Parallel Workspace retained. Inspect changes before cleanup.");
+                if info["blocked"].is_null()
+                    && children.iter().any(|w| {
+                        w.inspect(&run, Some(ws), self, false)
+                            .map_or(true, |v| !v["blocked"].is_null())
+                    })
+                {
+                    info["blocked"] =
+                        json!("Parallel Workspace retained. Inspect changes before cleanup.");
                 }
             }
             return Ok(info);
@@ -714,7 +779,13 @@ impl Service {
         Ok(json!({"run":latest}))
     }
 
-    fn remove_copies(&self, run: &Run, copies: &[Workspace], parent: Option<&Workspace>, automatic: bool) -> Result<Run> {
+    fn remove_copies(
+        &self,
+        run: &Run,
+        copies: &[Workspace],
+        parent: Option<&Workspace>,
+        automatic: bool,
+    ) -> Result<Run> {
         let mut heads = Vec::new();
         for ws in copies {
             let info = ws.inspect(run, parent, self, automatic)?;
@@ -727,20 +798,29 @@ impl Service {
         let parked = {
             let store = self.store.lock().unwrap();
             checked_run(&store, run)?;
-            let parked = copies.iter().map(|ws| cleanup::stage(store.db(), ws)).collect::<Result<Vec<_>>>();
+            let parked = copies
+                .iter()
+                .map(|ws| cleanup::stage(store.db(), ws))
+                .collect::<Result<Vec<_>>>();
             if parked.is_err() {
                 cleanup::warn(cleanup::restore(store.db(), Some(&paths)));
             }
             parked?
         };
-        let verified = parked.iter().zip(heads).try_for_each(|(ws, head)| -> Result<()> {
-            if let Some(parent) = parent {
-                parent.verify()?;
-            }
-            let info = ws.inspect(run, parent, self, automatic)?;
-            ensure!(info["blocked"].is_null() && info["head"] == head, "Workspace changed. Inspect again.");
-            Ok(())
-        });
+        let verified = parked
+            .iter()
+            .zip(heads)
+            .try_for_each(|(ws, head)| -> Result<()> {
+                if let Some(parent) = parent {
+                    parent.verify()?;
+                }
+                let info = ws.inspect(run, parent, self, automatic)?;
+                ensure!(
+                    info["blocked"].is_null() && info["head"] == head,
+                    "Workspace changed. Inspect again."
+                );
+                Ok(())
+            });
         let result = {
             let mut store = self.store.lock().unwrap();
             let result = verified.and_then(|_| {
@@ -776,10 +856,17 @@ impl Service {
 fn checked_run(store: &Store, run: &Run) -> Result<Run> {
     let latest = store.load_run(run.id)?;
     let previous = run.workspace.as_ref().context("Missing Workspace")?;
-    ensure!(latest.finished_at.is_some() && latest.finished_at == run.finished_at
-        && latest.status == run.status && !store.has_work(run.id)?
-        && latest.workspace.as_ref().is_some_and(|ws| !ws.cleaned && ws.recovered == previous.recovered
-            && ws.path == previous.path && ws.inode == previous.inode), "Run active or changed");
+    ensure!(
+        latest.finished_at.is_some()
+            && latest.finished_at == run.finished_at
+            && latest.status == run.status
+            && !store.has_work(run.id)?
+            && latest.workspace.as_ref().is_some_and(|ws| !ws.cleaned
+                && ws.recovered == previous.recovered
+                && ws.path == previous.path
+                && ws.inode == previous.inode),
+        "Run active or changed"
+    );
     Ok(latest)
 }
 
