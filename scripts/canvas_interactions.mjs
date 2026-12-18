@@ -243,24 +243,50 @@ try {
   assert.deepEqual(state[data].next, [{ to: "tests" }]);
   await click(label("Undo"));
 
-  // A reviewer in parallel, edited in the reviewer inspector.
-  await click(label("Reviewer review:reviewer:0"));
-  await button("Another reviewer");
+  // The decision rule sets how many reviewers run. An adjudicated rule
+  // adds a third with its own ID; it is edited in the reviewer inspector.
+  const strategy = (value) =>
+    run(
+      `const select = document.querySelector('select[name="strategy"]');
+       const set = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value").set;
+       set.call(select, arguments[0]);
+       select.dispatchEvent(new Event("change", { bubbles: true }));`,
+      value,
+    );
+  const reviewerCards = () =>
+    run(`return document.querySelectorAll('[data-role="reviewer"]').length`);
+  await click(label("Step review"));
+  await strategy("adjudicated");
+  assert.equal(await reviewerCards(), 3);
+  await click(label("Reviewer review:reviewer:2"));
+  // The rule needs every reviewer, so none can be removed.
   assert.equal(
     await run(
-      `return document.querySelectorAll('[data-role="reviewer"]').length`,
+      `return !!document.querySelector('[aria-label="Remove reviewer"]')`,
     ),
-    3,
+    false,
   );
+  assert.match(await inspector(), /needs 3 reviewers; the third adjudicates/);
   await run(`
     const input = document.querySelector('input[name="reviewerModel"]');
     const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set;
     set.call(input, "claude-opus-5-5");
     input.dispatchEvent(new Event("input", { bubbles: true }));`);
-  const third = (await draft()).steps[0].loop.steps[2].review.reviewers[2];
-  assert.equal(third.model, "claude-opus-5-5");
+  const review = (await draft()).steps[0].loop.steps[2].review;
+  assert.equal(review.reviewers[2].model, "claude-opus-5-5");
+  assert.equal(new Set(review.reviewers.map((r) => r.id)).size, 3);
+  // Undo removes the third reviewer while it is selected: the inspector
+  // falls back to the Review's decision card.
   await click(label("Undo"));
   await click(label("Undo"));
+  assert.equal(await reviewerCards(), 2);
+  assert.match(await inspector(), /Decision rule/);
+  assert.equal(
+    await run(
+      `return document.querySelector('[data-card="review"]').getAttribute("aria-current")`,
+    ),
+    "true",
+  );
   assert.deepEqual(await draft(), original);
 
   // Validate, then save an edit. Every field the edit did not touch is kept.

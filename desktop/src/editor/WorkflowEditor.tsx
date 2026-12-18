@@ -21,7 +21,8 @@ import { Returns } from "./Composition";
 import { Inspector } from "./Inspector";
 import { Fields, inputError } from "./Fields";
 import { KindSymbol, libraryIcons } from "./symbols";
-import { ReviewerInspector, newReviewer } from "./Reviewer";
+import { ReviewerInspector } from "./Reviewer";
+import { fitReviewers, reviewerCount } from "./reviewers";
 import {
   allSteps,
   connect as connectSteps,
@@ -57,7 +58,7 @@ function reviewStep(): Pick<Step, "review" | "profile" | "outputs"> {
       base: "",
       head: "",
       strategy: "specialized",
-      reviewers: [],
+      reviewers: fitReviewers([], "specialized"),
     },
     // Validation requires the exact service contract, including constraints.
     outputs: structuredClone(reviewContract.outputs) as Step["outputs"],
@@ -95,7 +96,6 @@ export default function WorkflowEditor({
   const picture = useMemo(() => present(draft), [draft]);
   // A selection is a Step ID, a Loop ID from its tag, or one reviewer card.
   const reviewerMatch = /^(.+):reviewer:(\d+)$/.exec(selected);
-  const reviewer = reviewerMatch ? Number(reviewerMatch[2]) : undefined;
   const step = findStep(
     draft.steps,
     reviewerMatch ? reviewerMatch[1] : selected,
@@ -103,6 +103,11 @@ export default function WorkflowEditor({
   const reviewers = Array.isArray(step?.review?.reviewers)
     ? (step.review.reviewers as unknown[])
     : undefined;
+  // A reviewer that is gone after undo or a rule change shows its Review.
+  const reviewer =
+    reviewerMatch && reviewers && Number(reviewerMatch[2]) < reviewers.length
+      ? Number(reviewerMatch[2])
+      : undefined;
   // A route leaves a Step from the card its routes are drawn from, and
   // enters a Step at a card nothing inside the Step leads to.
   const inner = useMemo(() => {
@@ -202,16 +207,22 @@ export default function WorkflowEditor({
       steps: replaceStep(draft.steps, step.id, { ...step, ...patch }),
     });
   }
-  function addReviewer() {
-    if (!step?.review || !reviewers) return;
-    update({
-      review: {
-        ...step.review,
-        reviewers: [...reviewers, newReviewer(reviewers)],
-      },
-    });
-    select(step.id + ":reviewer:" + reviewers.length);
-  }
+  // A reviewer goes only while the rule has more than it needs.
+  const removeReviewer =
+    step?.review &&
+    reviewers &&
+    reviewer !== undefined &&
+    reviewers.length > reviewerCount(step.review.strategy)
+      ? () => {
+          update({
+            review: {
+              ...step.review!,
+              reviewers: reviewers.filter((_, i) => i !== reviewer),
+            },
+          });
+          select(step.id);
+        }
+      : undefined;
   // Add after the selected card, or after a card the Step was dropped on.
   function add(kind: string, after: string | undefined = step?.id) {
     const ids = new Set(allSteps(draft.steps).map((s) => s.id));
@@ -272,16 +283,7 @@ export default function WorkflowEditor({
     select(id);
   }
   function remove() {
-    if (step?.review && reviewers && reviewer !== undefined) {
-      update({
-        review: {
-          ...step.review,
-          reviewers: reviewers.filter((_, i) => i !== reviewer),
-        },
-      });
-      select(step.id);
-      return;
-    }
+    if (reviewer !== undefined) return removeReviewer?.();
     if (!step) return;
     const steps = removeStep(draft.steps, step.id);
     if (typeof steps === "string") return setError(steps);
@@ -435,15 +437,6 @@ export default function WorkflowEditor({
                 ))}
               </Fragment>
             ))}
-            {reviewers && reviewers.length < 3 && (
-              <>
-                <small>In parallel</small>
-                <button onClick={addReviewer}>
-                  <KindSymbol kind="parallel" />
-                  Another reviewer
-                </button>
-              </>
-            )}
             <small>Settings</small>
             <button onClick={() => select("")}>
               <span className="cv-icon ed-settings-icon">
@@ -456,7 +449,7 @@ export default function WorkflowEditor({
             <WorkflowPicture
               picture={picture}
               editable
-              selected={step ? selected : undefined}
+              selected={reviewer !== undefined ? selected : step?.id}
               onSelectCard={(card) =>
                 select(card.role === "reviewer" ? card.id : card.step)
               }
@@ -500,6 +493,7 @@ export default function WorkflowEditor({
                 step={step}
                 index={reviewer}
                 update={update}
+                remove={removeReviewer}
               />
             ) : step ? (
               <Inspector

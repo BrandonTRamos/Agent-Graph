@@ -14,7 +14,8 @@ import type { Definition, Step } from "./definition";
 import { Expression, Fields, Mapping, variables } from "./Fields";
 import { KindSymbol } from "./symbols";
 import { modelName, providerName } from "../canvas/presentation";
-import { newReviewer, reviewerIcon, strategyNames } from "./Reviewer";
+import { reviewerIcon, strategyNames } from "./Reviewer";
+import { fitReviewers, newReviewer, reviewerCount } from "./reviewers";
 
 const kindLabels = {
   loop: "Loop",
@@ -272,7 +273,15 @@ function ReviewSetup({
         <select
           name="strategy"
           value={review.strategy}
-          onChange={(e) => change({ strategy: e.target.value })}
+          onChange={(e) =>
+            change({
+              strategy: e.target.value,
+              // The rule sets how many reviewers run.
+              ...(Array.isArray(reviewers)
+                ? { reviewers: fitReviewers(reviewers, e.target.value) }
+                : {}),
+            })
+          }
         >
           {reviewContract.inputs.properties.strategy.enum.map((value) => (
             <option key={value} value={value}>
@@ -301,8 +310,11 @@ function ReviewSetup({
       {Array.isArray(reviewers) ? (
         <>
           <small>
-            Assign two reviewers. Add a third for adjudication. Select a
-            reviewer on the canvas to edit it.
+            {reviewerCount(review.strategy) === 3
+              ? "Three reviewers; the third adjudicates."
+              : "Two reviewers."}{" "}
+            The decision rule sets how many. Select a reviewer on the canvas to
+            edit it.
           </small>
           <div className="ed-reviewers">
             {reviewers.map((reviewer, index) => {
@@ -325,7 +337,7 @@ function ReviewSetup({
               );
             })}
           </div>
-          {reviewers.length < 3 && (
+          {reviewers.length < reviewerCount(review.strategy) && (
             <button
               onClick={() => {
                 change({ reviewers: [...reviewers, newReviewer(reviewers)] });

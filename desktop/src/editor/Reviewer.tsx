@@ -11,11 +11,7 @@ export const strategyNames: Record<string, string> = {
   sequentialAdjudicated: "Sequential adjudicated",
 };
 
-const providers = [
-  ["codex", "Codex"],
-  ["claude", "Claude Code"],
-  ["agy", "Antigravity"],
-] as const;
+import { providers, reviewerCount } from "./reviewers";
 
 const efforts = ["low", "medium", "high", "xhigh"];
 
@@ -25,16 +21,6 @@ export function reviewerIcon(provider: string): Icon {
     : "agent";
 }
 
-export function newReviewer(existing: unknown[]) {
-  const used = new Set(
-    existing.map((r) =>
-      r && typeof r === "object" ? (r as Record<string, unknown>).provider : "",
-    ),
-  );
-  const provider = used.has("codex") ? "claude" : "codex";
-  return { id: provider, area: "", provider, model: "", effort: "high" };
-}
-
 type Reviewer = Record<string, unknown>;
 
 // One reviewer of a Review Step, laid out like the mockup's agent settings.
@@ -42,13 +28,17 @@ export function ReviewerInspector({
   step,
   index,
   update,
+  remove,
 }: {
   step: Step;
   index: number;
   update: (patch: Partial<Step>) => void;
+  // Absent while the rule needs every reviewer.
+  remove?: () => void;
 }) {
   const review = step.review!;
   const reviewers = review.reviewers as unknown[];
+  const count = reviewerCount(review.strategy);
   const reviewer = (reviewers[index] ?? {}) as Reviewer;
   const text = (key: string) =>
     typeof reviewer[key] === "string" ? (reviewer[key] as string) : "";
@@ -73,21 +63,24 @@ export function ReviewerInspector({
             {step.id} · {text("id") || index + 1}
           </small>
         </div>
-        <button
-          aria-label="Remove reviewer"
-          title="Remove reviewer"
-          onClick={() =>
-            update({
-              review: {
-                ...review,
-                reviewers: reviewers.filter((_, i) => i !== index),
-              },
-            })
-          }
-        >
-          <Trash2 />
-        </button>
+        {remove && (
+          <button
+            aria-label="Remove reviewer"
+            title="Remove reviewer"
+            onClick={remove}
+          >
+            <Trash2 />
+          </button>
+        )}
       </div>
+      {!remove && (
+        <small>
+          {strategyNames[review.strategy] ?? review.strategy} needs {count}{" "}
+          reviewers
+          {count === 3 ? "; the third adjudicates" : ""}. Change the decision
+          rule on the decision card to change how many.
+        </small>
+      )}
       <div className="ed-tabs">
         <button aria-pressed="true">Setup</button>
       </div>
