@@ -33,3 +33,29 @@ Run `node --test scripts/quality.test.mjs` to exercise the command in disposable
 On Linux with Node 22.24.0 and TypeScript 5.9.3 at `e2a60ff`, all ten isolated local clones passed twice without retries or working tree changes. Median wall time was 4.19 seconds cold (first check after installation) and 3.78 seconds warm (immediate repeat). The locked offline npm install took a separate median 1.57 seconds. The host shared CPU with other builds and retained its OS and npm caches.
 
 The clean run checked 43 files and printed five lines. Adding the example mismatch to the full checkout produced six lines and exit 2, with the original edit intact. Correcting it passed with 44 files. The clean checkout also passed with the Actions environment set to its actual commit.
+
+## Desktop lint and formatting
+
+After strict TypeScript, the command checks JavaScript and TypeScript under `desktop/src` and `desktop/test` with ESLint. Prettier checks the same code, CSS and HTML in both trees, source JSON, the desktop HTML entry points and the desktop package, TypeScript and ESLint configuration. Recorded JSON test data and the generated npm lockfile keep their original serialization. The checks include uncommitted files, use the locked tools and never run a fixer.
+
+| Finding | Correction |
+| --- | --- |
+| `react-hooks/rules-of-hooks` | Call Hooks at the top level of a component or custom Hook before early returns. Put conditional work inside the effect. |
+| `react-hooks/exhaustive-deps` | Include each reactive input. When an object changes identity on every update, depend on the specific fields you read. Use an Effect Event for non-reactive work that needs current values. |
+| `@typescript-eslint/no-unused-vars` | Remove an unused binding or use it. Preserve any necessary side effects. |
+| `@typescript-eslint/no-explicit-any` | Declare the actual type, or use `unknown` and narrow it before access. |
+| Prettier | Correct syntax first. To apply formatting deliberately, run `desktop/node_modules/.bin/prettier --write desktop/src/Projects.tsx` with the reported file in place of the example. Review the diff. |
+
+For full lint diagnostics, run `(cd desktop && node_modules/.bin/eslint src test)`. ESLint findings and formatting differences exit 1. A Prettier syntax error exits 2. Rerun `scripts/quality` after correcting the first failing check.
+
+### Baseline and exceptions
+
+At `cf67fd8` on Node 22.24.0, TypeScript 5.9.3 passed. With inline suppressions disabled, ESLint 10.17.0, typescript-eslint 8.76.0 and eslint-plugin-react-hooks 7.1.1 found eight dependency errors, one unused binding in the Step removal code, zero conditional Hook errors and zero explicit uses of `any`. Prettier 3.10.3 found drift only in `Projects.tsx`.
+
+Of the eight dependency findings, five were unsuppressed. The fixes preserve selection changes, timeline scrolling by event sequence, tab persistence, notification grouping and Workspace inspection across Watch frames. Three existing one-line suppressions were reviewed individually.
+
+- Inspector now derives Replay passes from the full cursor.
+- WorkflowPicture measures the latest picture with an Effect Event while retaining the reader's viewport.
+- The one remaining exception is Inspector's graph layout memo. The Run ID keys the component and its Run Snapshot is frozen. The serialized definition or synthetic Step shape invalidates layout. Depending on the entire Run would lay out every card again on each Watch frame.
+
+At `2fbeff7`, local and simulated Actions checks passed on 43 strict TypeScript, 51 ESLint and 66 Prettier targets. Agent Graph Linux runs the paired violation and correction fixtures through `node --test scripts/quality.test.mjs`. Its existing `node --test desktop/test/*.test.ts` step also runs the React regressions in `effects.test.ts` against a simulated DOM and Tauri IPC boundary. The four regression tests passed ten isolated local runs without retries.
