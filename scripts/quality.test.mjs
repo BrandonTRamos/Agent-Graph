@@ -354,3 +354,14 @@ test("desktop checks select tracked and new files, omitting ignored drafts and d
   assert.match(result.report, /Prettier \(6 files\)/);
   assert.equal(readFileSync(path("desktop/src/ignored.ts"), "utf8"), draft);
 });
+
+test("Git filtering does not hide missing explicit TypeScript inputs", (t) => {
+  const { run, write } = project(t);
+  write(
+    "desktop/tsconfig.json",
+    '{"compilerOptions":{"skipLibCheck":true},"files":["src/demo.ts","src/missing.ts"]}',
+  );
+  const result = run();
+  assert.equal(result.status, 2, result.output);
+  assert.match(result.report, /TS6053/);
+});

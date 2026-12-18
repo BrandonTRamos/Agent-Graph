@@ -4,6 +4,7 @@ import { relative } from "node:path";
 export async function typescript() {
   const { default: ts } = await import("../../desktop/node_modules/typescript/lib/typescript.js");
   verifyVersion("typescript", ts.version);
+  const selected = new Set(desktopFiles());
   const config = ts.getParsedCommandLineOfConfigFile(
     "desktop/tsconfig.json",
     {
@@ -13,18 +14,22 @@ export async function typescript() {
       listFilesOnly: false,
       traceResolution: false,
     },
-    { ...ts.sys, onUnRecoverableConfigFileDiagnostic() {} },
+    {
+      ...ts.sys,
+      onUnRecoverableConfigFileDiagnostic() {},
+      // Filter discovery only. Explicit inputs and imports still need to resolve.
+      readDirectory(...args) {
+        return ts.sys.readDirectory(...args).filter((file) => {
+          const path = relative(process.cwd(), file);
+          return !/^desktop\/(src|test)\//.test(path) || selected.has(path);
+        });
+      },
+    },
   );
   if (!config) return { status: 78, setup: "Restore a readable desktop/tsconfig.json." };
-  const selected = new Set(desktopFiles());
-  // Only narrow discovery. Imported dependencies still participate in type checking.
-  const rootNames = config.fileNames.filter((file) => {
-    const path = relative(process.cwd(), file);
-    return !/^desktop\/(src|test)\//.test(path) || selected.has(path);
-  });
   const program = ts.createProgram({
     ...config,
-    rootNames,
+    rootNames: config.fileNames,
     configFileParsingDiagnostics: config.errors,
   });
   const sources = [...selected].filter(
