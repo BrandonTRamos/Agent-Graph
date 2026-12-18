@@ -398,6 +398,17 @@ async fn human_gate_rejection_blocks_merge_and_retry_rechecks_then_reconciles_lo
 
 #[tokio::test]
 async fn publishes_exact_private_commit_and_recovers_one_pull_after_lost_reply() {
+    publish_after_refusal(false).await;
+}
+
+#[tokio::test]
+async fn first_publication_observes_a_matching_pull_another_actor_opened() {
+    // #66 characterization only. The simulated actor creates PR 8 after the
+    // push. No open request from this Run and no merge are permitted here.
+    publish_after_refusal(true).await;
+}
+
+async fn publish_after_refusal(foreign: bool) {
     let remote = TempDir::new().unwrap();
     let server = remote.path().to_owned();
     let mut pr = None;
@@ -405,6 +416,10 @@ async fn publishes_exact_private_commit_and_recovers_one_pull_after_lost_reply()
         "POST /test/demo.git/git-receive-pack"=>{
             let report=receive_pack(&server,data);
             if report.contains("ng refs/heads/agent-graph/test ") { return ok(json!(report)); }
+            if foreign {
+                let read=|name:&str|git(&server, &["rev-parse", name]);
+                pr=Some(json!({"number":8,"state":"open","title":"Another actor","head":{"sha":read("agent-graph/test"),"ref":"agent-graph/test","repo":{"full_name":"test/demo"}},"base":{"sha":read("main"),"ref":"main"}}));
+            }
             None
         }
         s if s.starts_with("GET /repos/test/demo/git/ref/heads/")=>{
@@ -454,7 +469,11 @@ async fn publishes_exact_private_commit_and_recovers_one_pull_after_lost_reply()
     request(&f.state, json!({"op":"retry","id":rejected["id"]})).await;
     let run = f.done().await;
     assert_eq!(run["status"], "succeeded", "{run}");
-    assert_eq!(run["steps"][0]["attempts"][1]["outputs"]["pull"], 7);
+    let published = &run["steps"][0]["attempts"][1]["outputs"];
+    // Today a matching pull is adopted. #66 owns changing this assertion
+    // to a refusal without breaking the lost-response path for PR 7.
+    assert_eq!(published["pull"], if foreign { 8 } else { 7 });
+    assert_eq!(published["head"], head);
     assert_eq!(
         git(&remote, &["rev-parse", "refs/heads/agent-graph/test"]),
         head
