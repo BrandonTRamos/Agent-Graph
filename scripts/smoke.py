@@ -230,10 +230,13 @@ def smoke(home):
 if __name__ == "__main__":
     import sys
 
+    if not __debug__:
+        sys.exit("The installed checks require Python assertions.")
     with tempfile.TemporaryDirectory() as directory:
         if sys.argv[1:] == ["--benchmark"]:
             from benchmark import benchmark
             benchmark(Path(directory))
+            print("Installed benchmark passed")
         else:
             assert not sys.argv[1:], "Usage: scripts/smoke.sh [--benchmark]"
             smoke(Path(directory))

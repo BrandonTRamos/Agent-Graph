@@ -1,0 +1,59 @@
+import { execFileSync } from "node:child_process";
+import { join } from "node:path";
+
+import {rustSuites} from "./rust.mjs";
+let rust;
+const here=import.meta.dirname;
+export function git(...args){
+  return execFileSync("git",["--no-optional-locks",...args],{encoding:"utf8",stdio:"pipe",timeout:10000});
+}
+
+async function nodeSuite(files,command){
+  const shards=[];
+  for(const file of files){
+    const names=JSON.parse(await command([process.execPath,join(here,"node-list.mjs"),file]));
+    const id=name=>file+"#"+name;
+    shards.push({ids:names.map(id),async run(){
+      const output=await command([process.execPath,"--test","--test-reporter="+join(here,"node-report.mjs"),file],[0,1]);
+      const {rows,counts,summary,signal,exit}=JSON.parse(output);
+      if(signal||exit)throw Object.assign(Error(),{signal,exit});
+      if(!summary||summary.tests!==rows.length)throw Error();
+      if(counts.tests!==rows.length || counts.cancelled) throw Error();
+      return rows.map(([name,status])=>[id(name),status]);
+    }});
+  }
+  return shards;
+}
+
+// The installed harness has two entry points and no test-name filter.
+const programs={
+  installed:[["sh","scripts/smoke.sh"],"Installed desktop smoke passed"],
+  benchmark:[["sh","scripts/smoke.sh","--benchmark"],"Installed benchmark passed"],
+  canvas:[[process.execPath,"scripts/canvas_interactions.mjs"],"Canvas interactions passed"],
+};
+export const groups={delivery:120,desktop:120,python:60,quality:900,api:900,service:1200,sdk:3600,canvas:300,installed:900,benchmark:300};
+export async function discover(group,command){
+  if(Object.hasOwn(programs,group)){
+    const [argv,marker]=programs[group];
+    const id=argv.slice(1).join(" ");
+    if(!git("ls-files","--error-unmatch","--",argv[1]))throw Error();
+    return [{ids:[id],async run(){
+      const output=await command(argv);
+      if(output.split("\n").filter(line=>line===marker).length!==1)throw Error();
+      return [[id,"passed"]];
+    }}];
+  }
+  if(["api","service","sdk"].includes(group)){
+    rust??=await rustSuites(command);
+    return rust[group];
+  }
+  if(group==="python"){
+    const runner=["python3","-B",join(here,"unittest-runner.py")];
+    return [{ids:JSON.parse(await command([...runner,"list"])),
+      run:async()=>JSON.parse(await command([...runner,"run"],[0,1]))}];
+  }
+  const files=git("ls-files","-z").split("\0").filter(f=>/\.(?:test|spec)\.[cm]?[jt]s$/.test(f));
+  const assigned=file=>file.startsWith("desktop/")?"desktop":
+    file==="scripts/quality.test.mjs"?"quality":"delivery";
+  return nodeSuite(files.filter(f=>assigned(f)===group),command);
+}

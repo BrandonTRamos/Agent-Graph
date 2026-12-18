@@ -505,6 +505,27 @@ async fn run_loop(f: &Fixture, steps: Value) -> Value {
 }
 
 #[tokio::test]
+async fn test_command_can_bind_results_to_the_frozen_run_and_each_iteration() {
+    let f = Fixture::new().await;
+    let mut check = step(r#"echo "$AG_TEST_CONTEXT""#);
+    check["command"]["environment"]["AG_TEST_CONTEXT"] = json!("service-v1");
+    check["next"] = json!([{"to":"repeat","when":{"ref":"loop.index","equals":1}}]);
+    run_loop(&f, json!([check])).await;
+    let run = f.done().await;
+    assert_eq!(run["status"], "succeeded", "{run}");
+    for i in 1..=2 {
+        let attempt = &run["steps"][0]["iterations"][i - 1]["steps"][0]["attempts"][0];
+        let context: Value =
+            serde_json::from_str(attempt["outputs"]["stdout"].as_str().unwrap()).unwrap();
+        assert_eq!(
+            context,
+            json!({"workflow":run["snapshot"]["revision"], "run":run["id"],
+                   "iteration":i, "attempt":1, "step":"check"})
+        );
+    }
+}
+
+#[tokio::test]
 async fn loop_commands_share_only_the_private_workspace() {
     let f = Fixture::new().await;
     let mut write = step("echo pass >> log");

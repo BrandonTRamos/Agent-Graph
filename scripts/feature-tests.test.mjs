@@ -1,0 +1,247 @@
+import assert from "node:assert/strict";
+import { execFileSync, spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import test from "node:test";
+
+const script = join(import.meta.dirname, "feature-tests.mjs");
+const context = {workflow:"a".repeat(64), run:17, iteration:2, attempt:3, step:"test"};
+function project(t) {
+  const scratch = mkdtempSync(join(tmpdir(),"candidate-"));
+  t.after(()=>rmSync(scratch,{recursive:true,force:true}));
+  const cwd = join(scratch,"repo");
+  mkdirSync(join(cwd,"desktop/test"),{recursive:true});
+  mkdirSync(join(cwd,"scripts"));
+  const git = (...args)=>execFileSync("git",["-c","user.name=Test","-c","user.email=test@example.org",...args],{cwd,encoding:"utf8"}).trim();
+  git("init","-q","--template=");
+  const write = (file,data)=>writeFileSync(join(cwd,file),data);
+  const suite = (code, file="sample")=>write("desktop/test/"+file+".test.mjs", 'import test from "node:test"; import assert from "node:assert/strict"; '+code);
+  suite('test("sum",()=>assert.equal(2+2,4));');
+  const inventory = JSON.stringify({desktop:["desktop/test/sample.test.mjs#sum"]});
+  write("scripts/test-inventory.json", inventory);
+  const commit = ()=>{
+    git("add",".");
+    git("commit","-qm","fixture");
+    return git("rev-parse","HEAD");
+  };
+  const run = (options={},args=[])=>{
+    const env = {...process.env, TMPDIR:scratch, AG_HEAD:git("rev-parse","HEAD"),
+      AG_TEST_CONTEXT:JSON.stringify(context), AG_TEST_GROUPS:"desktop",
+      AG_TEST_INVENTORY:createHash("sha256").update(inventory).digest("hex"), ...options};
+    delete env.NODE_TEST_CONTEXT;
+    const result = spawnSync(process.execPath,[script,...args],{cwd,env,encoding:"utf8"});
+    assert.equal(result.stderr,"");
+    const file = result.stdout.match(/^Evidence (.+)$/m)?.[1];
+    assert.ok(file?.startsWith(scratch+"/"),result.stdout);
+    assert.equal(statSync(file).mode&0o777,0o600);
+    const saved = readFileSync(file,"utf8");
+    assert.doesNotMatch(result.stdout+saved,/planted-private/);
+    return {status:result.status, output:result.stdout, report:JSON.parse(saved)};
+  };
+  return {suite,commit,run,write,cwd};
+}
+
+test("a fresh Command includes newly registered tests and binds a clean result to this Attempt",t=>{
+  const {suite,commit,run}=project(t);
+  suite('test("new",()=>{});',"extra");
+  const head=commit();
+  const result=run();
+  assert.equal(result.status,0,result.output);
+  assert.match(result.output,/PASS desktop 2\/2/);
+  assert.deepEqual(result.report.context,{...context,head});
+  assert.equal(result.report.groups[0].passed.length,2);
+  assert.notEqual(result.report.nonce,run().report.nonce);
+});
+
+test("a real failed assertion requests repair with a replay ID and no captured values",t=>{
+  const {suite,commit,run}=project(t);
+  suite('test("sum",()=>assert.equal(2+2,5,"planted-private"));');
+  commit();
+  const {status,output,report}=run();
+  assert.equal(status,42,output);
+  assert.match(output,/FAIL desktop 0\/1 .*exit=1.*replay=[a-f0-9]{16}/);
+  assert.match(output,/node scripts\/feature-tests.mjs --local desktop/);
+  assert.equal(report.groups[0].failed.length,1);
+  suite('test("sum",()=>assert.equal(2+2,4));');
+  commit();
+  assert.equal(run().status,0);
+});
+
+test("removing a suite or rewriting its reviewed minimum inventory blocks the Command",t=>{
+  const {suite,commit,run,write,cwd}=project(t);
+  suite('test("new",()=>{});',"extra");
+  commit();
+  rmSync(join(cwd,"desktop/test/sample.test.mjs"));
+  commit();
+  const result=run();
+  assert.equal(result.status,78,result.output);
+  assert.match(result.output,/inventory/);
+  write("scripts/test-inventory.json",'{"desktop":["desktop/test/extra.test.mjs#new"]}');
+  commit();
+  assert.equal(run().status,78);
+});
+
+test("an unexpected skip is incomplete even when Node exits zero",t=>{
+  const {suite,commit,run}=project(t);
+  suite('test.skip("sum",()=>{});');
+  commit();
+  const result=run();
+  assert.equal(result.status,78,result.output);
+  assert.equal(result.report.groups[0].skipped.length,1);
+  assert.equal(result.report.groups[0].executed.length,0);
+});
+
+test("a fresh complete report is required for every independently planned shard",async t=>{
+  const {commit,run}=project(t);
+  commit();
+  const {report}=run();
+  const {verify}=await import("./feature-tests/contract.mjs");
+  const plan={context:report.context,nonce:report.nonce,expected:{desktop:report.groups[0].expected}};
+  const bytes=JSON.stringify(report);
+  assert.equal(verify(plan,bytes),0);
+  assert.equal(verify({...plan,expected:{...plan.expected,service:["b".repeat(64)]}},bytes),78);
+  assert.equal(verify({...plan,nonce:run().report.nonce},bytes),78);
+  for(const key of ["workflow","run","iteration","attempt","step","head"])
+    assert.equal(verify({...plan,context:{...plan.context,[key]:"other"}},bytes),78);
+  assert.equal(verify(plan,bytes.slice(0,-1)),78);
+  assert.equal(verify(plan,'{"groups":[],'+bytes.slice(1)),78);
+  for(const change of [
+    g=>g.passed.push(...g.passed),g=>g.failed.push(...g.passed),g=>g.executed.pop(),
+    g=>g.expected.pop(),g=>g.ignored.push(...g.passed),g=>g.signal="SIGTERM",
+    g=>g.durationMs=-1,g=>g.exit=1,
+  ]){
+    const bad=structuredClone(report);
+    change(bad.groups[0]);
+    assert.equal(verify(plan,JSON.stringify(bad)),78);
+  }
+  report.groups.push(report.groups[0]);
+  assert.equal(verify(plan,JSON.stringify(report)),78);
+});
+
+test("a clean checkout must match the reported head both before and after a failing assertion",t=>{
+  const {suite,commit,run,write}=project(t);
+  suite('import {writeFileSync} from "node:fs";test("sum",()=>{writeFileSync("changed","planted-private");assert.fail()});');
+  commit();
+  assert.equal(run({AG_HEAD:"0".repeat(40)}).status,78);
+  const changed=run();
+  assert.equal(changed.status,78,changed.output);
+  assert.match(changed.output,/checkout/);
+  assert.equal(changed.report.groups[0].exit,1);
+  write("changed","dirty");
+  assert.equal(run().report.groups.length,0);
+});
+
+test("a zero exit without results or interruption never advances",t=>{
+  const {suite,commit,run}=project(t);
+  suite('test("sum",()=>process.exit(0));');
+  commit();
+  const empty=run();
+  assert.equal(empty.status,78,empty.output);
+  assert.doesNotMatch(empty.output,/PASS/);
+  suite('test("sum",()=>process.kill(process.pid,"SIGTERM"));');
+  commit();
+  const stopped=run();
+  assert.equal(stopped.status,78,stopped.output);
+  assert.match(stopped.output,/SIGTERM/);
+});
+
+test("a focused replay can select a shard but zero matches stop",t=>{
+  const {commit,run}=project(t);
+  commit();
+  const selected=run({},["--local","desktop","sample"]);
+  assert.equal(selected.status,0,selected.output);
+  assert.match(selected.output,/LOCAL/);
+  const empty=run({},["--local","desktop","absent"]);
+  assert.equal(empty.status,78,empty.output);
+  assert.match(empty.output,/zero matches/);
+});
+
+test("untrusted context, flags and group names cannot inject output or replace frozen pins",t=>{
+  const {commit,run}=project(t);
+  commit();
+  for(const options of [
+    {AG_TEST_CONTEXT:'{"run":"planted-private"}'},
+    {AG_TEST_CONTEXT:"{}"},
+    {AG_TEST_GROUPS:"desktop,planted-private"},
+    {AG_TEST_GROUPS:"desktop,desktop"},
+    {AG_HEAD:"planted-private"},
+    {AG_TEST_INVENTORY:""},
+  ])assert.equal(run(options).status,78);
+});
+
+test("inventory uses live registration and unittest discovery, including new script suites",t=>{
+  const {suite,write,commit,cwd}=project(t);
+  suite('for (const n of [1,2]) test("case "+n,()=>assert.fail());');
+  write("scripts/new.test.mjs",'import test from "node:test";test("extra",()=>{});');
+  write("scripts/test_new.py","import unittest\nclass Checks(unittest.TestCase):\n def test_more(self): self.fail()\n");
+  commit();
+  const output=execFileSync(process.execPath,[script,"--list","desktop,delivery,python"],{cwd,encoding:"utf8",env:{...process.env,TMPDIR:join(cwd,"..")}});
+  const inventory=JSON.parse(readFileSync(output.trim(),"utf8"));
+  assert.deepEqual(inventory,{
+    desktop:["desktop/test/sample.test.mjs#case 1","desktop/test/sample.test.mjs#case 2"],
+    delivery:["scripts/new.test.mjs#extra"],python:["test_new.Checks.test_more"]
+  });
+});
+
+test("Cargo discovers test binaries and doctests and refuses an unassigned ignore",t=>{
+  const {write,commit,cwd}=project(t);
+  mkdirSync(join(cwd,"service/src"),{recursive:true});
+  write("Cargo.toml",'[workspace]\nmembers=["service"]\nresolver="2"\n');
+  write("service/Cargo.toml",'[package]\nname="fixture"\nversion="0.1.0"\nedition="2024"\n');
+  write("service/src/lib.rs",'/// ```\n/// assert!(true);\n/// ```\npub fn x(){}\n#[test] fn first(){}');
+  execFileSync("cargo",["generate-lockfile","--offline"],{cwd});
+  commit();
+  const list=()=>spawnSync(process.execPath,[script,"--list","service"],{cwd,encoding:"utf8",env:{...process.env,TMPDIR:join(cwd,".."),CARGO_TARGET_DIR:join(cwd,"../target")}});
+  const current=list();
+  assert.equal(current.status,0,current.stdout);
+  const inventory=JSON.parse(readFileSync(current.stdout.trim(),"utf8"));
+  assert.equal(inventory.service.length,2);
+  assert.ok(inventory.service.some(id=>id.endsWith("#first")));
+  write("service/src/lib.rs","#[test] #[ignore] fn first(){}");
+  commit();
+  assert.equal(list().status,78);
+});
+
+test("installed-client shards require their own completion marker",t=>{
+  const {write,commit,run}=project(t);
+  const inventory=JSON.stringify({installed:["scripts/smoke.sh"]});
+  write("scripts/test-inventory.json",inventory);
+  const env={AG_TEST_INVENTORY:createHash("sha256").update(inventory).digest("hex"),AG_TEST_GROUPS:"installed"};
+  write("scripts/smoke.sh","echo planted-private\n");
+  commit();
+  assert.equal(run(env).status,78);
+  write("scripts/smoke.sh","echo 'Installed desktop smoke passed'\n");
+  commit();
+  assert.equal(run(env).status,0);
+});
+
+test("a failed shard stays failed even when the next shard passes",t=>{
+  const {suite,commit,run}=project(t);
+  suite('test("one",()=>assert.fail("planted-private"));',"a");
+  commit();
+  const result=run();
+  assert.equal(result.status,42,result.output);
+  assert.equal(result.report.groups[0].exit,1);
+  assert.equal(result.report.groups[0].passed.length,1);
+});
+
+test("an overlong discovery stream is bounded and never promoted to evidence",t=>{
+  const {suite,commit,run}=project(t);
+  suite('console.log("planted-private".repeat(400000)); test("sum",()=>{});');
+  commit();
+  const result=run();
+  assert.equal(result.status,78,result.output);
+  assert.match(result.output,/output limit/);
+  assert.ok(result.output.length<1000);
+});
+
+test("the frozen Run tests Command pins every reviewed group and inventory digest",()=>{
+  const workflow=JSON.parse(readFileSync(".agent-graph/workflows/implement-feature.workflow.json","utf8"));
+  const command=workflow.steps.find(s=>s.id==="deliver").loop.steps.find(s=>s.id==="test").command;
+  const inventory=readFileSync("scripts/test-inventory.json");
+  assert.equal(command.environment.AG_TEST_CONTEXT,"service-v1");
+  assert.equal(command.environment.AG_TEST_INVENTORY,createHash("sha256").update(inventory).digest("hex"));
+  assert.deepEqual(command.environment.AG_TEST_GROUPS.split(","),Object.keys(JSON.parse(inventory)));
+});
