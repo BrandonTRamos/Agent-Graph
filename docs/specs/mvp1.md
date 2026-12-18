@@ -14,7 +14,7 @@ Ship an installable Linux desktop app and an independent local service. A person
 
 ### Reference Workflow — Issue to PR
 
-Ship an editable example using ordinary Steps and a reusable **Multi-Agent Review** Subworkflow. The name matches the design studies. The delivery path continues through deployment verification.
+Ship an editable example in one Workflow file using ordinary Steps and a **Multi-Agent Review** Step. The name matches the design studies. The delivery path continues through deployment verification.
 
 | Phase | What the user sees | What allows progress |
 | --- | --- | --- |
@@ -40,7 +40,7 @@ The example can use Antigravity CLI for implementation or fixes. Provider assign
 5. As a Workflow author, I want file, visual and MCP edits to preserve one another's settings and layout, so that I can switch editors safely.
 6. As a Workflow author, I want inline and shared Markdown Prompts with a list of affected Workflows, so that I understand the impact of editing instructions.
 7. As a Workflow author, I want typed input forms, output references, autocomplete and validation, so that I can catch missing values before execution.
-8. As a Workflow author, I want to compose Subworkflows and isolated TypeScript computations, so that I can reuse logic while keeping routing visible.
+8. As a Workflow author, I want inline Loops and isolated TypeScript computations in one file, so that I can repeat work while keeping routing visible.
 9. As a Workflow author, I want conditions and bounded Loops with previous results, so that I can automate repeated fixes without running indefinitely.
 10. As an authoring agent, I want to discover, inspect, create, edit and validate Workflows through MCP, so that I can prepare automation without permission to execute it.
 
@@ -104,8 +104,8 @@ The numbers below refer to Agent Graph's architecture decisions. They establish 
 ### Definitions and execution · ADRs 0005–0012, 0017, 0019, 0023
 
 - One declarative `.workflow.json` definition and JSON Schema serve all editors. Preserve layout, prompts, links, references and conditions across round trips. Detect conflicting edits before overwriting a newer revision. Keep graph control flow declarative. Execute custom TypeScript only inside an isolated Step.
-- Validate graph structure, explicit Loop boundaries, direct and indirect Subworkflow cycles, typed inputs and availability of referenced outputs before execution. Require a guard or compatible fallback wherever a path can omit a value. Validate each result before it reaches a consumer.
-- Resolve Global and Project Workflows recursively into the immutable Run Snapshot, including every referenced Prompt and custom script. Bind approval to the execution content captured for the Run. A retry of the original Run uses its snapshot. A new Run captures current definitions.
+- Validate graph structure, explicit Loop boundaries, typed inputs and availability of referenced outputs before execution. Require a guard or compatible fallback wherever a path can omit a value. Validate each result before it reaches a consumer.
+- Capture the Workflow file into the immutable Run Snapshot, including its Loop bodies and every referenced Prompt and custom script. A Workflow never calls another Workflow ([ADR 0025](../adr/0025-one-file-per-workflow.md)). Bind approval to the execution content captured for the Run. A retry of the original Run uses its snapshot. A new Run captures current definitions.
 - Keep current, immediately previous and ordered historical Iteration outputs distinct. A skipped Step yields no current value. A retry creates a new Attempt within the same Iteration. Default to five Iterations. A normal exit on the fifth succeeds. A requested sixth pauses unless the author selected failure or a fallback branch.
 - Manual, agent, scheduled, GitHub, webhook and Workflow event Triggers share input mapping, validation and authorization. Within each overlap group support parallel, queue, skip and replace. Replacement waits for safe cancellation.
 - Support fixed branches and a branch per runtime collection item. Bound concurrency, collect attributed results and enforce each Dependency's milestone. By default continue independent branches and block unmet dependents. Also support fail fast and pause all. Reevaluate eligibility after recovery.

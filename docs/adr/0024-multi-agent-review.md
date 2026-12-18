@@ -1,6 +1,6 @@
-# Combine code reviews in a reusable subworkflow
+# Combine code reviews in one review step
 
-Multi-Agent Review accepts a repository, base and head commit IDs, reviewer assignments, and a review strategy. The parent workflow receives a combined verdict and attributed findings. Keeping the individual reviews makes disagreements inspectable and lets the fix agent trace a finding back to its evidence.
+Multi-Agent Review is a built-in step. It accepts a repository, base and head commit IDs, reviewer assignments written as a literal list in the step, and a review strategy. Later steps in the same workflow receive a combined verdict and attributed findings. Keeping the individual reviews makes disagreements inspectable and lets the fix agent trace a finding back to its evidence.
 
 ## Review strategies
 
@@ -17,7 +17,7 @@ Specialization controls what reviewers examine. Sequential review controls when 
 
 1. Pin the base and head for the round. Start each reviewer in a fresh, read-only session, including when the same provider implemented the change. Parallel reviewers receive the same diff without each other's findings.
 2. Collect [validated outputs](0011-typed-inputs-and-outputs.md) with reviewer, revision, verdict, and findings. Each finding identifies its location, severity, and evidence. Keep a failed, missing, malformed, or stale response pending for [recovery](0018-step-failure-recovery.md). It counts as neither approval nor a request for changes.
-3. Evaluate the required reports. Return the verdict, findings, and rationale. Approval advances to the parent's next step, subject to [human gates](0013-agent-run-permissions.md) and required GitHub checks and reviews.
+3. Evaluate the required reports. Return the verdict, findings, and rationale. Approval advances to the review step's next step, subject to [human gates](0013-agent-run-permissions.md) and required GitHub checks and reviews.
 4. A request for changes routes findings to the fix agent. Test the new commit and start a fresh round within the [loop limit](0006-declarative-workflow-graphs.md#loop-limits). Preserve earlier rounds for inspection. Never carry approval to a changed head.
 
 ## Example

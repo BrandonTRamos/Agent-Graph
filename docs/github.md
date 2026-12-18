@@ -19,7 +19,7 @@ The service reads a private JSON array from `$XDG_STATE_HOME/agent-graph/github.
 
 Use the exact GitHub name and a dedicated fine-grained token limited to that repository. Grant read access for metadata, contents, checks, commit statuses, Actions, deployments, issues and pull requests as needed. For writes enable Maintainer on the Host and grant the corresponding write permissions for contents, issues and pull requests. Use an identity without repository rule bypass. Tokens never belong in Workflow files, command arguments or the service environment. The service supplies credentials only to its built-in HTTPS client. Restricted commands have no access to that client or state directory. Full access exposes Host files and must be authorized separately.
 
-The grant applies to approved Workflows running in that Project, including reached Subworkflows. Use Approve on change or Approve every run for untrusted editors. Inspect the resolved inputs as well as the execution diff. A Trusted Workflow can use the granted operations without a new execution review.
+The grant applies to approved Workflows running in that Project. Use Approve on change or Approve every run for untrusted editors. Inspect the resolved inputs as well as the execution diff. A Trusted Workflow can use the granted operations without a new execution review.
 
 ## Operations
 

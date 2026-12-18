@@ -28,12 +28,12 @@ Only a human can change a workflow's trust level. It governs approval to start a
 | Approve on change (default) | Once per revision that affects execution. |
 | Approve every run | Before each run, even if the definition is unchanged. |
 
-## Nested workflows
+## Loops
 
-The coordinator checks each subworkflow's own trust level when execution reaches the call, at every nesting depth. Parent approval cannot satisfy a child's approval requirement. A skipped branch triggers no child approval request. If a loop invokes an “Approve every run” subworkflow multiple times, each invocation requires fresh approval before it starts.
+A workflow is one file ([ADR 0025](0025-one-file-per-workflow.md)), so one approval covers every step, including the steps inside loops. A human gate or full access request on a step inside a loop asks on every pass that reaches it.
 
 ## Renewing approval
 
-When a workflow requires approval, any change that affects execution requires fresh approval for the changed version. This includes graph logic, step configuration, prompts, scripts, and dependencies of nested subworkflows at every depth. Changes limited to presentation, such as moving steps on the canvas or editing a display-only description, preserve approval.
+When a workflow requires approval, any change that affects execution requires fresh approval for the changed version. This includes graph logic, step configuration including loop bodies, prompts, and scripts. Changes limited to presentation, such as moving steps on the canvas or editing a display-only description, preserve approval.
 
-Before requesting renewed approval, show a diff against the previously approved version. Include changes in referenced files and nested workflows even when the parent workflow file is unchanged.
+Before requesting renewed approval, show a diff against the previously approved version. Include changes in referenced files even when the workflow file is unchanged.
