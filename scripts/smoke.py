@@ -126,7 +126,7 @@ def check_project_picker(app, home):
     app.expect("Global · repeat.workflow.json")
 
 
-def smoke(home, isolation=False, editor=False):
+def smoke(home, isolation=False, editor=False, visual=None):
     env = dict(os.environ, HOME=str(home), XDG_STATE_HOME=str(home / ".local/state"),
                XDG_DATA_HOME=str(home / ".local/share"), XDG_CONFIG_HOME=str(home / ".config"),
                XDG_CACHE_HOME=str(home / ".cache"), TAURI_WEBVIEW_AUTOMATION="true")
@@ -157,6 +157,15 @@ def smoke(home, isolation=False, editor=False):
             app = Desktop(port, binaries / "agent-graph", driver.pid)
             app.launch()
             app.expect("Connected", "Dashboard")
+            if visual:
+                visual.editor(app, home)
+                app.close()
+                service.terminate()
+                service.wait(timeout=5)
+                socket_path = home / ".local/state/agent-graph/control.sock"
+                socket_path.unlink(missing_ok=True)
+                asyncio.run(visual.watch(app, socket_path))
+                return
             if isolation:
                 from benchmark import resources
                 assert resources(service.pid)["Pss"] > 0
@@ -255,6 +264,11 @@ if __name__ == "__main__":
             from benchmark import benchmark
             benchmark(Path(directory))
             print("Installed benchmark passed")
+        elif sys.argv[1:] == ["--visual"] or (len(sys.argv) == 3 and sys.argv[1] == "--visual-proposals"):
+            from visual.capture import Gallery
+            gallery = Gallery(Path(sys.argv[2]) if len(sys.argv) == 3 else None)
+            smoke(Path(directory), visual=gallery)
+            gallery.finish()
         elif sys.argv[1:] == ["--isolation"]:
             smoke(Path(directory), isolation=True)
             print("Isolation probe complete")

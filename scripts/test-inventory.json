@@ -55,7 +55,9 @@
     "scripts/fuzz.test.mjs#an empty fuzz corpus cannot qualify",
     "scripts/fuzz.test.mjs#the candidate runner requires a reviewed fixed and generated plan for every fuzz target",
     "scripts/fuzz.test.mjs#zero generated examples cannot qualify",
-    "scripts/stress.test.mjs#stress requires both schedules and rejects serialized, skipped and incomplete results"
+    "scripts/stress.test.mjs#stress requires both schedules and rejects serialized, skipped and incomplete results",
+    "scripts/visual.test.mjs#a visual repair preserves a bounded inspectable crop after Command teardown",
+    "scripts/visual.test.mjs#visual evidence requires each measured frame and blocks unexplained differences"
   ],
   "desktop": [
     "desktop/test/definition.test.ts#a fallback to a removed Step follows it onward",
@@ -657,6 +659,14 @@
   ],
   "installed": [
     "scripts/smoke.sh#production+ready+keyboard+save+reopen+reconnect+gate+conflict+connect+correction+mcp+disconnected+watch+replay+layout+notifications+review"
+  ],
+  "visual": [
+    "webkit-v1/edit@4f410087577e0748c7a8ef3572a17a25572d4bd87ca471d83618e50d8412a974",
+    "webkit-v1/failure@ca62e42aaa69674e222c9bcbec527fd77db42344b216ae469ff3c566bfbfc8a5",
+    "webkit-v1/gate@8a9db17e479619cf08f0af6b40ea2e6294ebb042e5c4471346d5672ea6cfce9b",
+    "webkit-v1/large@c8a7205a9734cab32ecc7e38490c61badf1ef893077d8f0032f718db41c4ac9e",
+    "webkit-v1/replay@9e46d7099069df932fb60b84f8dbb8594e6650687370c5b666897d5e60b3c60f",
+    "webkit-v1/reviews@4bbb7e9409b8506875963dbc35122dfc9bfbf6ff02887b144ca69a4d53cfc885"
   ],
   "benchmark": [
     "scripts/smoke.sh --benchmark"

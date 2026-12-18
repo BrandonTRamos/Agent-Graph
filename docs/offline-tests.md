@@ -44,6 +44,8 @@ A transient user scope caps each invocation at eight CPUs, 32 GiB resident memor
 
 The suite runner's `--isolated` mode saves the discovery plan separately. Before teardown the embedded launcher checks the inventory, clean checkout, digest, context, plan and report and emits bounded summaries. Require exit 0 plus verified evidence for advancement. Exit 42 carries REPAIR lines for confirmed failures. Setup failures, missing prerequisites, signals, timeouts, absent reports and other exits stop. The candidate still controls its own tests and can falsify evidence. Review those sources. Neither the pin nor the report is an attestation of test quality.
 
+For the visual retention exercise, run the acceptance command above with `PROBE_ONLY=visual` and `CARGO_TARGET_DIR` pointing at the private release builds. The fixture commits those four binaries to its disposable local clone, shifts the return rail and requires exit 42. It reconnects after teardown and reconstructs the expected, actual and difference crops from the saved Attempt. See [Visual comparisons](visual-tests.md).
+
 ## Local acceptance evidence
 
 Measured on a shared x86-64 Linux Host with disposable state. Timings include other jobs competing for resources and are observations, not performance thresholds.

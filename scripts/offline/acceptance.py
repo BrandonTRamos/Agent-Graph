@@ -59,7 +59,8 @@ async def finished(run_id):
                     attempt = run['steps'][0]['attempts'][0]
                     assert 'outputs' in attempt, attempt
                     result = attempt['outputs']
-                    print(run['status'], result, flush=True)
+                    print(run['status'], {**result, 'stdout': '\n'.join(
+                        line for line in result['stdout'].splitlines() if not line.startswith('Pixels-v1 '))}, flush=True)
                     return result
     raise AssertionError('Watch closed')
 
@@ -120,6 +121,35 @@ async def verdicts():
     inventory.write_bytes(original)
     cases.rename(root / 'verdict-cases')
     (root / 'original-cases').rename(cases)
+
+
+async def visual():
+    # The exercise uses only the trusted, prebuilt release in a disposable clone.
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'visual'))
+    from calibrate import inject, restore
+    release = Path(os.environ['CARGO_TARGET_DIR']).resolve() / 'release'
+    staged = repo / 'scripts/visual/release'
+    staged.mkdir()
+    for binary in ['agent-graph', 'agent-graph-service', 'agent-graph-mcp', 'agent-graph-test']:
+        shutil.copy(release / binary, staged)
+    inject(repo, 'rail')
+    inventory = repo / 'scripts/test-inventory.json'
+    inventory.write_text(json.dumps(dict(visual=json.loads(inventory.read_bytes())['visual'])))
+    (repo / 'scripts/offline/run.sh').write_text(
+        'mkdir /tmp/.X11-unix || exit 78\nexport CARGO_TARGET_DIR="$PWD/scripts/visual"\n'
+        'exec node scripts/feature-tests.mjs --isolated\n')
+    env = dict(AG_HEAD=commit(), AG_TEST_CONTEXT='service-v1', AG_TEST_GROUPS='visual',
+               AG_TEST_INVENTORY=hashlib.sha256(inventory.read_bytes()).hexdigest())
+    run_id = await start(['agent-graph-offline-tests'], env)
+    result = await finished(run_id)
+    assert result['exitCode'] == 42 and 'REPAIR visual view=edit' in result['stdout']
+    # Read again via a fresh Watch after the worker and its tmpfs have gone away.
+    assert not list((state / 'sandboxes').glob('command-*'))
+    saved = await finished(run_id)
+    assert saved == result
+    expected, actual, diff = restore(saved['stdout'], root / 'comparison')
+    assert expected != actual and b'\xff\x00\x00' in diff
+    print('PASS visual Command retention', env['AG_HEAD'], flush=True)
 
 
 async def lifecycle():
@@ -195,6 +225,8 @@ time.sleep(120)'
 async def prove():
     head = subprocess.check_output(['git', '-C', repo, 'rev-parse', 'HEAD'], text=True).strip()
     await request(dict(op='registerProject', path=str(repo)))
+    if os.getenv('PROBE_ONLY') == 'visual':
+        return await visual()
     if os.getenv('PROBE_ONLY') == 'verdicts':
         return await verdicts()
     if os.getenv('PROBE_ONLY') == 'developer':

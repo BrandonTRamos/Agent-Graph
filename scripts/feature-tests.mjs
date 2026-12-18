@@ -88,6 +88,7 @@ async function check(name, minimum) {
     for (const shard of shards) {
       exit = null;
       const rows = await shard.run(command);
+      if (shard.visual) result.visual = shard.visual;
       if (shard.interaction) result.interaction = shard.interaction;
       if (shard.coverage) Object.assign(result.coverage ??= {}, shard.coverage);
       for (const [id, status] of rows) {
@@ -262,6 +263,12 @@ for (const group of report.groups) {
         campaign.failures[0].replay,
       );
       continue;
+    }
+    if (group.name === "visual") {
+      const {artifactLine} = await import("./visual/artifacts.mjs");
+      const frame = group.visual.find(f => f.crop);
+      console.log("Visual", frame.name, frame.changed, frame.errors.join(","));
+      console.log(artifactLine(frame));
     }
     const replay = group.failed[0].slice(0, 16);
     console.log(

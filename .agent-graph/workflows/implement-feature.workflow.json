@@ -160,7 +160,7 @@
               "summary": "Keep the published PR and return only the failed local check with a short diagnostic excerpt."
             },
             "profile": "readOnly",
-            "script": "// Preserve the last published PR even if a later pass failed locally.\nexport default function preparePass(input) {\n  const { published, publishedHead, kept, keptHead } = input;\n  const pr = published ? { pull: published, head: publishedHead } : { pull: kept, head: keptHead };\n  // Keep the complete Command output in the Run. Send only the failed gate to the agent.\n  for (const step of [\"quality\", \"build\", \"test\"]) {\n    const code = input[step + \"Code\"];\n    if (!(code > 0)) continue;\n    const out = input[step + \"Out\"] || \"\";\n    const err = input[step + \"Err\"] || \"\";\n    const limit = out && err ? 2000 : 4000;\n    const details = [out, err].filter(Boolean).map(log => excerpt(log, limit));\n    return { ...pr, feedback: [step + \" failed (exit \" + code + \")\", ...details].join(\"\\n\") };\n  }\n  return { ...pr, feedback: \"\" };\n}\n\nfunction excerpt(log, limit) {\n  if (log.length <= limit) return log;\n  // TAP and Vitest may put the first failure between many passing tests.\n  const start = log.search(/^(?:not ok |.*?\\b(?:FAIL|Error|error TS\\d+)\\b)/m);\n  const half = limit / 2 - 40;\n  const from = Math.min(Math.max(0, start - 100), log.length - half * 2);\n  return log.slice(from, from + half) + \"\\n[truncated; see Run for full output]\\n\" + log.slice(-half);\n}\n",
+            "script": "// Preserve the last published PR even if a later pass failed locally.\nexport default function preparePass(input) {\n  const { published, publishedHead, kept, keptHead } = input;\n  const pr = published ? { pull: published, head: publishedHead } : { pull: kept, head: keptHead };\n  // Keep the complete Command output in the Run. Send only the failed gate to the agent.\n  for (const step of [\"quality\", \"build\", \"test\"]) {\n    const code = input[step + \"Code\"];\n    if (!(code > 0)) continue;\n    const out = (input[step + \"Out\"] || \"\").replace(/^Pixels-v1 .*$/gm, \"\");\n    const err = input[step + \"Err\"] || \"\";\n    const limit = out && err ? 2000 : 4000;\n    const details = [out, err].filter(Boolean).map(log => excerpt(log, limit));\n    return { ...pr, feedback: [step + \" failed (exit \" + code + \")\", ...details].join(\"\\n\") };\n  }\n  return { ...pr, feedback: \"\" };\n}\n\nfunction excerpt(log, limit) {\n  if (log.length <= limit) return log;\n  // TAP and Vitest may put the first failure between many passing tests.\n  const start = log.search(/^(?:not ok |.*?\\b(?:FAIL|Error|error TS\\d+)\\b)/m);\n  const half = limit / 2 - 40;\n  const from = Math.min(Math.max(0, start - 100), log.length - half * 2);\n  return log.slice(from, from + half) + \"\\n[truncated; see Run for full output]\\n\" + log.slice(-half);\n}\n",
             "typescript": {
               "inputSchema": {
                 "type": "object",
@@ -458,8 +458,8 @@
               "resolveEnvironment": true,
               "environment": {
                 "AG_TEST_CONTEXT": "service-v1",
-                "AG_TEST_GROUPS": "delivery,desktop,python,quality,api,service,decisions,fuzz,stress,sdk,canvas,installed,benchmark",
-                "AG_TEST_INVENTORY": "a5fd336c07923d42aaeb78996b0adebae27a76ad8e178cd8370bc46fb925ef46",
+                "AG_TEST_GROUPS": "delivery,desktop,python,quality,api,service,decisions,fuzz,stress,sdk,canvas,installed,visual,benchmark",
+                "AG_TEST_INVENTORY": "68a8813b2daa033740eb453d7913bdfd9817d0f1e8bc1cd44099e3d87a1174ea",
                 "AG_HEAD": "{{ steps.implement.outputs.head }}"
               }
             },

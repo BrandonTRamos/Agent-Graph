@@ -341,6 +341,9 @@ test("repairs receive only the failed Command and a bounded diagnostic excerpt",
   assert.match(feedback, /last line$/);
   assert.doesNotMatch(feedback, /quality passed|bundle succeeded|nonblocking warning/);
   assert.ok(feedback.length <= 4096);
+  const visual = pr({ ...success, testCode:42, testOut:"FAIL visual\nPixels-v1 0 0 " + "ab".repeat(38000) + "\nREPAIR visual replay=1234" });
+  assert.match(visual.feedback, /REPAIR visual/);
+  assert.doesNotMatch(visual.feedback, /Pixels-v1|ababab/);
   assert.match(step("implement").prompt, /steps.pr.outputs.feedback/);
   assert.doesNotMatch(step("implement").prompt, /loop.previous.(quality|build|test).outputs/);
   assert.match(step("test").command.argv[2], /desktop\/test\/\*\.test\.ts/);

@@ -7,6 +7,13 @@ import test from "node:test";
 const minimum = JSON.parse(
   readFileSync(new URL("test-inventory.json", import.meta.url)),
 );
+function visual(name) {
+  const rows = minimum.visual.filter((id) =>
+    new RegExp("^webkit-v1/" + name + "@[a-f0-9]{64}$").test(id),
+  );
+  assert.equal(rows.length, 1, name);
+  return "visual/" + rows[0];
+}
 const installedJourney =
   "installed/scripts/smoke.sh#production+ready+keyboard+save+reopen+reconnect+gate+conflict+connect+correction+mcp+disconnected+watch+replay+layout+notifications+review";
 const scenarios = {
@@ -16,6 +23,7 @@ const scenarios = {
     installedJourney,
   ],
   A02: [
+    visual("edit"),
     "mcp#competing_editors_preserve_the_running_route_and_watch_agrees_after_restart",
     "mcp#validation_requires_authoring_and_identifies_bad_references_without_writing",
     "decisions/fault/service-route",
@@ -37,16 +45,19 @@ const scenarios = {
     "commands#sandbox_verifies_large_npm_trees_and_sweeps_only_after_merge",
   ],
   A05: [
+    visual("reviews"),
     "reviews#overlapping_fresh_read_only_sessions_return_attributed_split_decision",
     "reviews#moving_candidate_during_review_blocks_approval_and_new_head_needs_fresh_sessions",
     "decisions/fault/service-stale",
   ],
   A06: [
+    visual("edit"),
     "composition#inline_loop_repeats_by_route_and_fallback_then_later_steps_read_the_final_pass",
     "composition#inline_loop_limit_pauses_for_extension_fails_or_takes_its_fallback",
     "composition#a_body_result_uses_its_typed_fallback_when_the_pass_skips_the_step",
   ],
   A07: [
+    visual("gate"),
     "approvals#approval_tracks_execution_across_file_edits_and_uses_only_the_reviewed_snapshot",
     "composition#a_body_gate_asks_on_every_pass_under_one_execution_review",
     "mcp#only_override_can_adjust_a_paused_attempt_within_the_frozen_graph",
@@ -80,6 +91,9 @@ const scenarios = {
     "github#repository_trigger_obeys_every_policy_while_a_matching_run_awaits_approval",
   ],
   A12: [
+    visual("large"),
+    visual("failure"),
+    visual("replay"),
     "desktop/desktop/test/frames.test.ts#each seek derives Replay's passes from its own event",
     installedJourney,
   ],
