@@ -35,8 +35,9 @@ def check_headers(app):
             const header = document.querySelector('main > header:not([hidden])');
             return header?.querySelector('h1')?.innerText === arguments[0] &&
                 !!header.querySelector('select[aria-label=Project]:enabled') &&
-                !header.querySelector('.lucide-folder-open, [aria-label="Open Workflow"]') &&
-                ![...header.querySelectorAll('button')].some(b => b.textContent.includes('Open Workflow'));
+                !header.querySelector('.lucide-folder-open') &&
+                ![...document.querySelectorAll('button')].some(b =>
+                    b.getAttribute('aria-label') === 'Open Workflow' || b.textContent.includes('Open Workflow'));
         """, view), f"Unexpected {view} header"
 
 
@@ -103,6 +104,26 @@ def check_library(app, home):
     finally:
         moved.rename(original)
     app.click("All projects")
+
+
+def check_project_picker(app, home):
+    # The header selection supplies the default even with no matching cards.
+    selector = "//header/select[@aria-label='Project']"
+    app.call(app.element(selector + "/option[.='example']") + "/click", {})
+    search = app.element("//input[@aria-label='Filter workflows']")
+    app.call(search + "/value", {"text": "no-such-workflow"})
+    app.expect("No workflows match this filter.")
+    app.click("New Workflow")
+    app.expect("Repository directory", "Create Workflow", "Load Workflow", "Manage access")
+    assert app.evaluate("""
+        const form = document.querySelector('dialog[open] form');
+        return form.elements.project.value === arguments[0] && form.elements.file.value === '';
+    """, str(home / "example"))
+    app.click("Close")
+    app.call(app.element(selector + "/option[@value='']") + "/click", {})
+    app.click("Dashboard")
+    app.click("Workflows")
+    app.expect("Global · repeat.workflow.json")
 
 
 def smoke(home):
@@ -175,6 +196,7 @@ def smoke(home):
             exercise_editor(app, home)
             exercise_composition(app, home)
             check_library(app, home)
+            check_project_picker(app, home)
             exercise_commands(app, home)
             exercise_github(app, home)
             exercise_typescript(app, home)

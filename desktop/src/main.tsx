@@ -238,14 +238,6 @@ function App() {
               </option>
             ))}
           </select>
-          <WorkflowForm
-            events={events}
-            suspended={replaying}
-            ref={editor}
-            disabled={disabled || replaying}
-            onStart={open}
-            onSaved={registry.refresh}
-          />
         </header>
         {run && !replaying && (
           <WorkspacePanel key={run.id} run={run} connected={connected} />
@@ -347,6 +339,14 @@ function App() {
           />
         </footer>
       </main>
+      <WorkflowForm
+        events={events}
+        suspended={replaying}
+        ref={editor}
+        disabled={disabled || replaying}
+        onStart={open}
+        onSaved={registry.refresh}
+      />
     </>
   );
 }
