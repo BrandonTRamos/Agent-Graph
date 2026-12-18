@@ -1,0 +1,6 @@
+{
+  "path": "desktop/src/Alias.ts",
+  "bad": "import { invoke as send } from \"@tauri-apps/api/core\";\nexport const watch = () => send(\"watch\");\n",
+  "fixed": "export { useService } from \"./service\";\n",
+  "finding": "desktop/src/Alias.ts:1:1 no-restricted-imports — Use invokeOperation or useService from desktop/src/service.ts."
+}

@@ -33,14 +33,16 @@ const commit = (dir, name) => {
   git(dir, "commit", "-qm", name);
   return git(dir, "rev-parse", "HEAD");
 };
-// Run the part of a Step's script that checks the candidate, not the work.
-const guard = (id, dir, env) => {
+// Replace the expensive work but execute both sides of the actual shell guards.
+const work = {
+  quality: "scripts/quality-offline",
+  build: "npm --prefix desktop run bundle",
+  test: "node --test scripts/delivery.test.mjs",
+};
+const guard = (id, dir, env, replacement = ":") => {
   const script = step(id).command.argv[2];
-  const part =
-    id === "build"
-      ? script.slice(0, script.indexOf("# Install"))
-      : script.slice(script.indexOf("# Stop the Run if the tests"));
-  return spawnSync("sh", ["-ec", part], {
+  assert.ok(script.includes(work[id]));
+  return spawnSync("sh", ["-ec", script.replace(work[id], replacement)], {
     cwd: dir,
     env: { ...process.env, ...env },
   }).status;
@@ -53,7 +55,7 @@ test("the delivery is one file with no sidecars or calls", () => {
   );
   assert.deepEqual(
     loop.loop.steps.map((s) => s.id),
-    ["pr", "implement", "build", "test", "review", "publish", "ci"],
+    ["pr", "implement", "quality", "build", "test", "review", "publish", "ci"],
   );
   for (const s of all) {
     assert.equal(s.scriptFile, undefined, s.id);
@@ -98,14 +100,15 @@ test("only a commit the reviewers approved is published", () => {
   assert.equal(step("review").review.head, "{{ steps.implement.outputs.head }}");
 });
 
-test("delivery installs use each sandbox's private npm cache", () => {
+test("only quality installs dependencies and type-checks before bundling", () => {
   const command = step("build").command;
-  assert.deepEqual(command.disposableOutputs, ["desktop/node_modules", "desktop/dist"]);
-  const script = command.argv[2];
-  assert.ok(script.includes("cp -R /sdk/agent-graph-npm/. /tmp/npm-cache/"));
-  assert.ok(script.includes("npm --prefix desktop ci --offline --cache=/tmp/npm-cache"));
+  assert.deepEqual(command.disposableOutputs, ["desktop/dist"]);
+  assert.match(command.argv[2], /npm --prefix desktop run bundle/);
+  assert.doesNotMatch(command.argv[2], / ci |tsc|run build/);
+  const offline = readFileSync("scripts/quality-offline", "utf8");
+  assert.ok(offline.includes("cp -R /sdk/agent-graph-npm/. /tmp/npm-cache/"));
+  assert.match(offline, /npm --prefix desktop ci .*--offline --cache=\/tmp\/npm-cache/);
   assert.ok(step("implement").prompt.includes("--cache=/tmp/npm-cache"));
-  assert.doesNotMatch(script, /target\/npm-cache|\brm\b/);
 });
 
 test("a failed build or test takes another pass, and anything else stops the Run", () => {
@@ -123,14 +126,10 @@ test("a failed build or test takes another pass, and anything else stops the Run
       },
       { to: then },
     ]);
-    // The work it protects reports any failure as exit 1.
-    assert.match(s.command.argv[2], /\|\| exit 1\n/);
   }
-  assert.match(step("build").command.argv[2], /npm --prefix desktop run build \|\| exit 1\n$/);
-  assert.match(step("test").command.argv[2], /delivery\.test\.mjs \|\| exit 1\n# Stop/);
-  assert.equal(step("build").command.environment.AG_BASE, "{{ steps.prepare.outputs.base }}");
+  assert.equal(step("quality").command.environment.AG_BASE, "{{ steps.prepare.outputs.base }}");
   assert.equal(
-    step("build").command.environment.AG_PREVIOUS,
+    step("quality").command.environment.AG_PREVIOUS,
     `{{ loop.previous.implement.outputs.head ?? "${none}" }}`,
   );
 });
@@ -140,31 +139,41 @@ test("a candidate that is not checked out, is dirty or is not new stops the Run"
   try {
     git(dir, "init", "-q", "-b", "main");
     const start = commit(dir, "base");
-    const build = (head, previous) =>
-      guard("build", dir, {
+    const candidate = (head, previous) =>
+      guard("quality", dir, {
         AG_HEAD: head,
         AG_BASE: start,
         AG_PREVIOUS: previous,
-      });
+      }, "exit 17");
     // Pass 1 commits A.
     const a = commit(dir, "a");
-    assert.equal(build(a, none), 0);
+    assert.equal(candidate(a, none), 78);
     // Pass 2 reports a commit that is not checked out.
-    assert.equal(build("b".repeat(40), a), 2);
+    assert.equal(candidate("b".repeat(40), a), 2);
     // Pass 3 reports A again, or reports the base without a commit.
-    assert.equal(build(a, a), 2);
-    assert.equal(build(a, "b".repeat(40)), 2);
+    assert.equal(candidate(a, a), 2);
+    assert.equal(candidate(a, "b".repeat(40)), 2);
     git(dir, "reset", "-q", "--hard", start);
-    assert.equal(build(start, none), 2);
+    assert.equal(candidate(start, none), 2);
     // A commit beside the last candidate is not new work on top of it.
     const beside = commit(dir, "beside");
-    assert.equal(build(beside, a), 2);
+    assert.equal(candidate(beside, a), 2);
     git(dir, "reset", "-q", "--hard", a);
     const c = commit(dir, "c");
-    assert.equal(build(c, a), 0);
+    assert.equal(candidate(c, a), 78);
     writeFileSync(join(dir, "c"), "changed");
-    assert.equal(build(c, a), 2);
+    assert.equal(candidate(c, a), 2);
     git(dir, "checkout", "-q", "--", "c");
+    for (const id of ["build", "test"]) {
+      const run = (work) => guard(id, dir, { AG_HEAD: c }, work);
+      assert.equal(run(":"), 0);
+      assert.equal(run("false"), 1);
+      assert.equal(run("(exit 143)"), 143);
+      assert.equal(run("echo dirt > left && false"), 2);
+      rmSync(join(dir, "left"));
+      assert.equal(run("git reset -q --hard HEAD^"), 2);
+      git(dir, "reset", "-q", "--hard", c);
+    }
     // Tests that move HEAD or leave changes stop the Run too.
     assert.equal(guard("test", dir, { AG_HEAD: c }), 0);
     writeFileSync(join(dir, "left"), "behind");
@@ -233,4 +242,69 @@ test("merge requires successful Linux CI on the inspected revision", () => {
 test("the Run pauses after four unsuccessful passes", () => {
   assert.equal(loop.loop.maxIterations, 4);
   assert.equal(loop.loop.onLimit, "pause");
+});
+
+test("offline quality gates the desktop bundle and both independent reviews", () => {
+  assert.deepEqual(step("implement").next, [{ to: "quality" }]);
+  const quality = step("quality");
+  assert.equal(quality.profile, "developer");
+  assert.deepEqual(quality.command.disposableOutputs, ["desktop/node_modules", "target/quality"]);
+  assert.equal(quality.command.environment.AG_HEAD, "{{ steps.implement.outputs.head }}");
+  assert.match(quality.command.argv[2], /scripts\/quality-offline/);
+  assert.match(step("implement").prompt, /loop.previous.quality.outputs.stdout/);
+  assert.deepEqual(quality.next, [
+    { to: "deliver", when: { ref: "steps.quality.outputs.exitCode", equals: 42 },
+      metadata: { label: "Quality finding" } },
+    { to: "build" },
+  ]);
+  assert.equal(step("implement").agent.model, "gpt-6.3-astra");
+  const review = step("review").review;
+  assert.equal(review.strategy, "specialized");
+  assert.deepEqual(review.reviewers.map(({ id, provider, model }) => [id, provider, model]), [
+    ["opus", "claude", "claude-opus-5-5"],
+    ["neon", "agy", "gemini-4-neon-high"],
+  ]);
+});
+
+// Substitute only the external checker, keeping the frozen Workflow guard.
+// Each command has private scratch on a Developer Host.
+test("only complete evidence for the clean candidate can pass or request repair", () => {
+  const dir = mkdtempSync(join(tmpdir(), "candidate-"));
+  try {
+    git(dir, "init", "-q", "-b", "main");
+    const start = commit(dir, "base");
+    const head = commit(dir, "change");
+    const { finding } = JSON.parse(readFileSync("service/tests/fixtures/delivery-quality.json"));
+    const header = `Quality at ${head} (clean)\nPASS TypeScript (44 files)\n`;
+    const failed = header + `FAIL ESLint (52 files, 1 finding, exit 1)\n${finding}\n1/5 checks passed\n`;
+    const passed = header + "PASS ESLint (52 files)\nPASS Prettier (67 files)\nPASS rustfmt (73 files)\nPASS Clippy (21 targets)\n5/5 checks passed\n";
+    function verify(report, code, change = ":") {
+      const script = step("quality").command.argv[2].replace("scripts/quality-offline",
+        " ( " + change + '; cat "$AG_REPORT"; exit ' + code + " )");
+      const evidence = join(dir, ".git", "quality-test.txt");
+      writeFileSync(evidence, report + "Rerun scripts/quality\n");
+      const path = join(dir, ".git", "report");
+      writeFileSync(path, readFileSync(evidence, "utf8") + "Evidence " + evidence + "\n");
+      return spawnSync("sh", ["-ec", script], {
+        cwd: dir, encoding: "utf8",
+        env: { ...process.env, AG_HEAD: head, AG_BASE: start, AG_PREVIOUS: none, AG_REPORT: path },
+      });
+    }
+    assert.equal(verify(failed, 1).status, 42);
+    assert.equal(verify(passed, 0).status, 0);
+    for (const [report, code] of [
+      [passed.replace(head, start), 0], [passed.replace("21 targets", "0 targets"), 0],
+      [passed.replace("PASS ESLint (52 files)\n", ""), 0], [header, 0], [failed, 0],
+      [failed, 143], [passed, 143], [header + "SETUP Cargo\n", 1],
+    ]) {
+      const result = verify(report, code);
+      assert.ok(result.status !== 0 && result.status !== 42, report);
+      assert.match(result.stdout + result.stderr, /SETUP/);
+    }
+    assert.equal(verify(failed, 1, "echo dirty > left").status, 2);
+    rmSync(join(dir, "left"));
+    assert.equal(verify(passed, 0, "git reset -q --hard HEAD^").status, 2);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
