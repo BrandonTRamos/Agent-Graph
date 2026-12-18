@@ -67,7 +67,7 @@ async function run() {
     const { status, count, findings, unit = "files" } = result;
     if (status) {
       lines.push(
-        `FAIL ${name} (${count} ${unit}, ${findings.length} findings, exit ${status})`,
+        `FAIL ${name} (${count} ${unit}, ${findings.length} finding${findings.length === 1 ? "" : "s"}, exit ${status})`,
         findings[0],
       );
       details = findings.slice(1);
