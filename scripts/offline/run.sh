@@ -5,6 +5,11 @@ export CARGO_TARGET_DIR=/tmp/target CARGO_HOME=/tmp/cargo CARGO_BUILD_JOBS=8
 export PKG_CONFIG_LIBDIR=/sdk/pkgconfig CARGO_NET_OFFLINE=true npm_config_offline=true
 export AGENT_GRAPH_QUALITY_SDK=/sdk CARGO_INCREMENTAL=0 CARGO_PROFILE_DEV_DEBUG=0
 export RAYON_NUM_THREADS=4 GOMAXPROCS=4 MALLOC_ARENA_MAX=2
+# All Commands sharing this read-only image see the same inode, even
+# across mount and PID namespaces. Release before the final exclusive suite.
+exec 9</usr/bin/Xvfb
+flock -sn 9
+export AG_BENCHMARK_SHARED=1
 python3 -IB scripts/offline/preflight.py
 mkdir "$CARGO_HOME" /tmp/.X11-unix
 cp /sdk/config.toml "$CARGO_HOME/"

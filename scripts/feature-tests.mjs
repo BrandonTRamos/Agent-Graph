@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { execute } from "./feature-tests/process.mjs";
 import { createHash, randomUUID } from "node:crypto";
-import { mkdtempSync, rmSync, readFileSync, writeFileSync } from "node:fs";
+import { closeSync, mkdtempSync, rmSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { verify } from "./feature-tests/contract.mjs";
@@ -88,6 +88,7 @@ async function check(name, minimum) {
     for (const shard of shards) {
       exit = null;
       const rows = await shard.run(command);
+      if (shard.measurements) result.measurements = shard.measurements;
       if (shard.interaction) result.interaction = shard.interaction;
       if (shard.coverage) Object.assign(result.coverage ??= {}, shard.coverage);
       for (const [id, status] of rows) {
@@ -192,7 +193,11 @@ try {
     new Set(required).size !== required.length
   )
     throw Error();
+  if (required.includes("benchmark") && required.at(-1) !== "benchmark")
+    throw Error();
   for (const name of required) {
+    if (isolated && name === "benchmark" && env.AG_BENCHMARK_SHARED === "1")
+      closeSync(9);
     try {
       await check(name, inventory[name]);
     } finally {
@@ -243,6 +248,10 @@ for (const group of report.groups) {
     group.reason ?? "",
     problem ? "replay=" + problem.slice(0, 16) : "",
   );
+  if (group.name === "benchmark" && process.exitCode !== 78) {
+    const {summary} = await import("./feature-tests/benchmark.mjs");
+    console.log(summary(group.measurements));
+  }
   if (group.campaigns) {
     for (const c of group.campaigns)
       console.log(

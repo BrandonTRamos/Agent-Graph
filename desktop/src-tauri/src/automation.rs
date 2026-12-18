@@ -1,5 +1,12 @@
 include!("app.rs");
 fn main() {
+    #[cfg(target_os = "linux")]
+    if std::env::args().nth(1).as_deref() == Some("--benchmark-build") {
+        if !cfg!(debug_assertions) && x11_without_dri3() {
+            println!("{} x11-no-dri3", env!("AG_BUILD"));
+        }
+        return;
+    }
     launch();
 }
 

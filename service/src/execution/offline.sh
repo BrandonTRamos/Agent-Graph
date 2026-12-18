@@ -61,6 +61,10 @@ ok(verify(plan, bytes) === code);
 console.log(JSON.stringify(context));
 for (const g of report.groups) {
   console.log(g.status, g.name, g.passed.length + "/" + g.expected.length, g.durationMs + "ms");
+  if (g.name === "benchmark" && code !== 78) {
+    const {summary} = await import("./scripts/feature-tests/benchmark.mjs");
+    console.log(summary(g.measurements));
+  }
   if (g.name === "stress") {
     const {stressSummary} = await import("./scripts/feature-tests/stress.mjs");
     for (const schedule of g.schedules) console.log(stressSummary(schedule));

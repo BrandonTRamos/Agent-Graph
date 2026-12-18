@@ -609,3 +609,21 @@ test("test names, nested failure values and both log streams stay out of evidenc
   assert.doesNotMatch(corrected.output, /REPAIR/);
   assert.match(corrected.output, /PASS desktop 2\/2/);
 });
+
+test("a benchmark pass line without measurements stops the Command", (t) => {
+  const { write, commit, run } = project(t);
+  const inventory = JSON.stringify({
+    benchmark: ["scripts/smoke.sh --benchmark#startup+idle+pan+zoom+input+redraw+cycles+replay"],
+  });
+  write("scripts/test-inventory.json", inventory);
+  write("scripts/benchmark.py", "");
+  write("scripts/smoke.sh", "echo 'Installed benchmark passed'\n");
+  commit();
+  assert.equal(
+    run({
+      AG_TEST_INVENTORY: createHash("sha256").update(inventory).digest("hex"),
+      AG_TEST_GROUPS: "benchmark",
+    }).status,
+    78,
+  );
+});

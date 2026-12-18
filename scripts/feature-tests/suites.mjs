@@ -82,10 +82,6 @@ export const checkpoints = {
 
 const programs = {
   installed: [["sh", "scripts/smoke.sh"], "Installed desktop smoke passed"],
-  benchmark: [
-    ["sh", "scripts/smoke.sh", "--benchmark"],
-    "Installed benchmark passed",
-  ],
   canvas: [
     [process.execPath, "scripts/canvas_interactions.mjs"],
     "Canvas interactions passed",
@@ -114,6 +110,11 @@ export async function discover(group, command, head) {
   if (group === "fuzz") {
     const { fuzzSuites } = await import("../fuzz/suite.mjs");
     return fuzzSuites(head);
+  }
+  if (group === "benchmark") {
+    const { benchmark } = await import("./benchmark.mjs");
+    git("ls-files", "--error-unmatch", "--", "scripts/benchmark.py", "scripts/smoke.sh");
+    return [benchmark];
   }
   if (Object.hasOwn(programs, group)) {
     const [argv, marker] = programs[group];

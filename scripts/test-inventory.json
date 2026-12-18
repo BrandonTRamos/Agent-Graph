@@ -13,6 +13,14 @@
     "scripts/acceptance.test.mjs#A11 requires pinned offline checks",
     "scripts/acceptance.test.mjs#A12 requires pinned offline checks",
     "scripts/acceptance.test.mjs#A13 requires pinned offline checks",
+    "scripts/benchmark.test.mjs#Command verification recomputes budgets from raw evidence",
+    "scripts/benchmark.test.mjs#Replay loss is a regression and missing cycles are inconclusive",
+    "scripts/benchmark.test.mjs#an underloaded producer cannot certify responsive input",
+    "scripts/benchmark.test.mjs#changed frames must meet both motion budgets independently",
+    "scripts/benchmark.test.mjs#controlled desktop reference qualifies only with complete observations",
+    "scripts/benchmark.test.mjs#invalid display or mid-run contention makes measurements inconclusive",
+    "scripts/benchmark.test.mjs#one retained resource spike cannot be cancelled by later cleanup",
+    "scripts/benchmark.test.mjs#one slow inspector response survives every faster sample",
     "scripts/delivery.test.mjs#a candidate that is not checked out, is dirty or is not new stops the Run",
     "scripts/delivery.test.mjs#a failed build or test takes another pass, and anything else stops the Run",
     "scripts/delivery.test.mjs#a later pass updates the same PR, even after a pass that stopped locally",
@@ -28,6 +36,7 @@
     "scripts/delivery.test.mjs#the published, inspected and merged commits are the reviewed one",
     "scripts/feature-tests.test.mjs#Cargo discovers test binaries and doctests and refuses an unassigned ignore",
     "scripts/feature-tests.test.mjs#Rust totals exclude test-only lines and retain unexecuted production lines",
+    "scripts/feature-tests.test.mjs#a benchmark pass line without measurements stops the Command",
     "scripts/feature-tests.test.mjs#a clean checkout must match the reported head both before and after a failing assertion",
     "scripts/feature-tests.test.mjs#a failed shard stays failed even when the next shard passes",
     "scripts/feature-tests.test.mjs#a failure identifies its shard without forwarding successful logs",
@@ -659,6 +668,6 @@
     "scripts/smoke.sh#production+ready+keyboard+save+reopen+reconnect+gate+conflict+connect+correction+mcp+disconnected+watch+replay+layout+notifications+review"
   ],
   "benchmark": [
-    "scripts/smoke.sh --benchmark"
+    "scripts/smoke.sh --benchmark#startup+idle+pan+zoom+input+redraw+cycles+replay"
   ]
 }
