@@ -195,7 +195,7 @@
         "steps": [
           {
             "id": "pr",
-            "name": "Find open PR",
+            "name": "Carry PR forward",
             "metadata": {
               "summary": "Carry the PR and its last published commit into this pass, even when the previous pass stopped before publishing."
             },

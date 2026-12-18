@@ -13,6 +13,7 @@
   "steps": [
     {
       "id": "review",
+      "name": "Record decision",
       "waitSeconds": 2,
       "result": { "ok": "{{ inputs.approved }}" },
       "outputs": {
@@ -27,6 +28,7 @@
     },
     {
       "id": "ready",
+      "name": "Mark ready",
       "result": { "message": "Ready for delivery" },
       "outputs": {
         "type": "object",
@@ -36,6 +38,7 @@
     },
     {
       "id": "fix",
+      "name": "Request changes",
       "prompt": "Revise the change for issue {{ inputs.issue }}.",
       "result": { "message": "Changes requested" },
       "outputs": {

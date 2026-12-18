@@ -38,12 +38,14 @@
   },
   "steps": [{
     "id": "delivery",
+    "name": "Deliver tickets",
     "parallel": {
       "concurrency": 2,
       "collection": "{{ inputs.issues }}",
       "steps": [
         {
           "id": "implement",
+          "name": "Implement ticket",
           "waitSeconds": 2,
           "milestone": "implementationCompleted",
           "result": { "ticket": "{{ item.ticket }}" },
@@ -51,6 +53,7 @@
         },
         {
           "id": "merge",
+          "name": "Merge ticket",
           "waitSeconds": 2,
           "milestone": "pullRequestMerged",
           "result": {},
@@ -58,6 +61,7 @@
         },
         {
           "id": "verify",
+          "name": "Verify deployment",
           "waitSeconds": 4,
           "milestone": "deploymentVerified",
           "result": { "verifiedTicket": "{{ path.implement.outputs.ticket }}" },

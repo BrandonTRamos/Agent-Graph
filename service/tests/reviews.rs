@@ -35,7 +35,7 @@ impl Fixture {
         let head = git(p, &["rev-parse", "HEAD"]);
         fs::write(p.join("export"), "uncommitted").unwrap();
         request(&state, json!({"op":"registerProject","path":p})).await;
-        let def: Value = serde_json::from_str(
+        let mut def: Value = serde_json::from_str(
             &fs::read_to_string(concat!(
                 env!("CARGO_MANIFEST_DIR"),
                 "/../examples/multi-agent-review.workflow.json"
@@ -45,6 +45,19 @@ impl Fixture {
         .unwrap();
         let save=request(&state,json!({"op":"saveWorkflow","source":{"project":p,"file":"review.workflow.json"},"definition":def})).await;
         assert!(save["revision"].is_string(), "{save}");
+        // The example lists its reviewers. These tests vary the strategy and
+        // reviewers, so their copy reads both from inputs.
+        let reviewer = json!({"type":"object","properties":{
+            "id":{"type":"string","pattern":"^[a-zA-Z_][a-zA-Z0-9_-]*$"},"area":{"type":"string","pattern":"\\S"},
+            "provider":{"type":"string","pattern":"\\S"},"model":{"type":"string","pattern":"\\S"},"effort":{"type":"string","pattern":"\\S"}},
+            "required":["id","area","provider","model","effort"],"additionalProperties":false});
+        def["inputs"]["properties"]["reviewers"] =
+            json!({"type":"array","items":reviewer,"minItems":2,"maxItems":3});
+        def["inputs"]["properties"]["strategy"] = json!({"type":"string","enum":
+            ["unanimous","specialized","sequential","adjudicated","sequentialAdjudicated"]});
+        def["inputs"]["required"] = json!(["repository", "base", "head", "reviewers", "strategy"]);
+        def["steps"][0]["review"]["reviewers"] = json!("{{ inputs.reviewers }}");
+        def["steps"][0]["review"]["strategy"] = json!("{{ inputs.strategy }}");
         // One pass of an inline Loop keeps the review one level down, as a delivery pass does.
         let caller = json!({"version":1,"name":"Delivery","inputs":def["inputs"],"steps":[{"id":"assess","loop":{"maxIterations":1,"steps":def["steps"]}}],"outputs":def["outputs"],"result":def["result"]});
         let save=request(&state,json!({"op":"saveWorkflow","source":{"project":p,"file":"parent.workflow.json"},"definition":caller})).await;
@@ -562,8 +575,7 @@ async fn reviewer_areas_insert_input_text_once() {
     .into_iter()
     .enumerate()
     {
-        let inputs = json!({"repository":p,"base":f.base,"head":f.head,"strategy":"specialized",
-            "reviewers":mixed_reviewers(),"feature":feature});
+        let inputs = json!({"repository":p,"base":f.base,"head":f.head,"feature":feature});
         let mut r = request(&f.state,json!({"op":"startWorkflow","source":{"project":p,"file":"areas.workflow.json"},"inputs":inputs})).await;
         while let Some(decision) = r["run"]["authorization"]["pending"]["id"].as_str() {
             r = request(&f.state,json!({"op":"decide","id":r["run"]["id"],"decision":decision,"approve":true,"reason":"fixture"})).await;
