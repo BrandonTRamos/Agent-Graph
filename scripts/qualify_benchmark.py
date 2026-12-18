@@ -68,4 +68,7 @@ if __name__ == "__main__":
             fcntl.flock(lock, fcntl.LOCK_EX)
             print("Trial", i, flush=True)
             codes.append(trial(image, target, head, results / f"{i:02d}.json"))
+        # Linux flock may otherwise let this process barge ahead of queued jobs.
+        if i < 10:
+            time.sleep(1)
     sys.exit(max(codes))

@@ -49,6 +49,7 @@
     "scripts/feature-tests.test.mjs#a zero exit without results or interruption never advances",
     "scripts/feature-tests.test.mjs#an overlong discovery stream is bounded and never promoted to evidence",
     "scripts/feature-tests.test.mjs#an unexpected skip is incomplete even when Node exits zero",
+    "scripts/feature-tests.test.mjs#benchmark setup identifies contention without exposing raw output",
     "scripts/feature-tests.test.mjs#decision probes reject missing or skipped cases and detect surviving faults",
     "scripts/feature-tests.test.mjs#desktop coverage counts both outcomes and keeps unloaded TSX in scope",
     "scripts/feature-tests.test.mjs#installed-client shards require their own completion marker",

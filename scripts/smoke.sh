@@ -12,7 +12,7 @@ case "${1-}" in --visual|--visual-proposals) export TZ=UTC LANG=C.UTF-8 LC_ALL=C
 display="-screen 0 1280x1024x24"
 if [ "${1-}" = "--benchmark" ]; then
   exec 8</usr/bin/Xvfb
-  flock -xn 8 || exit 78
+  flock -xn 8 || { echo "Benchmark unavailable lock"; exit 78; }
   display="$display -dpi 96"
   export GDK_SCALE=1 GDK_DPI_SCALE=1
 fi

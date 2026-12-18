@@ -113,6 +113,8 @@ async function check(name, minimum) {
   } catch (error) {
     if (name === "visual" && ["missing","font","blank","scale","renderer"].includes(error.visualSetup))
       result.reason = "visual setup=" + error.visualSetup;
+    if (name === "benchmark" && ["lock", "renderer", "contention"].includes(error.benchmarkSetup))
+      result.reason = "benchmark setup=" + error.benchmarkSetup;
     if (error.incomplete) result.reason = "incomplete interaction=" + error.incomplete;
     if (error.ignoreMismatch) {
       result.reason = error.ignored ? "unexpected ignore" : "missing ignore";

@@ -100,7 +100,7 @@ test("invalid display or mid-run contention makes measurements inconclusive", ()
   assert.throws(() => evaluate(m));
   const busy = reference();
   busy.conditions[40] = { ...busy.conditions[40], cores: 6 };
-  assert.throws(() => evaluate(busy));
+  assert.throws(() => evaluate(busy), { benchmarkSetup: "contention" });
 });
 
 test("Replay loss is a regression and missing cycles are inconclusive", () => {

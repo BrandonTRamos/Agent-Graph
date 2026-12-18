@@ -288,7 +288,7 @@ def installed(home, record):
         record["build"] = subprocess.check_output([binary, "--benchmark-build"], env=env,
                                                    text=True, timeout=5).strip()
         if record["build"] != "release-3 x11-no-dri3":
-            raise RuntimeError("Unsupported build or renderer")
+            unavailable("renderer")
         app = Desktop(port, binary, driver.pid)
         eventually(app.ready)
         launches = []
@@ -319,15 +319,20 @@ def installed(home, record):
             process.wait(timeout=5)
 
 
+def unavailable(reason):
+    print("Benchmark unavailable", reason, flush=True)
+    raise SystemExit(78)
+
+
 def benchmark(home):
     if any(k.startswith(("WEBKIT_", "LIBGL_", "GALLIUM_", "MESA_", "__EGL_"))
            for k in os.environ):
-        raise RuntimeError("Renderer override")
+        unavailable("renderer")
     before = counters()
     time.sleep(2)
     start, baseline = interval(before)
     if baseline["cores"] > 1 or baseline["cpu"] > .05 or baseline["memory"] > .001:
-        raise RuntimeError("Host busy")
+        unavailable("contention")
     record = dict(hz=os.sysconf("SC_CLK_TCK"), baseline=baseline, conditions=[])
     stop = threading.Event()
     observer = threading.Thread(target=observe, args=(stop, record["conditions"], start))

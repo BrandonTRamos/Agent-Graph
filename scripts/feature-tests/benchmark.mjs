@@ -8,9 +8,13 @@ export const benchmark = {
   async run(command) {
     const text = await command(
       ["sh", "scripts/smoke.sh", "--benchmark"],
-      [0, 1],
+      [0, 1, 78],
     );
     const lines = text.trimEnd().split("\n");
+    const setup = /^Benchmark unavailable (lock|renderer|contention)$/.exec(
+      lines.at(-1),
+    );
+    if (setup) throw Object.assign(Error(), { benchmarkSetup: setup[1] });
     const records = lines.filter((line) => line.startsWith("Benchmark "));
     ok(records.length === 1);
     this.measurements = JSON.parse(records[0].slice(10));
@@ -62,7 +66,8 @@ export function evaluate(m) {
     for (const n of [s.seconds, s.cores, s.cpu, s.memory])
       ok(Number.isFinite(n) && n >= 0);
     ok(s.seconds >= (before ? 2 : 1) && s.seconds <= (before ? 3 : 1.5));
-    ok(s.cores <= (before ? 1 : 3) && s.cpu <= 0.05 && s.memory <= 0.001);
+    if (s.cores > (before ? 1 : 3) || s.cpu > 0.05 || s.memory > 0.001)
+      throw Object.assign(Error(), { benchmarkSetup: "contention" });
     return s.seconds;
   }
   quiet(m.baseline, true);
@@ -236,7 +241,9 @@ if (import.meta.main) {
     const m = JSON.parse(text);
     console.log(summary(m));
     process.exitCode = evaluate(m).failures.length ? 1 : 0;
-  } catch {
+  } catch (error) {
+    if (error.benchmarkSetup === "contention")
+      console.log("Benchmark unavailable contention");
     process.exitCode = 78;
   }
 }

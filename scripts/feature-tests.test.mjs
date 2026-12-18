@@ -630,3 +630,17 @@ test("a benchmark pass line without measurements stops the Command", (t) => {
     78,
   );
 });
+
+test("benchmark setup identifies contention without exposing raw output", (t) => {
+  const { write, commit, run } = project(t);
+  const inventory = JSON.stringify({
+    benchmark: ["scripts/smoke.sh --benchmark#startup+idle+pan+zoom+input+redraw+cycles+replay"],
+  });
+  write("scripts/test-inventory.json", inventory);
+  write("scripts/benchmark.py", "");
+  write("scripts/smoke.sh", "echo planted-private\necho 'Benchmark unavailable lock'\nexit 78\n");
+  commit();
+  const result = run({}, ["--local", "benchmark"]);
+  assert.equal(result.status, 78);
+  assert.equal(result.report.groups[0].reason, "benchmark setup=lock");
+});

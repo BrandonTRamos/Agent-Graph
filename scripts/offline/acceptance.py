@@ -229,11 +229,39 @@ time.sleep(120)'
     assert result['exitCode'] == 78 and 'SETUP' in result['stdout']
 
 
+async def benchmark():
+    # The exact release artifacts live only in this disposable Git fixture.
+    release = Path(os.environ['CARGO_TARGET_DIR']).resolve() / 'release'
+    staged = repo / 'scripts/benchmark-bin/release'
+    staged.mkdir(parents=True)
+    for binary in ['agent-graph', 'agent-graph-service', 'agent-graph-mcp', 'agent-graph-test']:
+        shutil.copy(release / binary, staged)
+    inventory = repo / 'scripts/test-inventory.json'
+    inventory.write_text(json.dumps(dict(benchmark=json.loads(inventory.read_bytes())['benchmark'])))
+    runner = repo / 'scripts/offline/run.sh'
+    setup, boundary, _ = runner.read_text().partition('cp /sdk/config.toml')
+    assert boundary and 'flock -sn 9' in setup
+    runner.write_text(setup + 'trap - EXIT\nexport CARGO_TARGET_DIR="$PWD/scripts/benchmark-bin"\n'
+                      'exec node scripts/feature-tests.mjs --isolated\n')
+    env = dict(AG_HEAD=commit(), AG_TEST_CONTEXT='service-v1', AG_TEST_GROUPS='benchmark',
+               AG_TEST_INVENTORY=hashlib.sha256(inventory.read_bytes()).hexdigest())
+    run_id = await start(['agent-graph-offline-tests'], env)
+    result = await finished(run_id)
+    assert result['exitCode'] == 0 and 'PASS benchmark 1/1' in result['stdout']
+    assert 'Verified ' in result['stdout'] and 'Desktop startupMs=' in result['stdout']
+    assert 'steps=500 streams=20' in result['stdout'] and 'miss=none' in result['stdout']
+    assert not list((state / 'sandboxes').glob('command-*'))
+    assert await finished(run_id) == result
+    print('PASS benchmark Command retention', env['AG_HEAD'], flush=True)
+
+
 async def prove():
     head = subprocess.check_output(['git', '-C', repo, 'rev-parse', 'HEAD'], text=True).strip()
     await request(dict(op='registerProject', path=str(repo)))
     if os.getenv('PROBE_ONLY') == 'visual':
         return await visual()
+    if os.getenv('PROBE_ONLY') == 'benchmark':
+        return await benchmark()
     if os.getenv('PROBE_ONLY') == 'verdicts':
         return await verdicts()
     if os.getenv('PROBE_ONLY') == 'developer':
