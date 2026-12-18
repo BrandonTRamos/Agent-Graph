@@ -1,3 +1,4 @@
+import { eslint } from "./desktop.mjs";
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { realpathSync, writeFileSync } from "node:fs";
@@ -21,6 +22,7 @@ function checkout() {
 // { status, count, findings, unit? } or { status, setup }. Never echo tool output.
 const checks = [
   ["TypeScript", typescript, "Install locked dependencies with npm --prefix desktop ci."],
+  ["ESLint", eslint, "Restore desktop/eslint.config.mjs and run npm --prefix desktop ci."],
 ];
 const lines = [];
 let passed = 0;

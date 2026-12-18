@@ -15,6 +15,9 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
+import { desktopChecks } from "./desktop-checks.mjs";
+
+desktopChecks(project);
 
 // Run the public command on a real, disposable desktop project, using CI's locked install.
 function project(t) {
@@ -29,6 +32,7 @@ function project(t) {
     "scripts/quality",
     "scripts/checks",
     "desktop/tsconfig.json",
+    "desktop/eslint.config.mjs",
     "desktop/package-lock.json",
     "desktop/package.json",
   ]) {
@@ -80,7 +84,8 @@ test("strict desktop check identifies the checkout and saves positive evidence o
   assert.ok(result.output.includes(revision));
   assert.match(result.output, /clean/);
   assert.match(result.report, /PASS TypeScript.*1 file/);
-  assert.match(result.output, /1\/1 checks passed/);
+  const passes = result.output.match(/^PASS /gm).length;
+  assert.ok(result.output.includes(`\n${passes}/${passes} checks passed\n`));
   assert.equal(git("status", "--porcelain"), "");
 });
 

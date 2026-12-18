@@ -248,7 +248,8 @@ export function removeStep(
         if (rule.fallback !== id) next.recovery[category] = rule;
         else if (to) next.recovery[category] = { ...rule, fallback: to };
         else {
-          const { fallback, ...rest } = rule;
+          const rest = { ...rule };
+          delete rest.fallback;
           if (Object.keys(rest).length) next.recovery[category] = rest;
         }
       }
