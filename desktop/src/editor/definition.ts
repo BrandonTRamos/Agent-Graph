@@ -195,14 +195,26 @@ export function insertAfter(steps: Step[], after: string, step: Step): Step[] {
   });
 }
 
-// Remove a Step and every route, fallback and Loop fallback to it.
+// Remove a Step and every fallback and Loop fallback to it. Routes into it
+// continue to its default route, so removing a Step keeps the path whole.
 export function removeStep(steps: Step[], id: string): Step[] {
+  const removed = findStep(steps, id);
+  const onward = removed?.next?.find((r) => !r.when)?.to;
   return mapLists(steps, (list) =>
     list
       .filter((s) => s.id !== id)
       .map((s) => {
         const next = { ...s };
-        if (s.next) next.next = s.next.filter((edge) => edge.to !== id);
+        if (s.next)
+          next.next = s.next.flatMap((edge) =>
+            edge.to !== id
+              ? [edge]
+              : onward &&
+                  onward !== s.id &&
+                  !s.next!.some((r) => r.to === onward)
+                ? [{ ...edge, to: onward }]
+                : [],
+          );
         if (s.recovery) {
           next.recovery = { ...s.recovery };
           for (const [category, rule] of Object.entries(s.recovery)) {

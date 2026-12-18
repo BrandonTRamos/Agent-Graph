@@ -576,10 +576,14 @@ export default function WorkflowEditor({
                 <CheckCircle2 /> Saved
               </>
             )}{" "}
-            · {allSteps(draft.steps).length} Steps
+            · {count(allSteps(draft.steps).length)}
           </>
         )}
       </div>
     </div>
   );
+}
+
+function count(steps: number) {
+  return steps === 1 ? "1 Step" : `${steps} Steps`;
 }
