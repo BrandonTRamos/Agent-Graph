@@ -54,6 +54,25 @@ Agent Graph Linux checks a clean event revision on every pull request to main an
 
 Run `node --test scripts/quality.test.mjs` to exercise the command in disposable Git projects with the installed compiler. The fixtures compare local and simulated Actions results and cover correction, untrusted diagnostics, missing tools, interrupted checks and incomplete evidence.
 
+### Required check on main
+
+On 2026-12-18, [PR #85](https://github.com/BrandonTRamos/Agent-Graph/pull/85) passed Agent Graph Linux at [cf67fd8](https://github.com/BrandonTRamos/Agent-Graph/actions/runs/50354854243), [61a9172](https://github.com/BrandonTRamos/Agent-Graph/actions/runs/50358070027) and [1da9e1f](https://github.com/BrandonTRamos/Agent-Graph/actions/runs/50359500029). After [39de8b0 failed](https://github.com/BrandonTRamos/Agent-Graph/actions/runs/50362411875), [45eb982 passed](https://github.com/BrandonTRamos/Agent-Graph/actions/runs/50364820590/job/155376038899) with the repaired integration. The job's publisher matched GitHub's `github-actions` app (15368).
+
+Before enforcement, `main` at `61135d7` had no classic protection, applicable rulesets, required reviews, checks or bypass grants. Merge commits, squash and rebase were enabled. Auto-merge, automatic branch deletion and always suggesting branch updates were off. There was no merge queue. These merge settings and the review policy stayed unchanged.
+
+[Repository ruleset 29932045](https://github.com/BrandonTRamos/Agent-Graph/rules/29932045) is active only on `refs/heads/main`. Its sole requirement is `Agent Graph Linux` from app 15368, with no bypass actors or branch-update requirement. The effective rules endpoint returned this rule for main and none for the integration branch. Check both the effective policy and the editable rule as an administrator.
+
+```sh
+gh api repos/BrandonTRamos/Agent-Graph/rules/branches/main
+gh api repos/BrandonTRamos/Agent-Graph/rulesets/29932045
+```
+
+The Host's Maintainer grant uses the GitHub CLI login, with no release configured. The active login, `BrandonTRamos`, was the sole listed collaborator and an admin. On non-draft [disposable PR #86](https://github.com/BrandonTRamos/Agent-Graph/pull/86), [78e1f57](https://github.com/BrandonTRamos/Agent-Graph/actions/runs/50366811414) contained a deliberate type error. With Linux pending, GitHub reported `isRequired: true` for app 15368, `mergeStateStatus: BLOCKED`, `viewerCanMergeAsAdmin: false` and no review decision. The PR was conflict-free with auto-merge off. The correction `626b821` removes the error and retains only a disposable marker relative to `45eb982`.
+
+The empty bypass list covers ordinary contributors too. No second writer or live Workflow merge was exercised. Administrators can still edit the rule. GitHub binds the job name and publisher, so independently review changes to CI triggers, job names, conditions, scripts and tests on the exact proposed revision. Keep the job unique and unconditional. GitHub can accept skipped or neutral checks. The delivery Workflow separately requires success on the reviewed head.
+
+For rollback, compare the current ruleset with the scope above. If unchanged, delete only ruleset 29932045 in **Settings → Rules → Rulesets**. If other protections have since been added to it, edit out only the `Agent Graph Linux` entry for app 15368. Recheck the effective rules on main and confirm that unrelated protections and merge settings survived. Keep CI and the Workflow's own merge checks enabled.
+
 ### Initial TypeScript measurements
 
 On Linux with Node 22.24.0 and TypeScript 5.9.3 at `e2a60ff`, all ten isolated local clones passed twice without retries or working tree changes. Median wall time was 4.19 seconds cold (first check after installation) and 3.78 seconds warm (immediate repeat). The locked offline npm install took a separate median 1.57 seconds. The host shared CPU with other builds and retained its OS and npm caches.
