@@ -21,7 +21,7 @@ def probe():
             assert exc.errno == errno.EROFS
         else:
             raise AssertionError('Writable input')
-    for tool in ['WebKitWebDriver', 'Xvfb', 'dbus-run-session', 'firefox', 'rustc', 'node']:
+    for tool in ['WebKitWebDriver', 'Xvfb', 'dbus-run-session', 'firefox', 'rustc', 'rustdoc', 'node']:
         assert shutil.which(tool), tool
     for family, expected in [('Arial', b'Liberation Sans'), ('sans-serif', b'Noto Sans'),
                              ('monospace', b'DejaVu Sans Mono')]:

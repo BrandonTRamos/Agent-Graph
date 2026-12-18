@@ -12,6 +12,9 @@ import tempfile
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'service/src/execution'))
 from offline import receipt
 
+# rustdoc from the matching 1.100.1 GNU rustc distribution. The quality
+# SDK stages only the compiler. Cargo also needs rustdoc to list doctests.
+RUSTDOC = '0328c718cde614cfd697d164e09e4fd586aaecc9b34bf466dc5db6c9b8d57282'
 # Rust 1.100.1 x86_64-unknown-linux-gnu, llvm-tools-preview, 2026-11-27
 LLVM = '0b5daa0ac9606041741552495a5bd8824623afe723a05d7f5deb657264c696bd'
 # Ubuntu noble webkit2gtk-driver 2.52.6-0ubuntu0.24.04.2
@@ -47,8 +50,13 @@ def stage(root, sdk, llvm, driver):
     verify(llvm, LLVM)
     verify(driver, DRIVER)
     root.mkdir(mode=0o700)
-    for folder in ['dev', 'proc', 'input', 'tmp', 'sdk', 'etc/fonts', 'usr/bin', 'usr/lib64']:
+    for folder in ['dev', 'proc', 'input', 'tmp', 'sdk', 'etc/fonts', 'usr/bin', 'usr/lib', 'usr/lib64']:
         (root / folder).mkdir(parents=True)
+    toolchain = Path(subprocess.check_output(['rustc', '--print', 'sysroot'], text=True).strip())
+    rustdoc = toolchain / 'bin/rustdoc'
+    verify(rustdoc, RUSTDOC)
+    shutil.copy(rustdoc, root / 'usr/bin/rustdoc')
+    (root / 'usr/lib/rustlib').symlink_to('/sdk/lib/rustlib')
     for alias in ['bin', 'lib', 'lib64']:
         (root / alias).symlink_to('usr/' + alias)
     (root / 'usr/lib64/ld-linux-x86-64.so.2').symlink_to('../lib/x86_64-linux-gnu/ld-linux-x86-64.so.2')
