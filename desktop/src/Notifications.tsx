@@ -1,4 +1,3 @@
-import { invoke } from "@tauri-apps/api/core";
 import { useEffectEvent, useEffect, useRef, useState, useMemo } from "react";
 import { Bell, X } from "lucide-react";
 import { redact, restricted, visibleActivity } from "./evidence";
@@ -6,7 +5,7 @@ import { projectOf, workflowOf, Time } from "./presentation";
 import type { Run, Activity } from "./service";
 
 import { categories as labels, categoryOf, type Category } from "./activity";
-import { invokeOperation } from "./service";
+import { invokeOperation, notify } from "./service";
 interface Preferences {
   native?: boolean;
   group: boolean;
@@ -138,8 +137,12 @@ export function Notifications({
   const [nativeError, failed] = useState(false);
   const previous = useRef<Set<string>>(undefined);
   const alerts = useMemo(() => collect(runs, events), [runs, events]);
-  const visible = alerts.filter(
-    (a) => !(rules[keyOf(a.run)] ?? defaults).muted.includes(a.category),
+  const visible = useMemo(
+    () =>
+      alerts.filter(
+        (a) => !(rules[keyOf(a.run)] ?? defaults).muted.includes(a.category),
+      ),
+    [alerts, rules],
   );
   const activated = useEffectEvent((id: string) => {
     const destination = visible.find((a) => a.id === id);
@@ -161,16 +164,13 @@ export function Notifications({
       const group = a.run.id + "-" + a.category;
       if (!p?.native || (p.group && sent.has(group))) continue;
       sent.add(group);
-      void invoke<boolean>("notify", {
-        run: a.run.id,
-        category: labels[a.category],
-      })
+      void notify(a.run.id, labels[a.category])
         .then((open) => {
           if (open) activated(a.id);
         })
         .catch(() => failed(true));
     }
-  }, [alerts, replaying]);
+  }, [alerts, replaying, rules, runs.length, visible]);
   useEffect(() => {
     if (!banner) return;
     const timer = window.setTimeout(() => show(undefined), 7000);
@@ -201,16 +201,14 @@ export function Notifications({
     const selected = workflows.get(workflow);
     const p = next[workflow];
     if (selected?.snapshot?.source?.file)
-      void invokeOperation("act", {
-        operation: {
-          op: "setNotifications",
-          id: selected.id,
-          native: !!p.native,
-          group: p.group,
-          muted: p.muted,
-          from: p.quiet ? p.from : undefined,
-          until: p.quiet ? p.until : undefined,
-        },
+      void invokeOperation({
+        op: "setNotifications",
+        id: selected.id,
+        native: !!p.native,
+        group: p.group,
+        muted: p.muted,
+        from: p.quiet ? p.from : undefined,
+        until: p.quiet ? p.until : undefined,
       }).catch(() => failed(true));
   }
   if (replaying) return null;

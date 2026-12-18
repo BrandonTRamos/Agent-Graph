@@ -12,6 +12,10 @@ The [glossary](GLOSSARY.md) defines the shared vocabulary, and the [architecture
 
 Read the [MVP1 specification](docs/specs/mvp1.md) for the Linux release, from a GitHub issue through parallel review, CI, merge, and verified deployment. [Issue #6](https://github.com/BrandonTRamos/Agent-Graph/issues/6) tracks delivery. The [Linux acceptance report](docs/acceptance.md) records scenario results, desktop measurements and live GitHub delivery evidence.
 
+## Check a change
+
+Run [`scripts/quality`](docs/quality.md) before review. It checks the current working tree without editing it. Agent Graph Linux runs the same command on pull requests to main and pushes to main.
+
 ## Interactive design studies
 
 [Browse the screenshot gallery and screen inventory](docs/design/README.md) or select a preview below to see it at full resolution.

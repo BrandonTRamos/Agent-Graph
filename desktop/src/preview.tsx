@@ -6,6 +6,7 @@
 // canvas). A Run takes run (review-running, split-verdict or legacy-<id>),
 // optionally focus (the seq of an event to inspect) and at (the seq Replay
 // stops at).
+import { mockIPC } from "@tauri-apps/api/mocks";
 import { flushSync } from "react-dom";
 import { Suspense, useState } from "react";
 import { createRoot } from "react-dom/client";
@@ -54,43 +55,39 @@ const providers = {
   claude: ["claude-sonnet-4-5", "claude-opus-5-5", "claude-haiku-5-5"],
   agy: ["gemini-4-neon-high"],
 };
-(window as unknown as Record<string, unknown>).__TAURI_INTERNALS__ = {
-  async invoke(_: string, args: { operation: Record<string, unknown> }) {
-    const operation = args.operation;
-    switch (operation.op) {
-      case "loadWorkflow":
-        return saved;
-      case "validateWorkflow":
-        return { valid: true };
-      case "saveWorkflow":
-        saved = {
-          ...saved,
-          revision: saved.revision + "+",
-          definition: operation.definition as Definition,
-        };
-        return saved;
-      case "providers":
-        return Object.fromEntries(
-          Object.entries(providers).map(([id, models]) => [
-            id,
-            {
-              installed: true,
-              signedIn: true,
-              actions: [],
-              models: models.map((model) => ({
-                id: model,
-                efforts: ["low", "medium", "high"],
-              })),
-            },
-          ]),
-        );
-      default:
-        throw new Error("Not available in the preview");
-    }
-  },
-  transformCallback: () => 0,
-  unregisterCallback: () => {},
-};
+mockIPC((_, args) => {
+  const { operation } = args as { operation: Record<string, unknown> };
+  switch (operation.op) {
+    case "loadWorkflow":
+      return saved;
+    case "validateWorkflow":
+      return { valid: true };
+    case "saveWorkflow":
+      saved = {
+        ...saved,
+        revision: saved.revision + "+",
+        definition: operation.definition as Definition,
+      };
+      return saved;
+    case "providers":
+      return Object.fromEntries(
+        Object.entries(providers).map(([id, models]) => [
+          id,
+          {
+            installed: true,
+            signedIn: true,
+            actions: [],
+            models: models.map((model) => ({
+              id: model,
+              efforts: ["low", "medium", "high"],
+            })),
+          },
+        ]),
+      );
+    default:
+      throw new Error("Not available in the preview");
+  }
+});
 
 function Index() {
   return (

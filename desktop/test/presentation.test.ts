@@ -368,11 +368,12 @@ test("the delivery Workflow is one column and one return rail", () => {
     returns.map((e) => Math.max(...e.points.map((p) => p.x))),
   );
   assert.equal(rails.size, 1);
-  assert.deepEqual(returns.map((e) => e.from).sort(), [
-    "build",
-    "ci",
-    "review",
-    "test",
+  assert.deepEqual(returns.map((e) => [e.from, e.to]).sort(), [
+    ["build", "pr"],
+    ["ci", "pr"],
+    ["quality", "pr"],
+    ["review", "pr"],
+    ["test", "pr"],
   ]);
   assert.equal(picture.edges.filter((e) => e.label).length, 0);
   assert.equal(titles(picture, "reviewer").length, 2);

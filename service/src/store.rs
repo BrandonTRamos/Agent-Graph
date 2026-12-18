@@ -37,7 +37,8 @@ impl Store {
         // Ambiguous keys and arbitrary history fields in outputs are ineligible.
         let registered: bool = db.query_row(
             "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='session_dirs')",
-            [], |r| r.get(0),
+            [],
+            |r| r.get(0),
         )?;
         if !registered {
             db.execute_batch("BEGIN;

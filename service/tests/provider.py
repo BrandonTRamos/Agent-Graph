@@ -62,8 +62,28 @@ for line in sys.stdin:
             elif move=="same":
                 action={"action":"workspace_shell","text":"git rev-parse HEAD"}
             else:
+                edit="echo "+str(attempt)+" > pass; git add pass; "
+                if move in ("bad", "fixed"):
+                    # Check the real uncommitted edit before staging it. The later
+                    # Workflow Command must still be able to certify its outputs.
+                    edit="""export LD_LIBRARY_PATH=/sdk/lib NODE_OPTIONS=--disable-wasm-trap-handler
+file=$(node -e 'const f=require("./service/tests/fixtures/delivery-quality.json");require("fs").writeFileSync(f.path,f.%s);console.log(f.path)')
+code=0
+scripts/quality-offline >/tmp/precheck || code=$?
+test "$code" = %d
+test ! -e target/quality
+git add -- "$file"
+""" % (move, 1 if move=="bad" else 0)
+                elif move in ("interrupt", "dirty", "move"):
+                    # Exercise real verification while ESLint reads the committed config.
+                    fault={
+                        "interrupt": 'process.kill(process.pid, "SIGTERM");',
+                        "dirty": 'import { writeFileSync } from "node:fs"; writeFileSync("left", "dirty");',
+                        "move": 'import { execFileSync } from "node:child_process"; execFileSync("git", ["reset", "--soft", "HEAD^"]);',
+                    }[move]
+                    edit="echo '"+fault+"' >> desktop/eslint.config.mjs; git add desktop/eslint.config.mjs; "
                 action={"action":"workspace_shell","text":
-                        "echo "+str(attempt)+" > pass; git add pass; "+
+                        "set -e; "+edit+
                         "git -c user.name=Test -c user.email=test@example.org commit -qm '"+move+" "+str(attempt)+"'; git rev-parse HEAD"}
         elif "implementing" in globals() and prompt.startswith("Workspace tool result"):
             output=json.loads(prompt.split(": ",1)[1])

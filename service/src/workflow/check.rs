@@ -223,11 +223,15 @@ fn disposable_outputs(steps: &Value) -> Result<()> {
             continue;
         };
         let id = step["id"].as_str().unwrap();
-        ensure!(step["profile"] == "developer", "Step {id}: Disposable outputs require Developer");
+        ensure!(
+            step["profile"] == "developer",
+            "Step {id}: Disposable outputs require Developer"
+        );
         for root in roots {
             let path = root.as_str().unwrap();
             ensure!(
-                path.split('/').all(|part| !matches!(part, "" | "." | ".." | ".git")),
+                path.split('/')
+                    .all(|part| !matches!(part, "" | "." | ".." | ".git")),
                 "Step {id}: choose Workspace-relative output directories"
             );
             owners.entry(path).or_insert(id);
@@ -433,7 +437,9 @@ fn walk<'a>(
         }
         if let Some(config) = step.get("parallel") {
             ensure!(
-                config["integration"]["validation"].get("disposableOutputs").is_none(),
+                config["integration"]["validation"]
+                    .get("disposableOutputs")
+                    .is_none(),
                 "Step {id}: integration validation already runs in a disposable copy. Remove disposableOutputs"
             );
             let writes = super::parallel::agents(step).any(|s| s["profile"] == "developer");

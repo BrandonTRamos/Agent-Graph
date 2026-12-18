@@ -10,3 +10,9 @@ serde_json.workspace = true
 futures-util.workspace = true
 tokio.workspace = true
 tokio-tungstenite.workspace = true
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+unwrap_used = "deny"

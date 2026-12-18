@@ -76,6 +76,8 @@ Developer Command and Agent Attempts record a filtered Git diff summary against 
 
 ### Offline SDK export
 
+For this repository's offline quality checks, follow [Stage and verify the Agent Graph SDK](quality.md#offline-developer-sdk). The smaller starter below is for projects providing their own dependencies.
+
 For Rust and npm on x86-64 Ubuntu, run `scripts/stage-offline-sdk.sh` as the service user with the rustup GNU toolchain and standalone Node 22.24.0 distribution (including npm) on PATH. The script creates a new private `$XDG_STATE_HOME/agent-graph/developer-sdk` (default `~/.local/state/agent-graph/developer-sdk`). It copies compiler binaries, Rust libraries, Node and npm. It refuses to overwrite an existing directory. Stop the user unit and move the old export aside before refreshing it.
 
 Create `~/.config/agent-graph/developer.env` with `AGENT_GRAPH_DEVELOPER_TOOLS=gcc,sdk` and restart the user unit. Include make or other bundles as needed. The SDK is a **public export to every Developer Step** on this Host. The owner may instead stage a dedicated mode 0700 directory with other offline tools in `bin` and supporting files. Never put secrets, account configuration, cache directories, home directories or other mounts there. Tools must work with the exposed libraries or carry their own runtimes. Only the dedicated directory is mounted read-only at `/sdk`. Its bin directory follows the system tools on PATH. A missing, symlinked or nonprivate directory blocks execution.

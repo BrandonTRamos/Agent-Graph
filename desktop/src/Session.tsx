@@ -1,4 +1,4 @@
-import { invokeOperation as invoke } from "./service";
+import { invokeOperation } from "./service";
 import { useState } from "react";
 import { redact } from "./evidence";
 
@@ -26,14 +26,12 @@ export function SessionControls({
     setBusy(true);
     show("");
     try {
-      await invoke("act", {
-        operation: {
-          op: "sessionAction",
-          id,
-          turn: session.turn,
-          action,
-          ...(needsText(action) ? { text } : {}),
-        },
+      await invokeOperation({
+        op: "sessionAction",
+        id,
+        turn: session.turn,
+        action,
+        ...(needsText(action) ? { text } : {}),
       });
       edit("");
     } catch (e) {

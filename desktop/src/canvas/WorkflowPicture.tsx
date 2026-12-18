@@ -2,6 +2,7 @@ import {
   memo,
   useCallback,
   useEffect,
+  useEffectEvent,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -110,22 +111,22 @@ export function WorkflowPicture({
   const latest = useRef({ onSelectCard, onSelectTag, onSelectEdge, onConnect });
   latest.current = { onSelectCard, onSelectTag, onSelectEdge, onConnect };
 
+  // A hidden stage may first become measurable after a new Watch frame.
+  // Fit the latest picture once, then keep the reader's viewport.
+  const measure = useEffectEvent((el: HTMLDivElement) => {
+    setWidth(el.clientWidth);
+    const height = el.clientHeight - (run ? STRIP : 0);
+    if (viewRef.current || !el.clientWidth || height <= 0) return;
+    const saved = savedView(viewKey);
+    fresh.current = !saved;
+    setView(saved ?? initialView(picture, el.clientWidth, height));
+  });
   useLayoutEffect(() => {
     const el = stage.current!;
-    const measure = () => {
-      setWidth(el.clientWidth);
-      const height = el.clientHeight - (run ? STRIP : 0);
-      if (viewRef.current || !el.clientWidth || height <= 0) return;
-      const saved = savedView(viewKey);
-      fresh.current = !saved;
-      setView(saved ?? initialView(picture, el.clientWidth, height));
-    };
-    measure();
-    const observer = new ResizeObserver(measure);
+    measure(el);
+    const observer = new ResizeObserver(() => measure(el));
     observer.observe(el);
     return () => observer.disconnect();
-    // Keep the reader's viewport while the draft or the Run changes.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   // The editor floats its tools over the canvas; a Run keeps them in a

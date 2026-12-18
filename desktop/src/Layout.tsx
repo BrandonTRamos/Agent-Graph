@@ -31,8 +31,12 @@ export function useLayout(active?: number) {
     set((l) => ({ ...l, ...patch }));
   }
   useEffect(() => {
-    if (active && !layout.tabs.includes(active))
-      change({ tabs: [...layout.tabs, active] });
+    if (active)
+      set((current) =>
+        current.tabs.includes(active)
+          ? current
+          : { ...current, tabs: [...current.tabs, active] },
+      );
   }, [active]);
   useEffect(() => {
     localStorage.setItem("workspace", JSON.stringify(layout));

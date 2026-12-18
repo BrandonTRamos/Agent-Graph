@@ -1,0 +1,31 @@
+#!/bin/sh
+# Developer sandbox only. The Workflow supplies its declared Cargo cache.
+set -eu
+umask 077
+export MALLOC_ARENA_MAX=2 NODE_OPTIONS="--max-old-space-size=4096 --v8-pool-size=2 --disable-wasm-trap-handler"
+export RAYON_NUM_THREADS=2 GOMAXPROCS=2 UV_THREADPOOL_SIZE=2
+export LD_LIBRARY_PATH=/sdk/lib
+export PKG_CONFIG_LIBDIR=/sdk/pkgconfig
+export CARGO_HOME=/tmp/cargo
+export CARGO_BUILD_JOBS=8 CARGO_INCREMENTAL=0
+test "$(pwd -P)" = /workspace && test "$HOME" = /tmp && test -d /sdk || {
+  echo 'SETUP Run from the Workspace root with the Developer SDK.'
+  exit 78
+}
+for tool in node npm cargo rustc rustfmt cargo-clippy clippy-driver ar ranlib pkg-config; do
+  test -x "/sdk/bin/$tool" || {
+    echo "SETUP Missing $tool. Restage the Developer SDK (docs/quality.md)."
+    exit 78
+  }
+done
+if ! mkdir "$CARGO_HOME" || ! cp /sdk/config.toml "$CARGO_HOME/" ||
+   ! test -d /sdk/vendor || ! pkg-config --exists webkit2gtk-4.1 gdk-x11-3.0 x11 openssl; then
+  echo 'SETUP Restore vendored crates and native metadata in the Developer SDK (docs/quality.md).'
+  exit 78
+fi
+if ! cp -R /sdk/agent-graph-npm/. /tmp/npm-cache/ ||
+   ! npm --prefix desktop ci --ignore-scripts --offline --cache=/tmp/npm-cache --no-fund --no-audit >/tmp/install.log 2>&1; then
+  echo 'SETUP Refresh the offline SDK from the desktop lockfile (docs/quality.md).'
+  exit 78
+fi
+exec scripts/quality

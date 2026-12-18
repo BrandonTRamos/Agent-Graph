@@ -1,11 +1,12 @@
-// The shipped delivery Workflow against a simulated GitHub. Agents, the app
-// build and the test suite are stubbed; every route, guard and GitHub action
-// comes from the real file.
+// The shipped delivery Workflow against a simulated GitHub. Only the quick route
+// tests stub verification. The opt-in SDK tests run the real Commands.
 use super::*;
+use futures_util::StreamExt;
 use std::{
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
 };
+use tokio::time::{Duration, Instant, timeout_at};
 
 struct Remote {
     bare: PathBuf,
@@ -123,25 +124,11 @@ fn body<'a>(def: &'a mut Value, id: &str) -> &'a mut Value {
         .unwrap()
 }
 
-// Swap the agents for scripted ones and the app build and test suite for
-// checks of the commit subject. Everything else runs as shipped.
-fn stub(def: &mut Value) {
+// Redirect every provider before the service sees the definition.
+fn simulate_agents(def: &mut Value) {
     let implement = body(def, "implement");
     implement["agent"]["provider"] = json!("scripted");
     implement["agent"]["model"] = json!("fixture");
-    let build = &mut body(def, "build")["command"]["argv"][2];
-    let (guard, install) = build.as_str().unwrap().split_once("# Install").unwrap();
-    assert!(install.contains("npm --prefix desktop run build || exit 1"));
-    *build = json!(format!(
-        "{guard}case \"$(git log -1 --format=%s)\" in build*) echo 'Build failed' >&2; exit 1;; esac\n"
-    ));
-    let test = &mut body(def, "test")["command"]["argv"][2];
-    let suite = "node --test scripts/delivery.test.mjs || exit 1";
-    assert!(test.as_str().unwrap().contains(suite));
-    *test = json!(test.as_str().unwrap().replace(
-        suite,
-        "case \"$(git log -1 --format=%s)\" in test*) echo 'Tests failed' >&2; exit 1;; esac"
-    ));
     let review = body(def, "review");
     for (row, id) in review["review"]["reviewers"]
         .as_array_mut()
@@ -152,6 +139,30 @@ fn stub(def: &mut Value) {
         row["id"] = json!(id);
         row["provider"] = json!("scripted");
         row["model"] = json!("fixture");
+    }
+    assert_eq!(review["review"]["reviewers"].as_array().unwrap().len(), 2);
+    for row in review["review"]["reviewers"].as_array().unwrap() {
+        assert_eq!(row["provider"], "scripted");
+    }
+    assert_eq!(body(def, "implement")["agent"]["provider"], "scripted");
+}
+
+// Keep the real candidate guard but skip slow tools for route tests.
+fn simulate_checks(def: &mut Value) {
+    let check = &mut body(def, "quality")["command"]["argv"][2];
+    let (guard, _) = check.as_str().unwrap().split_once("# The sandbox").unwrap();
+    *check = json!(guard);
+    for (id, command) in [
+        ("build", "npm --prefix desktop run bundle"),
+        ("test", "node --test scripts/delivery.test.mjs"),
+    ] {
+        let script = &mut body(def, id)["command"]["argv"][2];
+        let source = script.as_str().unwrap();
+        assert!(source.contains(command));
+        *script = json!(source.replace(
+            command,
+            &format!(r#"case "$(git log -1 --format=%s)" in {id}*) false;; esac"#)
+        ));
     }
     // A missing check stays pending; give up after a second, not an hour.
     body(def, "ci")["github"]["timeoutSeconds"] = json!(1);
@@ -175,13 +186,38 @@ impl Delivery {
     }
     fn attempt(&self, pass: usize, id: &str) -> &Value {
         let steps = self.passes()[pass]["steps"].as_array().unwrap();
-        &steps.iter().find(|s| s["id"] == id).unwrap()["attempts"][0]
+        let attempts = &steps.iter().find(|s| s["id"] == id).unwrap()["attempts"];
+        assert!(
+            attempts.as_array().unwrap().len() <= 1,
+            "Unexpected retry of {id}"
+        );
+        &attempts[0]
     }
 }
 
 // Run the shipped file with one implementer move per pass until the Run
 // ends or pauses at the pass limit.
 async fn deliver(plan: &str, failing: usize, linux: &'static str) -> Delivery {
+    run_delivery(plan, failing, linux, Checks::Quick).await
+}
+
+#[derive(PartialEq)]
+enum Checks {
+    Quick,
+    Offline,
+    Incomplete,
+}
+
+async fn frame(stream: &mut Client, deadline: Instant) -> Value {
+    let frame = timeout_at(deadline, stream.next())
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    serde_json::from_str(frame.to_text().unwrap()).unwrap()
+}
+
+async fn run_delivery(plan: &str, failing: usize, linux: &'static str, checks: Checks) -> Delivery {
     let bare = TempDir::new().unwrap();
     let remote = Arc::new(Mutex::new(Remote {
         bare: bare.path().to_owned(),
@@ -195,6 +231,10 @@ async fn deliver(plan: &str, failing: usize, linux: &'static str) -> Delivery {
     let seen = remote.clone();
     let mut f =
         Fixture::new(move |route, data| endpoint(&mut seen.lock().unwrap(), route, data)).await;
+    drop(f._service);
+    if checks != Checks::Quick {
+        quality_checkout(&f.state, &f.repo, checks == Checks::Incomplete);
+    }
     git(
         &f.repo,
         &["clone", "--bare", ".", bare.path().to_str().unwrap()],
@@ -203,7 +243,6 @@ async fn deliver(plan: &str, failing: usize, linux: &'static str) -> Delivery {
         .args(["-p", "process.execPath"])
         .output()
         .unwrap();
-    drop(f._service);
     f._service = launch_configured(&f.state, None, true, |cmd| {
         cmd.env_clear()
             .env("PATH", "/usr/bin:/bin")
@@ -212,17 +251,35 @@ async fn deliver(plan: &str, failing: usize, linux: &'static str) -> Delivery {
                 "AGENT_GRAPH_NODE",
                 String::from_utf8(node.stdout).unwrap().trim(),
             );
+        if checks != Checks::Quick {
+            cmd.env("AGENT_GRAPH_DEVELOPER_TOOLS", "gcc,sdk")
+                .env("AGENT_GRAPH_SDK_LARGE_BUILDS", "1");
+        }
     });
     let file = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../.agent-graph/workflows/implement-feature.workflow.json");
     let mut def: Value = serde_json::from_str(
-        &fs::read_to_string(file)
+        &fs::read_to_string(&file)
             .unwrap()
             .replace("BrandonTRamos/Agent-Graph", "test/demo"),
     )
     .unwrap();
-    stub(&mut def);
-    let source = json!({"project":f.repo.path(),"file":"implement-feature.workflow.json"});
+    simulate_agents(&mut def);
+    if checks == Checks::Quick {
+        simulate_checks(&mut def);
+    } else {
+        assert_eq!(
+            fs::read_to_string(
+                f.repo
+                    .path()
+                    .join(".agent-graph/workflows/implement-feature.workflow.json")
+            )
+            .unwrap(),
+            fs::read_to_string(file).unwrap(),
+            "Commit the Workflow before running SDK tests"
+        );
+    }
+    let source = json!({"project":f.repo.path(),"file":"simulated.workflow.json"});
     let saved = request(
         &f.state,
         json!({"op":"saveWorkflow","source":source,"definition":def}),
@@ -241,8 +298,11 @@ async fn deliver(plan: &str, failing: usize, linux: &'static str) -> Delivery {
     .await;
     assert_eq!(started["run"]["status"], "running", "{started}");
     let mut stream = connect(&f.state, json!({"op":"watch","after":0})).await;
+    // Cold checks and fingerprinting the SDK and outputs can be quiet.
+    let deadline =
+        Instant::now() + Duration::from_secs(if checks == Checks::Quick { 90 } else { 2400 });
     loop {
-        let msg = receive(&mut stream).await;
+        let msg = frame(&mut stream, deadline).await;
         assert!(!msg.to_string().contains(SECRET));
         let run = &msg["runs"][0];
         // A trusted Run of this file asks for no decisions.
@@ -253,13 +313,19 @@ async fn deliver(plan: &str, failing: usize, linux: &'static str) -> Delivery {
         if run["status"] == "succeeded" {
             // Only the simulated broker saw the merge. The registered local
             // target still points at the old base.
-            assert_eq!(git(&f.repo, &["rev-parse", "HEAD"]), run["workspace"]["base"]);
-            let info = request(&f.state, json!({"op":"inspectWorkspace","id":run["id"]})).await;
+            assert_eq!(
+                git(&f.repo, &["rev-parse", "HEAD"]),
+                run["workspace"]["base"]
+            );
+            let mut client =
+                connect(&f.state, json!({"op":"inspectWorkspace","id":run["id"]})).await;
+            let info = frame(&mut client, deadline).await;
             assert_eq!(info["head"], run["outputs"]["reviewedHead"], "{info}");
             assert!(info["blocked"].is_null(), "{info}");
             let sessions = f.state.path().join("agent-graph/sessions");
             assert!(fs::read_dir(&sessions).unwrap().count() >= 3);
-            let cleaned = request(&f.state, json!({"op":"cleanWorkspace","id":run["id"]})).await;
+            let mut client = connect(&f.state, json!({"op":"cleanWorkspace","id":run["id"]})).await;
+            let cleaned = frame(&mut client, deadline).await;
             assert_eq!(cleaned["run"]["workspace"]["cleaned"], true, "{cleaned}");
             assert_eq!(fs::read_dir(sessions).unwrap().count(), 0);
             assert_eq!(cleaned["run"]["outputs"], run["outputs"]);
@@ -298,7 +364,7 @@ async fn delivery_fails_a_pass_whose_linux_check_was_skipped() {
     let d = deliver("commit,same", 0, "SKIPPED").await;
     assert_eq!(d.run["status"], "failed", "{}", d.run);
     assert_eq!(d.attempt(0, "ci")["outputs"]["status"], "failed");
-    assert_eq!(d.attempt(1, "build")["outputs"]["exitCode"], 2);
+    assert_eq!(d.attempt(1, "quality")["outputs"]["exitCode"], 2);
     let s = d.remote.lock().unwrap();
     assert_eq!((s.pushes.len(), s.merges), (1, 0));
 }
@@ -348,12 +414,125 @@ async fn delivery_stops_on_a_candidate_that_is_not_the_reported_commit() {
     assert_eq!(d.run["status"], "failed", "{}", d.run);
     assert_eq!(d.attempt(0, "review")["outputs"]["approved"], false);
     assert!(d.attempt(0, "publish").is_null());
-    assert_eq!(d.attempt(1, "build")["outputs"]["exitCode"], 2);
-    let stderr = d.attempt(1, "build")["outputs"]["stderr"].as_str().unwrap();
+    assert_eq!(d.attempt(1, "quality")["outputs"]["exitCode"], 2);
+    let stderr = d.attempt(1, "quality")["outputs"]["stderr"]
+        .as_str()
+        .unwrap();
     assert!(
         stderr.contains("HEAD is not the reported commit"),
         "{stderr}"
     );
     let s = d.remote.lock().unwrap();
     assert_eq!((s.pushes.len(), s.opened, s.merges), (0, 0, 0));
+}
+
+#[tokio::test]
+#[ignore = "requires a staged AGENT_GRAPH_QUALITY_SDK on a Linux sandbox Host"]
+async fn offline_repair_reviews_and_publishes_only_the_checked_fix() {
+    let d = run_delivery("bad,fixed", 0, "SUCCESS", Checks::Offline).await;
+    assert_eq!(d.run["status"], "succeeded", "{}", d.run);
+    assert_eq!(d.passes().len(), 2);
+    let fixture: Value =
+        serde_json::from_str(include_str!("../fixtures/delivery-quality.json")).unwrap();
+    let bad = &d.attempt(0, "quality")["outputs"];
+    assert_eq!(bad["exitCode"], 42);
+    let feedback = bad["stdout"].as_str().unwrap();
+    assert!(feedback.contains(fixture["finding"].as_str().unwrap()));
+    assert!(feedback.contains("1 finding, exit 1)") && feedback.contains("1/5 checks passed"));
+    assert!(
+        d.attempt(1, "implement")["prompt"]
+            .as_str()
+            .unwrap()
+            .contains(feedback)
+    );
+    for id in ["build", "test", "review", "publish", "ci"] {
+        assert!(d.attempt(0, id).is_null(), "{id}");
+    }
+    let head = &d.attempt(1, "implement")["outputs"]["head"];
+    let fixed = &d.attempt(1, "quality")["outputs"];
+    assert_eq!(fixed["exitCode"], 0);
+    assert!(
+        fixed["stdout"]
+            .as_str()
+            .unwrap()
+            .contains("5/5 checks passed")
+    );
+    for (pass, command) in [(0, bad), (1, fixed)] {
+        let sha = d.attempt(pass, "implement")["outputs"]["head"]
+            .as_str()
+            .unwrap();
+        let summary = command["stdout"].as_str().unwrap();
+        assert!(summary.starts_with(&format!("Quality at {sha} (clean)\n")));
+        assert!(summary.lines().count() < 20);
+        assert_eq!(command["timedOut"], false);
+        eprintln!("{command}");
+    }
+    for id in ["build", "test"] {
+        let out = &d.attempt(1, id)["outputs"];
+        assert_eq!(out["exitCode"], 0);
+        assert_eq!(out["timedOut"], false);
+        eprintln!("{id} {} ms", out["durationMs"]);
+    }
+    let review = &d.attempt(1, "review")["outputs"];
+    assert_eq!(review["reviewedHead"], *head);
+    let reports = review["reports"].as_array().unwrap();
+    assert_eq!(reports.len(), 2);
+    for (report, id) in reports.iter().zip(["deliveryA", "deliveryB"]) {
+        assert_eq!(report["reviewer"], id);
+        assert_eq!(report["head"], *head);
+    }
+    assert_eq!(d.run["outputs"]["reviewedHead"], *head);
+    let s = d.remote.lock().unwrap();
+    assert_eq!(s.pushes, [head.as_str().unwrap()]);
+    assert_eq!((s.opened, s.merges), (1, 1));
+}
+
+#[tokio::test]
+#[ignore = "requires a staged AGENT_GRAPH_QUALITY_SDK on a Linux sandbox Host"]
+async fn offline_unverifiable_candidate_stops_without_review_or_publication() {
+    for (plan, checks, code, remedy) in [
+        (
+            "commit",
+            Checks::Incomplete,
+            78,
+            "Restage the Developer SDK",
+        ),
+        (
+            "interrupt",
+            Checks::Offline,
+            78,
+            "interrupted quality check (exit 143)",
+        ),
+        (
+            "dirty",
+            Checks::Offline,
+            2,
+            "Commit or remove uncommitted changes",
+        ),
+        (
+            "move",
+            Checks::Offline,
+            2,
+            "HEAD is not the reported commit",
+        ),
+    ] {
+        let d = run_delivery(plan, 0, "SUCCESS", checks).await;
+        assert_eq!(d.run["status"], "failed", "{plan}");
+        assert_eq!(d.passes().len(), 1, "{plan}");
+        let result = &d.attempt(0, "quality")["outputs"];
+        eprintln!("{plan} {result}");
+        assert!(result["stdout"].as_str().unwrap().lines().count() < 20);
+        assert_eq!(result["timedOut"], false);
+        assert_eq!(result["exitCode"], code);
+        assert!(
+            ["stdout", "stderr"]
+                .iter()
+                .any(|k| result[k].as_str().unwrap().contains(remedy))
+        );
+        for id in ["build", "test", "review", "publish", "ci"] {
+            assert!(d.attempt(0, id).is_null(), "{plan} {id}");
+        }
+        let s = d.remote.lock().unwrap();
+        assert_eq!((s.pushes.len(), s.opened, s.merges), (0, 0, 0));
+    }
 }
