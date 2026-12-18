@@ -185,7 +185,7 @@
     },
     {
       "id": "delivery",
-      "name": "Deliver fix",
+      "name": "Fix",
       "metadata": {
         "summary": "Feed build and test failures, review findings and CI results into each new pass. Pause after five unsuccessful passes."
       },
