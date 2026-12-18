@@ -91,7 +91,7 @@ node scripts/feature-tests.mjs --local sdk
 
 ### Measurements
 
-Local Linux results on a shared Host with competing builds. Only the fault and SDK exercises below use the staged filesystem, private network namespace and project SDK. They are local runner measurements, separate from the outer service Command. No customer account or live publication was involved.
+Local Linux results on a shared Host with competing builds. The fault pairs and SDK group used the pinned Linux image and SDK in disposable bubblewrap namespaces with loopback only. The SDK run had a six-CPU quota, 32 GiB memory limit, 2,048-task cap, four outer Cargo jobs and private disk scratch. These direct diagnostics did not exercise the outer Command’s syscall filter or tmpfs limit. They are local runner measurements, separate from the outer service Command. No customer account or live publication was involved.
 
 | Revision | Selection | Passed | Seconds |
 | --- | --- | ---: | ---: |
@@ -100,6 +100,11 @@ Local Linux results on a shared Host with competing builds. Only the fault and S
 | `17a97cc` | Delivery and Python | 54/54 and 12/12 | 24.498 and 4.365 |
 | `8a0f7fe` | Service after the second legacy restart and #96 integration | 296/296 | 284.714 |
 | `8a0f7fe` | Delivery with stress contract | 55/55 | 15.848 |
+| `17a97cc` | SDK, including fresh workspace test build and nested cold and warm verification | 7/7 | 758.201 |
+| `2728ab3` | Service after #94 integration, cached build | 300/300 | 371.022 |
+| `2728ab3` | Delivery including the 13 mapping checks | 56/56 | 16.299 |
+
+Discovery on the combined branch matched all 636 reviewed identities byte-for-byte. The SDK and fault measurements precede the parallel integrations. They do not certify the combined revision.
 
 ### Large dependency tree regression
 
