@@ -401,7 +401,7 @@ async fn delivery_pauses_after_four_failed_passes_and_publishes_only_approved_co
     for (pass, expected) in [
         (1, "build diagnostic"),
         (2, "test diagnostic"),
-        (3, "Rejected the pass"),
+        (3, "The commit asks to be rejected"),
     ] {
         let prompt = d.attempt(pass, "implement")["prompt"].as_str().unwrap();
         assert!(prompt.contains(expected), "{prompt}");
