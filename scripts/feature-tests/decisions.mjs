@@ -100,6 +100,13 @@ const probes = {
     service,
     unit + "explicit_false_beats_route_and_result_defaults",
   ],
+  "service-route": [
+    "service/src/run/graph.rs",
+    'value == rule.get("equals")',
+    'value != rule.get("equals")',
+    ["--test", "mcp"],
+    "competing_editors_preserve_the_running_route_and_watch_agrees_after_restart",
+  ],
   approval: [
     "service/src/approval.rs",
     "strip_steps(body);",

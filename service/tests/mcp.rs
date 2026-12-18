@@ -886,3 +886,118 @@ async fn local_agent_trigger_keeps_its_identity_across_queue_and_restart() {
         }
     }
 }
+
+#[tokio::test]
+async fn competing_editors_preserve_the_running_route_and_watch_agrees_after_restart() {
+    let state = TempDir::new().unwrap();
+    let repo = TempDir::new().unwrap();
+    common::git(&repo, &["init", "-b", "main", "--template="]);
+    common::git(&repo, &["commit", "--allow-empty", "-m", "base"]);
+    let source = json!({"project":repo.path(),"file":"review.workflow.json"});
+    let service = common::launch_at(&state, Some(1000));
+    let saved = request(
+        &state,
+        json!({"op":"saveWorkflow","source":source,"definition":review()}),
+    )
+    .await;
+    let client = Client::connect(&state, &source, true, "operate").await;
+    let old = client.call("startWorkflow", start(&source)).await;
+    assert_eq!(old["run"]["status"], "running", "{old}");
+
+    // Both editors start from the same revision and reverse the condition.
+    // Only one can save. Each leaves a different label for its result.
+    let edit = |label: &str| {
+        let mut def = review();
+        def["steps"][0]["next"][0]["when"]["equals"] = json!(false);
+        def["steps"][1]["result"]["message"] = json!(label);
+        json!({"source":source,"revision":saved["revision"],"definition":def})
+    };
+    let mut desktop = edit("desktop");
+    desktop["op"] = json!("saveWorkflow");
+    let (a, b) = tokio::join!(
+        request(&state, desktop),
+        client.call("saveWorkflow", edit("MCP"))
+    );
+    let (won, lost) = if a["revision"].is_string() {
+        (a, b)
+    } else {
+        (b, a)
+    };
+    assert!(lost["error"].as_str().unwrap().contains("Reload"), "{lost}");
+    let loaded = client.call("loadWorkflow", json!({"source":source})).await;
+    assert_eq!(loaded, won);
+    let file = repo
+        .path()
+        .join(".agent-graph/workflows/review.workflow.json");
+    let bytes = std::fs::read(&file).unwrap();
+    let mut invalid = won["definition"].clone();
+    invalid["steps"][0]["subworkflow"] =
+        json!({"file":"retired.workflow.json","scope":"global","inputs":{}});
+    let refused = client
+        .call(
+            "saveWorkflow",
+            json!({"source":source,"revision":won["revision"],"definition":invalid}),
+        )
+        .await;
+    assert!(
+        refused["error"]
+            .as_str()
+            .unwrap()
+            .contains("cannot call another Workflow"),
+        "{refused}"
+    );
+    assert_eq!(std::fs::read(file).unwrap(), bytes);
+    let fresh = client.call("startWorkflow", start(&source)).await;
+    assert_eq!(fresh["run"]["status"], "running", "{fresh}");
+    assert_ne!(old["run"]["snapshot"], fresh["run"]["snapshot"]);
+    drop(service);
+    let _restart = common::launch_at(&state, Some(4000));
+    let mut watch = common::connect(&state, json!({"op":"watch","after":0})).await;
+    loop {
+        let frame = common::receive(&mut watch).await;
+        if frame["runs"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|r| r["status"] == "running")
+        {
+            continue;
+        }
+        break;
+    }
+    let frame = request(&state, json!({"op":"watch","after":0})).await;
+    assert_eq!(client.call("watch", json!({"after":0})).await, frame);
+    for (started, to, chosen, skipped, message) in [
+        (old, "fix", 2, 1, json!("Changes requested")),
+        (
+            fresh,
+            "ready",
+            1,
+            2,
+            won["definition"]["steps"][1]["result"]["message"].clone(),
+        ),
+    ] {
+        let id = &started["run"]["id"];
+        let run = frame["runs"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["id"] == *id)
+            .unwrap();
+        assert_eq!(run["status"], "succeeded");
+        assert_eq!(run["snapshot"], started["run"]["snapshot"]);
+        let steps = &run["steps"];
+        assert_eq!(steps[0]["attempts"].as_array().unwrap().len(), 1);
+        assert_eq!(steps[0]["attempts"][0]["outputs"]["ok"], false);
+        assert_eq!(steps[chosen]["attempts"][0]["outputs"]["message"], message);
+        assert_eq!(steps[skipped]["attempts"], json!([]));
+        let routes: Vec<_> = frame["events"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|e| e["runId"] == *id && e["kind"] == "routed")
+            .map(|e| &e["to"])
+            .collect();
+        assert_eq!(routes, [to]);
+    }
+}
