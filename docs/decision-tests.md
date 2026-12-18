@@ -1,6 +1,6 @@
 # Critical decisions in Implement feature
 
-The [candidate runner](feature-tests.md) discovers the ordinary API, service and desktop tests. The separate `decisions` group verifies that changing the answer breaks the named test and checks the coverage of the unmodified candidate. Its 21 shards have a shared 1,200 second ceiling. They are pinned in the same inventory as the ordinary groups. The Workflow Command integration belongs to #100.
+The [candidate runner](feature-tests.md) discovers the ordinary API, service and desktop tests. The separate `decisions` group verifies that changing the answer breaks the named test and checks the coverage of the unmodified candidate. Its 23 shards have a shared 1,200 second ceiling. They are pinned in the same inventory as the ordinary groups. The Workflow Command integration belongs to #100.
 
 ## Reproduce
 
@@ -38,6 +38,8 @@ Each row describes the wrong behavior and the assertion that passed after correc
 | retry | Scheduled one extra retry | Budgets 0, 1 and 2 allow exactly that many retries. At 1 ms before each deadline nothing advances. Exhaustion takes the fallback. Recovery covers provider reset, restart and uncertain effects. |
 | review | One approval advanced a split Review Round | The scripted specialized pair requests changes on disagreement. The reviews target also covers stale and partial evidence, adjudication and sequential critique. |
 | cleanup | Stale reviewed head authorized cleanup | Broker evidence must match head, target, repository, action and successful outcome. The projects and Workspace cleanup fixtures cover ownership, dirt, Git locks, retained work and interrupted cleanup. |
+| boundary-classification | Reported all ignored files as generated | A local merge leaves the ignored draft and verified output intact. Only removing the synthetic draft permits cleanup. The fault changes the reported classification alone. |
+| boundary-visibility | Retained events after an Attempt became sensitive | Replay drops the withdrawn Attempt and keeps a permitted sibling. |
 | release | Accepted an empty Amplify step list | An exact job and revision need at least one step and every step must succeed. Pending and failed steps stay distinct. |
 | terminal | Exposed a value after a blank line | The service masks continuation text across reads and retains later ordinary output. |
 | graph | Deleted fallback changed exhaustion to failure | Removing a terminal limit destination changes the Loop to pause and leaves the source untouched. A missing destination is a no-op. Existing definition cases cover reconnects and stranded readers. |
