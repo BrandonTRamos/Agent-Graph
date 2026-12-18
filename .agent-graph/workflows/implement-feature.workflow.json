@@ -459,7 +459,7 @@
               "environment": {
                 "AG_TEST_CONTEXT": "service-v1",
                 "AG_TEST_GROUPS": "delivery,desktop,python,quality,api,service,decisions,fuzz,sdk,canvas,installed,benchmark",
-                "AG_TEST_INVENTORY": "e4483c71a40118cf11743d9e27b813d273ba2c9516af63c7edd248dba5d12d90",
+                "AG_TEST_INVENTORY": "2db3ac33ec6b1e4e805b9c768521b84a7a9f171fa6e700ae6bb763a042301d1c",
                 "AG_HEAD": "{{ steps.implement.outputs.head }}"
               }
             },

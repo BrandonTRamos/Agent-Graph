@@ -532,3 +532,35 @@ test("the saved decision report must include measurements supporting its verdict
   group.exit = 1;
   assert.equal(status(), 42);
 });
+
+test("test names, nested failure values and both log streams stay out of evidence and repair", (t) => {
+  const { suite, commit, run } = project(t);
+  suite(`
+    test("sum", () => console.log("planted-private-success"));
+    test("planted-private-name", () => {
+      console.error("planted-private-stderr");
+      assert.deepEqual([{password: "planted-private-value"}], []);
+    });
+  `);
+  commit();
+  const result = run();
+  const digest = createHash("sha256")
+    .update("desktop/test/sample.test.mjs#planted-private-name")
+    .digest("hex");
+  const id = digest.slice(0, 16);
+  assert.equal(result.status, 42);
+  assert.deepEqual(result.report.groups[0].failed, [digest]);
+  assert.deepEqual(
+    result.output.split("\n").filter((s) => s.startsWith("REPAIR")),
+    [
+      `REPAIR desktop replay=${id} node scripts/feature-tests.mjs --local desktop ${id}`,
+    ],
+  );
+  assert.match(result.output, /FAIL desktop 1\/2/);
+  suite('test("sum",()=>{}); test("planted-private-name",()=>{});');
+  commit();
+  const corrected = run();
+  assert.equal(corrected.status, 0);
+  assert.doesNotMatch(corrected.output, /REPAIR/);
+  assert.match(corrected.output, /PASS desktop 2\/2/);
+});

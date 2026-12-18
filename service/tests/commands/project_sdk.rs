@@ -1,7 +1,7 @@
 use super::*;
 use std::os::unix::fs::{DirBuilderExt, PermissionsExt, symlink};
 
-fn export(f: &Fixture, name: &str, marker: &str) {
+pub(super) fn export(f: &Fixture, name: &str, marker: &str) {
     let root = f.state.path().join("agent-graph").join(name);
     fs::DirBuilder::new().mode(0o700).create(&root).unwrap();
     fs::write(root.join("marker"), marker).unwrap();
