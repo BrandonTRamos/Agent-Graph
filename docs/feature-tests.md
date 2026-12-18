@@ -78,3 +78,21 @@ The intended entry point is `node scripts/feature-tests.mjs` without arguments i
 4. Only exit 0 with a verified complete report means success. Exit 42 means complete evidence of product failure. Supply **only** the REPAIR line(s) to the existing repair feedback. Exit 78 means setup or invalid evidence. Any other exit, timeout, missing report or signal must stop. Require the Verified SHA-256 to match the private file in the same Command, before sandbox teardown. Check the recorded context, frozen group set, successful clean-checkout guards and the exact Command exit. Never accept a LOCAL or list result. Keep successful group summaries in Run history.
 
 The runner checks clean Git status including untracked files and the reported SHA before testing and after each group even on errors. These checks cannot see transient edits restored between observations or all ignored or hidden files. The frozen group set and inventory digest catch accidental removals. Candidate code can still change discovery, tests, assertions, tools and the runner together. A fresh nonce detects accidental reuse. Candidate code can still fabricate results. Review those changes against the exact commit. No report proves its own integrity or establishes the isolation boundary.
+
+## Local verification for #90
+
+On Linux at `39e7c54`, two complete discovery runs with cached tools took 2.50 and 2.34 seconds. Each matched the reviewed 459 entries byte-for-byte. The standalone quality gate passed all five checks in 12.41 seconds. The service validated the shipped Workflow in disposable state.
+
+| Local group | Passed | Seconds |
+| --- | ---: | ---: |
+| delivery, including 17 contract tests | 30/30 | 5.79 |
+| desktop, first and repeat in this checkout | 87/87 | 3.82, 3.70 |
+| python | 12/12 | 2.47 |
+| api | 1/1 | 1.35 |
+| service | 287/287 | 176.21 |
+| canvas, disposable clone and loopback-only network namespace | 1/1 | 12.76 |
+| quality, earlier revision `4b6693c` in a disposable clone | 32/32 | 211.14 |
+
+At `4b6693c`, service returned 42 with 286/287 passed in 224.26 seconds while quality ran concurrently. Replay prefix `62d1ab8230ec9f7f` identified commands#sandbox_verifies_large_npm_trees_and_sweeps_only_after_merge. The test passed alone in 6.83 seconds. The initial report does not establish the underlying cause. The new runner executes the Commands target serially to reduce contention around its five-second Watch deadline. The full service measurement above used that change with the original assertions and deadlines.
+
+These are separate local observations with populated caches. The SDK, installed smoke and benchmark groups were inventoried only. No cold Host, complete Workflow pass, live provider or external publication is claimed.
