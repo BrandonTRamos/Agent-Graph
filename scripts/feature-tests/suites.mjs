@@ -144,7 +144,10 @@ export async function discover(group, command, head) {
               this.interaction = steps[seen.length] ?? "teardown";
               return [[id, "failed"]];
             }
-            if (seen.length !== steps.length) throw Error();
+            if (seen.length !== steps.length || end !== marker)
+              throw Object.assign(Error(), {
+                incomplete: steps[seen.length] ?? "teardown",
+              });
           }
           if (end !== marker) throw Error();
           return [[id, "passed"]];

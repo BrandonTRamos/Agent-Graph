@@ -357,6 +357,9 @@ test("installed-client shards require their own completion marker", (t) => {
   assert.equal(smoke(steps.slice(1)).status, 78);
   assert.equal(smoke([...steps, "review"]).status, 78);
   assert.equal(smoke([], "Journey assertion failed", 1).status, 78);
+  const stopped = smoke(steps.slice(0, 3), "planted-private", 1);
+  assert.equal(stopped.status, 78);
+  assert.equal(stopped.report.groups[0].reason, "incomplete interaction=save");
   const fault = smoke(steps.slice(0, 2), "Journey assertion failed", 1);
   assert.equal(fault.status, 42);
   assert.equal(fault.report.groups[0].interaction, "keyboard");

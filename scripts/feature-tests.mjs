@@ -109,6 +109,7 @@ async function check(name, minimum) {
     if (result.skipped.length || result.ignored.length) throw Error();
     result.status = result.failed.length ? "FAIL" : "PASS";
   } catch (error) {
+    if (error.incomplete) result.reason = "incomplete interaction=" + error.incomplete;
     if (error.ignoreMismatch) {
       result.reason = error.ignored ? "unexpected ignore" : "missing ignore";
       if (error.ignored) result.ignored.push(digest(error.ignoreMismatch));

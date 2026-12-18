@@ -16,7 +16,6 @@ def eventually(check, seconds=10):
     raise AssertionError(f"Timed out waiting for {check}")
 
 
-
 class MissingText(AssertionError):
     """Keep the page body and any grant credentials out of failure output."""
 

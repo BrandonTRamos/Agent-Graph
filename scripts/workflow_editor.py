@@ -38,11 +38,21 @@ def exercise_editor(app, home):
 
     # File-authored settings, routing and legacy layout fields must survive
     # a visual edit even though the canvas ignores them.
+    def change_workflow():
+        app.click("Change Workflow")
+        # The registered example arrives via IPC and inserts a select above
+        # the source controls. Let it finish moving the Load button first.
+        app.expect("Saved project workflows")
+        assert app.evaluate("""
+            return [...document.querySelectorAll('dialog[open] option')].some(
+                o => o.text === 'example · review.workflow.json')
+        """)
+
     def click_label(name):
         app.click_xpath(f"//dialog[@open]//*[@aria-label='{name}']")
 
     click_label("Close editor")
-    app.click("Change Workflow")
+    change_workflow()
     saved["layout"] = {"zoom": 1.25, "groups": ["checks"]}
     first["position"] = {"x": 48, "y": 0, "pin": True}
     first["metadata"] = {"owner": "author"}
@@ -151,7 +161,7 @@ def exercise_editor(app, home):
     print("Journey connect", flush=True)
 
     click_label("Close editor")
-    app.click("Change Workflow")
+    change_workflow()
     # A Step without a result mapping (parallel execution) must also
     # round-trip, including the collection schema and milestone rules.
     parallel = Path("examples/parallel.workflow.json")
@@ -170,7 +180,7 @@ def exercise_editor(app, home):
     expected["steps"][0]["name"] = "Ship"
     assert json.loads(copy.read_text()) == expected
     click_label("Close editor")
-    app.click("Change Workflow")
+    change_workflow()
 
     # Reopen the Project example before starting from the editor.
     project = home / "editor-project"
@@ -193,7 +203,7 @@ def exercise_editor(app, home):
     app.expect("Saved")
     assert json.loads(scoped.read_text()) == {**json.loads(example.read_text()), "name": "Scoped decision"}
     click_label("Close editor")
-    app.click("Change Workflow")
+    change_workflow()
     app.click("Load Workflow")
     app.click("Edit Workflow")
     app.expect("Scoped decision")
