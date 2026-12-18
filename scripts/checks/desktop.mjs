@@ -1,5 +1,6 @@
-import { readFileSync, readdirSync, existsSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
+import { sources } from "./inputs.mjs";
 import { resolve } from "node:path";
 
 const require = createRequire(
@@ -18,28 +19,17 @@ function verify(...packages) {
 }
 
 function files(format = false) {
-  const paths = ["src", "test"]
-    .filter((dir) => existsSync("desktop/" + dir))
-    .flatMap((dir) =>
-      readdirSync("desktop/" + dir, { recursive: true }).map(
-        (name) => dir + "/" + name,
-      ),
-    )
-    .filter(
-      (name) =>
-        /\.(?:[mc]?[jt]s|[jt]sx)$/.test(name) ||
-        (format &&
-          (/\.(?:css|html)$/.test(name) || /^src\/.*\.json$/.test(name))),
-    );
-  if (format)
-    paths.push(
-      ...readdirSync("desktop").filter((name) =>
-        /(?:\.html|^eslint\.config\.mjs|^tsconfig\.json|^package\.json)$/.test(
-          name,
-        ),
-      ),
-    );
-  return paths.sort();
+  return sources(["desktop"])
+    .map((path) => path.slice("desktop/".length))
+    .filter((path) => {
+      if (/^(src|test)\//.test(path)) {
+        return /\.(?:[mc]?[jt]s|[jt]sx)$/.test(path) ||
+          (format && (/\.(?:css|html)$/.test(path) || /^src\/.*\.json$/s.test(path)));
+      }
+      return format && !path.includes("/") &&
+        /(?:\.html|^eslint\.config\.mjs|^tsconfig\.json|^package\.json)$/.test(path);
+    })
+    .sort();
 }
 
 function location(path, line, column) {

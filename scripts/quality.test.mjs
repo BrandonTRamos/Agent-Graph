@@ -333,3 +333,24 @@ test("checkout changes invalidate failing evidence and keep the tool status", (t
     if (command.startsWith("git")) assert.notEqual(git("rev-parse", "HEAD"), before);
   }
 });
+
+test("desktop checks select tracked and new files, omitting ignored drafts and directories", (t) => {
+  const { path, write, run } = project(t);
+  write(".gitignore", "desktop/node_modules\n/target/\nignored.*\ndemo.ts\n");
+  const draft = "const ignored: number = null;\n";
+  write("desktop/src/ignored.ts", draft);
+  write("desktop/src/ignored.js", "window.__TAURI_INTERNALS__.invoke();\n");
+  write("desktop/src/ignored.css", "a {\n");
+  mkdirSync(path("desktop/src/folder.js"));
+  mkdirSync(path("desktop/test"));
+  mkdirSync(path("desktop/test/folder.css"));
+  symlinkSync("ignored.js", path("desktop/src/link.js"));
+  write("desktop/src/folder.js/new.ts", "export const n: number = 1;\n");
+  write("desktop/test/new.js", "export const text = 1;\n");
+  const result = run();
+  assert.equal(result.status, 0, result.output);
+  assert.match(result.report, /TypeScript \(2 files\)/);
+  assert.match(result.report, /ESLint \(3 files\)/);
+  assert.match(result.report, /Prettier \(6 files\)/);
+  assert.equal(readFileSync(path("desktop/src/ignored.ts"), "utf8"), draft);
+});

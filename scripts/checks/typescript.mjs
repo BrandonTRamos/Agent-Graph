@@ -1,3 +1,4 @@
+import { sources as inputs } from "./inputs.mjs";
 import { relative } from "node:path";
 import { readFileSync } from "node:fs";
 
@@ -19,14 +20,20 @@ export async function typescript() {
     { ...ts.sys, onUnRecoverableConfigFileDiagnostic() {} },
   );
   if (!config) return { status: 78, setup: "Restore a readable desktop/tsconfig.json." };
+  const selected = new Set(inputs(["desktop/src", "desktop/test"]));
+  // Only narrow discovery. Imported dependencies still participate in type checking.
+  const rootNames = config.fileNames.filter((file) => {
+    const path = relative(process.cwd(), file);
+    return !/^desktop\/(src|test)\//.test(path) || selected.has(path);
+  });
   const program = ts.createProgram({
     ...config,
-    rootNames: config.fileNames,
+    rootNames,
     configFileParsingDiagnostics: config.errors,
   });
-  const sources = ts.sys
-    .readDirectory("desktop/src", [".ts", ".tsx", ".mts", ".cts"])
-    .filter((path) => !/\.d\.[cm]?ts$/.test(path));
+  const sources = [...selected].filter(
+    (file) => /^desktop\/src\/.*\.(?:[cm]?ts|tsx)$/s.test(file) && !/\.d\.[cm]?ts$/.test(file),
+  );
   if (!sources.length || sources.some((path) => !program.getSourceFile(path))) {
     return {
       status: 78,
