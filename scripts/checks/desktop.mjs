@@ -47,7 +47,10 @@ function location(path, line, column) {
   return `${safe ? "desktop/" + path : "[source]"}:${line}:${column}`;
 }
 
+const client = "Use invokeOperation or useService from desktop/src/service.ts.";
 const remedies = {
+  "no-restricted-imports": client,
+  "no-restricted-syntax": client,
   "react-hooks/rules-of-hooks":
     "Call Hooks unconditionally before early returns.",
   "react-hooks/exhaustive-deps":

@@ -1,6 +1,6 @@
 import type { Workflow } from "./editor/definition";
 import { useState } from "react";
-import { invokeOperation as invoke } from "./service";
+import { invokeOperation } from "./service";
 import { ShieldCheck } from "lucide-react";
 import { trustNames } from "./Approval";
 
@@ -41,9 +41,7 @@ export function WorkflowAccess({
     setError("");
     setConfirm(false);
     try {
-      const reply = await invoke<Access>("act", {
-        operation: { op, source, ...fields },
-      });
+      const reply = await invokeOperation<Access>({ op, source, ...fields });
       if (op === "setTriggers") {
         setAccess(
           (previous) =>

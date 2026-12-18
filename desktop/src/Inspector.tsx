@@ -1,4 +1,4 @@
-import { invoke } from "@tauri-apps/api/core";
+import { openActionsRun } from "./service";
 import { ReviewRound } from "./ReviewRound";
 import { reviews } from "./review";
 import { SessionControls } from "./Session";
@@ -489,7 +489,7 @@ function ActionsLink({ data }: { data: unknown }) {
     <>
       <button
         onClick={() => {
-          invoke("open_actions_run", { owner, repository, id })
+          openActionsRun(owner, repository, id)
             .then(() => setStatus("Opened Actions run"))
             .catch(() =>
               setStatus("Could not open browser. Copy the Actions URL below."),

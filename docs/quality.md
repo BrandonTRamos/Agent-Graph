@@ -74,6 +74,16 @@ After strict TypeScript, the command checks JavaScript and TypeScript under `des
 
 For full lint diagnostics, run `(cd desktop && node_modules/.bin/eslint src test)`. ESLint findings and formatting differences exit 1. A Prettier syntax error exits 2. Rerun `scripts/quality` after correcting the first failing check.
 
+### Desktop service access
+
+The [service owns Run state](adr/0002-persistent-linux-service.md). In components and helpers, import the [shared client](../desktop/src/service.ts). Use `useService()` for Watch updates and Run controls. For other requests, pass a typed operation to `invokeOperation`, for example `invokeOperation<WorkflowCatalogResponse>({ op: "listWorkflows" })`. The client supplies the IPC command and envelope.
+
+Only the client imports Tauri core. Use `notify(run, category)` for native alerts and `openActionsRun(owner, repository, id)` for validated Actions links. The preview and tests use Tauri's mock IPC module. Neither native capability accepts a command name.
+
+If ESLint reports `no-restricted-imports` or `no-restricted-syntax`, replace the raw Tauri access at its source, including inside helpers and re-exports. The checks cover static imports, literal dynamic imports and CommonJS loads, and direct references to Tauri globals. They cannot prove what an arbitrary computed module name resolves to. Review changes to the client and its lint configuration.
+
+Agent Graph Linux runs the same `scripts/quality` command and the isolated bypass and correction fixtures in `node --test scripts/quality.test.mjs`. Run `node --test desktop/test/effects.test.ts` to check Run controls, notifications and Actions links against simulated IPC.
+
 ### Baseline and exceptions
 
 At `cf67fd8` on Node 22.24.0, TypeScript 5.9.3 passed. With inline suppressions disabled, ESLint 10.17.0, typescript-eslint 8.76.0 and eslint-plugin-react-hooks 7.1.1 found eight dependency errors, one unused binding in the Step removal code, zero conditional Hook errors and zero explicit uses of `any`. Prettier 3.10.3 found drift only in `Projects.tsx`.
