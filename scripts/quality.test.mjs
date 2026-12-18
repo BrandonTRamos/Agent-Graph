@@ -365,3 +365,15 @@ test("Git filtering does not hide missing explicit TypeScript inputs", (t) => {
   assert.equal(result.status, 2, result.output);
   assert.match(result.report, /TS6053/);
 });
+
+test("the Workflow can return six sanitized findings in one repair pass", (t) => {
+  const { run, write } = project(t);
+  write("desktop/src/demo.ts", Array.from({length: 9}, (_, i) =>
+    `export const count${i}: number = "private-value";\n`).join(""));
+  const { status, output, report } = run({ AGENT_GRAPH_QUALITY_BATCH: "1" });
+  assert.equal(status, 2);
+  assert.match(output, /9 findings/);
+  assert.equal(output.match(/TS2322/g)?.length, 6);
+  assert.equal(report.match(/TS2322/g)?.length, 9);
+  assert.doesNotMatch(report + output, /private-value/);
+});

@@ -154,14 +154,17 @@ fn simulate_checks(def: &mut Value) {
     *check = json!(guard);
     for (id, command) in [
         ("build", "npm --prefix desktop run bundle"),
-        ("test", "node --test scripts/delivery.test.mjs"),
+        (
+            "test",
+            "node --test scripts/delivery.test.mjs desktop/test/*.test.ts",
+        ),
     ] {
         let script = &mut body(def, id)["command"]["argv"][2];
         let source = script.as_str().unwrap();
         assert!(source.contains(command));
         *script = json!(source.replace(
             command,
-            &format!(r#"case "$(git log -1 --format=%s)" in {id}*) false;; esac"#)
+            &format!(r#"case "$(git log -1 --format=%s)" in {id}*) echo '{id} diagnostic' >&2; false;; *) echo '{id} passed log';; esac"#)
         ));
     }
     // A missing check stays pending; give up after a second, not an hour.
@@ -395,6 +398,15 @@ async fn delivery_pauses_after_four_failed_passes_and_publishes_only_approved_co
     assert_eq!(d.attempt(2, "review")["outputs"]["approved"], false);
     assert!(d.attempt(2, "publish").is_null());
     assert_eq!(d.attempt(3, "ci")["outputs"]["status"], "failed");
+    for (pass, expected) in [
+        (1, "build diagnostic"),
+        (2, "test diagnostic"),
+        (3, "Rejected the pass"),
+    ] {
+        let prompt = d.attempt(pass, "implement")["prompt"].as_str().unwrap();
+        assert!(prompt.contains(expected), "{prompt}");
+        assert!(!prompt.contains("passed log"), "{prompt}");
+    }
     // Only the approved fourth candidate reached GitHub.
     let s = d.remote.lock().unwrap();
     assert_eq!(
