@@ -6,17 +6,21 @@ use serde_json::{Value, json};
 impl Run {
     // The single public decision lives on the root. Apply it only to the
     // invocation that requested it, against that invocation's frozen content.
-    pub(crate) fn decision_scope(&mut self, depth: usize) -> (&mut Authorization, &Snapshot) {
-        let mut snapshot = self.snapshot.as_ref().unwrap();
-        let mut auth = self.authorization.as_mut().unwrap();
+    // None when the Run no longer has that pass.
+    pub(crate) fn decision_scope(
+        &mut self,
+        depth: usize,
+    ) -> Option<(&mut Authorization, &Snapshot)> {
+        let mut snapshot = self.snapshot.as_ref()?;
+        let mut auth = self.authorization.as_mut()?;
         let mut step = &mut self.steps[self.current];
         for _ in 0..depth {
-            snapshot = &snapshot.children[&step.id];
-            let child = step.iterations.last_mut().unwrap();
-            auth = child.authorization.as_mut().unwrap();
+            snapshot = snapshot.children.get(&step.id)?;
+            let child = step.iterations.last_mut()?;
+            auth = child.authorization.as_mut()?;
             step = &mut child.steps[child.current];
         }
-        (auth, snapshot)
+        Some((auth, snapshot))
     }
 }
 
@@ -101,12 +105,6 @@ impl Call<'_> {
         def: &Value,
         context: &Value,
     ) -> Result<Option<(Value, bool)>> {
-        // A Run stored before Workflows stopped calling other Workflows.
-        anyhow::ensure!(
-            crate::workflow::body(def).is_some(),
-            "Step {} calls another Workflow, which Agent Graph no longer runs. Inspect this Run or start a new one.",
-            step.id
-        );
         let config = &def["loop"];
         // Each pass runs as an anonymous child under the file's approval.
         // A pass ends by routing back to the Loop, which asks for another.

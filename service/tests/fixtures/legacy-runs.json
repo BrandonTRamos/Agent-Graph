@@ -1,4 +1,10 @@
 {
+  "commands": [
+    {
+      "claimed": 0,
+      "id": 7
+    }
+  ],
   "events": [
     {
       "actor": "local user",
@@ -600,6 +606,109 @@
       "project": null,
       "runId": 5,
       "stepId": "call"
+    },
+    {
+      "actor": "local user",
+      "at": 1797553281815,
+      "attempt": 1,
+      "kind": "started",
+      "runId": 6,
+      "stepId": "fan"
+    },
+    {
+      "at": 1797553281815,
+      "attempt": 1,
+      "branchAttempt": 1,
+      "branchId": "a",
+      "branchStepId": "call",
+      "kind": "branchStepStarted",
+      "project": null,
+      "runId": 6,
+      "stepId": "fan"
+    },
+    {
+      "at": 1797553281815,
+      "attempt": 1,
+      "branchAttempt": 1,
+      "branchId": "a",
+      "branchStepId": "call",
+      "callPath": [
+        {
+          "attempt": 1,
+          "file": "path-gate.workflow.json",
+          "iteration": 1,
+          "stepId": "check"
+        }
+      ],
+      "decision": "6-1-f87a4f5d9bf50ef1eb0fd46497114b198356dde1c7c4bdac9b036c3bc5e4d6ac",
+      "kind": "approvalRequested",
+      "project": null,
+      "runId": 6,
+      "scope": "gate",
+      "stepId": "fan"
+    },
+    {
+      "actor": "local user",
+      "at": 1797553281888,
+      "attempt": 1,
+      "kind": "started",
+      "project": 1,
+      "runId": 7,
+      "stepId": "call"
+    },
+    {
+      "at": 1797553281888,
+      "attempt": 1,
+      "callPath": [
+        {
+          "attempt": 1,
+          "file": "write.workflow.json",
+          "iteration": 1,
+          "stepId": "write"
+        }
+      ],
+      "kind": "stepStarted",
+      "project": 1,
+      "runId": 7,
+      "stepId": "call"
+    },
+    {
+      "actor": "local user",
+      "at": 1797553281917,
+      "attempt": 1,
+      "kind": "started",
+      "runId": 8,
+      "stepId": "fan"
+    },
+    {
+      "at": 1797553281917,
+      "attempt": 1,
+      "branchAttempt": 1,
+      "branchId": "a",
+      "branchStepId": "call",
+      "kind": "branchStepStarted",
+      "project": null,
+      "runId": 8,
+      "stepId": "fan"
+    },
+    {
+      "at": 1797553281917,
+      "attempt": 1,
+      "branchAttempt": 1,
+      "branchId": "a",
+      "branchStepId": "call",
+      "callPath": [
+        {
+          "attempt": 1,
+          "file": "path-wait.workflow.json",
+          "iteration": 1,
+          "stepId": "pause"
+        }
+      ],
+      "kind": "stepStarted",
+      "project": null,
+      "runId": 8,
+      "stepId": "fan"
     }
   ],
   "generatedFrom": "bd65868",
@@ -1851,6 +1960,734 @@
                 ]
               }
             ]
+          }
+        ]
+      }
+    },
+    {
+      "due": null,
+      "id": 6,
+      "state": {
+        "authorization": {
+          "changes": null,
+          "fullAccess": false,
+          "gatePassed": false,
+          "generation": 1,
+          "pending": {
+            "call": {
+              "inputs": {},
+              "iteration": 1,
+              "revision": "f87a4f5d9bf50ef1eb0fd46497114b198356dde1c7c4bdac9b036c3bc5e4d6ac",
+              "stepId": "check",
+              "trust": "trusted"
+            },
+            "changes": [],
+            "depth": 1,
+            "detail": "Check this path",
+            "id": "6-1-f87a4f5d9bf50ef1eb0fd46497114b198356dde1c7c4bdac9b036c3bc5e4d6ac",
+            "kind": "gate",
+            "source": {
+              "file": "path-gate.workflow.json",
+              "project": null
+            },
+            "stepId": "fan"
+          },
+          "revision": "22dec04dfa15d780e7e857ad4a820de32fd84dd12adda1e20b2d5230c430d97a",
+          "sequence": 1,
+          "trust": "trusted"
+        },
+        "coordinator": "pop-os",
+        "current": 0,
+        "finishedAt": null,
+        "id": 6,
+        "remainingEffects": null,
+        "seconds": 0,
+        "snapshot": {
+          "children": {
+            "fan:a:call": {
+              "definition": {
+                "inputs": {
+                  "properties": {},
+                  "type": "object"
+                },
+                "name": "Path gate",
+                "outputs": {
+                  "properties": {
+                    "n": {
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "n"
+                  ],
+                  "type": "object"
+                },
+                "result": {
+                  "n": "{{ steps.check.outputs.n }}"
+                },
+                "steps": [
+                  {
+                    "approval": "Check this path",
+                    "id": "check",
+                    "outputs": {
+                      "properties": {
+                        "n": {
+                          "type": "integer"
+                        }
+                      },
+                      "required": [
+                        "n"
+                      ],
+                      "type": "object"
+                    },
+                    "result": {
+                      "n": 1
+                    }
+                  }
+                ],
+                "version": 1
+              },
+              "files": {},
+              "inputs": null,
+              "revision": "d0cef2e754efed850a6f9fe61b2e09ab4cc005a57f11be0ae2a4f017e7e6a55a",
+              "source": {
+                "file": "path-gate.workflow.json",
+                "project": null
+              }
+            }
+          },
+          "definition": {
+            "inputs": {
+              "properties": {},
+              "type": "object"
+            },
+            "name": "Fan gate",
+            "steps": [
+              {
+                "id": "fan",
+                "outputs": {
+                  "properties": {
+                    "results": {
+                      "items": {
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "outputs": {
+                            "type": "object"
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "outputs"
+                        ],
+                        "type": "object"
+                      },
+                      "type": "array"
+                    }
+                  },
+                  "required": [
+                    "results"
+                  ],
+                  "type": "object"
+                },
+                "parallel": {
+                  "branches": [
+                    {
+                      "id": "a",
+                      "steps": [
+                        {
+                          "id": "call",
+                          "outputs": {
+                            "properties": {
+                              "n": {
+                                "type": "integer"
+                              }
+                            },
+                            "required": [
+                              "n"
+                            ],
+                            "type": "object"
+                          },
+                          "subworkflow": {
+                            "file": "path-gate.workflow.json",
+                            "inputs": {},
+                            "scope": "global"
+                          }
+                        }
+                      ]
+                    }
+                  ],
+                  "concurrency": 2
+                }
+              }
+            ],
+            "version": 1
+          },
+          "files": {},
+          "inputs": {},
+          "revision": "e0d3db0dd2dac493f7ce7aea5cbe6d5605ba2da8685d8e69f6a003e1aed0499f",
+          "source": {
+            "file": "fan-gate.workflow.json",
+            "project": null
+          }
+        },
+        "startedAt": 1797553281815,
+        "status": "paused",
+        "steps": [
+          {
+            "attempts": [
+              {
+                "dueAt": 1797553281815,
+                "finishedAt": null,
+                "number": 1,
+                "output": null,
+                "startedAt": 1797553281815,
+                "status": "running"
+              }
+            ],
+            "host": "pop-os",
+            "id": "fan",
+            "iterations": [
+              {
+                "authorization": {
+                  "changes": null,
+                  "fullAccess": false,
+                  "gatePassed": false,
+                  "generation": 1,
+                  "pending": null,
+                  "revision": "f87a4f5d9bf50ef1eb0fd46497114b198356dde1c7c4bdac9b036c3bc5e4d6ac",
+                  "sequence": 1,
+                  "trust": "trusted"
+                },
+                "coordinator": "pop-os",
+                "current": 0,
+                "finishedAt": null,
+                "id": 6,
+                "inputs": {},
+                "remainingEffects": null,
+                "seconds": 0,
+                "startedAt": 1797553281815,
+                "status": "paused",
+                "steps": [
+                  {
+                    "attempts": [],
+                    "host": "pop-os",
+                    "id": "check"
+                  }
+                ]
+              }
+            ],
+            "parallel": {
+              "branches": [
+                {
+                  "current": 0,
+                  "id": "a",
+                  "milestones": [],
+                  "status": "running",
+                  "steps": [
+                    {
+                      "attempts": [
+                        {
+                          "dueAt": 1797553281815,
+                          "finishedAt": null,
+                          "number": 1,
+                          "output": null,
+                          "startedAt": 1797553281815,
+                          "status": "running"
+                        }
+                      ],
+                      "host": "pop-os",
+                      "id": "call"
+                    }
+                  ],
+                  "waitingFor": []
+                }
+              ],
+              "concurrency": 2,
+              "dispatch": false,
+              "failurePolicy": "continueIndependent",
+              "focus": {
+                "index": 0,
+                "key": "fan:a:call"
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "due": null,
+      "id": 7,
+      "state": {
+        "authorization": {
+          "changes": null,
+          "fullAccess": false,
+          "gatePassed": false,
+          "generation": 1,
+          "pending": null,
+          "revision": "494e3d473a6e02cbc296932d13eb9af324db4fb54f25e4a0901aa023f8de6f34",
+          "sequence": 0,
+          "trust": "trusted"
+        },
+        "coordinator": "pop-os",
+        "current": 0,
+        "finishedAt": null,
+        "id": 7,
+        "remainingEffects": null,
+        "seconds": 0,
+        "snapshot": {
+          "children": {
+            "call": {
+              "definition": {
+                "inputs": {
+                  "properties": {},
+                  "type": "object"
+                },
+                "name": "Write",
+                "outputs": {
+                  "properties": {
+                    "code": {
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "code"
+                  ],
+                  "type": "object"
+                },
+                "result": {
+                  "code": "{{ steps.write.outputs.exitCode }}"
+                },
+                "steps": [
+                  {
+                    "command": {
+                      "argv": [
+                        "sh",
+                        "-ec",
+                        "touch marker; sleep 30"
+                      ]
+                    },
+                    "id": "write",
+                    "outputs": {
+                      "properties": {
+                        "durationMs": {
+                          "type": "integer"
+                        },
+                        "exitCode": {
+                          "type": "integer"
+                        },
+                        "stderr": {
+                          "type": "string"
+                        },
+                        "stdout": {
+                          "type": "string"
+                        },
+                        "timedOut": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "stdout",
+                        "stderr",
+                        "exitCode",
+                        "durationMs",
+                        "timedOut"
+                      ],
+                      "type": "object"
+                    },
+                    "profile": "developer"
+                  }
+                ],
+                "version": 1
+              },
+              "files": {},
+              "inputs": null,
+              "revision": "fb699d7697dc17aa7e8fe2e73fb57547714f3c831a4a80099444f57210a5c7ca",
+              "source": {
+                "file": "write.workflow.json",
+                "project": "/tmp/.tmplGcDGd"
+              }
+            }
+          },
+          "definition": {
+            "inputs": {
+              "properties": {},
+              "type": "object"
+            },
+            "name": "Queued",
+            "steps": [
+              {
+                "id": "call",
+                "outputs": {
+                  "properties": {
+                    "code": {
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "code"
+                  ],
+                  "type": "object"
+                },
+                "subworkflow": {
+                  "file": "write.workflow.json",
+                  "inputs": {},
+                  "scope": "project"
+                }
+              }
+            ],
+            "version": 1
+          },
+          "files": {},
+          "inputs": {},
+          "revision": "9fa9d6a772d80c2563dee88b7c80af73a2751ead433979623074440659ec1672",
+          "source": {
+            "file": "queued.workflow.json",
+            "project": "/tmp/.tmplGcDGd"
+          }
+        },
+        "startedAt": 1797553281888,
+        "status": "running",
+        "steps": [
+          {
+            "attempts": [
+              {
+                "dueAt": 1797553281888,
+                "finishedAt": null,
+                "number": 1,
+                "output": null,
+                "startedAt": 1797553281888,
+                "status": "running"
+              }
+            ],
+            "host": "pop-os",
+            "id": "call",
+            "iterations": [
+              {
+                "authorization": {
+                  "changes": null,
+                  "fullAccess": false,
+                  "gatePassed": false,
+                  "generation": 1,
+                  "pending": null,
+                  "revision": "e8c05bc6bd8da050a94a93428db313510c7bb8a86ee3b9cb2b91d6015567b9ed",
+                  "sequence": 0,
+                  "trust": "trusted"
+                },
+                "coordinator": "pop-os",
+                "current": 0,
+                "finishedAt": null,
+                "id": 7,
+                "inputs": {},
+                "remainingEffects": null,
+                "seconds": 0,
+                "startedAt": 1797553281888,
+                "status": "running",
+                "steps": [
+                  {
+                    "attempts": [
+                      {
+                        "dueAt": 1797553281888,
+                        "external": {
+                          "action": "execute",
+                          "kind": "command"
+                        },
+                        "finishedAt": null,
+                        "number": 1,
+                        "output": null,
+                        "profile": "developer",
+                        "resources": {
+                          "credentials": [],
+                          "network": false,
+                          "scratch": "/tmp",
+                          "subprocesses": true,
+                          "tools": [
+                            "sh",
+                            "cat",
+                            "sleep",
+                            "ls",
+                            "grep",
+                            "wc",
+                            "env",
+                            "git",
+                            "rm",
+                            "mkdir",
+                            "cp",
+                            "mv",
+                            "touch",
+                            "setsid",
+                            "flock",
+                            "gcc",
+                            "as",
+                            "ld",
+                            "make"
+                          ],
+                          "workspace": "write"
+                        },
+                        "startedAt": 1797553281888,
+                        "status": "running"
+                      }
+                    ],
+                    "host": "pop-os",
+                    "id": "write"
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "workspace": {
+          "base": "7c563c06c85ea72bd46cdba7d92b05404154be2a",
+          "branch": "agent-graph/run-08Afok78ieF70gBo",
+          "cleaned": false,
+          "inode": 60559027,
+          "mode": "isolated",
+          "path": "/tmp/.tmpdeVv8T/agent-graph/workspaces/run-08Afok78ieF70gBo",
+          "project": 1,
+          "recovered": false,
+          "retentionDays": 7,
+          "sandboxGit": true,
+          "source": "/tmp/.tmplGcDGd",
+          "target": "main"
+        }
+      }
+    },
+    {
+      "due": 1797553341917,
+      "id": 8,
+      "state": {
+        "authorization": {
+          "changes": null,
+          "fullAccess": false,
+          "gatePassed": false,
+          "generation": 1,
+          "pending": null,
+          "revision": "c6bde5834381dc8654befc921a4bc6c61baa46fc3a4e1373e5baa2b8742c6484",
+          "sequence": 0,
+          "trust": "trusted"
+        },
+        "coordinator": "pop-os",
+        "current": 0,
+        "finishedAt": null,
+        "id": 8,
+        "remainingEffects": null,
+        "seconds": 0,
+        "snapshot": {
+          "children": {
+            "fan:a:call": {
+              "definition": {
+                "inputs": {
+                  "properties": {},
+                  "type": "object"
+                },
+                "name": "Path wait",
+                "outputs": {
+                  "properties": {
+                    "n": {
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "n"
+                  ],
+                  "type": "object"
+                },
+                "result": {
+                  "n": "{{ steps.pause.outputs.n }}"
+                },
+                "steps": [
+                  {
+                    "id": "pause",
+                    "outputs": {
+                      "properties": {
+                        "n": {
+                          "type": "integer"
+                        }
+                      },
+                      "required": [
+                        "n"
+                      ],
+                      "type": "object"
+                    },
+                    "result": {
+                      "n": 1
+                    },
+                    "waitSeconds": 60
+                  }
+                ],
+                "version": 1
+              },
+              "files": {},
+              "inputs": null,
+              "revision": "b68d582a5695b41d596708b3ebbed0c949acbc91b70ad5f239e7c269b54c7ad0",
+              "source": {
+                "file": "path-wait.workflow.json",
+                "project": null
+              }
+            }
+          },
+          "definition": {
+            "inputs": {
+              "properties": {},
+              "type": "object"
+            },
+            "name": "Fan wait",
+            "steps": [
+              {
+                "id": "fan",
+                "outputs": {
+                  "properties": {
+                    "results": {
+                      "items": {
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "outputs": {
+                            "type": "object"
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "outputs"
+                        ],
+                        "type": "object"
+                      },
+                      "type": "array"
+                    }
+                  },
+                  "required": [
+                    "results"
+                  ],
+                  "type": "object"
+                },
+                "parallel": {
+                  "branches": [
+                    {
+                      "id": "a",
+                      "steps": [
+                        {
+                          "id": "call",
+                          "outputs": {
+                            "properties": {
+                              "n": {
+                                "type": "integer"
+                              }
+                            },
+                            "required": [
+                              "n"
+                            ],
+                            "type": "object"
+                          },
+                          "subworkflow": {
+                            "file": "path-wait.workflow.json",
+                            "inputs": {},
+                            "scope": "global"
+                          }
+                        }
+                      ]
+                    }
+                  ],
+                  "concurrency": 2
+                }
+              }
+            ],
+            "version": 1
+          },
+          "files": {},
+          "inputs": {},
+          "revision": "3b368cac8ab0b27ce90ef152335f579575e1adcbc160b42321308e9258507f7a",
+          "source": {
+            "file": "fan-wait.workflow.json",
+            "project": null
+          }
+        },
+        "startedAt": 1797553281917,
+        "status": "running",
+        "steps": [
+          {
+            "attempts": [
+              {
+                "dueAt": 1797553281917,
+                "finishedAt": null,
+                "number": 1,
+                "output": null,
+                "startedAt": 1797553281917,
+                "status": "running"
+              }
+            ],
+            "host": "pop-os",
+            "id": "fan",
+            "parallel": {
+              "branches": [
+                {
+                  "current": 0,
+                  "id": "a",
+                  "milestones": [],
+                  "status": "running",
+                  "steps": [
+                    {
+                      "attempts": [
+                        {
+                          "dueAt": 1797553341917,
+                          "finishedAt": null,
+                          "number": 1,
+                          "output": null,
+                          "startedAt": 1797553281917,
+                          "status": "running"
+                        }
+                      ],
+                      "host": "pop-os",
+                      "id": "call",
+                      "iterations": [
+                        {
+                          "authorization": {
+                            "changes": null,
+                            "fullAccess": false,
+                            "gatePassed": false,
+                            "generation": 1,
+                            "pending": null,
+                            "revision": "3ae76777dc3952c45d1e6aa8d4818249ffb85b688ee112651e21d8b8a247185c",
+                            "sequence": 0,
+                            "trust": "trusted"
+                          },
+                          "coordinator": "pop-os",
+                          "current": 0,
+                          "finishedAt": null,
+                          "id": 8,
+                          "inputs": {},
+                          "remainingEffects": null,
+                          "seconds": 0,
+                          "startedAt": 1797553281917,
+                          "status": "running",
+                          "steps": [
+                            {
+                              "attempts": [
+                                {
+                                  "dueAt": 1797553341917,
+                                  "finishedAt": null,
+                                  "number": 1,
+                                  "output": null,
+                                  "startedAt": 1797553281917,
+                                  "status": "running"
+                                }
+                              ],
+                              "host": "pop-os",
+                              "id": "pause"
+                            }
+                          ]
+                        }
+                      ]
+                    }
+                  ],
+                  "waitingFor": []
+                }
+              ],
+              "concurrency": 2,
+              "dispatch": false,
+              "failurePolicy": "continueIndependent"
+            }
           }
         ]
       }

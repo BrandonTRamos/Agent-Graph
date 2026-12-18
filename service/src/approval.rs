@@ -323,7 +323,9 @@ impl Store {
             "Only Full access authorization can be remembered"
         );
         let at = now();
-        let (auth, snapshot) = run.decision_scope(pending.depth);
+        let (auth, snapshot) = run
+            .decision_scope(pending.depth)
+            .context("Stale decision. Refresh the Run.")?;
         if approve {
             if pending.kind == DecisionKind::FullAccess {
                 auth.full_access = true;

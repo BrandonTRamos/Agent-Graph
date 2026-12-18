@@ -3,7 +3,7 @@ mod check;
 pub mod parallel;
 mod prompts;
 use agent_graph_api::{Operation, Source};
-use anyhow::{Context, Result, ensure};
+use anyhow::{Context, Result, bail, ensure};
 pub use check::instance;
 use rusqlite::OptionalExtension;
 use serde_json::{Value, json};
@@ -338,10 +338,10 @@ const INLINE_FIELDS: [&str; 7] = [
     "id", "name", "position", "metadata", "approval", "loop", "next",
 ];
 
-// Explain removed and inline Loop rules before the schema reports a mismatch.
-fn check_shape(steps: &Value) -> Result<()> {
-    for step in all_steps(steps) {
-        let id = step["id"].as_str().unwrap_or("?");
+/// The first Step, on the main graph, in a Loop body or on a Parallel path, that
+/// calls another Workflow. Only files and Runs from before ADR 0025 have one.
+pub(crate) fn caller(steps: &Value) -> Option<&str> {
+    all_steps(steps).into_iter().find_map(|step| {
         let paths = step["parallel"]["branches"]
             .as_array()
             .into_iter()
@@ -349,13 +349,20 @@ fn check_shape(steps: &Value) -> Result<()> {
         let path_steps = std::iter::once(&step["parallel"])
             .chain(paths)
             .flat_map(|path| path["steps"].as_array().into_iter().flatten());
-        for called in std::iter::once(step).chain(path_steps) {
-            ensure!(
-                called.get("subworkflow").is_none(),
-                "Step {}.subworkflow: a Workflow cannot call another Workflow. Inline its Steps.",
-                called["id"].as_str().unwrap_or("?")
-            );
-        }
+        std::iter::once(step)
+            .chain(path_steps)
+            .find(|s| s.get("subworkflow").is_some())
+            .map(|s| s["id"].as_str().unwrap_or("?"))
+    })
+}
+
+// Explain removed and inline Loop rules before the schema reports a mismatch.
+fn check_shape(steps: &Value) -> Result<()> {
+    if let Some(id) = caller(steps) {
+        bail!("Step {id}.subworkflow: a Workflow cannot call another Workflow. Inline its Steps.");
+    }
+    for step in all_steps(steps) {
+        let id = step["id"].as_str().unwrap_or("?");
         ensure!(
             step["loop"].get("until").is_none(),
             "Step {id}.loop: a Loop has no until. Put its Steps in loop.steps and route back to {id} to request another pass."

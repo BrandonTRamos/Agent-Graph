@@ -44,19 +44,11 @@ impl Store {
         let mut snapshot = run.snapshot.as_ref().unwrap();
         let file = snapshot;
         let mut step = &mut run.steps[run.current];
-        while !step.iterations.is_empty() {
-            // A Run stored before Workflows stopped calling other Workflows.
-            let inline = snapshot.definition["steps"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .any(|s| s["id"] == step.id && workflow::body(s).is_some());
-            ensure!(
-                inline,
-                "This Run calls another Workflow, which Agent Graph no longer runs"
-            );
-            snapshot = &snapshot.children[&step.id];
-            let child = step.iterations.last_mut().unwrap();
+        while let Some(child) = step.iterations.last_mut() {
+            snapshot = snapshot
+                .children
+                .get(&step.id)
+                .context("Missing Loop body")?;
             step = &mut child.steps[child.current];
         }
         let def = snapshot.definition["steps"]

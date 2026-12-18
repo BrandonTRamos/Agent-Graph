@@ -178,6 +178,27 @@ impl Store {
         Ok(json!({"run":run}))
     }
 
+    // Decide once, as the service loads its state, which stored Runs depend on
+    // a call to another Workflow. Fail the unfinished ones and drop their queued
+    // work before recovery, dispatch, timers or decisions can reach them.
+    pub fn retire_callers(&mut self) -> Result<()> {
+        let tx = self.0.transaction()?;
+        let states = tx
+            .prepare("SELECT state FROM runs WHERE json_extract(state,'$.status') IN ('running','paused')")?
+            .query_map([], |r| r.get::<_, String>(0))?
+            .collect::<Result<Vec<_>, _>>()?;
+        let at = now();
+        for state in states {
+            let mut run: Run = serde_json::from_str(&state)?;
+            if let Some(events) = run.retire(at) {
+                tx.execute("DELETE FROM commands WHERE id=?", [run.id])?;
+                Self::save(&tx, &run, events)?;
+            }
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
     pub fn tick(&mut self) -> Result<(Option<i64>, bool)> {
         let tx = self.0.transaction()?;
         let at = now();

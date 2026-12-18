@@ -197,6 +197,7 @@ async fn main() -> Result<()> {
         fs::remove_file(&socket)?;
     }
     let mut store = Store::open(&dir.join("state.sqlite"))?;
+    store.retire_callers()?;
     store.recover_work()?;
     store.tick()?;
     let service = Arc::new(Service {

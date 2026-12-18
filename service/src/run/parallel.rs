@@ -311,12 +311,6 @@ impl Branch {
         context["branch"] = json!({"attempt":number,"id":self.id});
     }
     fn start(&mut self, def: &Value, context: &mut Value, at: i64) -> Result<i64> {
-        // A Run stored before Workflows stopped calling other Workflows.
-        ensure!(
-            def.get("subworkflow").is_none(),
-            "Path Step {} calls another Workflow, which Agent Graph no longer runs. Start a new Run.",
-            def["id"]
-        );
         let prompt = if let Some(text) = def["prompt"].as_str() {
             self.scope(context, self.steps[self.current].attempts.len() + 1);
             Some(graph::render_prompt(text, context)?)
