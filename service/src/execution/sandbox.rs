@@ -541,6 +541,10 @@ fn launch(
                 ),
                 (libc::RLIMIT_CORE, 0),
             ] {
+                // WebKit reserves a large sparse address space. The test scope limits resident memory.
+                if isolated && resource == libc::RLIMIT_AS {
+                    continue;
+                }
                 if libc::setrlimit(
                     resource,
                     &libc::rlimit {

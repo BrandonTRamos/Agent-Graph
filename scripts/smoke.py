@@ -126,7 +126,7 @@ def check_project_picker(app, home):
     app.expect("Global · repeat.workflow.json")
 
 
-def smoke(home):
+def smoke(home, isolation=False):
     env = dict(os.environ, HOME=str(home), XDG_STATE_HOME=str(home / ".local/state"),
                XDG_DATA_HOME=str(home / ".local/share"), XDG_CONFIG_HOME=str(home / ".config"),
                XDG_CACHE_HOME=str(home / ".cache"), TAURI_WEBVIEW_AUTOMATION="true")
@@ -156,6 +156,13 @@ def smoke(home):
             app = Desktop(port, binaries / "agent-graph")
             app.launch()
             app.expect("Connected", "Dashboard")
+            if isolation:
+                from benchmark import resources
+                assert resources(service.pid)["Pss"] > 0
+                start_wait(app, 3)
+                app.expect("Run #1", "Running", "Coordinator", "Host", "Attempt 1")
+                app.close()
+                return
             check_headers(app)
             check_empty_library(app, home)
             start_wait(app, 3)
@@ -237,6 +244,9 @@ if __name__ == "__main__":
             from benchmark import benchmark
             benchmark(Path(directory))
             print("Installed benchmark passed")
+        elif sys.argv[1:] == ["--isolation"]:
+            smoke(Path(directory), isolation=True)
+            print("Isolation probe complete")
         else:
             assert not sys.argv[1:], "Usage: scripts/smoke.sh [--benchmark]"
             smoke(Path(directory))
