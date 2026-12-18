@@ -14,6 +14,7 @@ import {
   textSpace,
   textWidth,
   type Card,
+  words as spoken,
   type Picture,
 } from "./presentation.ts";
 
@@ -68,11 +69,20 @@ export type PassPath = { stepId: string; iteration: number }[];
 // ---------------------------------------------------------------------------
 // The definition a Run draws
 
+// A Run reads its Steps by name. One with only an identifier such as
+// `runTests` reads as "Run tests"; any other ID stays as written.
+const title = (s: { id: string; name?: string }) =>
+  s.name || (/^[a-z][a-zA-Z0-9_-]*$/.test(s.id) ? spoken(s.id) : s.id);
+
 function clean(steps: StepDef[]): StepDef[] {
   return steps
     .filter((s) => !hidden(s))
     .map((s) => {
-      const step = { ...s, next: s.next?.filter((r) => !hidden(r)) };
+      const step = {
+        ...s,
+        name: title(s),
+        next: s.next?.filter((r) => !hidden(r)),
+      };
       // Runs stored before Loop bodies were inline repeat another file or
       // test a condition. Draw such a Loop as one card.
       if (s.loop && !Array.isArray(s.loop.steps)) delete step.loop;
@@ -101,7 +111,7 @@ export function runDefinition(run: Run): {
     .filter((s) => !restricted(s))
     .map((s) => ({
       id: s.id,
-      name: s.name,
+      name: title(s),
       next: s.next?.filter((r) => !hidden(r)),
     }));
   if (!steps.some((s) => s.next?.length))

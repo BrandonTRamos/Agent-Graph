@@ -169,7 +169,7 @@ function neededWidth(card: Card) {
 // ---------------------------------------------------------------------------
 // Words on the cards
 
-function words(text: string) {
+export function words(text: string) {
   const spaced = text
     .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
     .replace(/[_-]+/g, " ")
