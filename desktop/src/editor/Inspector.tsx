@@ -6,11 +6,14 @@ import { CommandFields } from "./Command";
 import { Routes } from "./Routes";
 import { useState } from "react";
 import { Trash2 } from "lucide-react";
-import { StepSymbol } from "./Graph";
-import { editMetadata, isInternalStep, stepKindLabel } from "./definition";
+import { StepSymbol } from "./symbols";
+import { editMetadata, stepKindLabel } from "./definition";
 import reviewContract from "../../../service/src/run/review.contract.json";
 import type { Definition, Step } from "./definition";
 import { Expression, Fields, Mapping, variables } from "./Fields";
+import { KindSymbol } from "./symbols";
+import { modelName, providerName } from "../canvas/presentation";
+import { newReviewer, reviewerIcon, strategyNames } from "./Reviewer";
 
 export function Inspector({
   source,
@@ -22,6 +25,7 @@ export function Inspector({
   error,
   remove,
   routing,
+  selectReviewer,
 }: {
   source: import("./definition").Source;
   promptSaved: (text: string) => void;
@@ -32,6 +36,7 @@ export function Inspector({
   error: string;
   remove: () => void;
   routing: boolean;
+  selectReviewer: (index: number) => void;
 }) {
   const [tab, setTab] = useState(routing ? "Routes" : "Setup");
   const options = variables(draft, step);
@@ -73,9 +78,10 @@ export function Inspector({
             />
           </label>
           <label>
-            Summary
-            <input
+            Description
+            <textarea
               name="stepSummary"
+              rows={3}
               placeholder="What does this step do?"
               value={
                 typeof step.metadata?.summary === "string"
@@ -93,57 +99,13 @@ export function Inspector({
               }
             />
           </label>
-          <label className="ed-check">
-            <input
-              type="checkbox"
-              name="internal"
-              checked={isInternalStep(step)}
-              onChange={(e) => {
-                const value = e.target.checked;
-                const byDefault = stepKindLabel(step) === "Data";
-                update({
-                  metadata: editMetadata(
-                    step.metadata,
-                    "internal",
-                    value === byDefault ? undefined : value,
-                  ),
-                });
-              }}
-            />
-            Internal / plumbing step
-          </label>
-          <label>
-            Group
-            <input
-              name="group"
-              placeholder="No group"
-              list="editor-groups"
-              value={step.position?.editorGroup ?? ""}
-              onChange={(e) =>
-                update({
-                  position: {
-                    ...step.position,
-                    editorGroup: e.target.value || undefined,
-                  },
-                })
-              }
-            />
-          </label>
-          <datalist id="editor-groups">
-            {Array.from(
-              new Set(draft.steps.map((s) => s.position?.editorGroup)),
-            )
-              .filter(Boolean)
-              .map((name) => (
-                <option key={name} value={name} />
-              ))}
-          </datalist>
           {step.loop ? (
             <LoopSetup {...{ draft, step, update }} />
           ) : step.review ? (
             <ReviewSetup
               review={step.review}
               update={update}
+              selectReviewer={selectReviewer}
               error={error.includes(step.id + ".review") ? error : ""}
             />
           ) : step.github ? (
@@ -277,129 +239,84 @@ function ReviewSetup({
   error,
   review,
   update,
+  selectReviewer,
 }: {
   error: string;
   review: NonNullable<Step["review"]>;
   update: (patch: Partial<Step>) => void;
+  selectReviewer: (index: number) => void;
 }) {
   const reviewers = review.reviewers;
   const change = (patch: Partial<typeof review>) =>
     update({ review: { ...review, ...patch } });
   return (
     <div className="ed-section">
-      <b>Read-only review</b>
+      <b>Review rule</b>
       {error && <span role="alert">{error}</span>}
-      {(["repository", "base", "head", "strategy"] as const).map((key) => (
+      <label>
+        Decision rule
+        <select
+          name="strategy"
+          value={review.strategy}
+          onChange={(e) => change({ strategy: e.target.value })}
+        >
+          {reviewContract.inputs.properties.strategy.enum.map((value) => (
+            <option key={value} value={value}>
+              {strategyNames[value] ?? value}
+            </option>
+          ))}
+        </select>
+      </label>
+      {(["repository", "base", "head"] as const).map((key) => (
         <label key={key}>
           {
             {
               repository: "Repository",
               base: "Base commit",
               head: "Head commit",
-              strategy: "Strategy",
             }[key]
           }
           <input
             name={key}
-            list={key === "strategy" ? "review-strategies" : undefined}
             value={review[key]}
             onChange={(e) => change({ [key]: e.target.value })}
           />
         </label>
       ))}
-      <datalist id="review-strategies">
-        {reviewContract.inputs.properties.strategy.enum.map((value) => (
-          <option key={value} value={value} />
-        ))}
-      </datalist>
       <b>Reviewers</b>
       {Array.isArray(reviewers) ? (
         <>
-          <small>Assign two reviewers. Add a third for adjudication.</small>
-          {reviewers.map((reviewer, index) => {
-            const isObject =
-              reviewer !== null &&
-              typeof reviewer === "object" &&
-              !Array.isArray(reviewer);
-            const replace = (value: unknown) =>
-              change({
-                reviewers: reviewers.map((row, i) =>
-                  i === index ? value : row,
-                ),
-              });
-            const title = "Reviewer " + (index + 1);
-            return (
-              <details className="ed-reviewer" key={index}>
-                <summary>
-                  {isObject
-                    ? (reviewer.id || title) +
-                      " · " +
-                      (reviewer.model || "Choose model")
-                    : title + " · " + String(reviewer ?? "")}
-                </summary>
-                {isObject ? (
-                  <>
-                    {(
-                      ["id", "area", "provider", "model", "effort"] as const
-                    ).map((key) => (
-                      <label key={key}>
-                        {
-                          {
-                            id: "Reviewer ID",
-                            area: "Focus area",
-                            provider: "Provider",
-                            model: "Model",
-                            effort: "Reasoning effort",
-                          }[key]
-                        }
-                        <input
-                          name={"reviewer-" + index + "-" + key}
-                          value={reviewer[key] ?? ""}
-                          onChange={(e) =>
-                            replace({ ...reviewer, [key]: e.target.value })
-                          }
-                        />
-                      </label>
-                    ))}
-                  </>
-                ) : (
-                  <label>
-                    Reviewer variable
-                    <input
-                      name={"reviewer-" + index}
-                      value={String(reviewer ?? "")}
-                      onChange={(e) => replace(e.target.value)}
-                    />
-                  </label>
-                )}
-                <button
-                  onClick={() =>
-                    change({
-                      reviewers: reviewers.filter((_, i) => i !== index),
-                    })
-                  }
-                >
-                  Remove reviewer
+          <small>
+            Assign two reviewers. Add a third for adjudication. Select a
+            reviewer on the canvas to edit it.
+          </small>
+          <div className="ed-reviewers">
+            {reviewers.map((reviewer, index) => {
+              const fields = (
+                reviewer && typeof reviewer === "object" ? reviewer : {}
+              ) as Record<string, unknown>;
+              return (
+                <button key={index} onClick={() => selectReviewer(index)}>
+                  <KindSymbol
+                    kind={reviewerIcon(String(fields.provider ?? ""))}
+                  />
+                  <span>
+                    <b>{String(fields.id || "Reviewer " + (index + 1))}</b>
+                    <small>
+                      {providerName(String(fields.provider ?? ""))} ·{" "}
+                      {modelName(String(fields.model ?? "")) || "Choose model"}
+                    </small>
+                  </span>
                 </button>
-              </details>
-            );
-          })}
+              );
+            })}
+          </div>
           {reviewers.length < 3 && (
             <button
-              onClick={() =>
-                change({
-                  reviewers: [
-                    ...reviewers,
-                    {
-                      id: "",
-                      area: "",
-                      provider: "codex",
-                      model: "",
-                      effort: "high",
-                    },
-                  ],
-                })
-              }
+              onClick={() => {
+                change({ reviewers: [...reviewers, newReviewer(reviewers)] });
+                selectReviewer(reviewers.length);
+              }}
             >
               Add reviewer
             </button>

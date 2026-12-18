@@ -4,14 +4,13 @@ import { agentStep } from "./Agent";
 import { githubStep } from "./GitHub";
 import { commandStep } from "./Command";
 import { starter } from "./TypeScript";
-import { Fragment, useState, useEffect, useRef } from "react";
+import { Fragment, useState, useEffect, useMemo, useRef } from "react";
 import { invokeOperation as invoke } from "../service";
 import {
   Play,
   Workflow as CanvasIcon,
   Undo2,
   Redo2,
-  Network,
   Braces,
   CheckCircle2,
   GitBranch,
@@ -21,9 +20,18 @@ import {
 import { Returns } from "./Composition";
 import { Inspector } from "./Inspector";
 import { Fields, inputError } from "./Fields";
-import { Graph, stepIcons, StepSymbol } from "./Graph";
-import { allSteps, arrange, isInternalStep, stepSubtitle } from "./definition";
+import { KindSymbol, libraryIcons } from "./symbols";
+import { ReviewerInspector, newReviewer } from "./Reviewer";
+import {
+  allSteps,
+  findStep,
+  insertAfter,
+  removeStep,
+  replaceStep,
+} from "./definition";
 import type { Definition, Step, Source, Workflow } from "./definition";
+import { present, type Card } from "../canvas/presentation";
+import { STEP_MIME, WorkflowPicture } from "../canvas/WorkflowPicture";
 import "./editor.css";
 
 interface Props {
@@ -62,7 +70,6 @@ export default function WorkflowEditor({
   disabled,
   onExit,
 }: Props) {
-  const [keyOnly, setKeyOnly] = useState(false);
   const [saved, setSaved] = useState(initial);
   const savedAny = useRef(false);
   const [draft, setDraft] = useState<Definition>(
@@ -84,14 +91,29 @@ export default function WorkflowEditor({
     setSelected(id);
     setRouting(routes);
   }
-  function connect(source: string, target: string) {
-    const steps = draft.steps.map((s) =>
-      s.id === source ? { ...s, next: [...(s.next ?? []), { to: target }] } : s,
-    );
-    edit({ ...draft, steps });
-    select(source, true);
+  const picture = useMemo(() => present(draft), [draft]);
+  // A selection is a Step ID, a Loop ID from its tag, or one reviewer card.
+  const reviewerMatch = /^(.+):reviewer:(\d+)$/.exec(selected);
+  const reviewer = reviewerMatch ? Number(reviewerMatch[2]) : undefined;
+  const step = findStep(
+    draft.steps,
+    reviewerMatch ? reviewerMatch[1] : selected,
+  );
+  const reviewers = Array.isArray(step?.review?.reviewers)
+    ? (step.review.reviewers as unknown[])
+    : undefined;
+  function connect(from: Card, to: Card) {
+    const source = findStep(draft.steps, from.step);
+    if (!source || !to.step || from.step === to.step) return;
+    edit({
+      ...draft,
+      steps: replaceStep(draft.steps, source.id, {
+        ...source,
+        next: [...(source.next ?? []), { to: to.step }],
+      }),
+    });
+    select(source.id, true);
   }
-  const step = draft.steps.find((s) => s.id === selected);
   const [valid, setValid] = useState(!!initial);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -151,27 +173,25 @@ export default function WorkflowEditor({
     replace(previous);
     refresh((g) => g + 1);
   }
-  function tidy() {
-    const positions = arrange(draft.steps);
-    edit({
-      ...draft,
-      steps: draft.steps.map((s) => ({
-        ...s,
-        position: { ...s.position, ...positions.get(s.id) },
-      })),
-    });
-    refresh((g) => g + 1);
-  }
   function update(patch: Partial<Step>) {
-    if (keyOnly && step && isInternalStep({ ...step, ...patch }))
-      setKeyOnly(false);
+    if (!step) return;
     edit({
       ...draft,
-      steps: draft.steps.map((s) => (s === step ? { ...s, ...patch } : s)),
+      steps: replaceStep(draft.steps, step.id, { ...step, ...patch }),
     });
   }
-  function add(kind: (typeof library)[number][1][number]) {
-    setKeyOnly(false);
+  function addReviewer() {
+    if (!step?.review || !reviewers) return;
+    update({
+      review: {
+        ...step.review,
+        reviewers: [...reviewers, newReviewer(reviewers)],
+      },
+    });
+    select(step.id + ":reviewer:" + reviewers.length);
+  }
+  // Add after the selected card, or after a card the Step was dropped on.
+  function add(kind: string, after: string | undefined = step?.id) {
     const ids = new Set(allSteps(draft.steps).map((s) => s.id));
     const fresh = () => {
       let index = ids.size + 1;
@@ -196,7 +216,6 @@ export default function WorkflowEditor({
                   outputs: { type: "object", properties: {} },
                   result: kind === "TypeScript" ? undefined : {},
                 }),
-      position: { x: 0, y: draft.steps.length * 120 },
     };
     if (kind === "TypeScript") {
       next.script = starter;
@@ -216,36 +235,33 @@ export default function WorkflowEditor({
         steps: [{ id: fresh(), name: "Data", outputs: empty, result: {} }],
       };
     }
-    const steps = draft.steps.map((s) =>
-      s === step && !s.next?.length ? { ...s, next: [{ to: id }] } : s,
-    );
-    edit({ ...draft, steps: [...steps, next] });
+    // The start pill inserts before the first Step.
+    const first = draft.steps[0];
+    const steps =
+      after === ""
+        ? [
+            { ...next, next: first ? [{ to: first.id }] : undefined },
+            ...draft.steps,
+          ]
+        : after && findStep(draft.steps, after)
+          ? insertAfter(draft.steps, after, next)
+          : [...draft.steps, next];
+    edit({ ...draft, steps });
     select(id);
   }
   function remove() {
-    const steps = draft.steps
-      .filter((s) => s !== step)
-      .map((s) => {
-        const next = { ...s };
-        if (s.next) next.next = s.next.filter((edge) => edge.to !== selected);
-        if (s.recovery) {
-          next.recovery = { ...s.recovery };
-          for (const [category, rule] of Object.entries(s.recovery)) {
-            if (rule.fallback !== selected) continue;
-            const { fallback, ...rest } = rule;
-            if (Object.keys(rest).length) next.recovery[category] = rest;
-            else delete next.recovery[category];
-          }
-          if (!Object.keys(next.recovery).length) delete next.recovery;
-        }
-        if (s.loop?.fallback === selected) {
-          next.loop = { ...s.loop };
-          delete next.loop.fallback;
-          if (next.loop.onLimit === "fallback") next.loop.onLimit = "pause";
-        }
-        return next;
+    if (step?.review && reviewers && reviewer !== undefined) {
+      update({
+        review: {
+          ...step.review,
+          reviewers: reviewers.filter((_, i) => i !== reviewer),
+        },
       });
-    edit({ ...draft, steps });
+      select(step.id);
+      return;
+    }
+    if (!step) return;
+    edit({ ...draft, steps: removeStep(draft.steps, step.id) });
     select("");
   }
   async function request(action: "save" | "reload" | "validate" | "run") {
@@ -379,80 +395,86 @@ export default function WorkflowEditor({
             {library.map(([heading, kinds]) => (
               <Fragment key={heading}>
                 <small>{heading}</small>
-                {kinds.map((kind) => {
-                  const Icon = stepIcons[kind];
-                  return (
-                    <button key={kind} onClick={() => add(kind)}>
-                      <Icon />
-                      {kind}
-                    </button>
-                  );
-                })}
+                {kinds.map((kind) => (
+                  <button
+                    key={kind}
+                    draggable
+                    onDragStart={(e) => {
+                      e.dataTransfer.setData(STEP_MIME, kind);
+                      e.dataTransfer.effectAllowed = "copy";
+                    }}
+                    onClick={() => add(kind)}
+                  >
+                    <KindSymbol kind={libraryIcons[kind]} />
+                    {kind}
+                  </button>
+                ))}
               </Fragment>
             ))}
+            {reviewers && reviewers.length < 3 && (
+              <>
+                <small>In parallel</small>
+                <button onClick={addReviewer}>
+                  <KindSymbol kind="parallel" />
+                  Another reviewer
+                </button>
+              </>
+            )}
             <small>Settings</small>
             <button onClick={() => select("")}>
-              <GitBranch />
+              <span className="cv-icon ed-settings-icon">
+                <GitBranch />
+              </span>
               Workflow
             </button>
           </div>
           <div className="ed-canvas">
-            <Graph
-              key={generation + ":" + draft.steps.length + ":" + keyOnly}
-              keyOnly={keyOnly}
-              edit={edit}
-              draft={draft}
-              selected={selected}
-              select={select}
-              connect={connect}
-            />
-            <div className="ed-tools">
-              <button
-                className="ed-focus"
-                aria-pressed={keyOnly}
-                onClick={() => {
-                  if (step && isInternalStep(step)) select("");
-                  setKeyOnly(true);
-                }}
-              >
-                Key steps
-              </button>
-              <button
-                className="ed-focus"
-                aria-pressed={!keyOnly}
-                onClick={() => setKeyOnly(false)}
-              >
-                All steps
-              </button>
-              <button
-                aria-label="Undo"
-                title="Undo"
-                disabled={!past.current.length}
-                onClick={() => restore()}
-              >
-                <Undo2 />
-              </button>
-              <button
-                aria-label="Redo"
-                title="Redo"
-                disabled={!future.current.length}
-                onClick={() => restore(true)}
-              >
-                <Redo2 />
-              </button>
-              <button
-                aria-label="Arrange Steps"
-                title="Arrange Steps"
-                disabled={!draft.steps.length}
-                onClick={tidy}
-              >
-                <Network />
-              </button>
-            </div>
+            <WorkflowPicture
+              picture={picture}
+              editable
+              selected={step ? selected : undefined}
+              onSelectCard={(card) =>
+                select(card.role === "reviewer" ? card.id : card.step)
+              }
+              onSelectTag={(loop) => select(loop)}
+              onSelectEdge={(edge) => edge.step && select(edge.step, true)}
+              onClear={() => select("")}
+              onConnect={connect}
+              onDropStep={(kind, after) =>
+                add(kind, after ? after.step : undefined)
+              }
+            >
+              <div className="cv-tools ed-tools">
+                <button
+                  aria-label="Undo"
+                  title="Undo"
+                  disabled={!past.current.length}
+                  onClick={() => restore()}
+                >
+                  <Undo2 />
+                </button>
+                <button
+                  aria-label="Redo"
+                  title="Redo"
+                  disabled={!future.current.length}
+                  onClick={() => restore(true)}
+                >
+                  <Redo2 />
+                </button>
+              </div>
+            </WorkflowPicture>
           </div>
           <div className="ed-inspector" key={generation + ":" + selected}>
-            {step ? (
+            {step?.review && reviewers && reviewer !== undefined ? (
+              <ReviewerInspector
+                key={step.id + reviewer + generation}
+                step={step}
+                index={reviewer}
+                update={update}
+              />
+            ) : step ? (
               <Inspector
+                selectReviewer={(i) => select(step.id + ":reviewer:" + i)}
                 source={source}
                 promptSaved={(text) => {
                   const file = step.promptFile;
@@ -499,23 +521,6 @@ export default function WorkflowEditor({
                     }
                   />
                 </label>
-                <b>Pipeline overview</b>
-                <div className="ed-overview">
-                  {draft.steps.every(isInternalStep) && (
-                    <small>No key steps yet.</small>
-                  )}
-                  {draft.steps
-                    .filter((s) => !isInternalStep(s))
-                    .map((s) => (
-                      <button key={s.id} onClick={() => select(s.id)}>
-                        <StepSymbol step={s} />
-                        <span>
-                          <b>{s.name || s.id}</b>
-                          <small>{stepSubtitle(s)}</small>
-                        </span>
-                      </button>
-                    ))}
-                </div>
                 <b>Workflow inputs</b>
                 <Fields
                   schema={draft.inputs}
@@ -571,7 +576,7 @@ export default function WorkflowEditor({
                 <CheckCircle2 /> Saved
               </>
             )}{" "}
-            · {draft.steps.length} Steps
+            · {allSteps(draft.steps).length} Steps
           </>
         )}
       </div>

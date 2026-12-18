@@ -1,6 +1,7 @@
 import { useRef, useState } from "react";
 import { Braces, Plus, Trash2 } from "lucide-react";
-import { allSteps, routes } from "./definition";
+import { allSteps } from "./definition";
+import { routesOf } from "../canvas/presentation";
 import type { Definition, Field, Schema, Step } from "./definition";
 
 const types: Field["type"][] = [
@@ -139,12 +140,16 @@ type Variable = { path: string; type: Field["type"] };
 // an upstream value is guaranteed on every path or needs a fallback.
 export function variables(draft: Definition, step: Step, includeSelf = false) {
   const incoming = new Map<string, Step[]>();
-  for (const s of draft.steps)
-    for (const edge of routes(s)) {
+  for (const s of allSteps(draft.steps))
+    for (const edge of routesOf(s)) {
       const list = incoming.get(edge.to) ?? [];
       list.push(s);
       incoming.set(edge.to, list);
     }
+  // A Loop body starts where the Loop is reached.
+  const enclosing = new Map<string, Step>();
+  for (const s of allSteps(draft.steps))
+    for (const inner of s.loop?.steps ?? []) enclosing.set(inner.id, s);
   const seen = new Set([step]);
   const result: Variable[] = [];
   function collect(schema: Schema | undefined, prefix: string) {
@@ -159,12 +164,16 @@ export function variables(draft: Definition, step: Step, includeSelf = false) {
     for (const inner of allSteps(current.loop?.steps ?? []))
       collect(inner.outputs, "steps." + inner.id + ".outputs");
     for (const prev of incoming.get(current.id) ?? []) seen.add(prev);
+    const loop = enclosing.get(current.id);
+    if (loop && !(incoming.get(current.id) ?? []).length)
+      for (const prev of incoming.get(loop.id) ?? [])
+        if (!allSteps(loop.loop!.steps).includes(prev)) seen.add(prev);
   }
   result.push(
     { path: "loop.index", type: "integer" },
     { path: "loop.history", type: "array" },
   );
-  for (const s of draft.steps)
+  for (const s of allSteps(draft.steps))
     collect(s.outputs, "loop.previous." + s.id + ".outputs");
   return result;
 }

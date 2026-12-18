@@ -21,7 +21,6 @@ dialog.editor {
 }
 .ed-head,
 .ed-foot,
-.ed-card,
 .editor button,
 .ed-head small {
   display: flex;
@@ -36,14 +35,6 @@ dialog.editor {
 .ed-head > div:first-child {
   min-width: 0;
   flex: 1;
-}
-.ed-head small,
-.ed-head h1,
-.ed-card b,
-.ed-card small {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 .ed-head h1 {
   font-size: 18px;
@@ -110,21 +101,6 @@ dialog.editor {
   width: 100%;
   font-weight: 500;
 }
-.ed-library svg.lucide,
-.ed-symbol {
-  display: grid;
-  place-items: center;
-  width: 31px;
-  height: 31px;
-  border-radius: 8px;
-  background: #bba7ff1f;
-  color: var(--violet);
-}
-.ed-library svg.lucide {
-  padding: 7px;
-  width: 26px;
-  height: 26px;
-}
 .ed-inspector label {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -157,65 +133,6 @@ dialog.editor {
   background: none;
   padding: 0;
   margin: 0;
-}
-.ed-stage {
-  background: var(--bg) radial-gradient(#31333f 0.8px, transparent 1px) center /
-    18px 18px;
-  min-height: 0;
-  min-width: 0;
-  position: relative;
-  overflow: hidden;
-  display: grid;
-  place-items: center;
-}
-.ed-stage > .react-flow {
-  --xy-background-color: transparent;
-  --xy-edge-stroke: #9082c4;
-  --xy-edge-stroke-width: 1.7;
-  position: absolute !important;
-  inset: 0;
-}
-/* React Flow positions edges in an empty absolute container. Percentage
-   SVG dimensions resolve to zero there and Chromium skips painting paths. */
-.ed-stage .react-flow__edges svg {
-  width: 1px;
-  height: 1px;
-  overflow: visible;
-}
-.ed-card {
-  padding: 11px 12px;
-  width: 222px;
-  gap: 10px;
-  background: linear-gradient(125deg, #21222b, #1c1e26);
-  border: 1px solid #383a47;
-  border-radius: 12px;
-  box-shadow: 0 4px 10px #0003;
-}
-.ed-card[aria-current="true"] {
-  border-color: var(--violet);
-  box-shadow: 0 0 0 4px #bba7ff26;
-  background: #23212f;
-}
-.ed-card > div:not(.react-flow__handle) {
-  flex: 1;
-  min-width: 0;
-}
-.ed-card b,
-.ed-card small {
-  display: block;
-}
-.ed-card > .lucide {
-  color: #575967 !important;
-}
-.ed-card .react-flow__handle {
-  background: var(--bg);
-  border: 1px solid #9296aa;
-  width: 10px;
-  height: 10px;
-}
-.ed-card[aria-current="true"] .react-flow__handle {
-  background: #8469d4;
-  border-color: var(--violet);
 }
 .ed-row,
 .ed-tabs,
@@ -320,73 +237,17 @@ dialog.editor {
 .editor select {
   max-width: 100%;
 }
-.ed-card {
-  height: 60px;
-}
-.ed-group {
-  height: 100%;
-  border: 1px dashed #7566aa;
-  background: #bba7ff0b;
-  border-radius: 14px;
-  color: var(--violet);
-}
-.ed-group button {
-  height: 36px;
-  max-width: 100%;
-  overflow: hidden;
-}
-.ed-stage .react-flow__controls {
-  background: #21232b;
-  border-radius: 8px;
-  border: 1px solid #363845;
-  box-shadow: 0 4px 14px #0004;
-  padding: 3px;
-}
-.ed-stage .react-flow__controls-button {
-  width: 30px;
-  height: 28px;
-  color: var(--sub);
-  display: grid;
-  place-items: center;
-}
-.ed-stage .react-flow__attribution {
-  background: transparent;
-  color: var(--sub);
-  margin: 10px;
-}
 .ed-canvas {
   position: relative;
   display: grid;
   min-height: 0;
   min-width: 0;
 }
-.ed-tools,
-.ed-switch {
-  display: flex;
-  border-radius: 8px;
-  border: 1px solid var(--line);
-  padding: 3px;
-  gap: 2px;
-}
 .ed-switch {
   background: #101116;
 }
 .ed-switch button[aria-pressed="true"] {
   background: #2a2b36;
-}
-.ed-tools {
-  position: absolute;
-  right: 12px;
-  top: 12px;
-  background: #21232b;
-  box-shadow: 0 3px 10px #0003;
-}
-.ed-tools button {
-  padding: 6px;
-}
-.ed-tools button:last-child {
-  border-left: 1px solid #3b3d48;
-  border-radius: 0;
 }
 .ed-source {
   background: #101116;
@@ -408,7 +269,7 @@ dialog.editor {
   }
   .ed-library small,
   .ed-library > b,
-  .ed-library svg.lucide {
+  .ed-library .cv-icon {
     display: none;
   }
   .ed-library button {
@@ -484,10 +345,6 @@ dialog.editor {
   white-space: nowrap;
   text-overflow: ellipsis;
 }
-.ed-symbol,
-.ed-library svg.lucide {
-  flex-shrink: 0;
-}
 .ed-after {
   font-size: 12px;
   color: var(--sub);
@@ -500,77 +357,6 @@ dialog.editor {
 }
 .ed-library button {
   padding: 5px;
-}
-.ed-symbol.kind-Review,
-.ed-symbol.kind-GitHub,
-.ed-symbol.kind-Parallel {
-  color: var(--mint);
-}
-.ed-symbol.kind-Command,
-.ed-symbol.kind-Deployment,
-.ed-approval {
-  color: var(--orange);
-}
-.ed-symbol.kind-Data {
-  color: var(--sub);
-}
-.ed-symbol.kind-Wait,
-.ed-symbol.kind-TypeScript,
-.ed-library svg.lucide-timer {
-  color: var(--ed-blue);
-}
-.ed-frame {
-  --ed-blue: #87c5ff;
-}
-.light .ed-frame {
-  --ed-blue: #246798;
-}
-.ed-symbol,
-.ed-library svg.lucide {
-  background: color-mix(in srgb, currentColor 12%, transparent);
-}
-.ed-card.internal:not([aria-current="true"]):not(:hover) {
-  opacity: 0.76;
-  border-style: dashed;
-  box-shadow: none;
-}
-.ed-approval {
-  display: flex;
-}
-.ed-card:has(.ed-approval) {
-  gap: 6px;
-  padding-inline: 8px;
-}
-.ed-tools .ed-focus {
-  border-radius: 20px;
-  padding: 4px 7px;
-  font-size: 11px;
-  color: var(--violet);
-  background: color-mix(in srgb, var(--violet) 12%, transparent);
-}
-.ed-tools .ed-focus[aria-pressed="true"] {
-  background: var(--violet);
-  color: var(--bg);
-}
-.ed-tools button:last-child {
-  border-color: var(--line);
-}
-.ed-stage .react-flow__edge-textbg {
-  fill: var(--bg);
-  stroke: var(--line);
-}
-.ed-stage .react-flow__edge-text {
-  fill: var(--mint);
-  font-size: 11px;
-  font-weight: 500;
-}
-.ed-stage .ed-recovery .react-flow__edge-path {
-  stroke: var(--orange);
-  stroke-dasharray: 6 4;
-  stroke-linejoin: round;
-}
-.ed-stage .ed-recovery .react-flow__edge-text {
-  fill: var(--orange);
 }
 .ed-section {
   border-top: 1px solid var(--line);
@@ -613,18 +399,6 @@ dialog.editor {
 .ed-summary.ed-fallback {
   border-color: var(--orange);
 }
-.ed-reviewer summary {
-  cursor: pointer;
-  color: var(--violet);
-}
-.ed-reviewer {
-  margin: 8px 0;
-  padding: 8px;
-  background: var(--surface);
-  border: 1px solid var(--line);
-  border-radius: 7px;
-  overflow-wrap: anywhere;
-}
 @media (max-width: 900px) {
   .ed-after {
     display: none;
@@ -632,4 +406,109 @@ dialog.editor {
   .ed-library {
     overflow-x: auto;
   }
+}
+.ed-head small,
+.ed-head h1 {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ed-switch {
+  display: flex;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  padding: 3px;
+  gap: 2px;
+}
+.ed-tools {
+  top: 13px;
+  right: 13px;
+}
+.ed-library .cv-icon {
+  width: 27px;
+  height: 27px;
+}
+.ed-row > .cv-icon {
+  width: 36px;
+  height: 36px;
+  flex: none;
+}
+.ed-loop-icon {
+  --cv-color: var(--cv-amber);
+}
+.ed-settings-icon {
+  --cv-color: var(--cv-sub);
+}
+.ed-settings-icon svg.lucide {
+  width: 15px;
+  height: 15px;
+}
+.ed-mono {
+  font:
+    11px/1.55 ui-monospace,
+    monospace;
+}
+/* A select with a leading icon and its own chevron, as in the mockup. */
+.ed-select {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 9px;
+  border-radius: 7px;
+  border: 1px solid #363845;
+  background: #21232b;
+  color: var(--ink);
+}
+.ed-select > .cv-icon {
+  background: none;
+  width: 20px;
+  height: 20px;
+}
+.ed-inspector .ed-select select {
+  border: 0;
+  background: transparent;
+  appearance: none;
+  flex: 1;
+}
+.ed-inspector .ed-select select:disabled {
+  opacity: 1;
+  color: var(--ink);
+}
+.ed-select > svg.lucide {
+  flex: none;
+  color: var(--sub);
+}
+.ed-dual {
+  display: grid;
+  grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr);
+  gap: 9px;
+}
+.ed-dual label {
+  margin: 0;
+}
+.ed-inspector .ed-prompt {
+  background: #111218;
+  line-height: 1.55;
+  min-height: 114px;
+}
+.ed-reviewers {
+  display: grid;
+  gap: 6px;
+  margin: 8px 0;
+}
+.ed-reviewers button {
+  width: 100%;
+  text-align: left;
+  background: var(--raised);
+  padding: 8px;
+}
+.ed-reviewers button > span:last-child {
+  min-width: 0;
+}
+.ed-reviewers b,
+.ed-reviewers small {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }

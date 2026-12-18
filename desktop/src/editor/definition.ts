@@ -1,7 +1,6 @@
-import { classifyStepKind, isInternalStepDef } from "../stepMeta";
+import { classifyStepKind } from "../stepMeta";
 import type { GitHub } from "./GitHub";
 import type { Command, Profile } from "./Command";
-import type { XYPosition } from "@xyflow/react";
 
 export interface Source {
   file: string;
@@ -68,7 +67,8 @@ export interface Step {
   profile?: Profile;
   id: string;
   name?: string;
-  position?: Partial<XYPosition> & { editorGroup?: string };
+  // Legacy canvas coordinates. The editor keeps but never reads them.
+  position?: Record<string, unknown>;
   waitSeconds?: number;
   prompt?: string;
   promptFile?: string;
@@ -103,7 +103,7 @@ export interface Definition {
   overlap?: { policy: string; groupBy?: string[] };
   outputs?: Schema;
   result?: Record<string, unknown>;
-  layout?: { collapsedGroups?: string[] };
+  layout?: Record<string, unknown>;
   version: number;
   name: string;
   inputs: Schema;
@@ -138,8 +138,89 @@ export function stepKindLabel(step: Step) {
   return kindLabels[classifyStepKind(step)];
 }
 
-export function isInternalStep(step: Step) {
-  return isInternalStepDef(step);
+export function findStep(steps: Step[], id: string): Step | undefined {
+  return allSteps(steps).find((s) => s.id === id);
+}
+
+// The list that holds a Step and the Loops around it, innermost last.
+export function placeOf(
+  steps: Step[],
+  id: string,
+  loops: Step[] = [],
+): { siblings: Step[]; loops: Step[] } | undefined {
+  if (steps.some((s) => s.id === id)) return { siblings: steps, loops };
+  for (const s of steps)
+    if (s.loop) {
+      const found = placeOf(s.loop.steps, id, [...loops, s]);
+      if (found) return found;
+    }
+}
+
+// Apply a change to every Step list in the file, Loop bodies included.
+export function mapLists(
+  steps: Step[],
+  change: (list: Step[]) => Step[],
+): Step[] {
+  return change(steps).map((s) =>
+    s.loop
+      ? { ...s, loop: { ...s.loop, steps: mapLists(s.loop.steps, change) } }
+      : s,
+  );
+}
+
+export function replaceStep(steps: Step[], id: string, next: Step): Step[] {
+  return mapLists(steps, (list) => list.map((s) => (s.id === id ? next : s)));
+}
+
+// Insert a Step after another in the same list. It takes over the earlier
+// Step's default route, so the path runs through it.
+export function insertAfter(steps: Step[], after: string, step: Step): Step[] {
+  return mapLists(steps, (list) => {
+    const index = list.findIndex((s) => s.id === after);
+    if (index < 0) return list;
+    const previous = list[index];
+    const routes = previous.next ?? [];
+    const defaults = routes.filter((r) => !r.when);
+    const inserted = defaults.length ? { ...step, next: defaults } : step;
+    const linked = {
+      ...previous,
+      next: [...routes.filter((r) => r.when), { to: step.id }],
+    };
+    return [
+      ...list.slice(0, index),
+      linked,
+      inserted,
+      ...list.slice(index + 1),
+    ];
+  });
+}
+
+// Remove a Step and every route, fallback and Loop fallback to it.
+export function removeStep(steps: Step[], id: string): Step[] {
+  return mapLists(steps, (list) =>
+    list
+      .filter((s) => s.id !== id)
+      .map((s) => {
+        const next = { ...s };
+        if (s.next) next.next = s.next.filter((edge) => edge.to !== id);
+        if (s.recovery) {
+          next.recovery = { ...s.recovery };
+          for (const [category, rule] of Object.entries(s.recovery)) {
+            if (rule.fallback !== id) continue;
+            const { fallback, ...rest } = rule;
+            if (Object.keys(rest).length) next.recovery[category] = rest;
+            else delete next.recovery[category];
+          }
+          if (!Object.keys(next.recovery).length) delete next.recovery;
+        }
+        if (s.loop?.fallback === id) {
+          next.loop = { ...s.loop };
+          delete next.loop.fallback;
+          if (next.loop.onLimit === "fallback") next.loop.onLimit = "pause";
+        }
+        return next;
+      }),
+  );
 }
 
 export function editMetadata(
@@ -151,46 +232,6 @@ export function editMetadata(
   if (value === undefined || value === "") delete metadata[key];
   else metadata[key] = value;
   return Object.keys(metadata).length ? metadata : undefined;
-}
-
-function words(text: string) {
-  return text
-    .replace(/([a-z])([A-Z])/g, "$1 $2")
-    .replace(/[_-]+/g, " ")
-    .toLowerCase();
-}
-
-export function stepSubtitle(step: Step) {
-  const summary = step.metadata?.summary;
-  if (typeof summary === "string" && summary.trim()) return summary;
-  const kind = stepKindLabel(step);
-  if (step.review)
-    return step.review.strategy ? "Review · " + step.review.strategy : kind;
-  if (step.agent) {
-    const { provider, model } = step.agent;
-    if (!provider) return kind;
-    const name =
-      provider === "agy"
-        ? "Antigravity"
-        : provider.charAt(0).toUpperCase() + provider.slice(1);
-    return [name, model].filter(Boolean).join(" · ");
-  }
-  if (step.github) {
-    if (!step.github.action) return kind;
-    const action = words(step.github.action)
-      .replace("pull", "PR")
-      .replace(/^merge$/, "merge PR");
-    return "GitHub · " + action.charAt(0).toUpperCase() + action.slice(1);
-  }
-  if (step.command?.argv?.[0]) return "Command · " + step.command.argv[0];
-  if (step.scriptFile) return kind + " · " + step.scriptFile;
-  if (step.waitSeconds !== undefined)
-    return "Wait · " + step.waitSeconds + " s";
-  if (step.result)
-    return [kind, Object.keys(step.result).join(", ")]
-      .filter(Boolean)
-      .join(" · ");
-  return kind;
 }
 
 export function changeCondition(
@@ -218,55 +259,4 @@ export function conditionLabel(when: NonNullable<Route["when"]>) {
   const value =
     typeof when.equals === "string" ? when.equals : JSON.stringify(when.equals);
   return when.exists ? ref + " exists" : ref + " = " + (value || '""');
-}
-
-export function humanRouteLabel(route: Route, fallbackKind?: string) {
-  const label = route.metadata?.label;
-  if (typeof label === "string" && label.trim()) return label;
-  if (fallbackKind === "loop") return "At loop limit";
-  if (fallbackKind) return "On " + words(fallbackKind);
-  if (!route.when) return "Otherwise";
-  return (route.when.exists ? "When " : "") + conditionLabel(route.when);
-}
-
-type Vertex = Pick<Step, "id" | "next" | "loop" | "recovery">;
-export function routes(step: Vertex): (Route & { fallbackKind?: string })[] {
-  const edges: (Route & { fallbackKind?: string })[] = [...(step.next ?? [])];
-  if (step.loop?.fallback)
-    edges.push({ to: step.loop.fallback, fallbackKind: "loop" });
-  for (const [category, policy] of Object.entries(step.recovery ?? {})) {
-    if (policy.fallback)
-      edges.push({ to: policy.fallback, fallbackKind: category });
-  }
-  return edges;
-}
-// Assign ranks only after all incoming paths are accounted for. Unconnected
-// or cyclic drafts still need selectable cards while they are being repaired.
-export function arrange(steps: Vertex[]) {
-  const incoming = new Map(steps.map((s) => [s.id, 0]));
-  const lookup = new Map(steps.map((s) => [s.id, s]));
-  for (const step of steps)
-    for (const { to } of routes(step))
-      incoming.set(to, (incoming.get(to) ?? 0) + 1);
-  const rows: Vertex[][] = [];
-  let ready = steps.filter((s) => !incoming.get(s.id));
-  while (ready.length) {
-    rows.push(ready);
-    const next: Vertex[] = [];
-    for (const s of ready)
-      for (const { to } of routes(s)) {
-        const count = incoming.get(to)! - 1;
-        incoming.set(to, count);
-        if (!count && lookup.has(to)) next.push(lookup.get(to)!);
-      }
-    ready = next;
-  }
-  for (const s of steps) if (incoming.get(s.id)) rows.push([s]);
-  const positions = new Map<string, XYPosition>();
-  rows.forEach((row, r) =>
-    row.forEach((s, i) =>
-      positions.set(s.id, { x: (i - (row.length - 1) / 2) * 252, y: r * 120 }),
-    ),
-  );
-  return positions;
 }
