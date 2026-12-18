@@ -916,3 +916,25 @@ export function overlay(
     total: counted.length,
   };
 }
+
+// The picture as drawn over a Run: Loop tags take their Run text's width, and
+// the bounds grow to hold them, so Fit, reveal and the overflow arrows
+// measure what the reader sees.
+export function measured(picture: Picture, loops?: Record<string, LoopRun>) {
+  if (!loops) return picture;
+  let right = picture.bounds.x + picture.bounds.width;
+  let changed = false;
+  const tags = picture.tags.map((tag) => {
+    const width = loops[tag.loop]?.width ?? tag.width;
+    if (width === tag.width) return tag;
+    changed = true;
+    right = Math.max(right, tag.x + width);
+    return { ...tag, width };
+  });
+  if (!changed) return picture;
+  return {
+    ...picture,
+    tags,
+    bounds: { ...picture.bounds, width: right - picture.bounds.x },
+  };
+}

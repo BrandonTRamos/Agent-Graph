@@ -5,7 +5,12 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 import { present } from "../src/canvas/presentation.ts";
-import { overlay, runDefinition, type Passes } from "../src/canvas/runState.ts";
+import {
+  measured,
+  overlay,
+  runDefinition,
+  type Passes,
+} from "../src/canvas/runState.ts";
 import { atEvent } from "../src/replayState.ts";
 import type { Activity, Run } from "../src/service";
 import { Recorder, reviewRunning, splitVerdict } from "./runs.ts";
@@ -85,6 +90,13 @@ test("the Loop tag counts passes and highlights the return a pass took", () => {
   assert.equal(back.kind, "return");
   // The tag's width fits its text.
   assert.ok(first.loops.fix.width > latest.picture.tags[0].width - 20);
+  // Fit, reveal and the overflow arrows measure the tag as drawn.
+  const tag = first.picture.tags[0];
+  const drawn = measured(first.picture, first.loops);
+  assert.equal(drawn.tags[0].width, first.loops.fix.width);
+  const b = drawn.bounds;
+  assert.ok(b.x + b.width >= tag.x + first.loops.fix.width);
+  assert.equal(measured(first.picture), first.picture);
 });
 
 test("a Loop paused at its limit says so on its tag", () => {
@@ -367,8 +379,12 @@ test("the latest pass is shown however many passes ran", () => {
   const at = (n: number, id: string) => ["fix", n, id];
   for (const id of ["implement", "tests", "review"]) {
     r.finish(at(2, id), "succeeded");
-    r.route(at(2, id), id === "review" ? "fix" : id === "implement" ? "tests" : "review");
-    if (id !== "review") r.start(...at(2, id === "implement" ? "tests" : "review"));
+    r.route(
+      at(2, id),
+      id === "review" ? "fix" : id === "implement" ? "tests" : "review",
+    );
+    if (id !== "review")
+      r.start(...at(2, id === "implement" ? "tests" : "review"));
   }
   r.endPass("fix", 2, true);
   r.start(...at(3, "implement"));

@@ -3,6 +3,7 @@ import {
   useCallback,
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   type ReactNode,
@@ -18,17 +19,20 @@ import {
 } from "lucide-react";
 import { Glyph, Return, StatusMark, Tile } from "./icons";
 import type { Card, Edge, Picture, Point, Tag } from "./presentation";
-import type { CardRun, LoopRun, RunView } from "./runState";
+import { measured, type CardRun, type LoopRun, type RunView } from "./runState";
 import { fitView, initialView, MAX_ZOOM, MIN_ZOOM, type View } from "./view";
 import "./canvas.css";
 
 export const STEP_MIME = "application/x-agent-graph-step";
 
-// Card renders so far. The preview page and the benchmark read it to check
-// that an event redraws only the cards whose state changed.
-export const renders = { cards: 0 };
-(globalThis as { agentGraphRenders?: typeof renders }).agentGraphRenders =
-  renders;
+// Card renders so far, counted only under automation: the benchmark reads it
+// to check that an event redraws only the cards whose state changed.
+const renders =
+  typeof navigator !== "undefined" && navigator.webdriver
+    ? ((
+        globalThis as { agentGraphRenders?: { cards: number } }
+      ).agentGraphRenders = { cards: 0 })
+    : undefined;
 
 interface Props {
   picture: Picture;
@@ -63,7 +67,7 @@ function savedView(key?: string): View | undefined {
 }
 
 export function WorkflowPicture({
-  picture,
+  picture: drawn,
   selected,
   run,
   viewKey,
@@ -78,6 +82,11 @@ export function WorkflowPicture({
   onDropStep,
   children,
 }: Props) {
+  // Geometry as the reader sees it, with each Loop tag at its Run width.
+  const picture = useMemo(
+    () => measured(drawn, run?.loops),
+    [drawn, run?.loops],
+  );
   const stage = useRef<HTMLDivElement>(null);
   const [view, setView] = useState<View>();
   const [width, setWidth] = useState(0);
@@ -165,14 +174,25 @@ export function WorkflowPicture({
     reveal(selected);
   }, [selected, reveal]);
 
+  // Save the viewport once it settles, and on leaving before it has.
+  const unsaved = useRef(false);
   useEffect(() => {
     if (!viewKey || !view) return;
-    const timer = setTimeout(
-      () => localStorage.setItem(viewKey, JSON.stringify(view)),
-      150,
-    );
+    unsaved.current = true;
+    const timer = setTimeout(() => {
+      localStorage.setItem(viewKey, JSON.stringify(view));
+      unsaved.current = false;
+    }, 150);
     return () => clearTimeout(timer);
   }, [viewKey, view]);
+  useEffect(
+    () => () => {
+      if (!viewKey || !unsaved.current || !viewRef.current) return;
+      localStorage.setItem(viewKey, JSON.stringify(viewRef.current));
+      unsaved.current = false;
+    },
+    [viewKey],
+  );
 
   useEffect(() => {
     const el = stage.current!;
@@ -416,7 +436,7 @@ export function WorkflowPicture({
             </svg>
           )}
           <Labels edges={picture.edges} />
-          {picture.tags.map((tag) => (
+          {drawn.tags.map((tag) => (
             <TagView
               key={tag.loop}
               tag={tag}
@@ -652,7 +672,7 @@ const CardView = memo(
     link?: "from" | "to";
     onSelect: (card: Card) => void;
   }) {
-    renders.cards++;
+    if (renders) renders.cards++;
     const start = card.role === "start";
     const subtitle = state ? state.note : card.subtitle;
     const mark = state && markOf(card, state);
