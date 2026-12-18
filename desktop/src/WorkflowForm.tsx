@@ -91,25 +91,6 @@ export function WorkflowForm({
   const [saved, setSaved] = useState<Source[]>([]);
   const [mode, setMode] = useState<"open" | "new" | "access">("open");
   const [checkout, setCheckout] = useState("Generated branch");
-  async function changeWorkflow() {
-    setWorkflow(undefined);
-    setTrigger("");
-    showHistory(false);
-    setError("");
-    setSaved([]);
-    try {
-      const { projects } = await invoke<{
-        projects: { path: string; workflows?: string[] }[];
-      }>("act", { operation: { op: "projects" } });
-      setSaved(
-        projects.flatMap(({ path, workflows }) =>
-          (workflows ?? []).map((file) => ({ project: path, file })),
-        ),
-      );
-    } catch {
-      // Manual paths remain available when the project list is unavailable.
-    }
-  }
   async function load(selected: Source, edit?: { step?: string }) {
     setError("");
     setBusy(true);
@@ -120,6 +101,7 @@ export function WorkflowForm({
       setSource(selected);
       setProjectScope(!!selected.project);
       setWorkflow(loaded);
+      setMode((current) => (current === "new" ? "open" : current));
       setCheckout("Generated branch");
       if (edit) {
         setDirectEdit(edit);
@@ -139,6 +121,31 @@ export function WorkflowForm({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [directEdit, setDirectEdit] = useState<{ step?: string }>();
+  const picking =
+    !workflow && !busy && !editing && mode !== "access" && !suspended;
+  useEffect(() => {
+    if (!picking || !dialog.current?.open) return;
+    let active = true;
+    invoke<{ projects: { path: string; workflows?: string[] }[] }>("act", {
+      operation: { op: "projects" },
+    })
+      .then(({ projects }) => {
+        if (active)
+          setSaved(
+            projects.flatMap(({ path, workflows }) =>
+              (workflows ?? []).map((file) => ({ project: path, file })),
+            ),
+          );
+      })
+      .catch(() => {
+        // Manual paths remain available when the project list is unavailable.
+      });
+    return () => {
+      active = false;
+      setSaved([]);
+    };
+  }, [picking, session]);
+
   function begin(source: Source, next: typeof mode = "open") {
     if (busy || disabled) return false;
     setMode(next);
@@ -247,7 +254,7 @@ export function WorkflowForm({
           return;
         }
         setManaging(false);
-        if (mode === "new" || action === "new") {
+        if ((action ?? mode) === "new") {
           setSource(source);
           setEditing(true);
           return;
@@ -396,7 +403,7 @@ export function WorkflowForm({
                       </>
                     ) : (
                       <>
-                        {mode === "open" && saved.length > 0 && (
+                        {saved.length > 0 && (
                           <label>
                             Saved project workflows
                             <select
@@ -564,12 +571,17 @@ export function WorkflowForm({
                         <button
                           className="btn"
                           type="button"
-                          onClick={() => void changeWorkflow()}
+                          onClick={() => {
+                            setWorkflow(undefined);
+                            setTrigger("");
+                            showHistory(false);
+                            setError("");
+                          }}
                         >
                           Change Workflow
                         </button>
                       )}
-                      {mode === "new" ? (
+                      {mode === "new" && (
                         <button
                           className="btn primary"
                           value="new"
@@ -577,25 +589,28 @@ export function WorkflowForm({
                         >
                           Create Workflow
                         </button>
-                      ) : (
-                        <button className="btn primary" disabled={disabled}>
-                          {workflow ? (
-                            <>
-                              <Play />
-                              Start Workflow
-                            </>
-                          ) : (
-                            "Load Workflow"
-                          )}
-                        </button>
                       )}
+                      <button
+                        className={mode === "new" ? "btn" : "btn primary"}
+                        value={workflow ? "start" : "load"}
+                        disabled={disabled}
+                      >
+                        {workflow ? (
+                          <>
+                            <Play />
+                            Start Workflow
+                          </>
+                        ) : (
+                          "Load Workflow"
+                        )}
+                      </button>
                       {!workflow && mode === "open" && (
                         <button className="btn" value="new" disabled={disabled}>
                           New Workflow
                         </button>
                       )}
                     </div>
-                    {!workflow && mode === "open" && (
+                    {!workflow && (
                       <button
                         className="btn"
                         value="access"
@@ -661,7 +676,7 @@ export function WorkflowForm({
               {mode !== "access" && (workflow || managing) && source && (
                 <WorkflowAccess
                   workflow={workflow}
-                  key={session + (managing ? "-source" : "-loaded")}
+                  key={`access-${session}-${managing}`}
                   source={source}
                   disabled={disabled || busy}
                 />

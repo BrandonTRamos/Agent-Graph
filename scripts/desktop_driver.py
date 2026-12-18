@@ -93,8 +93,9 @@ class Desktop:
         self.click_xpath(f"//div[contains(@class,'workflow-card')][.//small[normalize-space(.)='{scope} · {file}']]"
                          f"//button[normalize-space(.)='{action}']")
 
-    def new_workflow(self, file, project=None):
+    def workflow_source(self, file, project=None):
         self.click("New Workflow")
+        self.expect("Create Workflow", "Load Workflow", "Manage access")
         scope = "project" if project else "global"
         self.call(self.element(f"//dialog[@open]//option[@value='{scope}']") + "/click", {})
         if project:
@@ -102,6 +103,9 @@ class Desktop:
             self.call(field + "/clear", {})
             self.call(field + "/value", {"text": str(project)})
         self.call(self.element("//dialog[@open]//input[@name='file']") + "/value", {"text": file})
+
+    def new_workflow(self, file, project=None):
+        self.workflow_source(file, project)
         self.click("Create Workflow")
 
     def wait_seconds(self, seconds):

@@ -40,7 +40,32 @@ def check_headers(app):
         """, view), f"Unexpected {view} header"
 
 
-def check_library(app):
+def check_empty_library(app, home):
+    # Neither granting creation nor loading an unregistered file needs a card.
+    app.click("Workflows")
+    app.expect("Create a global workflow")
+    app.workflow_source("uncreated.workflow.json")
+    app.click("Manage access")
+    app.click("Trust and grants")
+    app.expect("No agent grants")
+    app.click("Close")
+
+    project = home / "unregistered"
+    folder = project / ".agent-graph/workflows"
+    folder.mkdir(parents=True)
+    sample = Path("examples/review.workflow.json")
+    (folder / sample.name).write_bytes(sample.read_bytes())
+    app.workflow_source(sample.name, project)
+    assert app.evaluate("return document.querySelectorAll('dialog[open] > form').length === 1")
+    app.click("Load Workflow")
+    app.expect("Review decision", "Issue number", "Edit Workflow", "Start Workflow")
+    assert "Create Workflow" not in app.text()
+    app.click("Change Workflow")
+    app.expect("Load Workflow", "Manage access")
+    app.click("Close")
+
+
+def check_library(app, home):
     # The composition exercise saved a global Workflow with an inline Loop.
     app.click("Workflows")
     app.expect("Workflows", "Global · repeat.workflow.json")
@@ -62,6 +87,21 @@ def check_library(app):
     app.call(saved + "/click", {})
     app.expect("Issue number", "Approved", "Start Workflow")
     app.click("Close")
+
+    # A Run from a stale card must offer the current files in the picker.
+    original = home / "example/.agent-graph/workflows/review.workflow.json"
+    moved = original.rename(original.with_name("moved.workflow.json"))
+    try:
+        app.workflow_action("example", original.name)
+        app.expect("Missing Workflow", "Saved project workflows")
+        assert app.evaluate("""
+            const names = [...document.querySelectorAll('dialog[open] option')].map(o => o.text);
+            return names.includes('example · moved.workflow.json') &&
+                !names.includes('example · review.workflow.json');
+        """)
+        app.click("Close")
+    finally:
+        moved.rename(original)
     app.click("All projects")
 
 
@@ -96,6 +136,7 @@ def smoke(home):
             app.launch()
             app.expect("Connected", "Dashboard")
             check_headers(app)
+            check_empty_library(app, home)
             start_wait(app, 3)
             app.expect("Run #1", "Running", "Coordinator", "Host", "Attempt 1")
             app.close()
@@ -133,7 +174,7 @@ def smoke(home):
             check_approvals(app, home)
             exercise_editor(app, home)
             exercise_composition(app, home)
-            check_library(app)
+            check_library(app, home)
             exercise_commands(app, home)
             exercise_github(app, home)
             exercise_typescript(app, home)

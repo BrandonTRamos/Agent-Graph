@@ -55,11 +55,8 @@ def check_mcp(app, home):
         return app.evaluate("return document.querySelector('.workflow-access input[readonly]').value")
 
     app.click("Workflows")
-    app.workflow_action("Global", "compute.workflow.json")
-    app.click("Change Workflow")
-    app.call(app.element("//dialog//option[@value='global']") + "/click", {})
     source = {"file": "mcp.workflow.json"}
-    fill("file", source["file"])
+    app.workflow_source(source["file"])
     app.click("Manage access")
     definition = json.loads(Path("examples/review.workflow.json").read_text())
     definition["layout"] = {"zoom": 1.2}
