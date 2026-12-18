@@ -487,9 +487,12 @@ async fn parallel_agents_preserve_completed_sibling_when_an_agent_is_interrupted
     // An interrupted path agent fails its path; the finished sibling keeps its
     // result and is not run again.
     let run = settled(&f).await;
+    assert_eq!(run["status"], "failed", "{run}");
     let branches = &run["steps"][0]["parallel"]["branches"];
+    assert_eq!(branches[0]["status"], "failed", "{run}");
     let hold = &branches[0]["steps"][0]["attempts"];
     assert_eq!(hold.as_array().unwrap().len(), 1, "{run}");
+    assert_eq!(hold[0]["status"], "failed", "{run}");
     assert_eq!(hold[0]["external"]["failure"]["failure"], "interrupted");
     let finish = &branches[1]["steps"][0]["attempts"];
     assert_eq!(finish.as_array().unwrap().len(), 1);
