@@ -94,3 +94,54 @@ test("Replay requires a visible matching completion before revealing a result", 
   assert.equal(result(run({ visibility: "restricted" })), undefined);
   assert.equal(atEvent(run(), []).status, "running");
 });
+
+test("Replay drops withdrawn history while retaining public siblings and masking nested evidence", () => {
+  const attempt = { number: 1, finishedAt: 10, status: "succeeded" };
+  const completed = (stepId: string, seq: number) =>
+    ({
+      runId: 9,
+      stepId,
+      attempt: 1,
+      kind: "stepSucceeded",
+      seq,
+      at: 10,
+    }) as Activity;
+  const history = [completed("first", 1), completed("second", 2)];
+  const frame = (sensitive: boolean) => {
+    const run = {
+      id: 9,
+      steps: [
+        {
+          id: "first",
+          attempts: [{ ...attempt, sensitive, outputs: { text: "withdrawn" } }],
+        },
+        {
+          id: "second",
+          attempts: [
+            {
+              ...attempt,
+              outputs: {
+                rows: [
+                  "permitted",
+                  { visibility: "restricted", text: "planted-hidden" },
+                  "GH_TOKEN=planted-private",
+                ],
+              },
+            },
+          ],
+        },
+      ],
+    } as Run;
+    const events = visibleActivity(run, history);
+    const replay = atEvent(run, events);
+    return { events, text: evidence(replay.steps) };
+  };
+  const before = frame(false);
+  assert.match(before.text, /withdrawn/);
+  assert.doesNotMatch(before.text, /planted-/);
+  const after = frame(true);
+  assert.deepEqual(after.events, [history[1]]);
+  assert.match(after.text, /permitted/);
+  assert.match(after.text, /GH_TOKEN=\[Redacted\]/);
+  assert.doesNotMatch(after.text, /withdrawn|planted-/);
+});

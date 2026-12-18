@@ -21,7 +21,7 @@ export function redact(value: string) {
     )
     .replace(/\b(Bearer|Basic)\s+[^\s"',]+/gi, "$1 [Redacted]")
     .replace(
-      /\b(token|password|secret|api[_-]?key|authorization|credential|private[_-]?key|access[_-]?key|cookie)(["']?\s*[:=]\s*["']?)[^\s"',]+/gi,
+      /(?:\b|(?<=_))(token|password|secret|api[_-]?key|authorization|credential|private[_-]?key|access[_-]?key|cookie)(["']?\s*[:=]\s*["']?)[^\s"',]+/gi,
       "$1$2[Redacted]",
     );
 }

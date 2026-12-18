@@ -384,3 +384,81 @@ test("Watch rejects stale frames and restricted decisions after a failed request
   assert.deepEqual(client.events, [{ seq: 3 }, { seq: 4 }]);
   assert.deepEqual(client.runs, []);
 });
+
+test("notifications withdraw revoked Attempts and mask nested requests before display and native delivery", async (t) => {
+  const render = mount(t);
+  const { Notifications } = await vite.ssrLoadModule("/src/Notifications.tsx");
+  localStorage.notifications = JSON.stringify({
+    '["Local","Workflow"]': { native: true, group: false, muted: [] },
+  });
+  const sent = [];
+  mockIPC((command, payload) => {
+    sent.push([command, payload]);
+    return false;
+  });
+  const frame = (events, restricted = false) =>
+    render(Notifications, {
+      runs: [
+        {
+          id: 1,
+          steps: [
+            {
+              id: "build",
+              attempts: [{ number: 1, sensitive: restricted }, { number: 2 }],
+            },
+          ],
+        },
+      ],
+      events,
+      replaying: false,
+    });
+  await frame([]);
+  const question = {
+    runId: 1,
+    stepId: "build",
+    kind: "sessionWaiting",
+    at: 42,
+  };
+  const events = [
+    { ...question, seq: 1, attempt: 1, message: "withdraw-on-reconnect" },
+    {
+      ...question,
+      seq: 2,
+      attempt: 2,
+      visibility: "restricted",
+      message: "planted-hidden-event",
+    },
+    {
+      ...question,
+      seq: 3,
+      attempt: 2,
+      data: { sensitive: true, request: "planted-hidden-data" },
+      message: "public fallback",
+    },
+    {
+      ...question,
+      seq: 4,
+      attempt: 2,
+      data: { request: "public question GH_TOKEN=planted-private" },
+    },
+  ];
+  await frame(events);
+  const alert = ["notify", { run: 1, category: "Questions" }];
+  assert.deepEqual(sent, [alert, alert, alert]);
+  const toast = document.querySelector('[role="status"]');
+  assert.match(toast.textContent, /public question GH_TOKEN=\[Redacted\]/);
+  window.HTMLDialogElement.prototype.showModal = function () {
+    this.open = true;
+  };
+  await act(() =>
+    document.querySelector('button[aria-label="Notifications"]').click(),
+  );
+  const panel = document.querySelector("dialog");
+  assert.match(panel.textContent, /withdraw-on-reconnect/);
+  assert.doesNotMatch(panel.outerHTML, /planted-/);
+  await frame(events, true);
+  assert.doesNotMatch(panel.outerHTML, /withdraw-on-reconnect|planted-/);
+  assert.match(panel.textContent, /public fallback/);
+  assert.match(panel.textContent, /public question/);
+  assert.equal(sent.length, 3);
+});

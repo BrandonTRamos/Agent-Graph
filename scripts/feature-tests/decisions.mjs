@@ -44,6 +44,20 @@ const probes = {
     "effects",
     "a pinned Attempt survives Watch updates and yields when restricted",
   ],
+  "boundary-visibility": [
+    "desktop/src/evidence.ts",
+    "return restricted(s) || (a && restricted(a));",
+    "return restricted(s);",
+    "evidence",
+    "Replay drops withdrawn history while retaining public siblings and masking nested evidence",
+  ],
+  "boundary-classification": [
+    "service/src/workspace.rs",
+    'result["generated"] = json!(generated);',
+    'result["generated"] = json!(tree == "ignored");',
+    ["--test", "commands"],
+    "boundaries::only_verified_outputs_are_disposable_after_merge",
+  ],
   activity: [
     "desktop/src/evidence.ts",
     "&& (a.iteration ?? 1) === iteration",

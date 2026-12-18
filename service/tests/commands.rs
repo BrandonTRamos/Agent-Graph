@@ -42,7 +42,10 @@ impl Fixture {
         }
     }
     async fn run(&self, steps: Value) -> Value {
-        let source = json!({"file":"test.workflow.json","project":self.repo.path()});
+        self.run_in(&self.repo, steps).await
+    }
+    async fn run_in(&self, repo: &TempDir, steps: Value) -> Value {
+        let source = json!({"file":"test.workflow.json","project":repo.path()});
         let def = json!({"version":1,"name":"Build","inputs":{"type":"object","properties":{}},"steps":steps});
         let reply = request(
             &self.state,
@@ -148,6 +151,14 @@ async fn exit_failure_and_timeout_are_distinct_and_only_explicit_failures_route_
     assert!(a["error"].as_str().unwrap().contains("timed out"));
 }
 
+const SOCKET_PROBE: &str = r#"
+ #include <sys/socket.h>
+ #include <errno.h>
+ int main(){int families[]={AF_INET,AF_INET6,AF_UNIX};
+ for(int i=0;i<3;i++) if(socket(families[i],SOCK_STREAM,0)!=-1||errno!=EPERM)return 1;
+ return 0;}
+ "#;
+
 #[tokio::test]
 async fn developer_compiles_tests_and_commits_privately_with_no_network_or_delivery_secrets() {
     let f = Fixture::new().await;
@@ -164,17 +175,7 @@ async fn developer_compiles_tests_and_commits_privately_with_no_network_or_deliv
  "#,
     );
     command["profile"] = json!("developer");
-    fs::write(
-        f.repo.path().join("src/sockets.c"),
-        r#"
- #include <sys/socket.h>
- #include <errno.h>
- int main(){int families[]={AF_INET,AF_INET6,AF_UNIX};
- for(int i=0;i<3;i++) if(socket(families[i],SOCK_STREAM,0)!=-1||errno!=EPERM)return 1;
- return 0;}
- "#,
-    )
-    .unwrap();
+    fs::write(f.repo.path().join("src/sockets.c"), SOCKET_PROBE).unwrap();
     git(f.repo.path(), &["add", "."]);
     git(f.repo.path(), &["commit", "-m", "probe"]);
     f.run(json!([command])).await;
@@ -1439,5 +1440,7 @@ async fn declaring_build_after_an_intervening_writer_requires_full_replacement()
 #[path = "commands/quality_sdk.rs"]
 mod quality_sdk;
 
+#[path = "commands/boundaries.rs"]
+mod boundaries;
 #[path = "commands/project_sdk.rs"]
 mod project_sdk;
