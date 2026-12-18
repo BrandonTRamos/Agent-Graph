@@ -969,16 +969,21 @@ async fn sandbox_verifies_large_npm_trees_and_sweeps_only_after_merge() {
     assert!(info["blocked"].as_str().unwrap().contains("unmerged"));
     git(f.repo.path(), &["fetch", ws.to_str().unwrap(), "HEAD"]);
     git(f.repo.path(), &["merge", "--ff-only", "FETCH_HEAD"]);
+    // The read-only SDK verifier has a 45 s budget and produces no
+    // intermediate frames. Bound all three verifications together, including
+    // the automatic sweep. An arbitrary Watch update cannot renew the budget.
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(90);
     let notes = ws.join("desktop/node_modules/fixture/notes");
     fs::write(&notes, "keep").unwrap();
-    let blocked = request(&f.state, json!({"op":"cleanWorkspace","id":run["id"]})).await;
+    let mut clean = connect(&f.state, json!({"op":"cleanWorkspace","id":run["id"]})).await;
+    let blocked = receive_until(&mut clean, deadline).await;
     assert!(
         blocked["error"].as_str().unwrap().contains("Ignored"),
         "{blocked}"
     );
     assert_eq!(fs::read_to_string(&notes).unwrap(), "keep");
     fs::remove_file(notes).unwrap();
-    let info = request(&f.state, inspect).await;
+    let info = receive_until(&mut connect(&f.state, inspect).await, deadline).await;
     assert!(
         info["blocked"].is_null() && info["dirty"] == false,
         "{info}"
@@ -988,7 +993,7 @@ async fn sandbox_verifies_large_npm_trees_and_sweeps_only_after_merge() {
     let _restart = launch_configured(&f.state, None, true, configure);
     let mut watch = connect(&f.state, json!({"op":"watch","after":0})).await;
     loop {
-        let frame = receive(&mut watch).await;
+        let frame = receive_until(&mut watch, deadline).await;
         if frame["runs"][0]["workspace"]["cleaned"] == true {
             break;
         }
