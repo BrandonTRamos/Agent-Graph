@@ -95,3 +95,50 @@ Of the eight dependency findings, five were unsuppressed. The fixes preserve sel
 - The one remaining exception is Inspector's graph layout memo. The Run ID keys the component and its Run Snapshot is frozen. The serialized definition or synthetic Step shape invalidates layout. Depending on the entire Run would lay out every card again on each Watch frame.
 
 At `2fbeff7`, local and simulated Actions checks passed on 43 strict TypeScript, 51 ESLint and 66 Prettier targets. Agent Graph Linux runs the paired violation and correction fixtures through `node --test scripts/quality.test.mjs`. Its existing `node --test desktop/test/*.test.ts` step also runs the React regressions in `effects.test.ts` against a simulated DOM and Tauri IPC boundary. The four regression tests passed ten isolated local runs without retries.
+
+## Offline Developer SDK
+
+Use a trusted, clean checkout on an x86-64 Ubuntu 24.04 compatible [Linux Host](linux.md). Install the GNU Rust 1.100.1 toolchain with rustfmt and Clippy, Python 3.12, Git, curl, tar, xz, pkgconf, GCC, binutils 2.42 and bubblewrap. Use current authenticated APT indexes with the Ubuntu development packages available. Check free space on both the staging and test filesystems. Allow several GiB for staging, another 1.7 GiB per test copy and room for the build outputs.
+
+### Stage and verify
+
+Only preparation needs network access. Run as the service owner without sudo. The script reads committed sources and lockfiles at HEAD and refuses an existing state root. Keep the private staging parent outside the checkout, home and installed state.
+
+```sh
+set -eu
+df -h /tmp
+private=$(mktemp -d /tmp/agent-graph-quality.XXXXXXXX)
+state=$private/candidate
+scripts/stage-quality-sdk "$state"
+sdk=$state/agent-graph/developer-sdk
+(cd "$sdk" && sha256sum --quiet -c "$state/sdk.sha256")
+```
+
+Staging verifies the Node 22.24.0 distribution, uses its bundled npm and copies the selected Rust toolchain components. It downloads development packages without installing them. Only pkg-config metadata, archiver tools and their required loader libraries supplement the existing GCC bundle. This supports Clippy's native probes. Building and linking the installed desktop still requires the normal Linux development environment.
+
+The preparer checks both public registries and lockfile integrity fields. It uses a fresh home, locked Cargo vendoring and an npm install with lifecycle scripts disabled. Only the new public npm `_cacache` and vendored crates enter the export. Every Developer Step can read the entire export. Never add account settings, credentials, grants, logs or personal caches.
+
+Verify in the same shell. These opt-in tests run the real debug service with a new state and configuration directory per case. They copy the staged SDK and fetch the checkout's committed HEAD into disposable projects. They never launch providers or contact an installed service.
+
+```sh
+rust=$(rustc --print sysroot)
+mkdir "$private/home"
+env -i HOME="$private/home" PATH="$rust/bin:/usr/bin:/bin" \
+  CARGO_TARGET_DIR="$private/build" AGENT_GRAPH_QUALITY_SDK="$sdk" \
+  sh -ec 'cargo fetch --locked --target x86_64-unknown-linux-gnu
+          cargo test --offline --locked --test commands quality_sdk:: -- --ignored --nocapture --test-threads=1'
+```
+
+Require all four tests to pass. Discard an incomplete candidate. The test service selects `AGENT_GRAPH_DEVELOPER_TOOLS=gcc,sdk` and `AGENT_GRAPH_SDK_LARGE_BUILDS=1`. These are Host settings. Omit the separate Node bundle because system tools precede SDK tools. The [restricted profile](commands.md#offline-sdk-export) keeps the SDK read-only and denies network access even to child processes.
+
+### Command contract
+
+Run `scripts/quality-offline` from the Workspace root in a Developer Command with a 900-second timeout and `"disposableOutputs": ["desktop/node_modules", "target/quality"]`. Reserve those paths for generated files. The locked offline install replaces `desktop/node_modules`. The command copies npm data and Cargo configuration into private scratch, limits Cargo to eight jobs, then executes `scripts/quality`. The source copy and build products stay under `target/quality`. The command does not bundle the frontend.
+
+Keep the Step's filtered stdout, exit code, timeout flag and duration together. Its summary survives sandbox teardown. The detailed `/tmp` file disappears with the Command. A missing tool or failed installation stops with `SETUP`. Preserve the shared command's exit code and inspect its diagnostic classification, since Cargo can return 101 for both setup failures and code findings. Never treat an incomplete report as a pass or retry a setup error as a code fix.
+
+### Refresh and rollback
+
+Keep the input receipt and file hashes alongside the validated export. To reproduce a previous selection, run `scripts/stage-quality-sdk "$private/rebuilt" "$state/inputs.sha256"` with the same Host toolchain and checkout. This requests the recorded APT versions and compares the package, Node archive and lockfile hashes. The npm cache index can contain different timestamps. If versions are unavailable or locks have changed, review the new inputs, stage in another absent directory without the receipt and repeat verification.
+
+For an owner-scheduled cutover, drain Runs, stop the user service and keep its previous environment settings. Copy only the verified SDK to a new private sibling of the installed `developer-sdk`, verify its hashes again and check ownership and mode 0700. Rename the old export aside, rename the new directory into place, then restart with the verified Host settings. Never overlay a working export or use a symlink. To roll back, stop the service, move the candidate aside, restore the previous directory and environment, then restart. Keep old exports available for [retained Workspace inspection](workspaces.md#ignored-files-and-offline-builds).

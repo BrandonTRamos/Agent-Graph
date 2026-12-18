@@ -10,6 +10,7 @@ import subprocess
 import sys
 import tempfile
 import tomllib
+from urllib.parse import unquote
 
 NODE = "node-v22.24.0-linux-x64"
 NODE_SHA256 = "d97f6cf3dcda8aac8401ffc168b0e6b6debb387a10816752e40e4bc88de33fa2"
@@ -61,13 +62,31 @@ def public_locks():
             sys.exit("Expected only locked public npm sources")
 
 
-def native(sdk):
-    run("apt-get", "download", *PACKAGES)
+def native(sdk, receipt):
+    packages = PACKAGES
+    if receipt:
+        versions = {}
+        for line in receipt.splitlines():
+            if line.endswith(".deb"):
+                name, version, _ = line.split()[1].split("_")
+                versions[name] = unquote(version)
+        if set(versions) != set(PACKAGES):
+            sys.exit("Native package selection changed. Review the new inputs before refreshing.")
+        packages = [f"{name}={versions[name]}" for name in PACKAGES]
+    run("apt-get", "download", *packages)
+    archives = sorted(Path.cwd().glob("*.deb"))
+    inputs = [Path("Cargo.lock"), Path("desktop/package-lock.json"), Path("node.tar.xz"), *archives]
+    actual = "".join(f"{digest(item)} {item.name}\n" for item in inputs)
+    if receipt is not None and actual != receipt:
+        sys.exit("SDK inputs differ from the supplied receipt. Review before refreshing.")
+    (sdk.parents[1] / "inputs.sha256").write_text(actual)
     metadata = sdk / "pkgconfig"
     metadata.mkdir()
-    for deb in sorted(Path.cwd().glob("*.deb")):
+    for deb in archives:
         run("dpkg-deb", "-x", deb, "native")
     for pc in Path("native/usr").glob("**/pkgconfig/*.pc"):
+        if not pc.resolve().is_relative_to(Path.cwd() / "native"):
+            sys.exit(f"Native metadata points outside package: {pc}")
         shutil.copyfile(pc, metadata / pc.name)
     run("pkgconf", "--print-errors", "--exists", "webkit2gtk-4.1", "gdk-x11-3.0", "x11", "openssl",
         env={"PKG_CONFIG_LIBDIR": str(metadata)})
@@ -77,7 +96,7 @@ def native(sdk):
         shutil.copy("/usr/lib/x86_64-linux-gnu/" + lib, sdk / "lib" / lib)
 
 
-def stage(state, temp, rust):
+def stage(state, temp, rust, receipt):
     root = Path(__file__).resolve().parents[1]
     os.chdir(temp)
     os.environ.clear()
@@ -100,7 +119,7 @@ def stage(state, temp, rust):
     sdk = state / "agent-graph/developer-sdk"
     for tool in ["rustfmt", "cargo-fmt", "cargo-clippy", "clippy-driver"]:
         shutil.copy(rust / "bin" / tool, sdk / "bin" / tool)
-    native(sdk)
+    native(sdk, receipt)
     run("npm", "--prefix", "desktop", "ci", "--ignore-scripts", "--no-audit", "--no-fund",
         "--cache", temp / "npm-cache")
     (sdk / "agent-graph-npm").mkdir()
@@ -108,10 +127,6 @@ def stage(state, temp, rust):
     config = output("cargo", "vendor", "--locked", "--versioned-dirs", "vendor")
     Path("vendor").rename(sdk / "vendor")
     (sdk / "config.toml").write_text(config.replace('directory = "vendor"', 'directory = "/sdk/vendor"') + "\n")
-    with (state / "inputs.sha256").open("w") as manifest:
-        for item in [Path("Cargo.lock"), Path("desktop/package-lock.json"), Path("node.tar.xz"),
-                     *sorted(Path.cwd().glob("*.deb"))]:
-            print(digest(item), item.name, file=manifest)
     with (state / "sdk.sha256").open("w") as manifest:
         for path in sorted(sdk.rglob("*")):
             if path.is_symlink():
@@ -122,11 +137,15 @@ def stage(state, temp, rust):
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 2 or platform.machine() != "x86_64":
-        sys.exit("Usage on x86_64 Ubuntu 24.04: scripts/stage-quality-sdk NEW_STATE_ROOT")
+    if len(sys.argv) not in (2, 3) or platform.machine() != "x86_64":
+        sys.exit("Usage on x86_64 Ubuntu 24.04: scripts/stage-quality-sdk NEW_STATE_ROOT [inputs.sha256]")
     os.umask(0o077)
     destination = Path(sys.argv[1]).absolute()
-    destination.mkdir()
+    try:
+        destination.mkdir()
+    except FileExistsError:
+        sys.exit("Refusing to replace an existing state root. Choose a new path.")
+    receipt = Path(sys.argv[2]).read_text() if len(sys.argv) == 3 else None
     toolchain = Path(output("rustc", "--print", "sysroot"))
     with tempfile.TemporaryDirectory(dir=destination) as scratch:
-        stage(destination, Path(scratch), toolchain)
+        stage(destination, Path(scratch), toolchain, receipt)
