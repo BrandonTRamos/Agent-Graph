@@ -216,6 +216,17 @@ impl Service {
             let _guard = self.permissions.write().unwrap();
             return self.workflow_action(op, None);
         }
+        // Serialize checkout access before taking permissions, admission or
+        // store locks. A retry must wait out a parked rename, then check the
+        // current grant and Run state. All workspace requests use this order.
+        let workspace = match &op {
+            Operation::Retry { id }
+            | Operation::InspectWorkspace { id }
+            | Operation::RecoverWorkspace { id }
+            | Operation::CleanWorkspace { id } => Some(self.workspace_lock(*id)),
+            _ => None,
+        };
+        let workspace_guard = workspace.as_ref().map(|lock| lock.lock().unwrap());
         // Creating a file can replace a deleted import. Keep the new file and
         // the retirement of its predecessor's grants invisible to other actions.
         let editing = matches!(
@@ -320,9 +331,14 @@ impl Service {
                             .is_ok_and(|r| g.permits(&r)),
                     "Observe grant required for this Run"
                 );
-                self.workspace_action(id, op)
+                self.apply_workspace_action(id, op, false, workspace_guard.as_ref().unwrap())
             }
             _ if grant.is_some() => bail!("This operation requires a person using the desktop"),
+            Operation::InspectWorkspace { id }
+            | Operation::RecoverWorkspace { id }
+            | Operation::CleanWorkspace { id } => {
+                self.apply_workspace_action(id, op, false, workspace_guard.as_ref().unwrap())
+            }
             Operation::ListWorkflows => self.list_workflows(),
             Operation::SetNotifications {
                 id,

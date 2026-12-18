@@ -13,6 +13,14 @@ pub(super) struct ToolContext<'a> {
     pub scope: Option<Value>,
 }
 impl provider::Host for ToolContext<'_> {
+    fn register_history(&self, key: &str, meta: std::fs::Metadata) -> Result<()> {
+        use std::os::unix::fs::MetadataExt;
+        self.service.store.lock().unwrap().db().execute(
+            "INSERT INTO session_dirs(history,run,device,inode) VALUES (?,?,?,?)",
+            (key, self.run.id, meta.dev() as i64, meta.ino() as i64),
+        )?;
+        Ok(())
+    }
     fn check(&self) -> Result<()> {
         let (active,interrupted):(bool,bool)=self.service.store.lock().unwrap().db().query_row(
             "SELECT json_extract(state,'$.status') IN ('running','paused'),

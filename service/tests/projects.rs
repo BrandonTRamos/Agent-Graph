@@ -233,6 +233,7 @@ async fn cleanup_requires_proof_of_ownership_clean_files_and_merged_history() {
     let result = action(&state, run, "cleanWorkspace").await;
     assert_eq!(result["run"]["workspace"]["cleaned"], true, "{result}");
     assert!(!work.exists());
+    assert_eq!(action(&state, run, "cleanWorkspace").await, result);
     assert!(action(&state, run, "retry").await["error"].is_string());
     assert_eq!(
         fs::read_to_string(repo.path().join("file")).unwrap(),
@@ -756,4 +757,311 @@ async fn catalog_reports_fifos_and_oversize_files_without_blocking() {
     assert!(entries[0].get("error").is_none());
     assert_eq!(entries[1]["error"], "Expected a regular workflow file");
     assert_eq!(entries[2]["error"], "Workflow exceeds 1 MiB");
+}
+
+#[test]
+fn offline_artifact_proofs_reject_modified_and_unrelated_files() {
+    assert!(std::process::Command::new("python3")
+        .arg(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/workspace_artifacts.py"))
+        .status().unwrap().success());
+}
+
+#[tokio::test]
+async fn inspect_large_indexes_and_ignored_trees_without_losing_blockers() {
+    let state = TempDir::new().unwrap();
+    let _service = launch(&state);
+    let repo = repo();
+    fs::write(repo.path().join(".gitignore"), "node_modules/\n.env\n").unwrap();
+    for i in 0..3000 {
+        fs::write(repo.path().join(format!("large-index-file-with-long-name-{i:05}.ts")), "").unwrap();
+    }
+    git(repo.path(), &["add", "."]);
+    git(repo.path(), &["commit", "-m", "large"]);
+    let p = register(&state, &repo).await;
+    let run = &request(&state, start(&p)).await["run"];
+    let work = path(&run["workspace"]);
+    assert!(git(work, &["ls-files", "-v", "--stage"]).len() > 256 * 1024);
+    let modules = work.join("node_modules");
+    fs::create_dir(&modules).unwrap();
+    for i in 0..5804 {
+        fs::write(modules.join(format!("unverified-dependency-module-{i:05}.ts")), "draft").unwrap();
+    }
+    assert!(git(work, &["status", "--porcelain", "--ignored", "-uall", "--ignore-submodules=none"]).len() > 256 * 1024);
+    assert_eq!(action(&state, run, "inspectWorkspace").await["blocked"], "Run still active");
+    action(&state, run, "cancel").await;
+    let inspection = action(&state, run, "inspectWorkspace").await;
+    assert_eq!(inspection["dirty"], true, "{inspection}");
+    assert!(inspection["blocked"].as_str().unwrap().contains("Ignored"));
+    assert!(action(&state, run, "cleanWorkspace").await["error"].is_string());
+    assert_eq!(fs::read_dir(&modules).unwrap().count(), 5804);
+    fs::remove_dir_all(modules).unwrap();
+    let done = action(&state, run, "cleanWorkspace").await;
+    assert_eq!(done["run"]["workspace"]["cleaned"], true, "{done}");
+    assert!(!work.exists());
+}
+
+// Construct an interrupted installation in a new test state directory. There
+// is no Run snapshot to edit and the only data here belongs to this test.
+#[tokio::test]
+async fn startup_reconciles_both_sides_of_the_cleanup_commit_before_ready() {
+    use std::os::unix::fs::MetadataExt;
+    let state = TempDir::new().unwrap();
+    let root = state.path().join("agent-graph/workspaces");
+    fs::create_dir_all(&root).unwrap();
+    let db = rusqlite::Connection::open(state.path().join("agent-graph/state.sqlite")).unwrap();
+    db.execute_batch("CREATE TABLE workspace_cleanup(original TEXT PRIMARY KEY,
+        parked TEXT UNIQUE NOT NULL, device INTEGER NOT NULL, inode INTEGER NOT NULL,
+        committed INTEGER NOT NULL DEFAULT 0);").unwrap();
+    for committed in [false, true] {
+        let parked = root.join(format!(".cleanup-{committed}"));
+        let original = root.join(format!("run-{committed}"));
+        fs::create_dir(&parked).unwrap();
+        fs::write(parked.join("file"), "original").unwrap();
+        let meta = parked.metadata().unwrap();
+        db.execute("INSERT INTO workspace_cleanup VALUES(?,?,?,?,?)",
+            (original.to_str(), parked.to_str(), meta.dev() as i64, meta.ino() as i64, committed)).unwrap();
+    }
+    drop(db);
+    fs::create_dir(root.join("run-true")).unwrap();
+    fs::write(root.join("run-true/file"), "replacement").unwrap();
+    for _ in 0..2 {
+        let _service = launch(&state);
+        assert_eq!(fs::read_to_string(root.join("run-false/file")).unwrap(), "original");
+        assert_eq!(fs::read_to_string(root.join("run-true/file")).unwrap(), "replacement");
+        assert!(!root.join(".cleanup-false").exists());
+        assert!(!root.join(".cleanup-true").exists());
+    }
+}
+
+#[cfg(debug_assertions)]
+#[tokio::test]
+async fn legacy_session_expiry_requires_unique_ownership_and_an_old_enough_directory() {
+    use std::time::{SystemTime, UNIX_EPOCH};
+    for newer in [false, true] {
+        let state = TempDir::new().unwrap();
+        let sessions = state.path().join("agent-graph/sessions");
+        fs::create_dir_all(&sessions).unwrap();
+        // Pre-upgrade fixture with only the old event schema. Start and
+        // complete the actual Run through the local protocol below.
+        let db = rusqlite::Connection::open(state.path().join("agent-graph/state.sqlite")).unwrap();
+        db.execute_batch("CREATE TABLE events(seq INTEGER PRIMARY KEY, event TEXT NOT NULL);").unwrap();
+        let key = |n| format!("930eae6c-739e-4b64-9e46-44e10ff8a43{n}");
+        for n in 1..=4 {
+            fs::create_dir(sessions.join(key(n))).unwrap();
+        }
+        for (n, id) in [(1,1), (2,1), (3,1), (3,2), (4,1)] {
+            let mut event = json!({"kind":"sessionStarted","runId":id,"data":{"history":key(n)}});
+            match n {
+                1 => event["reviewerIndex"] = json!(0),
+                2 => event["branchId"] = json!("left"),
+                4 => event["kind"] = json!("agentResult"),
+                _ => (),
+            }
+            db.execute("INSERT INTO events(event) VALUES(?)", [event.to_string()]).unwrap();
+        }
+        drop(db);
+        let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_millis() as i64;
+        let finish = now + if newer { -86_400_000 } else { 86_400_000 };
+        let service = launch_at(&state, Some(finish - 60_000));
+        let repo = repo();
+        let p = register(&state, &repo).await;
+        let run = &request(&state, start(&p)).await["run"];
+        assert_eq!(run["id"], 1);
+        drop(service);
+        let service = launch_at(&state, Some(finish));
+        let frame = request(&state, json!({"op":"watch","after":0})).await;
+        assert_eq!(frame["runs"][0]["status"], "succeeded");
+        assert!(sessions.join(key(1)).exists());
+        drop(service);
+        let _restart = launch_at(&state, Some(finish + 7 * 86_400_000));
+        if !newer {
+            for _ in 0..100 {
+                if !sessions.join(key(1)).exists() && !sessions.join(key(2)).exists() { break; }
+                tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+            }
+            assert!(path(&run["workspace"]).is_dir());
+        } else {
+            let result = action(&state, run, "cleanWorkspace").await;
+            assert_eq!(result["run"]["workspace"]["cleaned"], true, "{result}");
+        }
+        for n in 1..=4 {
+            assert_eq!(sessions.join(key(n)).exists(), newer || n >= 3);
+        }
+    }
+}
+
+#[tokio::test]
+async fn committed_parent_cleanup_reports_pending_until_removal_finishes() {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+    let state = TempDir::new().unwrap();
+    let _service = launch(&state);
+    let repo = repo();
+    let project = register(&state, &repo).await;
+    let run = &request(&state, start(&project)).await["run"];
+    let original = path(&run["workspace"]);
+    let meta = original.metadata().unwrap();
+    action(&state, run, "cancel").await;
+
+    // The parent directory allows parking. The tracked file is readable,
+    // but the service cannot unlink it after committing the cleanup.
+    fs::set_permissions(original, fs::Permissions::from_mode(0o500)).unwrap();
+    for _ in 0..2 {
+        let reply = action(&state, run, "cleanWorkspace").await;
+        assert!(reply["error"].as_str().unwrap().contains("Cleanup pending"), "{reply}");
+        let info = action(&state, run, "inspectWorkspace").await;
+        assert_eq!(info["cleanupPending"], true, "{info}");
+        assert_eq!(info.get("head"), Some(&Value::Null));
+        assert!(!original.exists());
+    }
+    let parked = fs::read_dir(original.parent().unwrap()).unwrap()
+        .map(|entry| entry.unwrap())
+        .find(|entry| entry.metadata().unwrap().ino() == meta.ino())
+        .unwrap().path();
+    assert!(parked.join("file").is_file());
+    fs::set_permissions(&parked, meta.permissions()).unwrap();
+    fs::create_dir(original).unwrap();
+    fs::write(original.join("draft"), "keep").unwrap();
+    let done = action(&state, run, "cleanWorkspace").await;
+    assert_eq!(done["run"]["workspace"]["cleaned"], true, "{done}");
+    assert!(!parked.exists());
+    assert_eq!(action(&state, run, "cleanWorkspace").await, done);
+    assert_eq!(action(&state, run, "inspectWorkspace").await["cleanupPending"], false);
+    assert_eq!(fs::read_to_string(original.join("draft")).unwrap(), "keep");
+}
+
+#[tokio::test]
+async fn pending_restore_reports_unknown_head_and_keeps_both_directories() {
+    use std::os::unix::fs::MetadataExt;
+    let state = TempDir::new().unwrap();
+    let service = launch(&state);
+    let repo = repo();
+    let project = register(&state, &repo).await;
+    let run = &request(&state, start(&project)).await["run"];
+    let cancelled = action(&state, run, "cancel").await;
+    let original = path(&run["workspace"]);
+    drop(service);
+
+    // Offline crash fixture. A replacement occupies the original name, so
+    // startup must leave the uncommitted rename pending and report it safely.
+    let parked = original.with_file_name(".cleanup-interrupted");
+    fs::rename(original, &parked).unwrap();
+    fs::create_dir(original).unwrap();
+    fs::write(original.join("file"), "replacement").unwrap();
+    let meta = parked.metadata().unwrap();
+    let db = rusqlite::Connection::open(state.path().join("agent-graph/state.sqlite")).unwrap();
+    db.execute("INSERT INTO workspace_cleanup(original,parked,device,inode) VALUES(?,?,?,?)",
+        (original.to_str(), parked.to_str(), meta.dev() as i64, meta.ino() as i64)).unwrap();
+    drop(db);
+    let _restart = launch(&state);
+    let info = action(&state, run, "inspectWorkspace").await;
+    assert_eq!(info.get("head"), Some(&Value::Null), "{info}");
+    assert_eq!(info["generated"], false);
+    assert_eq!(info["retainUntil"], cancelled["run"]["finishedAt"].as_i64().unwrap() + 7 * 86_400_000);
+    assert!(info["blocked"].as_str().unwrap().contains("pending"));
+    assert!(action(&state, run, "cleanWorkspace").await["error"].as_str().unwrap().contains("pending"));
+    assert_eq!(fs::read_to_string(original.join("file")).unwrap(), "replacement");
+    assert_eq!(fs::read_to_string(parked.join("file")).unwrap(), "committed");
+}
+
+#[tokio::test]
+async fn disposable_outputs_require_separate_safe_roots_on_developer_commands() {
+    let state = TempDir::new().unwrap();
+    let _service = launch(&state);
+    let repo = repo();
+    register(&state, &repo).await;
+    let source = json!({"file":"outputs.workflow.json","project":repo.path()});
+    let command = |profile: &str, roots: Value| json!({
+        "id":"build","profile":profile,"command":{"argv":["sh","-ec","true"],"disposableOutputs":roots},
+        "outputs":{"type":"object","properties":{}}
+    });
+    let definition = |step: Value| json!({"version":1,"name":"Outputs",
+        "inputs":{"type":"object","properties":{}},"steps":[step]});
+    let valid = definition(command("developer", json!(["out", "out-other", "web/dist"])));
+    let reply = request(&state, json!({"op":"validateWorkflow","source":source,"definition":valid})).await;
+    assert_eq!(reply["valid"], true, "{reply}");
+    // Repeated roots refresh a single manifest entry, even in a Loop.
+    // A text prefix ending inside a path component is not an ancestor.
+    for in_loop in [false, true] {
+        for (index, (first, second, allowed)) in [
+            ("target", "target/npm-cache", false),
+            ("target/npm-cache", "target", false),
+            ("target", "target/npm-cache/logs", false),
+            ("target/npm-cache", "target/npm-cache", true),
+            ("target", "target-other/web", true),
+        ].into_iter().enumerate() {
+            let mut build = command("developer", json!([first]));
+            let mut refresh = command("developer", json!([second]));
+            refresh["id"] = json!("refresh");
+            if in_loop {
+                refresh = json!({"id":"passes","loop":{"maxIterations":2,"steps":[refresh]}});
+            }
+            build["next"] = json!([{"to":refresh["id"]}]);
+            let mut def = definition(build);
+            def["steps"].as_array_mut().unwrap().push(refresh);
+            let mut file = source.clone();
+            file["file"] = json!(format!("outputs-{in_loop}-{index}.workflow.json"));
+            for op in ["validateWorkflow", "saveWorkflow"] {
+                let reply = request(&state, json!({"op":op,"source":file,"definition":def})).await;
+                if !allowed {
+                    let error = reply["error"].as_str().unwrap_or_default();
+                    assert!(error.contains("inside") && error.contains("build") && error.contains("refresh"),
+                        "{op} {first} {second} {reply}");
+                } else if op == "validateWorkflow" {
+                    assert_eq!(reply["valid"], true, "{reply}");
+                } else {
+                    assert!(reply["revision"].is_string(), "{reply}");
+                }
+            }
+        }
+    }
+    let mut invalid = vec![command("readOnly", json!(["out"]))];
+    for roots in [json!(["."]), json!([".."]), json!([".git"]), json!(["src/../out"]),
+        json!(["dir/.git/objects"]), json!(["out/sub", "out"]), json!(["out", "out/sub"])] {
+        invalid.push(command("developer", roots));
+    }
+    let parallel = json!({"id":"batch","parallel":{"concurrency":1,
+        "branches":[{"id":"left","steps":[{"id":"edit","profile":"developer","prompt":"Edit",
+            "agent":{"provider":"codex","model":"m","effort":"high"},
+            "outputs":{"type":"object","properties":{}}}]}],
+        "integration":{"validation":{"argv":["sh","-ec","true"],"disposableOutputs":["out"]}}},
+        "outputs":{"type":"object","properties":{"results":{"type":"array","items":{"type":"object",
+            "properties":{"id":{"type":"string"},"outputs":{"type":"object"}}}}},"required":["results"]}});
+    invalid.push(parallel);
+    for step in invalid {
+        for op in ["validateWorkflow", "saveWorkflow"] {
+            let reply = request(&state, json!({"op":op,"source":source,"definition":definition(step.clone())})).await;
+            let error = reply["error"].as_str().unwrap_or_default();
+            assert!(error.contains("output") || error.contains("disposableOutputs"), "{op} {step} {reply}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn retry_waits_for_concurrent_inspection_of_a_retained_checkout() {
+    let state = TempDir::new().unwrap();
+    let service = launch(&state);
+    let repo = repo();
+    let project = register(&state, &repo).await;
+    let run = &request(&state, start(&project)).await["run"];
+    let work = path(&run["workspace"]);
+    fs::write(work.join("draft"), "keep").unwrap();
+    let cancelled = action(&state, run, "cancel").await;
+    assert_eq!(cancelled["run"]["status"], "cancelled");
+    drop(service);
+
+    // Make one retry request while the startup sweep and manual inspections
+    // can overlap. Transient lock contention must not become a retry error.
+    let _restart = launch(&state);
+    let mut first = connect(&state, json!({"op":"inspectWorkspace","id":run["id"]})).await;
+    let (one, two, retry) = tokio::join!(
+        receive(&mut first),
+        action(&state, run, "inspectWorkspace"),
+        action(&state, run, "retry"),
+    );
+    for inspection in [one, two] {
+        assert_eq!(inspection["dirty"], true, "{inspection}");
+    }
+    assert_eq!(retry["run"]["status"], "running", "{retry}");
+    assert_eq!(retry["run"]["workspace"], run["workspace"]);
+    assert_eq!(fs::read_to_string(work.join("draft")).unwrap(), "keep");
 }

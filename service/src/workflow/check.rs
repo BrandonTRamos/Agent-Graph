@@ -213,10 +213,44 @@ impl<'a> Availability<'a> {
     }
 }
 
+// All Commands, including those inside Loops, share one Workspace manifest.
+// Identical declarations refresh a digest. Nested ones would give the same
+// files two owners and leave one digest stale after a rebuild.
+fn disposable_outputs(steps: &Value) -> Result<()> {
+    let mut owners = std::collections::BTreeMap::new();
+    for step in super::all_steps(steps) {
+        let Some(roots) = step["command"]["disposableOutputs"].as_array() else {
+            continue;
+        };
+        let id = step["id"].as_str().unwrap();
+        ensure!(step["profile"] == "developer", "Step {id}: Disposable outputs require Developer");
+        for root in roots {
+            let path = root.as_str().unwrap();
+            ensure!(
+                path.split('/').all(|part| !matches!(part, "" | "." | ".." | ".git")),
+                "Step {id}: choose Workspace-relative output directories"
+            );
+            owners.entry(path).or_insert(id);
+        }
+    }
+    for (&path, &id) in &owners {
+        for (slash, _) in path.match_indices('/') {
+            let ancestor = &path[..slash];
+            if let Some(other) = owners.get(ancestor) {
+                anyhow::bail!(
+                    "Step {id}: output directory {path} is inside {ancestor} declared by Step {other}. Use separate directories or repeat the same root."
+                );
+            }
+        }
+    }
+    Ok(())
+}
+
 pub fn graph(definition: &Value, files: &super::Files) -> Result<()> {
     record(&definition["inputs"]).context("inputs")?;
     let mut all = Owners::new();
     owners(&definition["steps"], None, &mut all)?;
+    disposable_outputs(&definition["steps"])?;
     let mut initial = Availability::default();
     initial.declare("inputs", &definition["inputs"]);
     initial.declare("loop", &LOOP);
@@ -398,6 +432,10 @@ fn walk<'a>(
             mapping(&fields, &config["inputs"], &config["inputSchema"], &label)?;
         }
         if let Some(config) = step.get("parallel") {
+            ensure!(
+                config["integration"]["validation"].get("disposableOutputs").is_none(),
+                "Step {id}: integration validation already runs in a disposable copy. Remove disposableOutputs"
+            );
             let writes = super::parallel::agents(step).any(|s| s["profile"] == "developer");
             ensure!(
                 writes == config.get("integration").is_some(),

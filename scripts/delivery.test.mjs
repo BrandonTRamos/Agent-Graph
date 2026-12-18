@@ -98,6 +98,16 @@ test("only a commit the reviewers approved is published", () => {
   assert.equal(step("review").review.head, "{{ steps.implement.outputs.head }}");
 });
 
+test("delivery installs use each sandbox's private npm cache", () => {
+  const command = step("build").command;
+  assert.deepEqual(command.disposableOutputs, ["desktop/node_modules", "desktop/dist"]);
+  const script = command.argv[2];
+  assert.ok(script.includes("cp -R /sdk/agent-graph-npm/. /tmp/npm-cache/"));
+  assert.ok(script.includes("npm --prefix desktop ci --offline --cache=/tmp/npm-cache"));
+  assert.ok(step("implement").prompt.includes("--cache=/tmp/npm-cache"));
+  assert.doesNotMatch(script, /target\/npm-cache|\brm\b/);
+});
+
 test("a failed build or test takes another pass, and anything else stops the Run", () => {
   for (const [id, label, then] of [
     ["build", "Build failed", "test"],

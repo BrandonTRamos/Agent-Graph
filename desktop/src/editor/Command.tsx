@@ -5,6 +5,7 @@ export interface Command {
   cwd?: string;
   timeoutSeconds?: number;
   resolveEnvironment?: boolean;
+  disposableOutputs?: string[];
   environment?: Record<string, string>;
 }
 

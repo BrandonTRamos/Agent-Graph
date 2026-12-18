@@ -48,6 +48,8 @@ fn now() -> i64 {
 struct Service {
     viewers: alerts::Viewers,
     admission: Mutex<()>,
+    workspace_locks: Mutex<std::collections::HashMap<i64, std::sync::Weak<Mutex<()>>>>,
+    reclaim: Mutex<()>,
     permissions: std::sync::RwLock<()>,
     desktop: authority::Desktop,
     store: Mutex<Store>,
@@ -197,6 +199,7 @@ async fn main() -> Result<()> {
         fs::remove_file(&socket)?;
     }
     let mut store = Store::open(&dir.join("state.sqlite"))?;
+    workspace::recover_cleanup(&store);
     store.retire_callers()?;
     store.recover_work()?;
     store.tick()?;
@@ -204,6 +207,8 @@ async fn main() -> Result<()> {
         viewers: Default::default(),
         desktop: authority::Desktop::installed(),
         admission: Default::default(),
+        workspace_locks: Default::default(),
+        reclaim: Default::default(),
         permissions: Default::default(),
         store: Mutex::new(store),
         reschedule: Notify::new(),
@@ -221,9 +226,15 @@ async fn main() -> Result<()> {
     tokio::spawn(service.clone().triggers());
     let cleanup = service.clone();
     tokio::spawn(async move {
+        let mut sweep = workspace::Sweep::default();
         loop {
             let owner = cleanup.clone();
-            let _ = tokio::task::spawn_blocking(move || owner.sweep_workspaces()).await;
+            sweep = tokio::task::spawn_blocking(move || {
+                if owner.sweep_workspaces(&mut sweep).is_err() {
+                    eprintln!("Workspace sweep failed. Check service storage.");
+                }
+                sweep
+            }).await.unwrap_or_default();
             tokio::time::sleep(Duration::from_secs(60)).await;
         }
     });
@@ -243,6 +254,12 @@ async fn main() -> Result<()> {
             }
         }
     }
+}
+
+pub(crate) fn random_uuid() -> Result<String> {
+    Ok(fs::read_to_string("/proc/sys/kernel/random/uuid")?
+        .trim()
+        .to_owned())
 }
 
 pub(crate) fn digest(data: &[u8]) -> String {

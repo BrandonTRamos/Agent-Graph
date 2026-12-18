@@ -647,3 +647,130 @@ impl Run {
 }
 
 const CALLS: &str = "calls another Workflow, which Agent Graph no longer runs. Inspect this Run or start a new one.";
+
+const SCRATCH_BUILD: &str =
+    "78af1e7a17efff174b8aebeadf77fc2c38a493a1f09481484cbf5d0e373d7d25";
+const LEGACY_OFFLINE_BUILD: &str =
+    "572044c33564f4026e270f2af8c60cd932010362fe7b577e5c8baa38907985dd";
+
+impl Run {
+    // Match a frozen shell program and Host execution records. Only the
+    // old program wrote npm cache files in the Workspace. Both can attest
+    // Vite output, but only for a successful build of the inspected head.
+    pub(crate) fn build_evidence(&self, head: &str) -> Value {
+        fn collect(run: &Run, snapshot: &Snapshot, head: &str, evidence: &mut Value) {
+            for (index, step) in run.steps.iter().enumerate() {
+                if let Some(body) = snapshot.children.get(&step.id) {
+                    for child in &step.iterations {
+                        collect(child, body, head, evidence);
+                    }
+                }
+                let command = &snapshot.definition["steps"][index]["command"];
+                let argv = &command["argv"];
+                if argv[0] != "sh" || argv[1] != "-ec"
+                    || argv.as_array().is_none_or(|args| args.len() != 3)
+                    || command.get("cwd").is_some()
+                {
+                    continue;
+                }
+                let Some(script) = argv[2].as_str() else { continue };
+                let digest = crate::digest(script.as_bytes());
+                if digest != LEGACY_OFFLINE_BUILD && digest != SCRATCH_BUILD {
+                    continue;
+                }
+                for a in &step.attempts {
+                    let (Some(end), Some(out), Some(resources)) =
+                        (a.finished_at, &a.outputs, &a.resources)
+                    else {
+                        continue;
+                    };
+                    if a.intervention.is_some()
+                        || a.profile.as_ref().is_none_or(|p| p != "developer")
+                        || a.external.as_ref().is_none_or(|op| op.kind != external::Kind::Command)
+                    {
+                        continue;
+                    }
+                    let window = json!([a.started_at, end]);
+                    if digest == LEGACY_OFFLINE_BUILD {
+                        evidence["windows"].as_array_mut().unwrap().push(window.clone());
+                    }
+                    if a.status == Status::Succeeded && out["exitCode"] == 0
+                        && resources["environment"]["AG_HEAD"] == head
+                    {
+                        evidence["build"] = window;
+                        evidence["report"] = out["stdout"].clone();
+                    }
+                }
+            }
+        }
+        let mut evidence = json!({"windows":[]});
+        if let Some(snapshot) = &self.snapshot {
+            collect(self, snapshot, head, &mut evidence);
+        }
+        evidence
+    }
+}
+
+#[cfg(test)]
+mod cleanup_tests {
+    use super::*;
+
+    #[test]
+    fn shipped_build_in_a_loop_attests_only_the_successful_command_and_head() {
+        let shipped: Value = serde_json::from_str(include_str!(
+            "../../.agent-graph/workflows/implement-feature.workflow.json"
+        )).unwrap();
+        let command = shipped["steps"][3]["loop"]["steps"][2]["command"].clone();
+        assert_eq!(crate::digest(command["argv"][2].as_str().unwrap().as_bytes()), SCRATCH_BUILD);
+        let legacy = include_str!("../tests/fixtures/legacy-offline-build.sh");
+        assert_eq!(crate::digest(legacy.as_bytes()), LEGACY_OFFLINE_BUILD);
+        let mut run = Run::start(1, "host".into(), 0, 1);
+        let mut body = Snapshot {
+            source: agent_graph_api::Source { project: None, file: "test.workflow.json".into() },
+            definition: json!({"steps":[{"command":command}]}),
+            revision: String::new(),
+            inputs: json!({}),
+            files: Default::default(),
+            children: Default::default(),
+        };
+        let mut root = body.clone();
+        root.definition = json!({"steps":[{"id":"wait"}]});
+        for i in 1..=2 {
+            let mut pass = Run::start(1, "host".into(), i, 1);
+            let attempt = &mut pass.steps[0].attempts[0];
+            attempt.status = if i == 1 { Status::Failed } else { Status::Succeeded };
+            attempt.finished_at = Some(i + 10);
+            attempt.external = Some(external::External::new(external::Kind::Command));
+            attempt.profile = Some(json!("developer"));
+            attempt.resources = Some(json!({"environment":{"AG_HEAD":"candidate"}}));
+            attempt.outputs = Some(json!({"exitCode":2-i,"stdout":"report"}));
+            run.steps[0].iterations.push(pass);
+        }
+        root.children.insert("wait".into(), body.clone());
+        run.snapshot = Some(root);
+        let proof = run.build_evidence("candidate");
+        assert_eq!(proof["windows"], json!([]));
+        assert_eq!(proof["build"], json!([2,12]));
+        body.definition["steps"][0]["command"]["argv"][2] = json!(legacy);
+        run.snapshot.as_mut().unwrap().children.insert("wait".into(), body.clone());
+        let proof = run.build_evidence("candidate");
+        assert_eq!(proof["windows"], json!([[1,11],[2,12]]));
+        assert_eq!(proof["build"], json!([2,12]));
+        assert_eq!(proof["report"], "report");
+        assert!(run.build_evidence("different")["build"].is_null());
+        body.definition["steps"][0]["command"]["cwd"] = json!("other");
+        let original = run.snapshot.as_mut().unwrap().children.insert("wait".into(), body).unwrap();
+        assert_eq!(run.build_evidence("candidate")["windows"], json!([]));
+        run.snapshot.as_mut().unwrap().children.insert("wait".into(), original);
+        run.steps[0].iterations[1].steps[0].attempts[0].profile = Some(json!("readOnly"));
+        assert!(run.build_evidence("candidate")["build"].is_null());
+        let attempt = &mut run.steps[0].iterations[1].steps[0].attempts[0];
+        attempt.profile = Some(json!("developer"));
+        attempt.external = Some(external::External::new(external::Kind::LocalSession));
+        assert!(run.build_evidence("candidate")["build"].is_null());
+        let attempt = &mut run.steps[0].iterations[1].steps[0].attempts[0];
+        attempt.external = Some(external::External::new(external::Kind::Command));
+        attempt.intervention = Some(Default::default());
+        assert!(run.build_evidence("candidate")["build"].is_null());
+    }
+}

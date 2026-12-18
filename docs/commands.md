@@ -10,6 +10,10 @@ Each Attempt shows live standard output and standard error in **Activity**, the 
 
 See [Recover a Run](recovery.md) for failure categories, retry schedules and repair routes.
 
+In Workflow JSON, a Developer Command can declare `"disposableOutputs": ["target/debug", "web/dist"]` inside `command`. List up to 32 separate, non-overlapping directories relative to the Workspace root, even when `cwd` points elsewhere. Use only dedicated ignored directories that the Command creates. Repeat the same directory on subsequent Commands that refresh it. The entire Workflow, including all Loop bodies, shares one set of output directories. For example, if one Command declares `target/npm-cache`, another can declare `target/npm-cache` or `target/debug`, but declaring `target` would overlap and fail validation. Parallel integration validation already uses a temporary copy and rejects `disposableOutputs`. Avoid shared directories containing inputs, drafts or any files you want to keep. See [Workspace cleanup](workspaces.md#ignored-files-and-offline-builds) for the verification and retention rules.
+
+**Upgrade order.** Install the updated service before starting the revised `implement-feature.workflow.json`. Older services reject `disposableOutputs`. Review the changed Workflow revision and any revision-bound approvals or grants before the next Run.
+
 To pass a string reference as data, enable **Resolve string references in AG_ variables** on a Read-only or Developer Step. For example, set `"resolveEnvironment": true` and `"environment": {"AG_HEAD": "{{ steps.implement.outputs.head }}"}` inside `command`. Each mapped value must be a complete string reference. The service validates availability, resolves it once and records the result in the Attempt’s resources. Arguments remain literal. Quote variables in shell scripts. The [repair example](reviews.md#repair-until-approved) deliberately runs the supplied build and test strings as shell programs, so only map trusted command inputs there.
 
 ## Example Step
