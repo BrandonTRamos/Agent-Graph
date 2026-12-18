@@ -268,6 +268,35 @@ async fn run_delivery(plan: &str, failing: usize, linux: &'static str, checks: C
     )
     .unwrap();
     simulate_agents(&mut def);
+    // A nested delivery fixture still exercises the real quality, bundle,
+    // desktop and delivery checks. Only the outer Run owns the full campaign.
+    let test = &mut body(&mut def, "test")["command"];
+    if test["argv"] == json!(["agent-graph-offline-tests"]) {
+        test["argv"] = json!([
+            "sh",
+            "-ec",
+            r#"
+guard() {
+    test "$(git rev-parse HEAD)" = "$AG_HEAD" || exit 2
+    status=$(git --no-optional-locks status --porcelain) || exit 2
+    test -z "$status" || exit 2
+}
+guard
+export LD_LIBRARY_PATH=/sdk/lib NODE_OPTIONS=--disable-wasm-trap-handler
+code=0
+node --test scripts/delivery.test.mjs desktop/test/*.test.ts || code=$?
+guard
+exit "$code"
+"#
+        ]);
+    }
+    assert_eq!(test["argv"][0], "sh");
+    assert!(
+        !test["argv"][2]
+            .as_str()
+            .unwrap()
+            .contains("scripts/feature-tests.mjs")
+    );
     if checks == Checks::Quick {
         simulate_checks(&mut def);
     } else {

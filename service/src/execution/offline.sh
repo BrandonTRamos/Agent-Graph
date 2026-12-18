@@ -4,7 +4,7 @@ umask 077
 trap 'echo "SETUP Offline test environment or evidence unavailable"; exit 78' EXIT
 export LD_LIBRARY_PATH=/sdk/lib
 mkdir "$HOME"
-for i in llvm-cov llvm-profdata; do "$i" --version | grep 'LLVM version 23.1.5-rust-1.100.1-stable'; done
+for i in llvm-cov llvm-profdata; do "$i" --version | grep -q 'LLVM version 23.1.5-rust-1.100.1-stable'; done
 test "$(node --version)" = v22.24.0
 test "$(git -C /input rev-parse HEAD)" = "$AG_HEAD"
 status=$(git -C /input --no-optional-locks status --porcelain)
@@ -53,14 +53,26 @@ deepStrictEqual(plan.context, context);
 deepStrictEqual(Object.keys(plan.expected), names);
 for (const g of report.groups) {
   ok(/^[a-z][a-z0-9_-]{0,63}$/.test(g.name));
-  ok(minimum[g.name].length && minimum[g.name].every(id => plan.expected[g.name].includes(digest(id))));
+  const identity = id => digest(g.name === "fuzz" ? id + "@" + context.head : id);
+  ok(minimum[g.name].length && minimum[g.name].every(id => plan.expected[g.name].includes(identity(id))));
 }
 const code = Number(process.argv[2]);
 ok(verify(plan, bytes) === code);
 console.log(JSON.stringify(context));
 for (const g of report.groups) {
   console.log(g.status, g.name, g.passed.length + "/" + g.expected.length, g.durationMs + "ms");
-  if (g.failed.length) {
+  if (g.name === "fuzz") {
+    for (const c of g.campaigns) {
+      ok(/^[a-z]+$/.test(c.target) && /^v[0-9]+$/.test(c.version));
+      console.log("Fuzz", c.version, c.target, "seed=" + c.seed, "cases=" + c.completed + "/" + c.cases);
+    }
+    if (g.failed.length) {
+      const failure = g.campaigns.find(c => c.failures.length).failures[0];
+      ok(/^[a-zA-Z ]{1,32}$/.test(failure.property));
+      ok(/^node scripts\/fuzz\/replay\.mjs v[0-9]+ [a-z]+ [0-9-]+$/.test(failure.replay));
+      console.log("REPAIR fuzz", failure.property, failure.replay);
+    }
+  } else if (g.failed.length) {
     const id = g.failed[0].slice(0,16);
     console.log("REPAIR", g.name, "replay=" + id, "node scripts/feature-tests.mjs --local", g.name, id);
   }

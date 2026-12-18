@@ -12,22 +12,22 @@ use std::{
 };
 
 // Classic BPF for seccomp_data. Reject alternate ABIs before matching syscall
-// numbers. No sockets (including Unix), async syscall submission or host tracing.
+// numbers. Ordinary restricted payloads cannot create socket endpoints.
 fn filter(children: bool, threads: bool) -> Result<File> {
-    syscall_filter(children, threads, false, false, false)
+    syscall_filter(children, threads, Boundary::Restricted)
 }
 pub(crate) fn controller_filter() -> Result<File> {
-    syscall_filter(false, true, true, false, false)
+    syscall_filter(false, true, Boundary::Controller)
 }
-// Only the trusted controller may open sockets. Both V8 and Codex need
-// threads, and neither is permitted to fork subprocesses.
-fn syscall_filter(
-    children: bool,
-    threads: bool,
-    controller: bool,
-    sdk: bool,
-    isolated: bool,
-) -> Result<File> {
+#[derive(PartialEq)]
+enum Boundary {
+    Restricted,
+    DeveloperSdk,
+    Controller,
+    TestLinux,
+}
+
+fn syscall_filter(children: bool, threads: bool, boundary: Boundary) -> Result<File> {
     ensure!(
         cfg!(target_arch = "x86_64"),
         "Unsupported sandbox architecture"
@@ -44,7 +44,7 @@ fn syscall_filter(
     emit(0x20, 0, 0, 0)?; // load nr
     emit(0x35, 0, 1, 0x40000000)?; // x32
     emit(6, 0, 0, libc::SECCOMP_RET_KILL_PROCESS)?;
-    if sdk {
+    if boundary == Boundary::DeveloperSdk {
         // Cargo and Node spawn children with anonymous Unix packet and stream
         // pairs respectively. socket(), bind() and connect() stay denied.
         emit(0x15, 0, 7, libc::SYS_socketpair as u32)?;
@@ -57,7 +57,7 @@ fn syscall_filter(
         emit(6, 0, 0, libc::SECCOMP_RET_ALLOW)?;
         emit(0x20, 0, 0, 0)?;
     }
-    if isolated {
+    if boundary == Boundary::TestLinux {
         // The private Linux environment has only lo. Reject other socket
         // families (especially VSOCK) even inside further user namespaces.
         emit(0x15, 0, 6, libc::SYS_socket as u32)?;
@@ -96,10 +96,12 @@ fn syscall_filter(
         libc::SYS_mount,
         libc::SYS_open_by_handle_at,
     ] {
-        if isolated && matches!(nr, libc::SYS_unshare | libc::SYS_mount | libc::SYS_setns) {
+        if boundary == Boundary::TestLinux
+            && matches!(nr, libc::SYS_unshare | libc::SYS_mount | libc::SYS_setns)
+        {
             continue;
         }
-        if (controller || isolated)
+        if matches!(boundary, Boundary::Controller | Boundary::TestLinux)
             && matches!(
                 nr,
                 libc::SYS_socket | libc::SYS_socketpair | libc::SYS_connect | libc::SYS_bind
@@ -320,9 +322,11 @@ fn spawn_command(
         let filter = syscall_filter(
             policy["subprocesses"] == true,
             false,
-            false,
-            developer && selected.contains(&"sdk"),
-            false,
+            if developer && selected.contains(&"sdk") {
+                Boundary::DeveloperSdk
+            } else {
+                Boundary::Restricted
+            },
         )?;
         fds.extend([workspace.as_raw_fd(), filter.as_raw_fd()]);
         cmd.args([
@@ -712,7 +716,7 @@ fn isolated_tests(ws: &Workspace, profile: &Value, config: &Value) -> Result<sup
     let workspace = ws.open_for_step(false)?;
     let info = super::teardown::record()?;
     let (reaped, lifetime) = io::pipe()?;
-    let filter = syscall_filter(true, false, false, false, true)?;
+    let filter = syscall_filter(true, false, Boundary::TestLinux)?;
     let mut cmd = Command::new("/usr/bin/systemd-run");
     cmd.env_clear()
         .env("PATH", "/usr/bin")

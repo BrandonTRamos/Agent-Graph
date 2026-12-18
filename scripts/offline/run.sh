@@ -12,11 +12,10 @@ cp /sdk/config.toml "$CARGO_HOME/"
 echo "fn main(){}" | rustc - -o /tmp/check-link $(pkg-config --libs-only-l webkit2gtk-4.1 dbus-1 x11)
 cp -R /sdk/agent-graph-npm /tmp/npm
 build() {
-npm --prefix desktop ci --ignore-scripts --offline --cache=/tmp/npm --no-fund --no-audit >/dev/null
-npm --prefix desktop run bundle >/dev/null
-echo "Offline desktop bundled"
-cargo build --release --offline --locked --workspace -q
-cargo build --release --offline --locked -p agent-graph --features test-automation --bin agent-graph-test -q
+  npm --prefix desktop ci --ignore-scripts --offline --cache=/tmp/npm --no-fund --no-audit >/dev/null
+  npm --prefix desktop run bundle >/dev/null
+  cargo build --release --offline --locked --workspace -q
+  cargo build --release --offline --locked -p agent-graph --features test-automation --bin agent-graph-test -q
 }
 for pass in cold warm; do
     start=$(date +%s)

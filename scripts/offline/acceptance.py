@@ -136,6 +136,10 @@ time.sleep(120)'
         return run, await active(run)
 
     first, second = await asyncio.gather(worker(), worker())
+    # Recovery can start fresh inspection sandboxes of its own. Pin the
+    # records for the two active payloads before interrupting them.
+    records = list((state / 'sandboxes').glob('command-*'))
+    assert len(records) >= 2
     draft = first[1].parent / 'draft'
     draft.write_text('keep')
     cancelled = await request(dict(op='cancel', id=first[0]))
@@ -150,7 +154,7 @@ time.sleep(120)'
     with second[1].open() as marker:
         fcntl.flock(marker, fcntl.LOCK_EX | fcntl.LOCK_NB)
     assert draft.read_text() == 'keep'
-    assert not list((state / 'sandboxes').glob('command-*'))
+    assert not any(record.exists() for record in records)
     print('PASS concurrent endpoints, cancellation, restart, draft retention', flush=True)
     (state / 'developer-sdk-project/bin/clippy-driver').unlink()
     result = await finished(await start(['agent-graph-offline-tests', 'probe'], dict(AG_HEAD=head)))
