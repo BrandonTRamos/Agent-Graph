@@ -888,8 +888,15 @@ async fn only_opted_in_sdk_builds_have_room_for_parallel_module_reads() {
 
 #[tokio::test]
 async fn sandbox_verifies_large_npm_trees_and_sweeps_only_after_merge() {
-    let f = Fixture::with_tools("sdk").await;
-    let sdk = f.state.path().join("agent-graph/developer-sdk");
+    let mut f = Fixture::new().await;
+    let mapping = json!({(f.repo.path().to_str().unwrap()): "offline"}).to_string();
+    let configure = |cmd: &mut std::process::Command| {
+        cmd.env("AGENT_GRAPH_DEVELOPER_TOOLS", "sdk")
+            .env("AGENT_GRAPH_PROJECT_SDKS", &mapping);
+    };
+    drop(f.service);
+    f.service = launch_configured(&f.state, None, true, configure);
+    let sdk = f.state.path().join("agent-graph/developer-sdk-offline");
     let mut command = step("git commit --allow-empty -m tested");
     command["profile"] = json!("developer");
     // A tracked lock and an offline SDK export, with no network or npm.
@@ -957,9 +964,7 @@ async fn sandbox_verifies_large_npm_trees_and_sweeps_only_after_merge() {
     );
     assert_eq!(info["generated"], true, "{info}");
     drop(f.service);
-    let _restart = launch_configured(&f.state, None, true, |cmd| {
-        cmd.env("AGENT_GRAPH_DEVELOPER_TOOLS", "sdk");
-    });
+    let _restart = launch_configured(&f.state, None, true, configure);
     let mut watch = connect(&f.state, json!({"op":"watch","after":0})).await;
     loop {
         let frame = receive(&mut watch).await;
@@ -1407,3 +1412,6 @@ async fn declaring_build_after_an_intervening_writer_requires_full_replacement()
 
 #[path = "commands/quality_sdk.rs"]
 mod quality_sdk;
+
+#[path = "commands/project_sdk.rs"]
+mod project_sdk;
