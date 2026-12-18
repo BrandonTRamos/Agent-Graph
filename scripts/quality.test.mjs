@@ -298,3 +298,23 @@ test("delivery-quality.json repair matches the Developer Workflow on the propose
     t.diagnostic(`${variant} on ${proposed}\n${result.report}`);
   }
 });
+
+test("unsupported or broken Node stops safely before loading the checks", (t) => {
+  const { path, write } = project(t);
+  for (const [probe, status] of [["echo v18.19.1", 78], ["exit 37", 37]]) {
+    write("node", `#!/bin/sh
+echo private-tool-output >&2
+test "$1" = --version || exit 99
+${probe}
+`);
+    chmodSync(path("node"), 0o700);
+    const result = spawnSync("scripts/quality", [], {
+      cwd: path(""),
+      env: { PATH: path("") },
+      encoding: "utf8",
+    });
+    assert.equal(result.status, status);
+    assert.equal(result.stderr, "");
+    assert.equal(result.stdout, "SETUP Install Node 22.24.0 and rerun scripts/quality.\n");
+  }
+});

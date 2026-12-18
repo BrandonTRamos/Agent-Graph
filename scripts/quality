@@ -1,6 +1,9 @@
 #!/bin/sh
-if ! command -v node >/dev/null; then
+setup() {
   echo "SETUP Install Node 22.24.0 and rerun scripts/quality."
-  exit 127
-fi
+  exit "$1"
+}
+command -v node >/dev/null || setup 127
+version=$(node --version 2>/dev/null) || setup "$?"
+test "$version" = v22.24.0 || setup 78
 exec node "${0%/*}/checks/run.mjs"
