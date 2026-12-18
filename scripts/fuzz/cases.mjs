@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import corpus from "./corpus.json" with { type: "json" };
 
 export const version = "v1";
-export const targets = { graph: 6, input: 13, replay: 4, provider: 8 };
+export const targets = { graph: 6, input: 13, replay: 4, provider: 10 };
 export const floor = 16;
 export function checkRecipe(target, r) {
   const limits = [targets[target] - 1, 12, 65536, 6];

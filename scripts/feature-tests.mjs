@@ -56,10 +56,12 @@ async function check(name, minimum) {
       listed[name] = all.flatMap((s) => s.ids).sort();
       return;
     }
+    const identity = (id) =>
+      digest(name === "fuzz" ? id + "@" + report.context.head : id);
     const shards = filter
       ? all.filter((s) =>
           s.ids.some(
-            (id) => id.includes(filter) || digest(id).startsWith(filter),
+            (id) => id.includes(filter) || identity(id).startsWith(filter),
           ),
         )
       : all;
@@ -68,7 +70,7 @@ async function check(name, minimum) {
       throw Error();
     }
     const ids = shards.flatMap((s) => s.ids);
-    result.expected = ids.map(digest);
+    result.expected = ids.map(identity);
     if (
       !ids.length ||
       new Set(ids).size !== ids.length ||
@@ -88,8 +90,8 @@ async function check(name, minimum) {
         if (!["passed", "failed", "ignored", "skipped"].includes(status))
           throw Error();
         if (status === "passed" || status === "failed")
-          result.executed.push(digest(id));
-        result[status].push(digest(id));
+          result.executed.push(identity(id));
+        result[status].push(identity(id));
       }
       if (
         !Number.isInteger(exit) ||
@@ -236,17 +238,16 @@ for (const group of report.groups) {
         c.version,
         c.target,
         "seed=" + c.seed,
-        "planned=" + c.cases,
+        "cases=" + c.completed + "/" + c.cases,
       );
   }
   if (process.exitCode === 42 && group.status === "FAIL") {
     if (group.name === "fuzz") {
-      const { replay } = await import("./fuzz/suite.mjs");
       const campaign = group.campaigns.find((c) => c.failures.length);
       console.log(
         "REPAIR fuzz",
         campaign.failures[0].property,
-        replay(campaign),
+        campaign.failures[0].replay,
       );
       continue;
     }

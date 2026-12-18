@@ -30,6 +30,7 @@ export function fuzzSuites(head) {
       version,
       seed,
       cases: plan.length,
+      completed: 0,
       failures: [],
     };
     return {
@@ -38,18 +39,22 @@ export function fuzzSuites(head) {
       async run(command) {
         if (!/^[a-f0-9]{40}$/.test(seed)) throw Error();
         binary ??= await build(command);
+        const started = performance.now();
         const rows = JSON.parse(
           await command(worker(target, seed, binary), [0, 1], undefined, 60000),
         );
+        campaign.durationMs = Math.ceil(performance.now() - started);
         if (!Array.isArray(rows) || rows.length !== plan.length) throw Error();
         return plan.map(({ id, recipe }, index) => {
           const row = rows[index];
           if (row.id !== id) throw Error();
+          campaign.completed++;
           if (row.failure === null) return [id, "passed"];
           const smallest = checkRecipe(target, row.smallest);
           if (
             smallest[0] !== recipe[0] ||
             smallest.some((v, i) => v > recipe[i]) ||
+            typeof row.failure !== "string" ||
             !/^[a-zA-Z ]{1,32}$/.test(row.failure)
           )
             throw Error();
@@ -58,23 +63,16 @@ export function fuzzSuites(head) {
             original: recipe,
             smallest,
             property: row.failure,
+            replay: [
+              "node scripts/fuzz/replay.mjs",
+              version,
+              target,
+              smallest.join("-"),
+            ].join(" "),
           });
           return [id, "failed"];
         });
       },
     };
   });
-}
-
-export function replay(campaign) {
-  const {
-    target,
-    failures: [{ smallest }],
-  } = campaign;
-  return [
-    "node scripts/fuzz/replay.mjs",
-    version,
-    target,
-    smallest.join("-"),
-  ].join(" ");
 }

@@ -1,6 +1,6 @@
 import { AssertionError } from "node:assert";
 import { cases, checkRecipe } from "./cases.mjs";
-import { checks } from "./check.mjs";
+import { check } from "./check.mjs";
 
 const [target, seed, binary, only] = process.argv.slice(2);
 const plan = only
@@ -13,7 +13,7 @@ const plan = only
   : cases(target, seed);
 function failureOf(recipe) {
   try {
-    checks[target](binary, recipe);
+    check(target, binary, recipe);
     return null;
   } catch (e) {
     if (!(e instanceof AssertionError)) throw e;

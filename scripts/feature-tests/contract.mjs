@@ -39,7 +39,14 @@ export function verify({ context, nonce, expected, campaigns }, bytes) {
         g.name === "fuzz" &&
         (!campaigns?.length ||
           !equal(g.campaigns, campaigns) ||
-          campaigns.some((c) => c.seed !== context.head) ||
+          campaigns.some(
+            (c) =>
+              c.seed !== context.head ||
+              c.cases !== c.completed ||
+              !Number.isSafeInteger(c.durationMs) ||
+              c.durationMs < 0 ||
+              c.durationMs > 60000,
+          ) ||
           campaigns.reduce((n, c) => n + c.cases, 0) !== ids.length ||
           campaigns.flatMap((c) => c.failures).length !== g.failed.length)
       )

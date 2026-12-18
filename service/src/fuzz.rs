@@ -73,9 +73,11 @@ fn observe() -> Result<()> {
     let case: Value = serde_json::from_reader(std::io::stdin().lock())?;
     let observation = if let Some(raw) = case["provider"].as_str() {
         let parsed = serde_json::from_str::<Value>(raw);
-        json!({"parsed":parsed.is_ok(),"accepted":parsed.as_ref().is_ok_and(|frame| crate::provider::result_frame(frame).is_some())})
+        json!({"parsed":parsed.is_ok(),"accepted":parsed.as_ref().is_ok_and(crate::provider::result_frame)})
     } else {
-        fs::create_dir(agent_graph_api::state_dir()?)?;
+        let state = agent_graph_api::state_dir()?;
+        anyhow::ensure!(state.parent() == Some(std::env::current_dir()?.as_path()));
+        fs::create_dir(state)?;
         workflow(&case)?
     };
     println!("OBSERVED {observation}");

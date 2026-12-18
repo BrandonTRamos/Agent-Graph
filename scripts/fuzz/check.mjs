@@ -79,13 +79,13 @@ function parsed(raw) {
 
 function persist(binary, raw, expected, inputs) {
   const r = observe(binary, { raw, inputs });
-  assert.equal(r.parsed, parsed(raw), "JSON decision");
-  assert.equal(r.valid, expected, "validation");
-  assert.equal(r.written, expected, "save decision");
+  property(r.parsed, parsed(raw), "JSON decision");
+  property(r.valid, expected, "validation");
+  property(r.written, expected, "save decision");
   if (expected) {
-    assert.ok(r.consistent, "save reload");
-    assert.deepEqual(r.saved, JSON.parse(raw), "definition");
-  } else assert.ok(r.unchanged, "partial write");
+    property(r.consistent, true, "save reload");
+    property(r.saved, JSON.parse(raw), "definition");
+  } else property(r.unchanged, true, "partial write");
   return r.watch;
 }
 
@@ -94,32 +94,32 @@ function edit(binary, recipe) {
   const original = structuredClone(def.steps);
   const after = chain[recipe[3] - 1] ?? "Choose";
   const edited = insertAfter(def.steps, after, data("Inserted"));
-  assert.deepEqual(def.steps, original, "immutable edit");
-  assert.equal(edited.length, original.length + 1, "insert count");
+  property(def.steps, original, "immutable edit");
+  property(edited.length, original.length + 1, "insert count");
   for (const step of edited)
-    assert.ok(leadsTo(edited, "Choose", step.id), "reachability");
-  assert.deepEqual(removeStep(edited, "Inserted"), original, "inverse edit");
-  assert.equal(typeof removeStep(edited, "Choose"), "string", "live reference");
-  assert.equal(typeof connect(edited, "Join", "Choose"), "string", "cycle");
+    property(leadsTo(edited, "Choose", step.id), true, "reachability");
+  property(removeStep(edited, "Inserted"), original, "inverse edit");
+  property(typeof removeStep(edited, "Choose"), "string", "live reference");
+  property(typeof connect(edited, "Join", "Choose"), "string", "cycle");
   def.steps = edited;
   const path = ["Choose", ...(match ? ["Left"] : ["Right", ...chain]), "Join"];
   if (!match) path.splice(path.indexOf(after) + 1, 0, "Inserted");
   const raw = JSON.stringify(def);
   for (let i = 0; i < 2; i++) {
     const frame = persist(binary, raw, true, inputs);
-    assert.ok(frame, "start");
+    property(!!frame, true, "start");
     const {
       runs: [run],
       events,
     } = frame;
-    assert.deepEqual(run.snapshot.definition, def, "snapshot");
-    assert.equal(run.status, "succeeded", "execution");
-    assert.deepEqual(
+    property(run.snapshot.definition, def, "snapshot");
+    property(run.status, "succeeded", "execution");
+    property(
       events.filter((e) => e.kind === "stepSucceeded").map((e) => e.stepId),
       path,
       "route order",
     );
-    assert.equal(
+    property(
       run.steps.find((s) => s.id === "Join").attempts[0].outputs.value,
       recipe[0] < 2 ? inputs.text : "fallback",
       "reference",
@@ -187,39 +187,52 @@ function prefixes(run, events) {
   for (let cut = 0; cut <= events.length; cut++) {
     const prefix = events.slice(0, cut);
     const view = atEvent(run, prefix);
-    assert.equal(
+    property(
       view.status,
       prefix.some((e) => e.kind === "succeeded") ? "succeeded" : "running",
       "future status",
     );
+    property(
+      view.steps.map((s) => s.id),
+      run.steps.map((s) => s.id),
+      "snapshot steps",
+    );
+    if (!prefix.some((e) => e.kind === "succeeded"))
+      property(view.finishedAt, null, "future end");
     for (const s of view.steps) {
       const known = prefix.filter((e) => e.stepId === s.id);
       const done = known.some((e) => e.kind === "stepSucceeded");
       const live = run.steps.find((step) => step.id === s.id).attempts[0];
       const attempt = s.attempts[0];
-      assert.deepEqual(
+      property(
         attempt?.outputs,
         done ? live.outputs : undefined,
         "future output",
       );
-      if (!done) assert.ok(attempt?.finishedAt == null, "future completion");
-      if (!known.some((e) => e.kind === "routed"))
-        assert.equal(attempt?.routing, undefined, "future route");
-      if (!known.length) assert.equal(s.attempts.length, 0, "future attempt");
+      if (!done)
+        property(attempt?.finishedAt == null, true, "future completion");
+      const route = known.find((e) => e.kind === "routed");
+      property(
+        attempt?.routing,
+        route ? (route.reason ?? "→ " + (route.to ?? "End")) : undefined,
+        "future route",
+      );
+      if (!known.length) property(s.attempts.length, 0, "future attempt");
     }
   }
-  assert.deepEqual(run, before, "immutable replay");
+  property(run, before, "immutable replay");
 }
 
 function replay([v, length, n, d]) {
   const steps = Array.from({ length: length + 1 }, (_, i) => data("job" + i));
   const story = new Recorder(1, "Fuzz", { definition: { ...fixture, steps } });
-  for (const { id } of steps) {
+  for (const [i, { id }] of steps.entries()) {
     story
       .start(id)
       .wait(v % 2)
       .finish([id], "succeeded", { id, value: nested(n, d) });
-    if (v >= 2) story.route([id], steps.at(-1).id, "known-" + id);
+    if (v >= 2 && steps[i + 1])
+      story.route([id], steps[i + 1].id, "known-" + id);
   }
   prefixes(story.run, story.events);
 }
@@ -230,7 +243,13 @@ function provider(binary, [v, length, n, d]) {
     subtype: "success",
     session_id: "sample",
     is_error: false,
-    structured_output: { items: Array(length).fill(1), value: nested(n, d) },
+    structured_output: {
+      action: "finish",
+      text: JSON.stringify({
+        items: Array(length).fill(1),
+        value: nested(n, d),
+      }),
+    },
   };
   let raw;
   switch (v) {
@@ -255,16 +274,70 @@ function provider(binary, [v, length, n, d]) {
     case 7:
       raw = JSON.stringify(frame) + "{}";
       break;
+    case 8:
+      frame.structured_output.action = "execute";
+      break;
+    case 9:
+      frame.structured_output.text = { value: nested(n, d) };
+      break;
   }
   raw ??= JSON.stringify(frame);
   const r = observe(binary, { provider: raw });
-  assert.equal(r.parsed, parsed(raw), "provider JSON");
-  assert.equal(r.accepted, v === 0, "provider result");
+  property(r.parsed, parsed(raw), "provider JSON");
+  property(r.accepted, v === 0, "provider result");
 }
 
-export const checks = {
+const checks = {
   graph: edit,
   input,
   provider,
   replay: (_, r) => replay(r),
 };
+
+const validation = ["JSON decision", "validation", "save decision"];
+const saved = ["save reload", "definition"];
+const replayProperties = [
+  "future status",
+  "future end",
+  "snapshot steps",
+  "future output",
+  "future completion",
+  "future route",
+  "future attempt",
+  "immutable replay",
+];
+const required = {
+  graph: [
+    ...validation,
+    ...saved,
+    ...replayProperties,
+    "immutable edit",
+    "insert count",
+    "reachability",
+    "inverse edit",
+    "live reference",
+    "cycle",
+    "start",
+    "snapshot",
+    "execution",
+    "route order",
+    "reference",
+  ],
+  replay: replayProperties,
+  provider: ["provider JSON", "provider result"],
+  input: validation,
+};
+const observed = new Set();
+function property(actual, expected, label) {
+  assert.deepEqual(actual, expected, label);
+  observed.add(label);
+}
+export function check(target, binary, recipe) {
+  observed.clear();
+  checks[target](binary, recipe);
+  const properties =
+    target === "input"
+      ? [...validation, ...(recipe[0] === 12 ? saved : ["partial write"])]
+      : required[target];
+  if (properties.some((p) => !observed.has(p))) throw Error("missing property");
+}

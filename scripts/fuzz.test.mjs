@@ -54,7 +54,7 @@ test("a stalled fuzz target cannot report success", async (t) => {
   assert.equal(child.reason, "timeout");
   assert.equal(child.signal, "SIGKILL");
 });
-test("a broken insert is detected and reduced to a replayable graph", async (t) => {
+function workerFixture(t) {
   const { dir } = fixture(t);
   const repo = join(dir, "repo");
   cpSync("scripts/fuzz", join(repo, "scripts/fuzz"), { recursive: true });
@@ -67,6 +67,10 @@ test("a broken insert is detected and reduced to a replayable graph", async (t) 
     "desktop/package.json",
   ])
     cpSync(path, join(repo, path), { recursive: true });
+  return repo;
+}
+test("a broken insert is detected and reduced to a replayable graph", (t) => {
+  const repo = workerFixture(t);
   const path = join(repo, "desktop/src/editor/definition.ts");
   const good = readFileSync(path, "utf8");
   writeFileSync(path, good.replace("next: defaults", "next: []"));
@@ -99,4 +103,23 @@ test("the candidate runner requires a reviewed fixed and generated plan for ever
       16,
     );
   }
+});
+test("a skipped Replay property makes the campaign incomplete", (t) => {
+  const repo = workerFixture(t);
+  const path = join(repo, "scripts/fuzz/check.mjs");
+  writeFileSync(
+    path,
+    readFileSync(path, "utf8").replace(
+      "prefixes(story.run, story.events);",
+      "",
+    ),
+  );
+  const skipped = spawnSync(
+    process.execPath,
+    ["scripts/fuzz/worker.mjs", "replay", "12345678", "unused"],
+    { cwd: repo, encoding: "utf8" },
+  );
+  assert.notEqual(skipped.status, 0);
+  assert.match(skipped.stderr, /missing property/);
+  assert.equal(skipped.stdout, "");
 });
