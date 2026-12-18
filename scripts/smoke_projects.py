@@ -61,6 +61,6 @@ def check_projects(app, home):
     app.click("All steps (3)")
     app.expect("Isolated", str(repo), "agent-graph/run-", "Route selected",
                "→ fix", "Skipped", "Eligible for cleanup")
-    app.click("Fix")
+    app.click("Request changes")
     app.click("Data")
     app.expect("Revise the change for issue 9.", "Changes requested")
