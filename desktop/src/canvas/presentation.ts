@@ -567,6 +567,9 @@ interface Block {
   railBottom?: () => number;
   // The card whose return draws the rail's lowest point.
   railCard?: () => Card;
+  // Where a limit line starts when the rail is only the first card's small
+  // loop: on that card's side, so it leaves as one clean line.
+  railFrom?: () => Point | undefined;
   // Whether a Loop pass can route back, and end without routing back.
   repeats?: boolean;
   place(x: number, y: number): void;
@@ -1203,6 +1206,8 @@ function build(definition: Definition, widths: Widths, wide: Set<string>) {
       rail,
       railBottom,
       railCard: () => (selfLoop() ? entry() : lowest().plan.card),
+      railFrom: () =>
+        selfLoop() ? { x: right(entry()), y: cy(entry()) + 9 } : undefined,
       repeats: body.plans.length > 0,
       place: (x, y) => body.place(x, y),
     };
@@ -1603,13 +1608,14 @@ function build(definition: Definition, widths: Widths, wide: Set<string>) {
       const top = (l: number) => ay + tops[l];
       const floor = (l: number) => ay + tops[l] + heights[l];
       for (const f of flows) {
-        const sources: { at: Point; card?: Card }[] = f.limit
+        const sources: { at: Point; card?: Card; from?: Point }[] = f.limit
           ? [
               {
                 at: {
                   x: ax + itemOf.get(f.from)!.x + blocks[f.from].rail!,
                   y: blocks[f.from].railBottom!(),
                 },
+                from: blocks[f.from].railFrom!(),
               },
             ]
           : blocks[f.from].exits.map((c) => ({
@@ -1618,9 +1624,18 @@ function build(definition: Definition, widths: Widths, wide: Set<string>) {
             }));
         const label = f.label;
         let labelled = false;
-        for (const { at, card } of sources)
+        for (const source of sources)
           for (const target of blocks[f.to].entries) {
-            const path = new Path().move(at.x, at.y);
+            const { card, from } = source;
+            let at = source.at;
+            const path = new Path();
+            if (from) {
+              // Along the small loop's first line, so the dashes match.
+              at = { x: at.x, y: from.y + 9 };
+              path
+                .move(from.x, from.y)
+                .corners([{ x: at.x, y: from.y }, at], 9);
+            } else path.move(at.x, at.y);
             const { text, tone } = flowLabel(f.hops);
             let ok = !cyclic.has(f);
             let point = { ...at };

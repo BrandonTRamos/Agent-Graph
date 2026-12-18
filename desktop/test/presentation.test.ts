@@ -441,13 +441,21 @@ test("a Loop's limit fallback leaves its rail", () => {
     assert.equal(limit.length, 1, file);
     assert.equal(limit[0].to, "Rescue");
     assert.equal(limit[0].label?.text, "At limit");
-    const rail = Math.max(
-      ...picture.edges
-        .filter((e) => e.kind === "return")
-        .flatMap((e) => sample(e.path).map((p) => p.x)),
+    const returns = picture.edges
+      .filter((e) => e.kind === "return")
+      .flatMap((e) => sample(e.path));
+    const rail = Math.max(...returns.map((p) => p.x));
+    // It starts on a return line, so the two read as one line that forks,
+    // and runs down the rail without turning back.
+    const line = sample(limit[0].path);
+    assert.ok(
+      returns.some((p) => p.x === line[0].x && p.y === line[0].y),
+      file,
     );
-    const start = sample(limit[0].path)[0];
-    assert.equal(start.x, rail, file);
+    const down = line.filter((p) => p.x === rail);
+    assert.ok(down.length >= 2, file);
+    for (let i = 1; i < line.length; i++)
+      assert.ok(line[i].y >= line[i - 1].y, file);
     // Nothing else leads to the fallback.
     assert.deepEqual(
       picture.edges.filter((e) => e.to === "Rescue").map((e) => e.kind),
