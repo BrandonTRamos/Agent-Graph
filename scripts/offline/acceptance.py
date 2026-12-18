@@ -103,7 +103,11 @@ async def verdicts():
     (repo / 'scripts/offline/run.sh').write_text('exec node scripts/feature-tests.mjs --isolated\n')
     inventory = repo / 'scripts/test-inventory.json'
     original = inventory.read_bytes()
-    inventory.write_text(json.dumps(dict(desktop=['desktop/test/repair.test.mjs#fault'])))
+    inventory.write_text(json.dumps(dict(desktop=['desktop/test/repair.test.mjs#fault'],
+                                         delivery=['scripts/after.test.mjs#later'])))
+    for path in (repo / 'scripts').glob('*.test.mjs'):
+        path.unlink()
+    (repo / 'scripts/after.test.mjs').write_text('import test from "node:test";test("later",()=>{});')
     for sample, code in [
         ("test('fault',()=>assert.fail('planted-private'))", 42),
         ("test.skip('fault',()=>{})", 78),
@@ -111,13 +115,19 @@ async def verdicts():
     ]:
         (cases / 'repair.test.mjs').write_text(
             'import test from "node:test";import assert from "node:assert/strict";' + sample)
-        env = dict(AG_HEAD=commit(), AG_TEST_CONTEXT='service-v1', AG_TEST_GROUPS='desktop',
+        env = dict(AG_HEAD=commit(), AG_TEST_CONTEXT='service-v1', AG_TEST_GROUPS='desktop,delivery',
                    AG_TEST_INVENTORY=hashlib.sha256(inventory.read_bytes()).hexdigest())
         result = await finished(await start(['agent-graph-offline-tests'], env))
         assert result['exitCode'] == code
+        assert 'START desktop' in result['stdout']
+        assert ('NOT RUN delivery' in result['stdout']) == (code != 0)
+        assert ('PASS delivery 1/1' in result['stdout']) == (code == 0)
+        if code == 42:
+            assert 'assertion=desktop/test/repair.test.mjs#fault' in result['stdout']
         assert ('REPAIR desktop' in result['stdout']) == (code == 42)
         assert ('Verified ' in result['stdout']) == (code != 78)
         assert 'planted-private' not in str(result)
+    subprocess.run(['git', '-C', repo, 'restore', '--source=HEAD~3', 'scripts'], check=True)
     inventory.write_bytes(original)
     cases.rename(root / 'verdict-cases')
     (root / 'original-cases').rename(cases)

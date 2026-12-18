@@ -21,7 +21,7 @@ const branch = "agent-graph/run-Ab12Cd34Ef56Gh78";
 const reviewed = "{{ steps.review.outputs.reviewedHead }}";
 const none = "0".repeat(40);
 
-// A disposable repository for the real shell guards in Build app and Run tests.
+// A disposable repository for the real shell guards in Check quality and Build app.
 const git = (dir, ...args) =>
   execFileSync("git", ["-c", "user.name=Test", "-c", "user.email=test@example.org", ...args], {
     cwd: dir,
@@ -37,7 +37,6 @@ const commit = (dir, name) => {
 const work = {
   quality: "scripts/quality-offline",
   build: "npm --prefix desktop run bundle",
-  test: "node --test scripts/delivery.test.mjs desktop/test/*.test.ts",
 };
 const guard = (id, dir, env, replacement = ":") => {
   const script = step(id).command.argv[2];
@@ -121,7 +120,7 @@ test("a failed build or test takes another pass, and anything else stops the Run
     assert.deepEqual(s.next, [
       {
         to: "deliver",
-        when: { ref: `steps.${id}.outputs.exitCode`, equals: 1 },
+        when: { ref: `steps.${id}.outputs.exitCode`, equals: id === "test" ? 42 : 1 },
         metadata: { label },
       },
       { to: then },
@@ -164,7 +163,7 @@ test("a candidate that is not checked out, is dirty or is not new stops the Run"
     writeFileSync(join(dir, "c"), "changed");
     assert.equal(candidate(c, a), 2);
     git(dir, "checkout", "-q", "--", "c");
-    for (const id of ["build", "test"]) {
+    for (const id of ["build"]) {
       const run = (work) => guard(id, dir, { AG_HEAD: c }, work);
       assert.equal(run(":"), 0);
       assert.equal(run("false"), 1);
@@ -174,13 +173,6 @@ test("a candidate that is not checked out, is dirty or is not new stops the Run"
       assert.equal(run("git reset -q --hard HEAD^"), 2);
       git(dir, "reset", "-q", "--hard", c);
     }
-    // Tests that move HEAD or leave changes stop the Run too.
-    assert.equal(guard("test", dir, { AG_HEAD: c }), 0);
-    writeFileSync(join(dir, "left"), "behind");
-    assert.equal(guard("test", dir, { AG_HEAD: c }), 2);
-    rmSync(join(dir, "left"));
-    commit(dir, "moved");
-    assert.equal(guard("test", dir, { AG_HEAD: c }), 2);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -332,19 +324,29 @@ test("repairs receive only the failed Command and a bounded diagnostic excerpt",
   assert.match(build.feedback, /broken import/);
   assert.doesNotMatch(build.feedback, /quality passed/);
   const { feedback } = pr({
-    ...success, testCode: 1,
-    testOut: success.testOut + "not ok 88 - return rail\nExpected 5\n" + success.testOut,
-    testErr: "loader failure\n" + "x".repeat(10000) + "last line",
+    ...success, testCode: 42,
+    testOut: success.testOut + "FAIL desktop 3/4 10ms\nREPAIR desktop assertion=case replay=1234 node scripts/feature-tests.mjs --local desktop 1234\nVerified hash",
+    testErr: "planted-private",
   });
-  assert.match(feedback, /not ok 88 - return rail\nExpected 5/);
-  assert.match(feedback, /loader failure/);
-  assert.match(feedback, /last line$/);
-  assert.doesNotMatch(feedback, /quality passed|bundle succeeded|nonblocking warning/);
+  assert.match(feedback, /REPAIR desktop .*--local desktop 1234/);
+  assert.doesNotMatch(feedback, /ok|Verified|planted-private/);
   assert.ok(feedback.length <= 4096);
   const visual = pr({ ...success, testCode:42, testOut:"FAIL visual\nPixels-v1 0 0 " + "ab".repeat(38000) + "\nREPAIR visual replay=1234" });
   assert.match(visual.feedback, /REPAIR visual/);
   assert.doesNotMatch(visual.feedback, /Pixels-v1|ababab/);
   assert.match(step("implement").prompt, /steps.pr.outputs.feedback/);
   assert.doesNotMatch(step("implement").prompt, /loop.previous.(quality|build|test).outputs/);
-  assert.match(step("test").command.argv[2], /desktop\/test\/\*\.test\.ts/);
+});
+
+test("Run tests requires the isolated Command before either reviewer", async () => {
+  const { groups } = await import("./feature-tests/suites.mjs");
+  const { command, profile } = step("test");
+  assert.deepEqual(command.argv, ["agent-graph-offline-tests"]);
+  assert.equal(profile, "developer");
+  assert.equal(command.cwd, ".");
+  assert.equal(command.disposableOutputs, undefined);
+  assert.equal(command.resolveEnvironment, true);
+  assert.deepEqual(command.environment.AG_TEST_GROUPS.split(","), Object.keys(groups));
+  assert.ok(command.timeoutSeconds >= Object.values(groups).reduce((a,b) => a+b) + 1200);
+  assert.deepEqual(all.filter(s => s.next?.some(r => r.to === "review")).map(s => s.id), ["test"]);
 });

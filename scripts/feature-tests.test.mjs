@@ -644,3 +644,38 @@ test("benchmark setup identifies contention without exposing raw output", (t) =>
   assert.equal(result.status, 78);
   assert.equal(result.report.groups[0].reason, "benchmark setup=lock");
 });
+
+test("a verified failure stops the campaign, records the untouched suffix and cannot authorize a pass", async (t) => {
+  const { write, suite, commit, run } = project(t);
+  const inventory = JSON.stringify({
+    desktop: ["desktop/test/sample.test.mjs#sum"],
+    delivery: ["scripts/not-run.test.mjs#later"],
+  });
+  write("scripts/test-inventory.json", inventory);
+  write("scripts/not-run.test.mjs", 'import test from "node:test"; test("later",()=>{});');
+  suite('test("sum",()=>assert.fail("planted-private"));');
+  commit();
+  const env = {
+    AG_TEST_INVENTORY: createHash("sha256").update(inventory).digest("hex"),
+    AG_TEST_GROUPS: "desktop,delivery",
+  };
+  const { output, status, report } = run(env, ["--isolated"]);
+  assert.equal(status, 42, output);
+  assert.match(output, /^NOT RUN delivery$/m);
+  assert.deepEqual(report.groups.map(g => g.name), ["desktop"]);
+  const { verify } = await import("./feature-tests/contract.mjs");
+  const g = report.groups[0];
+  const plan = {
+    nonce: report.nonce, context: report.context,
+    expected: {desktop: g.expected}, required: ["desktop","delivery"],
+  };
+  assert.equal(verify(plan, JSON.stringify(report)), 42);
+  assert.equal(verify(plan, JSON.stringify({...report, unexecuted: []})), 78);
+  Object.assign(g, {exit: 0, status: "PASS", passed: g.expected, failed: []});
+  assert.equal(verify(plan, JSON.stringify(report)), 78);
+  suite('test("sum",()=>assert.equal(2+2,4));');
+  commit();
+  const next = run(env, ["--isolated"]);
+  assert.equal(next.status, 0, next.output);
+  assert.match(next.output, /^PASS delivery 1\/1/m);
+});

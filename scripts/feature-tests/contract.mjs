@@ -9,7 +9,7 @@ function same(ids, expected) {
 }
 
 // Only compare with a plan owned by the caller, never one read from the report.
-export function verify({ context, nonce, expected, campaigns }, bytes) {
+export function verify({ context, nonce, expected, campaigns, required }, bytes) {
   try {
     if (
       !context ||
@@ -27,10 +27,18 @@ export function verify({ context, nonce, expected, campaigns }, bytes) {
       nonce !== report.nonce
     )
       return 78;
-    const names = Object.keys(expected);
+    required ??= Object.keys(expected);
+    const names = required.slice(0, report.groups.length);
+    const remaining = required.slice(names.length);
+    if (
+      new Set(required).size !== required.length ||
+      !required.every(name => Object.hasOwn(groups, name)) ||
+      !same(Object.keys(expected), names) ||
+      !equal(report.unexecuted ?? [], remaining)
+    ) return 78;
     if (
       !names.length ||
-      !same(
+      !equal(
         report.groups.map((g) => g.name),
         names,
       )
@@ -90,7 +98,12 @@ export function verify({ context, nonce, expected, campaigns }, bytes) {
         code = 42;
       } else if (g.status !== "PASS" || g.exit !== 0) return 78;
     }
-    return code;
+    // A prefix can request repair, never advancement. Only the independent
+    // Python group may have finished alongside a failed desktop group.
+    const failure = report.groups.findIndex(g => g.status === "FAIL");
+    if (failure < 0) return remaining.length ? 78 : 0;
+    const parallel = names[failure] === "desktop" && names[failure + 1] === "python";
+    return failure + (parallel ? 2 : 1) === names.length ? code : 78;
   } catch {
     return 78;
   }

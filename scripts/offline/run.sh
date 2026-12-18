@@ -1,6 +1,12 @@
 #!/bin/sh
 set -eu
 trap 'echo "SETUP Offline build failed"; exit 78' EXIT
+if test "${1-}" = release; then
+  cargo build --release --offline --locked --workspace -q
+  cargo build --release --offline --locked -p agent-graph --features test-automation --bin agent-graph-test -q
+  trap - EXIT
+  exit 0
+fi
 export CARGO_TARGET_DIR=/tmp/target CARGO_HOME=/tmp/cargo CARGO_BUILD_JOBS=8
 export PKG_CONFIG_LIBDIR=/sdk/pkgconfig CARGO_NET_OFFLINE=true npm_config_offline=true
 export AGENT_GRAPH_QUALITY_SDK=/sdk CARGO_INCREMENTAL=0 CARGO_PROFILE_DEV_DEBUG=0
@@ -19,14 +25,13 @@ cp -R /sdk/agent-graph-npm /tmp/npm
 build() {
   npm --prefix desktop ci --ignore-scripts --offline --cache=/tmp/npm --no-fund --no-audit >/dev/null
   npm --prefix desktop run bundle >/dev/null
-  cargo build --release --offline --locked --workspace -q
-  cargo build --release --offline --locked -p agent-graph --features test-automation --bin agent-graph-test -q
+  if test "${AG_ISOLATION_PROBE-}" = 1; then sh scripts/offline/run.sh release; fi
 }
 for pass in cold warm; do
     start=$(date +%s)
     build >/tmp/build.log 2>&1
-    echo "Offline release $pass $(( $(date +%s) - start ))s"
     if test -z "${AG_ISOLATION_PROBE-}"; then break; fi
+    echo "Offline release $pass $(( $(date +%s) - start ))s"
 done
 trap - EXIT
 if test "${AG_ISOLATION_PROBE-}" = 1; then
@@ -37,4 +42,5 @@ if test "${AG_ISOLATION_PROBE-}" = 1; then
   echo "PASS nested Developer denial"
   exec sh scripts/smoke.sh --isolation
 fi
+export AG_BUILD_RELEASE=1
 exec node scripts/feature-tests.mjs --isolated

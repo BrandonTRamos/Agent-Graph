@@ -126,6 +126,7 @@ async function check(name, minimum) {
   } finally {
     rmSync(scratch, { recursive: true, force: true });
     result.durationMs = Math.ceil(performance.now() - start);
+    if (isolated) console.log("Finished", name, result.passed.length + "/" + result.expected.length, result.durationMs + "ms");
   }
 }
 
@@ -200,20 +201,37 @@ try {
     throw Error();
   if (required.includes("benchmark") && required.at(-1) !== "benchmark")
     throw Error();
-  for (const name of required) {
-    if (isolated && name === "benchmark" && env.AG_BENCHMARK_SHARED === "1")
-      closeSync(9);
-    try {
-      await check(name, inventory[name]);
-    } finally {
-      if (checkout() !== before) {
-        report.reason = "checkout";
+  let release = isolated && env.AG_BUILD_RELEASE === "1";
+  for (let index = 0; index < required.length;) {
+    const name = required[index];
+    if (release && ["canvas", "installed", "visual", "benchmark"].includes(name)) {
+      console.log("START release");
+      const start = performance.now();
+      const built = await execute(["sh", "scripts/offline/run.sh", "release"], undefined, 1200000, tmpdir());
+      if (built.status !== 0 || built.reason || checkout() !== before) {
+        report.reason = "Offline build failed";
         throw Error();
       }
+      console.log("Finished release 1/1", Math.ceil(performance.now() - start) + "ms");
+      release = false;
     }
+    if (isolated && name === "benchmark" && env.AG_BENCHMARK_SHARED === "1")
+      closeSync(9);
+    const batch = name === "desktop" && required[index + 1] === "python"
+      ? ["desktop", "python"] : [name];
+    index += batch.length;
+    report.unexecuted = required.slice(index);
+    if (isolated) for (const group of batch) console.log("START", group);
+    const results = await Promise.allSettled(batch.map(group => check(group, inventory[group])));
+    if (checkout() !== before) {
+      report.reason = "checkout";
+      throw Error();
+    }
+    if (results.some(r => r.status !== "fulfilled")) throw Error();
+    if (report.groups.some(g => g.status === "FAIL")) break;
   }
   const campaigns = report.groups.find((g) => g.name === "fuzz")?.campaigns;
-  plan = { context: report.context, nonce, expected, campaigns };
+  plan = { context: report.context, nonce, expected, campaigns, required };
 } catch {
   report.reason ??= "incomplete evidence";
 }
@@ -296,5 +314,6 @@ for (const group of report.groups) {
   } else if (group.status !== "PASS")
     console.log("Rerun node scripts/feature-tests.mjs --local " + group.name);
 }
+for (const name of report.unexecuted ?? []) console.log("NOT RUN", name);
 if (proof) console.log("Verified", proof);
 console.log("Evidence " + file);

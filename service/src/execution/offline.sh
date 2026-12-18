@@ -6,22 +6,60 @@ export LD_LIBRARY_PATH=/sdk/lib
 mkdir "$HOME"
 for i in llvm-cov llvm-profdata; do "$i" --version | grep -q 'LLVM version 23.1.5-rust-1.100.1-stable'; done
 test "$(node --version)" = v22.24.0
-test "$(git -C /input rev-parse HEAD)" = "$AG_HEAD"
-status=$(git -C /input --no-optional-locks status --porcelain)
-test -z "$status"
+clean() {
+  test "$(git -C "$1" rev-parse HEAD)" = "$AG_HEAD"
+  state=$(git -C "$1" --no-optional-locks status --porcelain=v2 --branch --untracked-files=all)
+  test -z "$(printf '%s\n' "$state" | grep -v '^# ' || :)"
+}
+clean /input
+source_before=$state
 git clone --quiet --no-local --template= /input /tmp/repo
 cd /tmp/repo
 git remote remove origin
-test "$(git rev-parse HEAD)" = "$AG_HEAD"
+clean .
+before=$state
 if test "${AG_ISOLATION_PROBE-}" = 1; then
   exec /bin/sh scripts/offline/run.sh
 fi
+# Stream only fixed progress records. All diagnostics and private test data
+# stay inside this namespace, including on malformed output and interruption.
 code=0
-/bin/sh scripts/offline/run.sh >/tmp/summary 2>/tmp/diagnostics || code=$?
+python3 -IS - 2>/tmp/diagnostics <<'PYTHON' || code=$?
+import os, re, subprocess, sys
+names = os.environ["AG_TEST_GROUPS"].split(",")
+if not all(re.fullmatch("[a-z]{1,32}", name) for name in names):
+    sys.exit(78)
+started = []
+with open("/tmp/summary", "xb") as log, subprocess.Popen(
+    ["/bin/sh", "scripts/offline/run.sh"], stdout=subprocess.PIPE
+) as worker:
+    for line in iter(lambda: worker.stdout.readline(4194305), b""):
+        if log.tell() + len(line) > 4194304:
+            worker.kill()
+            sys.exit(78)
+        log.write(line)
+        if len(started) < len(names) and line == ("START " + names[len(started)] + "\n").encode():
+            started.append(names[len(started)])
+            print("START", started[-1], flush=True)
+        elif line == b"START release\n":
+            print("START release", flush=True)
+        elif re.fullmatch(rb"Finished [a-z]+ [0-9]+/[0-9]+ [0-9]+ms\n", line):
+            if line.split()[1].decode() in started + ["release"]:
+                print(line.decode().strip(), flush=True)
+        elif re.fullmatch(rb"SETUP (checkout|inventory|incomplete evidence|invalid results|Offline build failed)\n", line):
+            print(line.decode().strip(), flush=True)
+    code = worker.wait()
+    if code not in (0, 42):
+        for name in names[len(started):]:
+            print("NOT RUN", name)
+        sys.exit(78)
+    sys.exit(code)
+PYTHON
+clean /input
+test "$state" = "$source_before"
+clean .
+test "$state" = "$before"
 test "$code" = 0 || test "$code" = 42 || exit 78
-test "$(git rev-parse HEAD)" = "$AG_HEAD"
-status=$(git --no-optional-locks status --porcelain)
-test -z "$status"
 # Reject a successful no-op, a stale result and a truncated report before the
 # namespace disappears. Emit only bounded, reconstructed lines for Run history.
 node --input-type=module - "$code" 2>/tmp/verification <<'JS'
@@ -47,10 +85,13 @@ ok(digest(bytes) === hash);
 const report = JSON.parse(bytes);
 ok(path === "/tmp/feature-" + report.nonce + ".json");
 const context = {...JSON.parse(env.AG_TEST_CONTEXT), head: env.AG_HEAD};
-deepStrictEqual(report.groups.map(g => g.name), names);
+deepStrictEqual(report.groups.map(g => g.name), names.slice(0, report.groups.length));
+deepStrictEqual(report.unexecuted, names.slice(report.groups.length));
+if (process.argv[2] === "0") deepStrictEqual(report.unexecuted, []);
 const plan = JSON.parse(read(path + ".plan"));
 deepStrictEqual(plan.context, context);
-deepStrictEqual(Object.keys(plan.expected), names);
+deepStrictEqual(plan.required, names);
+deepStrictEqual(Object.keys(plan.expected).sort(), report.groups.map(g => g.name).sort());
 for (const g of report.groups) {
   ok(/^[a-z][a-z0-9_-]{0,63}$/.test(g.name));
   const identity = id => digest(g.name === "fuzz" ? id + "@" + context.head : id);
@@ -58,6 +99,7 @@ for (const g of report.groups) {
 }
 const code = Number(process.argv[2]);
 ok(verify(plan, bytes) === code);
+ok(report.groups.some(g => g.status === "FAIL") === (code === 42));
 console.log(JSON.stringify(context));
 for (const g of report.groups) {
   console.log(g.status, g.name, g.passed.length + "/" + g.expected.length, g.durationMs + "ms");
@@ -82,7 +124,21 @@ for (const g of report.groups) {
     }
   } else if (g.failed.length) {
     const id = g.failed[0].slice(0,16);
+    // Only frozen, reviewed names may enter feedback. Unreviewed additions
+    // retain their opaque replay selector.
+    const pinned = minimum[g.name].find(name => digest(name) === g.failed[0]);
     const detail = [];
+    if (pinned && !["visual", "installed", "canvas"].includes(g.name))
+      detail.push("assertion=" + pinned.replace(/[^a-zA-Z0-9_:.# /+-]/g, "_").slice(0, 180));
+    else if (!pinned) detail.push("assertion=" + id);
+    if (g.name === "stress") {
+      const row = g.schedules.find(s => s.failures.length);
+      detail.push("seed=" + row.seed, "check=" + row.failures[0]);
+    }
+    if (g.name === "benchmark") {
+      const {evaluate} = await import("./scripts/feature-tests/benchmark.mjs");
+      detail.push("miss=" + evaluate(g.measurements).failures.join(","));
+    }
     if (g.name === "visual") {
       const {artifactLine} = await import("./scripts/visual/artifacts.mjs");
       const frame = g.visual.find(f => f.crop);
@@ -96,6 +152,7 @@ for (const g of report.groups) {
     console.log("REPAIR", g.name, ...detail, "replay=" + id, "node scripts/feature-tests.mjs --local", g.name, id);
   }
 }
+for (const name of report.unexecuted) console.log("NOT RUN", name);
 console.log("Verified", hash);
 JS
 trap - EXIT
