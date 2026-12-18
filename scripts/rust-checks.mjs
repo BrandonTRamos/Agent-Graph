@@ -125,33 +125,36 @@ PATH="\${PATH#*:}" exec cargo "$@"
     run(0, /PASS Clippy \(\d+ targets\)/);
   });
 
-  test("unsafe shared API code requires a safe operation", (t) => {
+  function sharedApi(t) {
     const { path, commit, run } = workspace(t);
     const file = "local-api/src/lib.rs";
     const original = readFileSync(path(file), "utf8");
-    commit(
-      file,
-      original +
-        "\npub fn first(values: &[u8]) -> u8 {\n    unsafe { *values.get_unchecked(0) }\n}\n",
+    // Keep the test module last so Clippy only sees the intended violation.
+    const tests = original.indexOf("\n#[cfg(test)]");
+    const at = tests === -1 ? original.length : tests;
+    return {
+      run,
+      commitFunction(code) {
+        commit(file, original.slice(0, at) + "\n" + code + original.slice(at));
+      },
+    };
+  }
+
+  test("unsafe shared API code requires a safe operation", (t) => {
+    const { commitFunction, run } = sharedApi(t);
+    commitFunction(
+      "pub fn first(values: &[u8]) -> u8 {\n    unsafe { *values.get_unchecked(0) }\n}\n",
     );
     run(101, /local-api\/src\/lib.rs:\d+:\d+ unsafe_code .*safe operation/);
-    commit(
-      file,
-      original + "\npub fn first(values: &[u8]) -> Option<&u8> {\n    values.first()\n}\n",
-    );
+    commitFunction("pub fn first(values: &[u8]) -> Option<&u8> {\n    values.first()\n}\n");
     run(0, /PASS Clippy/);
   });
 
   test("unchecked shared API unwrap requires explicit error handling", (t) => {
-    const { path, commit, run } = workspace(t);
-    const file = "local-api/src/lib.rs";
-    const original = readFileSync(path(file), "utf8");
-    commit(file, original + "\npub fn parse(value: &str) -> u8 {\n    value.parse().unwrap()\n}\n");
+    const { commitFunction, run } = sharedApi(t);
+    commitFunction("pub fn parse(value: &str) -> u8 {\n    value.parse().unwrap()\n}\n");
     run(101, /local-api\/src\/lib.rs:\d+:\d+ clippy::unwrap_used .*propagate/);
-    commit(
-      file,
-      original + "\npub fn parse(value: &str) -> Result<u8> {\n    Ok(value.parse()?)\n}\n",
-    );
+    commitFunction("pub fn parse(value: &str) -> Result<u8> {\n    Ok(value.parse()?)\n}\n");
     run(0, /PASS Clippy/);
   });
 }
