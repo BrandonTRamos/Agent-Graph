@@ -1401,3 +1401,6 @@ async fn declaring_build_after_an_intervening_writer_requires_full_replacement()
         }
     }
 }
+
+#[path = "commands/quality_sdk.rs"]
+mod quality_sdk;

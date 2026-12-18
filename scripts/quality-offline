@@ -1,0 +1,22 @@
+#!/bin/sh
+# Developer Command only. Declare desktop/node_modules and target/quality.
+set -eu
+umask 077
+export MALLOC_ARENA_MAX=2 NODE_OPTIONS="--max-old-space-size=4096 --v8-pool-size=2 --disable-wasm-trap-handler"
+export RAYON_NUM_THREADS=2 GOMAXPROCS=2 UV_THREADPOOL_SIZE=2
+export LD_LIBRARY_PATH=/sdk/lib
+export PKG_CONFIG_LIBDIR=/sdk/pkgconfig
+export CARGO_HOME=/tmp/cargo CARGO_TARGET_DIR=/workspace/target/quality
+export CARGO_BUILD_JOBS=8 CARGO_INCREMENTAL=0
+test "$PWD" = /workspace && test "$HOME" = /tmp && test -d /sdk || {
+  echo 'SETUP Run from the Workspace root with the Developer SDK.'
+  exit 78
+}
+mkdir "$CARGO_HOME"
+cp /sdk/config.toml "$CARGO_HOME/"
+if ! cp -R /sdk/agent-graph-npm/. /tmp/npm-cache/ ||
+   ! npm --prefix desktop ci --ignore-scripts --offline --cache=/tmp/npm-cache --no-fund --no-audit >/tmp/install.log 2>&1; then
+  echo 'SETUP Refresh the offline SDK from the desktop lockfile (docs/quality.md).'
+  exit 78
+fi
+exec scripts/quality
