@@ -97,6 +97,10 @@ At `4b6693c`, service returned 42 with 286/287 passed in 224.26 seconds while qu
 
 These are separate local observations with populated caches. The SDK, installed smoke and benchmark groups were inventoried only. No cold Host, complete Workflow pass, live provider or external publication is claimed.
 
+## Critical decisions (#92)
+
+The [decision tests](decision-tests.md) add seven desktop cases, two API cases, six service binary cases and five delivery guard cases to the #90 baseline. The separate `decisions` group runs 19 isolated fault pairs and two coverage checks with a shared 1,200 second limit. It requires the offline Rust toolchain with matching LLVM tools, desktop dependencies, native build prerequisites and the scripted review environment. See the linked instructions for exact replay commands, supported instrumentation, branch inventory and measurements.
+
 ## Bounded Workflow fuzzing (#95)
 
 Run `node scripts/feature-tests.mjs --local fuzz` on a clean candidate. Select a target with a final argument such as `/graph/`. The unfiltered runner selects all four targets. #100 owns the final Command wiring. The group uses the locked service test binary, built once with offline Cargo, and Node 22.24.0's TypeScript support. It requires no installed daemon, network, provider binary or credential.
