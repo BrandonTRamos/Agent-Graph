@@ -15,6 +15,9 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
+import { rustChecks } from "./rust-checks.mjs";
+
+rustChecks(project);
 
 // Run the public command on a real, disposable desktop project, using CI's locked install.
 function project(t) {
@@ -35,7 +38,12 @@ function project(t) {
     cpSync(file, path(file), { recursive: true });
   }
   symlinkSync(join(process.cwd(), "desktop/node_modules"), path("desktop/node_modules"));
-  write(".gitignore", "desktop/node_modules\n");
+  write(".gitignore", "desktop/node_modules\n/target/\n");
+  mkdirSync(path("local-api/src"), { recursive: true });
+  write("Cargo.toml", '[workspace]\nmembers = ["local-api"]\nresolver = "2"\n');
+  write("local-api/Cargo.toml", '[package]\nname = "fixture"\nversion = "0.1.0"\nedition = "2024"\n');
+  write("local-api/src/lib.rs", "pub fn ready() {}\n");
+  write("Cargo.lock", 'version = 4\n[[package]]\nname = "fixture"\nversion = "0.1.0"\n');
   write("desktop/src/demo.ts", "export const count: number = 1;\n");
   const git = (...args) => execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
   git("init", "-q");
@@ -80,7 +88,9 @@ test("strict desktop check identifies the checkout and saves positive evidence o
   assert.ok(result.output.includes(revision));
   assert.match(result.output, /clean/);
   assert.match(result.report, /PASS TypeScript.*1 file/);
-  assert.match(result.output, /1\/1 checks passed/);
+  assert.match(result.report, /PASS rustfmt.*1 file/);
+  assert.match(result.report, /PASS Clippy.*1 target/);
+  assert.match(result.output, /3\/3 checks passed/);
   assert.equal(git("status", "--porcelain"), "");
 });
 

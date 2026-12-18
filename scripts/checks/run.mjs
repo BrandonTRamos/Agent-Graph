@@ -4,6 +4,7 @@ import { realpathSync, writeFileSync } from "node:fs";
 import { constants, tmpdir } from "node:os";
 import { join } from "node:path";
 import { typescript } from "./typescript.mjs";
+import { clippy, installRust, rustfmt } from "./rust.mjs";
 
 process.chdir(join(import.meta.dirname, "../.."));
 function checkout() {
@@ -21,6 +22,8 @@ function checkout() {
 // { status, count, findings, unit? } or { status, setup }. Never echo tool output.
 const checks = [
   ["TypeScript", typescript, "Install locked dependencies with npm --prefix desktop ci."],
+  ["rustfmt", rustfmt, installRust],
+  ["Clippy", clippy, installRust],
 ];
 const lines = [];
 let passed = 0;
