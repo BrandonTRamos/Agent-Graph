@@ -1,0 +1,80 @@
+# Candidate test evidence
+
+[Implement feature](workflows.md) freezes the group names and inventory digest on Run tests. This is the #90 contract. The existing Command still runs its original selection until #100 connects the isolated environments from #91. The contract performs no publication, model calls or service administration. Discovery itself executes candidate code. Run it only on a trusted revision or inside the isolated test environment.
+
+## Reproduce or update
+
+Use the [locked offline tools](quality.md), a bundled desktop and an unprivileged Linux test environment with no accounts. Use an empty temporary home, private build directories and the [native prerequisites](linux.md). From a clean committed checkout, run for example
+
+```sh
+node scripts/feature-tests.mjs --local desktop
+node scripts/feature-tests.mjs --local service 'test/github#'
+node --test scripts/feature-tests.test.mjs
+```
+
+The optional last argument selects whole shards by literal identity substring or SHA-256 prefix. A zero match stops. A failure prints a 16-digit replay prefix for the focused command. Local reports are marked LOCAL. They cannot satisfy a service Attempt. Private evidence is a new mode-0600 JSON file in the temporary directory. Remove it after inspection. In Developer, scratch disappears with the Command. The service retains the bounded summary against the Attempt.
+
+For review, `node scripts/feature-tests.mjs --list` prints the path to a private JSON inventory. An optional comma-separated group list limits discovery. This is the only mode that exports raw registered test **names**, which can be untrusted. It never exports test diagnostics. Compare it to [the reviewed minimum](../scripts/test-inventory.json).
+
+```sh
+current=$(node scripts/feature-tests.mjs --list) || exit 1
+diff -u scripts/test-inventory.json "$current"
+sha256sum "$current"
+```
+
+Review the diff before updating. New cases run immediately. To protect them against later removal, include the new inventory and its SHA-256 in the same review. For intentional removals or renames, explain the replacement assertions, update the inventory, update AG_TEST_INVENTORY in the single Workflow file and start a fresh Run after review. An active Run retains its original digest. Keep AG_TEST_GROUPS in reviewed inventory order. Adding a group also requires a registered adapter and an environment capable of executing it. Discovery must find every minimum identity exactly once.
+
+## Baseline and environments
+
+The baseline at `d8e8927` had 282 service integration cases. Hosted Linux selected 112 from runs, projects, composition, triggers, legacy, approvals and mcp, plus four exact GitHub simulator cases in scripts/check-github. That is 116 of 282. Hosted Linux also ran 15 service binary tests, one API test, desktop, quality, delivery and the Python simulator checks. The in-app Command selected just the delivery file and seven desktop files. #90 adds the service correlation regression and the evidence contract suite.
+
+| Group | Cases | Limit (s) | Discovery and environment |
+| --- | ---: | ---: | --- |
+| delivery | 30 | 120 | Node test modules outside desktop except quality, including 13 original delivery assertions and 17 contract checks. The latter need Python, offline Cargo and Git. |
+| desktop | 87 | 120 | Seven Node TypeScript files, including Vite, JSDOM and mocked IPC. Use the locked desktop install. |
+| python | 12 | 60 | Python unittest discovery under scripts and service/tests. Three simulator evidence tests and nine workspace_artifacts cleanup tests. |
+| quality | 32 | 900 | Node quality tests including imported desktop and Rust registrations. Needs the full offline quality toolchain. |
+| api | 1 | 900 | Cargo shared client and replies. The first Rust group covers the offline build for all three Rust groups. |
+| service | 287 | 1200 | 15 binary and 272 ordinary integration cases. Needs private IPC, loopback, scripted providers, local Git and nested Linux isolation. Includes the full GitHub simulator. |
+| sdk | 7 | 3600 | Five commands/quality_sdk and two github/implement opt-ins. Requires disposable AGENT_GRAPH_QUALITY_SDK, SDK copies and the same Linux facilities as service. |
+| canvas | 1 | 300 | scripts/canvas_interactions.mjs, Firefox Marionette with private profile and loopback preview. |
+| installed | 1 | 900 | scripts/smoke.sh, staged release binaries, test client, WebKitWebDriver, Xvfb, private bus, installed service and scripted Watch. |
+| benchmark | 1 | 300 | scripts/smoke.sh --benchmark, same installation plus stable process counters and exclusive measurement time. |
+
+Limits are ceilings per invocation, including discovery. An outer Command may stop sooner. The SDK and installed suites require a proven isolated environment before Workflow execution. Run SDK tests serially. Keep the two delivery SDK exercises outside their own recursive verification path. Never supply Host accounts or fall back to Full access. The local runner supplies no containment for untrusted code. It bounds each process to 4 MiB combined output, kills the process group on timeout or interruption, and removes per-group scratch. The Host owns detached-process cleanup, network isolation, SDK integrity and disposal of candidate build outputs.
+
+- Node 22.24.0 has no list mode. Tracked `.test` and `.spec` modules with JS or TS suffixes are imported separately with a registration-only node:test hook. This expands computed names and imported helpers. Execution uses the real Node test runner in a separate process per file and checks file and final summaries. Use named top-level tests. Unsupported DSLs, ambiguous duplicates, missing file summaries, skip, todo and cancellations stop. Python uses the same unittest loader in two processes.
+- Cargo metadata and locked, offline, all-feature test artifacts identify each binary. The runner lists tests and ignores with libtest and lists doctests via Cargo. At this baseline the API library and doctests, MCP binary and both desktop binaries contain no tests. New tests there join api or service. Only exact offline names run. An unknown ignored case stops. The seven SDK cases run explicitly with `--ignored --exact`. The five quality cases cover cold/warm success, ESLint, Clippy, missing tools and cleanup. The two delivery cases cover repair and invalid evidence. Ordinary counterparts include commands#host_sdk_builds_offline_with_dependencies_without_home_or_host_cache, the quality group and github#implement route tests. These counterparts never excuse missing SDK results.
+- Four ignored agent tests alone require account access. live_readiness corresponds to readiness_separates_installation_account_and_exact_model_efforts, live_codex to tools_only_touch_private_workspace_and_resume_is_explicit, live_claude to claude_controls and live_agy to agy_controls. Offline scripted CLIs cannot verify live subscriptions.
+- Installed and canvas scripts expose program-level completion markers. Each is one assertion suite. The screenshot generator produces design references without comparison. The reboot script requires a separately installed disposable VM and a real reboot. Neither is a substitute for the automated assertions below.
+
+## Linux acceptance map
+
+The table assigns checks to [A01–A13](acceptance.md). Live results remain separate. Names before # identify Rust integration targets in service. Python functions are part of installed unless otherwise indicated.
+
+| ID | Offline assertion and environment | Coverage boundary |
+| --- | --- | --- |
+| A01 | command_steps.disconnected_implementation reconnects after a private writer finishes and compares MCP and desktop history. | Partial. A shell substitutes for paid implementation. |
+| A02 | mcp_smoke.check_mcp compares saved definitions across clients. mcp#validation_requires_authoring_and_identifies_bad_references_without_writing rejects invalid edits. | Full offline |
+| A03 | repair#duplicate_exports_require_a_passing_rebuild_and_two_new_approvals requires a corrected commit and fresh verdicts. | Partial. Scripted provider decisions. |
+| A04 | github#delivery::issue_to_pr_retests_and_reviews_a_ci_fix_then_verifies_only_the_merge and github#merge_refuses_stale_unknown_pending_failed_and_unreviewed_revisions check merge and deployment identity. | Partial. Real GitHub writes and deployments are live only. |
+| A05 | reviews#moving_candidate_during_review_blocks_approval_and_new_head_needs_fresh_sessions and review_inspector.exercise_reviews check stale verdicts and individual evidence. | Full offline review rules |
+| A06 | composition#inline_loop_repeats_by_route_and_fallback_then_later_steps_read_the_final_pass and composition#inline_loop_limit_pauses_for_extension_fails_or_takes_its_fallback check results and exhaustion. | Full offline |
+| A07 | approvals#approval_tracks_execution_across_file_edits_and_uses_only_the_reviewed_snapshot and composition#a_body_gate_asks_on_every_pass_under_one_execution_review check snapshot and decision scope. | Full offline |
+| A08 | commands#developer_compiles_tests_and_commits_privately_with_no_network_or_delivery_secrets and approvals#independent_grants_scope_reads_controls_and_decisions_to_a_workflow check sandbox and grant boundaries. | Full offline on a sandbox-capable Linux guest |
+| A09 | recovery#lost_write_response_reuses_confirmed_result_even_after_second_crash and scripts#restart_after_accepted_write_only_checks_status_and_pauses_on_wrong_revision check reconciliation. | Partial. VM reboot and systemd linger are live only. |
+| A10 | agents#writers::restart_retains_interrupted_writer_and_retries_only_unfinished_work and runs#parallel::cap_and_join_survive_restarts_and_reverse_completion check isolation, restart and concurrency. | Full offline |
+| A11 | triggers#incoming_triggers_obey_every_policy_while_a_matching_run_awaits_approval and github#repository_trigger_obeys_every_policy_while_a_matching_run_awaits_approval exercise overlap. | Full offline with simulated repository events |
+| A12 | monitor.exercise_terminal and replay.exercise_replay check failure text, historical visibility and reconnect. | Full offline with scripted Watch |
+| A13 | github#a_rate_limited_write_waits_for_reset_and_renews_the_gate, github#github_read_pauses_for_sign_in_then_observes_server_reset and replay.notifications exercise recovery and alerts. | Partial. Provider accounts and graphical notification shell are live only. |
+
+## Command interface for suite authors
+
+The intended entry point is `node scripts/feature-tests.mjs` without arguments inside the isolated Command. Use Node 22.24.0. Provide AG_HEAD from the implementation result and AG_TEST_GROUPS and AG_TEST_INVENTORY from the frozen definition. The opt-in literal AG_TEST_CONTEXT=service-v1 asks the service to substitute a JSON object with the root Snapshot's Workflow revision, Run ID, current Iteration and Attempt numbers and Step ID. For Implement feature this is Step test in a single Loop. Compare with Run history and the Command's callPath. The value grants no authority.
+
+1. Register a group's time ceiling and adapter in [suites.mjs](../scripts/feature-tests/suites.mjs). Each call to `discover(group, command)` returns shards. Each shard has nonempty unique string `ids` and an async `run(command)` returning one `[id, status]` per case. The statuses are passed, failed, skipped and ignored. Keep generated case names deterministic and include any replay seed in the identity. Use the same names for discovery and execution.
+2. Use `await command(argv, allowedExitCodes = [0], cwd)` for bounded subprocesses. It returns stdout privately. Do not print raw output. Parse a positive terminal result and assert counts. For a confirmed failure allow exit 1 or libtest's 101 and return failed rows. Throw on setup, ambiguity or malformed results. Script completion markers alone certify only the listed positive paths. Exit without a trusted negative result stops for inspection.
+3. The CLI compares each shard before combining it. It hashes identities, saves the report once and re-reads it. [verify](../scripts/feature-tests/contract.mjs) takes a caller-owned `{context, nonce, expected}` and the exact compact JSON report string. Context includes the candidate head. Nonce is a fresh UUID. Expected maps each required group to its discovered SHA-256 identities. Never derive these inputs from the submitted report. Compare every group and all six identity sets. Duplicate keys or rows, skips, ignores, incomplete summaries, conflicts, mismatched bindings and interrupted processes cannot pass.
+4. Only exit 0 with a verified complete report means success. Exit 42 means complete evidence of product failure. Supply **only** the REPAIR line(s) to the existing repair feedback. Exit 78 means setup or invalid evidence. Any other exit, timeout, missing report or signal must stop. Require the Verified SHA-256 to match the private file in the same Command, before sandbox teardown. Check the recorded context, frozen group set, successful clean-checkout guards and the exact Command exit. Never accept a LOCAL or list result. Keep successful group summaries in Run history.
+
+The runner checks clean Git status including untracked files and the reported SHA before testing and after each group even on errors. These checks cannot see transient edits restored between observations or all ignored or hidden files. The frozen group set and inventory digest catch accidental removals. Candidate code can still change discovery, tests, assertions, tools and the runner together. A fresh nonce detects accidental reuse. Candidate code can still fabricate results. Review those changes against the exact commit. No report proves its own integrity or establishes the isolation boundary.
