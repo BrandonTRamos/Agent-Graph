@@ -57,7 +57,7 @@ export async function nodeSuite(files, command) {
 
 // These are stateful journeys. A failure ends the journey, so inventory one
 // composite case per process and require its ordered checkpoints on success.
-const checkpoints = {
+export const checkpoints = {
   installed: [
     "production",
     "ready",
@@ -137,8 +137,10 @@ export async function discover(group, command, head) {
             if (
               end === "Journey assertion failed" &&
               seen.length >= (group === "installed" ? 2 : 1)
-            )
+            ) {
+              this.interaction = steps[seen.length] ?? "teardown";
               return [[id, "failed"]];
+            }
             if (seen.length !== steps.length) throw Error();
           }
           if (end !== marker) throw Error();

@@ -87,6 +87,7 @@ async function check(name, minimum) {
     for (const shard of shards) {
       exit = null;
       const rows = await shard.run(command);
+      if (shard.interaction) result.interaction = shard.interaction;
       if (shard.coverage) Object.assign(result.coverage ??= {}, shard.coverage);
       for (const [id, status] of rows) {
         if (!["passed", "failed", "ignored", "skipped"].includes(status))
@@ -264,6 +265,7 @@ for (const group of report.groups) {
     console.log(
       "REPAIR",
       group.name,
+      ...(group.interaction ? ["interaction=" + group.interaction] : []),
       "replay=" + replay,
       "node scripts/feature-tests.mjs --local",
       group.name,

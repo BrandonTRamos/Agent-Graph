@@ -74,7 +74,12 @@ for (const g of report.groups) {
     }
   } else if (g.failed.length) {
     const id = g.failed[0].slice(0,16);
-    console.log("REPAIR", g.name, "replay=" + id, "node scripts/feature-tests.mjs --local", g.name, id);
+    const detail = [];
+    if (g.interaction !== undefined) {
+      ok(["installed", "canvas"].includes(g.name) && /^[a-z]{1,24}$/.test(g.interaction));
+      detail.push("interaction=" + g.interaction);
+    }
+    console.log("REPAIR", g.name, ...detail, "replay=" + id, "node scripts/feature-tests.mjs --local", g.name, id);
   }
 }
 console.log("Verified", hash);

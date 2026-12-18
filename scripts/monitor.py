@@ -357,12 +357,24 @@ async def exercise_interventions(app, ws, runs):
         dict(kind="stepSucceeded", attempt=2),
     ]
     events = [dict(seq=305+i, at=START, runId=191, stepId="Write", **e) for i, e in enumerate(history)]
-    await ws.send(json.dumps(dict(cursor=311, runs=runs, events=events)))
+    paused = dict(write, attempts=[write["attempts"][0], dict(
+        number=2, status="running", startedAt=START, recovery=unknown, error="Outcome unknown")])
+    before = [dict(runs[0], status="paused", steps=[paused]), *runs[1:]]
+    await ws.send(json.dumps(dict(cursor=308, runs=before, events=events[:4])))
     await asyncio.to_thread(app.expect, "Write recovery")
     app.click("Write recovery")
     app.click("Replay")
-    for _ in range(3):
-        app.click("Previous event")
+    app.expect("4 / 4", "Attempt 2")
+    app.click("Attempt 1")
+    app.expect("Sign in again", "Authentication failed")
+    await ws.send(json.dumps(dict(cursor=311, runs=runs, events=events[4:])))
+    await asyncio.to_thread(app.expect, "4 / 7", "Sign in again", "Authentication failed")
+    assert app.evaluate("""
+        return document.querySelector('aside .identity button[aria-pressed=true]').innerText
+            === 'Attempt 1'
+    """)
+    assert "confirmed-write" not in app.text()
+    app.click("Attempt 2")
     pane = "return document.querySelector('aside .identity').innerText"
     app.expect("Inspect the remote outcome", "Outcome unknown")
     assert "Paused" in app.evaluate(pane), app.text()
