@@ -141,14 +141,19 @@ def verify_cache(paths, evidence):
 def verify_dist(paths, evidence):
     # Legacy Vite outputs have no service manifest. Require the precise set
     # and sizes printed by the successful, pinned build, and its ctime window.
-    reported = dict(re.findall(r'^dist/(index\.html|assets/[\w-]+-[\w-]{8}\.(?:js|css))\s+([\d.]+) kB',
-                               evidence['report'], re.M))
+    # Vite uses English numeric grouping. Accept only complete groups of
+    # three digits and keep the hash suffix requirement for emitted assets.
+    asset = r'assets/[\w-]+-[\w-]{8}\.(?:js|css|png|jpe?g|gif|svg|webp|avif|ico|woff2?|ttf|otf)'
+    size_kb = r'(?:[0-9]{1,3}(?:,[0-9]{3})+|[0-9]+)(?:\.[0-9]{1,2})?'
+    rows = re.findall(rf'^dist/(index\.html|{asset})[ \t]+({size_kb}) kB\b', evidence['report'], re.M)
+    reported = dict(rows)
+    require(len(rows) == len(reported))
     require('index.html' in reported and len(reported) > 1)
     require(paths == {Path('desktop/dist') / name for name in reported})
     for name, size in reported.items():
         path = Path('desktop/dist') / name
         require(generated(path, [evidence['build']]))
-        require(abs(len(regular(path)) - float(size) * 1000) <= 5.01)
+        require(abs(len(regular(path)) - float(size.replace(',', '')) * 1000) <= 5.01)
 
 
 def verify(evidence):

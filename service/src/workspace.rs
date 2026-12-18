@@ -319,6 +319,9 @@ impl Workspace {
         head: &str,
         service: &Service,
     ) -> Option<&'static str> {
+        if matches!(run.status, Status::Failed | Status::Cancelled) {
+            return Some("Ignored files retained. Save any work you need outside the Workspace, remove only disposable files, then inspect again.");
+        }
         if !self.sandbox_git || self.mode != WorkspaceMode::Isolated || self.recovered
             || parent.is_some_and(|p| p.recovered || p.mode != WorkspaceMode::Isolated)
             || run.status != Status::Succeeded
@@ -421,17 +424,8 @@ impl Workspace {
         }
         let tree = crate::execution::inspect_tree(self, blocked.is_none())
             .map_err(|error| if automatic { error.context(DeferSweep) } else { error })?;
-        if blocked.is_none() {
-            blocked = match tree.as_str() {
-                "timeout" => Some("Workspace Git inspection timed out"),
-                "changes" => Some("Uncommitted changes"),
-                "index" => Some("Hidden index changes or submodules"),
-                "unreachable" => Some("Unreachable work remains in Git"),
-                "ignored" => self.ignored_blocker(run, parent, head, service),
-                "clean" => None,
-                _ => Some("Unknown Git inspection result"),
-            };
-        }
+        let files = inspect_files(&tree, blocked, || self.ignored_blocker(run, parent, head, service));
+        blocked = files.blocked;
         if blocked.is_none() && (self.git_busy()?
             || self.git(&["rev-parse", "--verify", "HEAD^{commit}"])? != head
             || self.git(&["symbolic-ref", "--short", "HEAD"])? != self.branch
@@ -443,13 +437,66 @@ impl Workspace {
             return Err(anyhow::Error::msg(reason).context(DeferSweep));
         }
         let generated = tree == "ignored" && blocked.is_none();
-        let dirty = matches!(tree.as_str(), "changes" | "index") || tree == "ignored" && !generated;
-        result["dirty"] = json!(dirty);
+        result["dirty"] = json!(!files.clean && !generated);
         result["generated"] = json!(generated);
+        if let Some(error) = files.error {
+            result["inspectionError"] = json!(error);
+        }
         result["blocked"] = json!(blocked);
         result["retainUntil"] = json!(self.retain_until(run));
         Ok(result)
     }
+}
+
+struct FileInspection {
+    clean: bool,
+    blocked: Option<&'static str>,
+    error: Option<&'static str>,
+}
+
+// Keep a prior blocker (such as an unmerged commit) visible even if the
+// probe failed. Only a positive status can establish that files are clean.
+fn inspect_files(
+    tree: &str,
+    prior: Option<&'static str>,
+    verify_ignored: impl FnOnce() -> Option<&'static str>,
+) -> FileInspection {
+    let mut error = None;
+    let blocked = match tree {
+        "clean" => prior,
+        "unreachable" => prior.or(Some("Unreachable work remains in Git")),
+        "changes" => prior.or(Some("Uncommitted changes")),
+        "index" => prior.or(Some("Hidden index changes or submodules")),
+        "ignored" => prior.or_else(verify_ignored),
+        _ => {
+            error = Some(if tree == "timeout" {
+                "Workspace Git inspection timed out"
+            } else {
+                "Unknown Git inspection result"
+            });
+            prior.or(error)
+        }
+    };
+    FileInspection { clean: matches!(tree, "clean" | "unreachable"), blocked, error }
+}
+
+#[test]
+fn incomplete_inspection_never_reports_clean_files() {
+    for status in ["timeout", "unexpected"] {
+        for prior in [None, Some("Commit unmerged")] {
+            let files = inspect_files(status, prior, || panic!("unexpected artifact check"));
+            assert!(!files.clean);
+            assert!(files.error.is_some());
+            assert_eq!(files.blocked, prior.or(files.error));
+            if status == "timeout" {
+                assert_eq!(files.error, Some("Workspace Git inspection timed out"));
+            }
+        }
+    }
+    let files = inspect_files("ignored", Some("Commit unmerged"), || panic!("unmerged"));
+    assert!(!files.clean && files.error.is_none());
+    let files = inspect_files("unreachable", None, || unreachable!());
+    assert!(files.clean && files.blocked.is_some());
 }
 
 // Only expensive failures after the merge check cause backoff. A delay
@@ -568,8 +615,13 @@ impl Service {
         let mut children: Vec<_> = run.all_parallel_workspaces().into_iter().map(|w| w.clone()).collect();
         let ws = run.workspace.as_ref().context("Run has no Workspace")?;
         let clean = matches!(op, Operation::CleanWorkspace { .. });
-        if ws.cleaned && clean {
+        // A Parallel copy may have committed its cleanup while the parent
+        // awaited merge. Retry committed removals before checking the journal.
+        // Automatic sweeps already do this once for the whole batch.
+        if clean && !automatic {
             self.reclaim_storage();
+        }
+        if ws.cleaned && clean {
             return Ok(json!({"run":run}));
         }
         if automatic {

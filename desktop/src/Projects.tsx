@@ -29,6 +29,7 @@ export interface Project {
 }
 interface Inspection {
   dirty: boolean;
+  inspectionError?: string;
   head: string | null;
   branch: string | null;
   retainUntil: number | null;
@@ -491,8 +492,15 @@ export function WorkspacePanel({
                 {info.head && (
                   <>
                     {info.head.slice(0, 12)} ·{" "}
-                    {info.dirty ? "Uncommitted changes" : "Clean files"} ·{" "}
+                    {info.inspectionError
+                      ? "File status unknown"
+                      : info.dirty
+                        ? "Uncommitted changes"
+                        : "Clean files"} ·{" "}
                   </>
+                )}
+                {info.inspectionError && info.inspectionError !== info.blocked && (
+                  <>{info.inspectionError} · </>
                 )}
                 {info.blocked ?? "Eligible for cleanup"}
               </p>

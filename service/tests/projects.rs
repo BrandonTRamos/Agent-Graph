@@ -940,6 +940,41 @@ async fn disposable_outputs_require_separate_safe_roots_on_developer_commands() 
     let valid = definition(command("developer", json!(["out", "out-other", "web/dist"])));
     let reply = request(&state, json!({"op":"validateWorkflow","source":source,"definition":valid})).await;
     assert_eq!(reply["valid"], true, "{reply}");
+    // Repeated roots refresh a single manifest entry, even in a Loop.
+    // A text prefix ending inside a path component is not an ancestor.
+    for in_loop in [false, true] {
+        for (index, (first, second, allowed)) in [
+            ("target", "target/npm-cache", false),
+            ("target/npm-cache", "target", false),
+            ("target", "target/npm-cache/logs", false),
+            ("target/npm-cache", "target/npm-cache", true),
+            ("target", "target-other/web", true),
+        ].into_iter().enumerate() {
+            let mut build = command("developer", json!([first]));
+            let mut refresh = command("developer", json!([second]));
+            refresh["id"] = json!("refresh");
+            if in_loop {
+                refresh = json!({"id":"passes","loop":{"maxIterations":2,"steps":[refresh]}});
+            }
+            build["next"] = json!([{"to":refresh["id"]}]);
+            let mut def = definition(build);
+            def["steps"].as_array_mut().unwrap().push(refresh);
+            let mut file = source.clone();
+            file["file"] = json!(format!("outputs-{in_loop}-{index}.workflow.json"));
+            for op in ["validateWorkflow", "saveWorkflow"] {
+                let reply = request(&state, json!({"op":op,"source":file,"definition":def})).await;
+                if !allowed {
+                    let error = reply["error"].as_str().unwrap_or_default();
+                    assert!(error.contains("inside") && error.contains("build") && error.contains("refresh"),
+                        "{op} {first} {second} {reply}");
+                } else if op == "validateWorkflow" {
+                    assert_eq!(reply["valid"], true, "{reply}");
+                } else {
+                    assert!(reply["revision"].is_string(), "{reply}");
+                }
+            }
+        }
+    }
     let mut invalid = vec![command("readOnly", json!(["out"]))];
     for roots in [json!(["."]), json!([".."]), json!([".git"]), json!(["src/../out"]),
         json!(["dir/.git/objects"]), json!(["out/sub", "out"]), json!(["out", "out/sub"])] {

@@ -1178,6 +1178,10 @@ async fn sdk_matches_cannot_override_failed_cancelled_or_recovered_retention() {
         });
         let info = request(&f.state, json!({"op":"inspectWorkspace","id":id})).await;
         assert_eq!(info["generated"], case == "succeeded", "{case} {info}");
+        if matches!(case, "failed" | "cancelled") {
+            let reason = info["blocked"].as_str().unwrap();
+            assert!(reason.contains("remove only disposable files"), "{case} {info}");
+        }
         let result = request(&f.state, json!({"op":"cleanWorkspace","id":id})).await;
         if case == "succeeded" {
             assert_eq!(result["run"]["workspace"]["cleaned"], true, "{result}");

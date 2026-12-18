@@ -68,6 +68,51 @@ async fn writers_commit_in_private_parallel_branches_and_publish_a_tested_merge(
     assert_eq!(fs::read_dir(sessions).unwrap().count(), 0);
 }
 
+#[tokio::test]
+async fn manual_cleanup_retries_committed_parallel_removal_before_checking_the_parent() {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+
+    let f = Fixture::new(false).await;
+    let write = "echo done > {{ branch.id }}; git add .; git commit -m {{ branch.id }}";
+    f.run(json!([batch(write, write, "cat left right"), after("cat left right")])).await;
+    let run = settled(&f).await;
+    assert_eq!(run["status"], "succeeded", "{run}");
+    let parent = path(&run["workspace"]);
+    let child = path(&run["steps"][0]["parallel"]["branches"][0]["workspace"]);
+    let inode = child.metadata().unwrap().ino();
+
+    // Git can still read the tracked source. The service can park and commit
+    // the child, but cannot unlink src/test.c until write access is restored.
+    let src = child.join("src");
+    let permissions = src.metadata().unwrap().permissions();
+    fs::set_permissions(&src, fs::Permissions::from_mode(0o500)).unwrap();
+    let clean = json!({"op":"cleanWorkspace","id":run["id"]});
+    let mut first = connect(&f.state, clean.clone()).await;
+    let reply = live_receive(&mut first).await;
+    assert!(reply["error"].as_str().unwrap().contains("unmerged"), "{reply}");
+    assert!(!child.exists() && parent.exists());
+    let pending = request(&f.state, json!({"op":"inspectWorkspace","id":run["id"]})).await;
+    assert_eq!(pending.get("head"), Some(&Value::Null));
+    assert!(pending["blocked"].as_str().unwrap().contains("Parallel Workspace cleanup pending"));
+    let parked = fs::read_dir(child.parent().unwrap()).unwrap()
+        .map(|entry| entry.unwrap())
+        .find(|entry| entry.metadata().unwrap().ino() == inode)
+        .unwrap().path();
+    assert!(parked.join("src/test.c").is_file());
+    fs::set_permissions(parked.join("src"), permissions).unwrap();
+
+    // The retry must finish the committed deletion immediately, but the
+    // parent still has to pass its own merge check.
+    let retry = request(&f.state, clean.clone()).await;
+    assert!(retry["error"].as_str().unwrap().contains("unmerged"), "{retry}");
+    assert!(!parked.exists() && parent.join("left").is_file());
+    git(f.repo.path(), &["fetch", parent.to_str().unwrap(), "HEAD"]);
+    git(f.repo.path(), &["merge", "--ff-only", "FETCH_HEAD"]);
+    let done = request(&f.state, clean).await;
+    assert_eq!(done["run"]["workspace"]["cleaned"], true, "{done}");
+    assert!(!parent.exists());
+}
+
 const CONFLICT: &str = "echo {{ branch.id }} > src/test.c; git commit -am {{ branch.id }}";
 async fn settled(f: &Fixture) -> Value {
     let mut watch = f.watch().await;

@@ -182,6 +182,30 @@ class Cleanup(unittest.TestCase):
         path.write_text(path.read_text() + 'user data')
         self.assertFalse(self.verified())
 
+    def test_dist_checks_grouped_sizes_and_hashed_media(self):
+        start = time.time_ns() // 1_000_000
+        time.sleep(.02)
+        dist = Path('desktop/dist')
+        assets = dist / 'assets'
+        assets.mkdir(parents=True)
+        (dist / 'index.html').write_text('index.html')
+        (assets / 'bundle-01234567.js').write_bytes(b'x' * 1234560)
+        (assets / 'icon-01234567.png').write_bytes(b'y' * 500)
+        (assets / 'font-01234567.woff2').write_bytes(b'z' * 200)
+        report = ('dist/index.html 0.01 kB\n'
+                  'dist/assets/bundle-01234567.js  1,234.56 kB\n'
+                  'dist/assets/icon-01234567.png   0.50 kB\n'
+                  'dist/assets/font-01234567.woff2 0.20 kB')
+        self.evidence.update(build=[start, time.time_ns() // 1_000_000], report=report)
+        self.assertTrue(self.verified())
+        for invalid in ['12,34.56', '1,234.58', '1,234.567', '1,,234.56']:
+            self.evidence['report'] = report.replace('1,234.56', invalid)
+            self.assertFalse(self.verified(), invalid)
+        self.evidence['report'] = report.splitlines()[0] + '\n' + report
+        self.assertFalse(self.verified())
+        self.evidence['report'] = report.rsplit('\n', 1)[0]
+        self.assertFalse(self.verified())
+
     def test_dist_requires_report_and_unchanged_files(self):
         start = time.time_ns() // 1_000_000
         time.sleep(.02)
