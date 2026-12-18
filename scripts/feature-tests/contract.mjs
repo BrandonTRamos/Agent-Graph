@@ -1,3 +1,4 @@
+import { verifiedStress } from "./stress.mjs";
 import { isDeepStrictEqual as equal } from "node:util";
 import { verifiedCoverage } from "./decisions.mjs";
 import { checkpoints, groups } from "./suites.mjs";
@@ -74,6 +75,7 @@ export function verify({ context, nonce, expected, campaigns }, bytes) {
         g.signal !== null
       )
         return 78;
+      if (g.name === "stress" && !verifiedStress(g, context.head)) return 78;
       if (g.name === "decisions" && !verifiedCoverage(g)) return 78;
       if (g.failed.length && Object.hasOwn(checkpoints, g.name)) {
         if (![...checkpoints[g.name], "teardown"].includes(g.interaction))
