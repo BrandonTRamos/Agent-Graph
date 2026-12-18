@@ -202,6 +202,8 @@ test("paths say what they wait for, and their first lines light", () => {
       "Waiting for base · deployment verified",
     );
     assert.equal(v.cards["batch:base:verify"].status, "failed");
+    // A failure is said in words, not by color alone.
+    assert.match(v.cards["batch:base:verify"].note, /^Failed/);
     assert.ok(v.hot.includes("batch>batch:other:produce"));
     assert.ok(v.hot.includes("batch>batch:queued:produce"));
     assert.ok(!lit(v).includes("batch>batch:child:produce"));
