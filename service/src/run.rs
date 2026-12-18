@@ -364,10 +364,8 @@ impl Run {
         actor: &crate::authority::Actor,
     ) -> Result<Vec<Value>, &'static str> {
         use super::Operation;
-        if self.caller().is_some() {
-            return Err(
-                "This Run calls another Workflow, which Agent Graph no longer runs. Inspect it or start a new Run.",
-            );
+        if let Some(refusal) = self.refusal() {
+            return Err(refusal);
         }
         if let Operation::ExtendLoop {
             decision,
@@ -613,6 +611,13 @@ impl Run {
     // The Step that calls another Workflow, in a Run stored before ADR 0025.
     fn caller(&self) -> Option<&str> {
         crate::workflow::caller(&self.snapshot.as_ref()?.definition["steps"])
+    }
+
+    // Why no action is taken on such a Run.
+    pub(crate) fn refusal(&self) -> Option<&'static str> {
+        self.caller().map(|_| {
+            "This Run calls another Workflow, which Agent Graph no longer runs. Inspect it or start a new Run."
+        })
     }
 
     // Such a Run cannot continue. Fail it once, before any queued work, timer

@@ -159,6 +159,10 @@ impl Store {
             return Ok(json!({"error":"Unknown Run"}));
         };
         let mut run: Run = serde_json::from_str(&data)?;
+        // Refused before the checkout is inspected: nothing of this Run runs again.
+        if let Some(refusal) = run.refusal() {
+            return Ok(json!({"error":refusal}));
+        }
         if matches!(op, Operation::Retry { .. })
             && let Some(ws) = &run.workspace
         {
