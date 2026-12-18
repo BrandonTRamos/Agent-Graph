@@ -191,11 +191,14 @@ async fn interrupted_create_reconciles_after_restart_and_updates_same_issue() {
     let mut issue = json!({"number":9,"state":"open"});
     let mut f = Fixture::new(move |route, data| match route {
         "POST /repos/test/demo/issues" => {
-            count.fetch_add(1, Ordering::SeqCst);
-            issue["title"] = data["title"].clone();
-            issue["body"] = data["body"].clone();
-            tx.send(()).unwrap();
-            wait.recv().unwrap();
+            // Only the first POST is held for the crash. A repeated POST
+            // must fail the write count, not hang waiting for another release.
+            if count.fetch_add(1, Ordering::SeqCst) == 0 {
+                issue["title"] = data["title"].clone();
+                issue["body"] = data["body"].clone();
+                tx.send(()).unwrap();
+                wait.recv().unwrap();
+            }
             None
         }
         s if s.starts_with("GET /repos/test/demo/issues?") => ok(json!([issue])),
@@ -222,7 +225,12 @@ async fn interrupted_create_reconciles_after_restart_and_updates_same_issue() {
     f._service = launch_test(&f.state);
     let run = f.done().await;
     assert_eq!(run["status"], "succeeded", "{run}");
+    assert_eq!(run["steps"][0]["attempts"].as_array().unwrap().len(), 1);
+    assert_eq!(run["steps"][0]["attempts"][0]["outputs"]["issue"], 9);
     assert_eq!(run["steps"][1]["attempts"][0]["outputs"]["title"], "Fixed");
+    drop(f._service);
+    f._service = launch_test(&f.state);
+    assert_eq!(f.done().await, run);
     assert_eq!(writes.load(Ordering::SeqCst), 1);
 }
 const HEAD: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";

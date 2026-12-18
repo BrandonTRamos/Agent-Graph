@@ -114,6 +114,13 @@ const probes = {
     ["--test", "reviews"],
     "moving_candidate_during_review_blocks_approval_and_new_head_needs_fresh_sessions",
   ],
+  "service-duplicate": [
+    "service/src/github/mod.rs",
+    'journal.begin("create")?',
+    'journal.begin("create").is_ok()',
+    ["--test", "github"],
+    "interrupted_create_reconciles_after_restart_and_updates_same_issue",
+  ],
   approval: [
     "service/src/approval.rs",
     "strip_steps(body);",
