@@ -20,7 +20,7 @@ Run this command after each edit.
 scripts/quality
 ```
 
-The command checks the current working tree, including new files under `desktop/src`. It leaves edits and the Git index in place. Strict TypeScript checks use the compiler from the desktop lockfile and write no build output. A clean report identifies the commit. A report marked `local modifications` includes edits beyond that commit. Rerun after committing or changing files.
+The command checks the current working tree. Desktop checks discover tracked files and new, non-ignored regular files. TypeScript also resolves explicitly listed inputs and imports. It leaves edits and the Git index in place. Strict TypeScript checks use the compiler from the desktop lockfile and write no build output. A clean report identifies the commit. A report marked `local modifications` includes edits beyond that commit. Rerun after committing or changing files.
 
 ## Rust checks
 
@@ -28,7 +28,7 @@ Rustfmt checks every tracked or new, non-ignored Rust file with edition 2024, in
 
 Clippy runs offline with `--locked --workspace --all-targets --all-features -- -D warnings`. This includes the desktop automation binary, service, shared API and tests. A pass requires a completed Cargo build report and a compiler artifact for each target in Cargo metadata. Failure counts describe the selected targets. The check can stop before compiling them all.
 
-Tauri generates schemas and expects frontend assets during compilation. Quality copies current Rust workspace inputs to a private directory under `target/quality` (or `CARGO_TARGET_DIR`), supplies an empty asset directory there and removes the copy after checking. Cargo keeps its compilation cache. Existing `desktop/dist` and `desktop/src-tauri/gen` stay untouched. CI builds the actual frontend and native client separately.
+Tauri generates schemas and expects frontend assets during compilation. Locally, quality copies current Rust workspace inputs to a private directory under `target/quality` (or `CARGO_TARGET_DIR`), supplies an empty asset directory there and removes the copy after checking. Cargo keeps its compilation cache. Existing `desktop/dist` and `desktop/src-tauri/gen` stay untouched. CI builds the actual frontend and native client separately.
 
 The shared API crate forbids unsafe code and denies `clippy::unwrap_used`. Use safe operations such as `slice.get(index)`, match missing values or propagate errors with `?`. The regression test in `cargo test --locked -p agent-graph-api --test replies` verifies an invalid bearer token returns a header error before opening a socket.
 
@@ -44,7 +44,9 @@ At `84edcc9` a fresh Linux clone without `dist`, `gen` or a Cargo target cache p
 
 - Exit 0 means all checks passed and the private report was saved.
 - `FAIL` gives the first finding and preserves the check's exit status. For example, `export const count: number = null;` in `desktop/src/demo.ts` reports `desktop/src/demo.ts:1:14 TS2322` and exits 2. Change the value to a number such as `7` and rerun `scripts/quality`.
-- `SETUP` means the run could not certify the checkout. Follow the remedy and rerun. Setup failures detected by the command use 78. Missing Node exits 127. A failed tool retains its status, including 128 plus the signal number for interruptions. Require a successful exit even if an earlier check printed a pass.
+- `SETUP` means the run could not certify the checkout. Follow the remedy and rerun. Setup failures detected by the command use 78. Missing Node exits 127. A Node version other than 22.24.0 stops before loading the checks and exits 78. A failed tool retains its status, including 128 plus the signal number for interruptions. Require a successful exit even if an earlier check printed a pass.
+
+If HEAD or the reported Git status changes during a check, the command discards the results and reports a Git setup problem. It keeps a failing tool’s status. Git status cannot detect every edit to an already modified file. Avoid concurrent edits.
 
 The `Evidence` line points to a new mode-0600 text file under the temporary directory. It includes additional findings from the failing check. The command omits raw compiler messages and replaces unsafe paths with `[source]`. To inspect full diagnostics privately, run `desktop/node_modules/.bin/tsc -p desktop --noEmit`. Delete temporary reports when finished. No run reads earlier reports.
 
@@ -221,7 +223,7 @@ for i in $(seq 10); do
 done
 ```
 
-Require five quick tests, one repair test and all ten stop tests, without retries. Each stop test runs four fresh Projects. The repair test commits both variants from `service/tests/fixtures/delivery-quality.json`. Agent Graph Linux runs that pair through its existing `node --test scripts/quality.test.mjs` step against a disposable copy of the proposed revision. Compare the rule, location, remedy, check counts and statuses. Expect different fixture commit IDs and temporary paths. Hosted checks and the simulator publish no artifacts or releases.
+Require five quick tests, one repair test and all ten stop tests, without retries. Each stop test runs four fresh Projects. The scripted implementer runs `scripts/quality-offline` before staging each edit and verifies that no persistent Cargo cache appeared. The repair test commits both variants from `service/tests/fixtures/delivery-quality.json`. Agent Graph Linux runs that pair through its existing `node --test scripts/quality.test.mjs` step against a disposable copy of the proposed revision. Compare the rule, location, remedy, check counts and statuses. Expect different fixture commit IDs and temporary paths. Hosted checks and the simulator publish no artifacts or releases.
 
 ### Workflow measurements on 2026-12-18
 
@@ -239,3 +241,13 @@ The local fixture pair took 34.55 seconds. A shallow clone with Actions variable
 | HEAD moved during ESLint | 10 | 25.953 (19.703–28.643) | 2 | 1 |
 
 An earlier development test stopped after the dirty case. Rebuilding the running test executable concurrently removed the path needed to stage its desktop peer (`service/tests/common/mod.rs`, hard link failed with ENOENT). The changed-HEAD case never started in that test. For the recorded series, the test executable was built once and held at a fixed path. Five independent test processes ran at a time with concurrent builds. All 40 isolated cases stopped on their first pass without review, publication, timeout or retry. The interrupted Command reported the original status 143. The missing-tool Command requested SDK restaging.
+
+### Implementation precheck regression, 2026-12-18
+
+With the original scripts at `670a32e`, the scripted precheck reached a simulated merge but inspection blocked cleanup. Cargo had reused files that predated the Command. The Host could not verify full replacement.
+
+With the verified SDK and the repair fixture based on `9ec301e`, the same Workflow returned `999bcae` for correction with exit 42. Only `635d105` reached both simulated reviewers, publication and merge. Workspace inspection and cleanup succeeded. A separate stop test exercised missing Clippy, interruption, a dirty checkout and a changed HEAD once each. All stopped before review or publication.
+
+All five restricted SDK tests passed. The failed precheck returned 101 and left only the two prepared drafts under `target/`, including the one inside `target/quality/`. The successful cold and warm Commands recorded both output fingerprints and retained the unrelated draft. The Host cleanup rules stayed unchanged.
+
+At `0b03035`, ten independent local command tests each created an untracked file and moved HEAD in separate failing ESLint checks. Each discarded the stale finding, reported a Git setup problem and preserved exit 1.
