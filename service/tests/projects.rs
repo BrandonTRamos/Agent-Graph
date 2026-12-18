@@ -961,3 +961,33 @@ async fn disposable_outputs_require_separate_safe_roots_on_developer_commands() 
         }
     }
 }
+
+#[tokio::test]
+async fn retry_waits_for_concurrent_inspection_of_a_retained_checkout() {
+    let state = TempDir::new().unwrap();
+    let service = launch(&state);
+    let repo = repo();
+    let project = register(&state, &repo).await;
+    let run = &request(&state, start(&project)).await["run"];
+    let work = path(&run["workspace"]);
+    fs::write(work.join("draft"), "keep").unwrap();
+    let cancelled = action(&state, run, "cancel").await;
+    assert_eq!(cancelled["run"]["status"], "cancelled");
+    drop(service);
+
+    // Make one retry request while the startup sweep and manual inspections
+    // can overlap. Transient lock contention must not become a retry error.
+    let _restart = launch(&state);
+    let mut first = connect(&state, json!({"op":"inspectWorkspace","id":run["id"]})).await;
+    let (one, two, retry) = tokio::join!(
+        receive(&mut first),
+        action(&state, run, "inspectWorkspace"),
+        action(&state, run, "retry"),
+    );
+    for inspection in [one, two] {
+        assert_eq!(inspection["dirty"], true, "{inspection}");
+    }
+    assert_eq!(retry["run"]["status"], "running", "{retry}");
+    assert_eq!(retry["run"]["workspace"], run["workspace"]);
+    assert_eq!(fs::read_to_string(work.join("draft")).unwrap(), "keep");
+}

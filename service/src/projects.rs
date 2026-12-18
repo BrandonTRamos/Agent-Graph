@@ -176,9 +176,6 @@ impl Service {
                     |store, workspace| store.start(seconds, Some(workspace)),
                 )
             }
-            Operation::InspectWorkspace { id }
-            | Operation::RecoverWorkspace { id }
-            | Operation::CleanWorkspace { id } => self.workspace_action(id, op),
             _ => anyhow::bail!("Operation unavailable in this context"),
         }
     }

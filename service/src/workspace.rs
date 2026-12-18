@@ -529,9 +529,12 @@ impl Service {
                    AND json_extract(state,'$.workspace.cleaned')=0
                    AND json_extract(state,'$.workspace.recovered')=0
                    AND json_extract(state,'$.finishedAt') IS NOT NULL
-                   AND json_extract(state,'$.status') IN ('cancelled','failed','succeeded') ORDER BY id"
+                   AND (json_extract(state,'$.status')='succeeded' OR
+                       (json_extract(state,'$.status') IN ('cancelled','failed') AND
+                        json_extract(state,'$.finishedAt') + json_extract(state,'$.workspace.retentionDays') * 86400000 <= ?))
+                 ORDER BY id"
             )?;
-            query.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
+            query.query_map([crate::now()], |row| Ok((row.get(0)?, row.get(1)?)))?
                 .collect::<Result<Vec<(i64, i64)>, _>>()?
         };
         sweep.delays.retain(|key, _| candidates.binary_search(key).is_ok());
@@ -539,7 +542,9 @@ impl Service {
             if !sweep.due(key, Instant::now()) {
                 continue;
             }
-            match self.apply_workspace_action(id, Operation::CleanWorkspace { id }, true) {
+            let lock = self.workspace_lock(id);
+            let guard = lock.lock().unwrap();
+            match self.apply_workspace_action(id, Operation::CleanWorkspace { id }, true, &guard) {
                 Err(error) if error.is::<DeferSweep>() => sweep.defer(key, Instant::now()),
                 result => {
                     sweep.delays.remove(&key);
@@ -552,13 +557,13 @@ impl Service {
         Ok(())
     }
 
-    pub fn workspace_action(&self, id: i64, op: Operation) -> Result<Value> {
-        self.apply_workspace_action(id, op, false)
-    }
-
-    fn apply_workspace_action(&self, id: i64, op: Operation, automatic: bool) -> Result<Value> {
-        let lock = self.workspace_lock(id);
-        let _guard = lock.lock().unwrap();
+    pub(crate) fn apply_workspace_action(
+        &self,
+        id: i64,
+        op: Operation,
+        automatic: bool,
+        _guard: &std::sync::MutexGuard<'_, ()>,
+    ) -> Result<Value> {
         let mut run = self.store.lock().unwrap().load_run(id)?;
         let mut children: Vec<_> = run.all_parallel_workspaces().into_iter().map(|w| w.clone()).collect();
         let ws = run.workspace.as_ref().context("Run has no Workspace")?;
