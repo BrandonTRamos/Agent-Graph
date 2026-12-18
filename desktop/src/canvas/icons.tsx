@@ -99,3 +99,36 @@ export function Return({ size = 12 }: { size?: number }) {
     </svg>
   );
 }
+
+// Run status marks, drawn like docs/design/step-inspector.html.
+const marks: Record<string, string> = {
+  succeeded: "M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0 M8 12l3 3 5-6",
+  running: "M12 3a9 9 0 1 1-9 9 M3.6 9l.3-.8 M6 5.5l.6-.5 M12 8v4l3 2",
+  waiting: "M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0",
+  failed: "M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0 M9 9l6 6 M15 9l-6 6",
+  cancelled: "M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0 M9 9l6 6 M15 9l-6 6",
+  skipped: "M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0 M8 12h8",
+  restricted: "M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0 M8 12h8",
+  paused: "M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0 M10 9v6 M14 9v6",
+  returned: "M4 5v6h6 M4 11a8 8 0 1 1 1 6",
+};
+
+export function StatusMark({ mark }: { mark: string }) {
+  return (
+    <svg
+      className="cv-mark"
+      data-mark={mark}
+      width={17}
+      height={17}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={1.8}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d={marks[mark] ?? marks.waiting} />
+    </svg>
+  );
+}

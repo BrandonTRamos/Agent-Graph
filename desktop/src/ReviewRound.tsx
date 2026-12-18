@@ -1,131 +1,39 @@
 import { useState } from "react";
 import type { Activity, Run } from "./service";
-import { type Session, SessionControls } from "./Session";
-import { evidence, redact, restricted, type Visibility } from "./evidence";
+import { SessionControls } from "./Session";
+import { evidence, redact } from "./evidence";
 import { Recovery, Time } from "./presentation";
+import { progress, project, reviews, verdict, type Round } from "./review";
 import "./reviews.css";
 
-type Report = Visibility & {
-  verdict: "approve" | "requestChanges";
-  rationale: string;
-};
-type Reviewer = Visibility & {
-  id: string;
-  area: string;
-  provider: string;
-  model: string;
-  effort: string;
-  prompt?: string;
-  session?: Session;
-  report?: Report;
-  error?: string;
-};
-type Round = Visibility & {
-  repository: string;
-  strategy: string;
-  head: string;
-  base: string;
-  diff: string;
-  reviewers: Reviewer[];
-};
-
-// Reconstruct from this Attempt's visible event prefix only. The live
-// snapshot may already contain the next verdict or a later Loop Iteration.
-export function reviews(stream: Activity[]) {
-  return stream.filter(
-    (e) =>
-      e.kind === "reviewStarted" &&
-      !restricted(e) &&
-      e.data &&
-      !restricted(e.data as Round),
-  );
-}
-function project(start: Activity, stream: Activity[]) {
-  const round = start.data as Round;
-  const path = JSON.stringify(start.callPath);
-  const events = stream.filter(
-    (e) =>
-      e.seq > start.seq &&
-      e.attempt === start.attempt &&
-      e.stepId === start.stepId &&
-      !restricted(e) &&
-      JSON.stringify(e.callPath) === path,
-  );
-  const result = events.find((e) => e.kind === "reviewFinished")?.result as
-    Report | undefined;
-  const rows = round.reviewers.flatMap((row, i) => {
-    if (restricted(row)) return [];
-    const reviewer = { ...row };
-    const timeline = events.filter((e) => e.reviewerIndex === i);
-    for (const e of timeline) {
-      if (!e.data || restricted(e.data as Visibility)) continue;
-      if (e.kind === "reviewerStarted" || e.kind === "reviewerFinished")
-        Object.assign(reviewer, e.data);
-      if (["sessionBusy", "sessionStarted", "sessionWaiting"].includes(e.kind))
-        reviewer.session = e.data as Session;
-      if (e.kind === "sessionAction") reviewer.session = undefined;
-    }
-    const last = timeline.at(-1);
-    const detail = last?.data as
-      | (Visibility & { text?: string; command?: string; request?: string })
-      | undefined;
-    const action =
-      detail && !restricted(detail)
-        ? (detail.text ?? detail.command ?? detail.request)
-        : undefined;
-    const report =
-      reviewer.report && !restricted(reviewer.report)
-        ? reviewer.report
-        : undefined;
-    return [{ ...reviewer, report, timeline, last, action }];
-  });
-  return {
-    round,
-    rows,
-    recovery: events.find((e) => e.recovery)?.recovery,
-    result: result && !restricted(result) ? result : undefined,
-  };
-}
-function verdict(report?: Report) {
-  return report?.verdict === "approve"
-    ? "Approved"
-    : report?.verdict === "requestChanges"
-      ? "Changes requested"
-      : "Pending";
-}
-export function ReviewGraph({ stream }: { stream: Activity[] }) {
-  const start = reviews(stream).at(-1);
-  if (!start) return null;
-  const { rows } = project(start, stream);
-  return (
-    <div className="review-graph" aria-label="Reviewers">
-      {rows.map((row) => (
-        <div key={row.id}>
-          <strong>{redact(row.id)}</strong>
-          <small>{redact(row.area)}</small>
-          <small>{verdict(row.report)}</small>
-        </div>
-      ))}
-    </div>
-  );
-}
-
+// The combined Review Round, or one reviewer's session and evidence. A
+// reviewer card on the canvas chooses the reviewer through `reviewer`.
 export function ReviewRound({
   stream,
   run,
   live,
+  reviewer,
+  onReviewer,
 }: {
   stream: Activity[];
   run: Run;
   live: boolean;
+  reviewer?: number;
+  onReviewer?: (index?: number) => void;
 }) {
   const starts = reviews(stream);
   const [selected, select] = useState<number>();
-  const [name, inspect] = useState<string>();
+  const [name, setName] = useState<number>();
+  const chosen = onReviewer ? reviewer : name;
+  const inspect = onReviewer ?? setName;
   const [tab, show] = useState("Timeline");
   const start = starts.find((e) => e.seq === selected) ?? starts.at(-1)!;
-  const { round, rows, result, recovery } = project(start, stream);
-  const row = rows.find((r) => r.id === name);
+  const projection = project(start, stream);
+  const { round, rows, result, recovery } = projection;
+  const running = rows.filter(
+    (r) => progress(r, projection.finished) === "Running",
+  ).length;
+  const row = rows.find((r) => r.index === chosen);
   const count = rows.filter((r) => r.report).length;
   const judge = round.reviewers.length === 3;
   const sequential = round.strategy.startsWith("sequential");
@@ -167,7 +75,15 @@ export function ReviewRound({
               ? "Sequential review"
               : "Parallel review"}
         </h2>
-        <span className="count">{verdict(row ? row.report : result)}</span>
+        <span className="count">
+          {row
+            ? progress(row, projection.finished)
+            : result
+              ? verdict(result)
+              : running
+                ? running + " running"
+                : "Waiting"}
+        </span>
       </div>
       <small title={round.base + " → " + round.head}>
         Commit {round.head.slice(0, 7)} · Round {starts.indexOf(start) + 1} ·
@@ -239,13 +155,15 @@ export function ReviewRound({
             className="review-card"
             onClick={() => {
               select(start.seq);
-              inspect(r.id);
+              inspect(r.index);
               show("Timeline");
             }}
           >
             <span className="row">
               <strong className="copy">{redact(r.id)}</strong>
-              <span className={r.report?.verdict}>{verdict(r.report)} ›</span>
+              <span className={r.report?.verdict}>
+                {progress(r, projection.finished)} ›
+              </span>
             </span>
             <small>
               {redact([r.area, r.provider, r.model, r.effort].join(" · "))}

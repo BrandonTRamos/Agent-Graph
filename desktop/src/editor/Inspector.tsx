@@ -8,28 +8,31 @@ import { useState } from "react";
 import { Trash2 } from "lucide-react";
 import { StepSymbol } from "./symbols";
 import { editMetadata } from "./definition";
-import { classifyStepKind } from "../stepMeta";
 import reviewContract from "../../../service/src/run/review.contract.json";
 import type { Definition, Step } from "./definition";
 import { Expression, Fields, Mapping, variables } from "./Fields";
 import type { Variable } from "./Fields";
 import { KindSymbol } from "./symbols";
-import { modelName, providerName } from "../canvas/presentation";
+import { iconOf, modelName, providerName } from "../canvas/presentation";
 import { reviewerIcon, strategyNames } from "./Reviewer";
 import { fitReviewers, newReviewer, reviewerCount } from "./reviewers";
 
-const kindLabels = {
-  loop: "Loop",
-  review: "Review",
+const kindLabels: Record<string, string> = {
+  decision: "Review",
+  codex: "Agent",
+  claude: "Agent",
+  agy: "Agent",
   agent: "Agent",
   github: "GitHub",
-  deployment: "Deployment",
-  typescript: "TypeScript",
+  deploy: "Deployment",
+  script: "TypeScript",
   command: "Command",
   parallel: "Parallel",
   wait: "Wait",
   data: "Data",
-} as const;
+};
+const kindLabel = (step: Step) =>
+  step.loop ? "Loop" : kindLabels[iconOf(step)];
 
 export function Inspector({
   source,
@@ -67,7 +70,7 @@ export function Inspector({
       <div className="ed-row">
         <StepSymbol step={step} />
         <div>
-          <b>{kindLabels[classifyStepKind(step)]} Step</b>
+          <b>{kindLabel(step)} Step</b>
           <small>{path ? path.where : step.id}</small>
         </div>
         <button aria-label="Remove Step" onClick={remove}>

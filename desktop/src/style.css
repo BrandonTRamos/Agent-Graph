@@ -303,22 +303,6 @@ footer,
   display: flex;
   flex-direction: column;
 }
-.step {
-  position: relative;
-  width: 100%;
-  margin: auto;
-  min-height: 54px;
-  border: 1px solid #363842;
-  border-radius: 10px;
-  padding: 7px 10px;
-  background: #1d1f26;
-  box-shadow: 0 4px 10px #07081136;
-}
-.step[aria-current="true"] {
-  border-color: #aa90ff;
-  box-shadow: 0 0 0 3px #9884f626;
-  background: #242135;
-}
 .identity,
 .next,
 .content {
@@ -485,10 +469,6 @@ header select {
     display: none;
   }
 }
-.step small {
-  display: block;
-  font-size: 11px;
-}
 .tabs {
   padding-block: 0;
   gap: 16px;
@@ -517,44 +497,6 @@ article {
   text-transform: none;
   letter-spacing: normal;
   font-size: 12px;
-}
-.canvas .react-flow {
-  background: transparent;
-  flex: 1;
-}
-.canvas .react-flow__handle {
-  opacity: 0;
-}
-.canvas .react-flow__node-step {
-  pointer-events: all !important;
-}
-.step small,
-.step b {
-  display: block;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.parallel .step {
-  display: block;
-  padding: 10px;
-}
-.parallel .symbol {
-  display: none;
-}
-.parallel .step b {
-  color: var(--violet);
-}
-.parallel:nth-child(odd) .step b {
-  color: var(--orange);
-}
-.parallel .step small {
-  margin: 3px 0;
-}
-.step:has(.waiting),
-.step:has(.skipped) {
-  border-style: dashed;
-  color: var(--sub);
 }
 .divider {
   cursor: col-resize;
@@ -630,7 +572,4 @@ header .workflow select {
   header > select {
     max-width: 115px;
   }
-}
-.canvas .react-flow__viewport {
-  will-change: transform;
 }

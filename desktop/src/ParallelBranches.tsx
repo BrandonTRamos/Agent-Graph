@@ -62,9 +62,12 @@ function action(branch: Branch, status: Run["status"]) {
 export function ParallelBranches({
   batch,
   status,
+  open,
 }: {
   batch: Batch;
   status: Run["status"];
+  // A path card on the canvas opens its branch.
+  open?: string;
 }) {
   const join = batch.integration;
   return (
@@ -102,7 +105,7 @@ export function ParallelBranches({
       {batch.branches
         .filter((b) => !restricted(b))
         .map((branch) => (
-          <details key={branch.id}>
+          <details key={branch.id} open={branch.id === open || undefined}>
             <summary>
               <Status value={branch.status} />
               <b>{redact(branch.id)}</b>

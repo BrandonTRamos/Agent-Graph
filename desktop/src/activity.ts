@@ -103,15 +103,3 @@ export function categoryOf(e: Activity): Category | undefined {
       return key as Category;
   }
 }
-
-export function pausesRun(e: Activity) {
-  return (
-    [
-      "approvalRequested",
-      "paused",
-      "integrationPaused",
-      "deploymentUnknown",
-      "interventionRequired",
-    ].includes(e.kind) || e.outcome === "pause"
-  );
-}

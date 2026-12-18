@@ -98,6 +98,9 @@ const START_GAP = 35;
 const RAIL_GAP = 18;
 const MAX_WIDTH = 360;
 
+// A Run status mark and the gap before it.
+const STATUS_CHROME = 17 + 10;
+
 // Approximate advance widths of Arial and Liberation Sans, the fonts the
 // desktop falls back to, in thousandths of an em for ASCII 32 to 126. The
 // margin covers WebKitGTK, which sets the same text a few percent wider
@@ -130,8 +133,9 @@ export function textWidth(text: string, size: number, bold = false) {
   return (units / 1000) * size * 1.15;
 }
 
-// The text column of a card: padding, icon, gap and border around it.
-const CARD_CHROME = 12 * 2 + 31 + 10 + 2;
+// The text column of a card: padding, icon, gap and border around it, and
+// room for the Run status mark, so Edit and Run draw the same widths.
+const CARD_CHROME = 12 * 2 + 31 + 10 + 2 + STATUS_CHROME;
 const APPROVAL_CHROME = 22;
 export const TITLE_SIZE = 13;
 export const SUBTITLE_SIZE = 11;
@@ -141,6 +145,11 @@ const LABEL_SIZE = 10.5;
 export function textSpace(card: Pick<Card, "width" | "approval" | "role">) {
   if (card.role === "start") return card.width - 24 - 16 - 7 - 2;
   return card.width - CARD_CHROME - (card.approval ? APPROVAL_CHROME : 0);
+}
+
+// A Loop tag: its icon, padding and border around the text.
+export function tagWidth(text: string) {
+  return Math.ceil(textWidth(text, TAG_SIZE) + 14 + 16 + 2);
 }
 
 function neededWidth(card: Card) {
@@ -1038,7 +1047,7 @@ function build(definition: Definition, widths: Widths, wide: Set<string>) {
     const body = list(step.loop!.steps ?? [], [...within, step.id], crowded);
     const text =
       (step.name || step.id) + " · " + (step.loop!.maxIterations ?? 5) + "×";
-    const width = Math.ceil(textWidth(text, TAG_SIZE) + 14 + 16 + 2);
+    const width = tagWidth(text);
     const rail = body.right + RAIL_GAP;
     const entry = () =>
       body.entries.reduce((p, q) => (right(q) > right(p) ? q : p));

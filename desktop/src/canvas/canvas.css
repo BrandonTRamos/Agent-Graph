@@ -77,10 +77,20 @@
   stroke: var(--cv-violet);
   stroke-dasharray: 4 4;
 }
+/* Run state, as in docs/design/step-inspector.html: lines between
+   finished cards turn green, the line into a running card flows, and the
+   return a looped pass took brightens. */
+.cv-route.done {
+  stroke: #4c7a6d;
+}
 .cv-route.hot {
-  stroke: var(--cv-mint);
+  stroke: var(--cv-violet);
   stroke-dasharray: 5 4;
   animation: cv-flow 650ms linear infinite;
+}
+.cv-route.taken {
+  stroke: var(--cv-amber);
+  stroke-width: 2;
 }
 @keyframes cv-flow {
   to {
@@ -202,19 +212,6 @@
     0 0 0 3px #aa8cff25,
     0 3px 18px #0003;
   background: linear-gradient(115deg, #2e2841, #201e2c);
-}
-.cv-card[data-state="succeeded"] .cv-body {
-  border-color: #519b85;
-}
-.cv-card[data-state="running"] .cv-body {
-  border-color: var(--cv-mint);
-  box-shadow: 0 0 0 3px #68ddbb26;
-}
-.cv-card[data-state="failed"] .cv-body {
-  border-color: #ff897e;
-}
-.cv-card[data-state="skipped"] .cv-body {
-  opacity: 0.55;
 }
 .cv-stage .cv-card[data-role="start"] .cv-body {
   border-radius: 23px;
@@ -400,4 +397,86 @@
 .cv-stage .cv-zoom .cv-percent {
   padding: 0 6px;
   font-size: 11px;
+}
+
+/* Run state on cards, as in docs/design/step-inspector.html. */
+.cv-run {
+  --cv-ok: #60dbb2;
+  --cv-fail: #ff977e;
+}
+.cv-run .cv-port:not(.side) {
+  display: none;
+}
+.cv-mark {
+  flex: none;
+  color: var(--cv-sub);
+}
+.cv-mark[data-mark="succeeded"] {
+  color: var(--cv-ok);
+}
+.cv-mark[data-mark="running"] {
+  color: var(--cv-violet);
+}
+.cv-mark[data-mark="failed"] {
+  color: var(--cv-fail);
+}
+.cv-mark[data-mark="paused"],
+.cv-mark[data-mark="returned"] {
+  color: var(--cv-amber);
+}
+.cv-stage .cv-card:is([data-state="waiting"], [data-state="skipped"]) .cv-body {
+  border-style: dashed;
+  background: #191a20;
+  box-shadow: none;
+}
+.cv-card:is([data-state="waiting"], [data-state="skipped"]) .cv-copy b {
+  color: var(--cv-sub);
+}
+.cv-card[data-state="skipped"] .cv-body {
+  opacity: 0.6;
+}
+.cv-stage .cv-card[data-state="failed"] .cv-body {
+  border-color: #8e4c45;
+}
+.cv-stage .cv-card[data-state="running"] .cv-body {
+  border-color: #6f5fb3;
+}
+/* A reviewer tells its verdict in words, in its provider's colors. */
+.cv-card[data-role="reviewer"] {
+  --cv-tone: var(--cv-violet);
+  --cv-shade: #242037;
+  --cv-stroke: #836bcf;
+}
+.cv-card[data-role="reviewer"][data-icon="claude"] {
+  --cv-tone: #ffaf80;
+  --cv-shade: #30231f;
+  --cv-stroke: #aa6847;
+}
+.cv-stage .cv-card[data-role="reviewer"][data-state="running"] .cv-body {
+  border-color: var(--cv-stroke);
+  background: var(--cv-shade);
+}
+.cv-card[data-role="reviewer"][data-state="running"] .cv-copy small {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.cv-card[data-role="reviewer"][data-state="running"] .cv-copy small::before {
+  content: "";
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--cv-tone);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--cv-tone) 14%, transparent);
+}
+.cv-card[data-verdict="approve"] .cv-copy small {
+  color: var(--cv-ok);
+}
+.cv-card[data-role="reviewer"][data-verdict="requestChanges"] .cv-copy small {
+  color: var(--cv-fail);
+}
+.cv-stage .cv-tag[data-paused] {
+  border-color: var(--cv-amber);
+  background: #3a2a1e;
 }
