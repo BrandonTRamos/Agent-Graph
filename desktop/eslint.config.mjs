@@ -35,7 +35,7 @@ export default [
         },
         {
           selector:
-            "Identifier[name=/^__TAURI.*__$/], Literal[value=/^__TAURI.*__$/]",
+            "Identifier[name=/^__TAURI.*__$/], Literal[value=/^__TAURI.*__$/], TemplateLiteral[expressions.length=0] > TemplateElement[value.cooked=/^__TAURI.*__$/]",
           message: client,
         },
       ],

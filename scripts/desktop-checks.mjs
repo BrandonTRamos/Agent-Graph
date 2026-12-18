@@ -74,6 +74,8 @@ export function desktopChecks(project) {
         'import { mockIPC } from "@tauri-apps/api/mocks";\nmockIPC(() => ({ runs: [] }));',
       "editor/helper.cjs":
         'module.exports = require("@tauri-apps/api/core").invoke;',
+      "editor/template-global.js":
+        "export const send = window[`__TAURI_INTERNALS__`].invoke;",
       "editor/global.js":
         "export const send = window.__TAURI_INTERNALS__.invoke;",
     };
