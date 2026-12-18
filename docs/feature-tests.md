@@ -159,6 +159,16 @@ cargo test --offline --locked --test github -- \
 - **full** runs the same final four-pass scenario with actual quality, bundle and test Commands. Set `AGENT_GRAPH_DELIVERY_EXERCISE=full` and repeat the Cargo invocation above. The first commit adds a failing Node assertion and the next fixes it. Each later candidate must satisfy the full selection again. Use the external qualification harness for resource measurements, repeated trials and restart exercises.
 - With the selector unset, ordinary service tests exercise fast routing. The reserved Command clears the inherited environment. Nested SDK delivery cases keep the quality, bundle and bounded delivery and desktop checks, so no inner Run can recursively request this campaign.
 
+### Delivery measurements for #100
+
+The external matrix at `9863424` took 398.53 seconds on the shared Linux worker with image and SDK receipt `e2a67c5faee55ab77698063cc9442c7a82fcf82938d0ebc276d8083f4bc4550c`. It exercised 28 reserved Commands. Four batches of four failures covered all 14 groups with two extra delivery failures to exhaust the Loop. Missing, skipped, stale, duplicate, malformed, interrupted, dirty and moved candidates each stopped in one pass. None of those Runs reached a reviewer or wrote to the simulator. The final Run recorded four distinct heads. Its Command times were 8.646, 9.346, 11.337 and 8.752 seconds. The repair feedback was 177 bytes. Only the third and fourth commits published to the simulated PR. Those costs include image checks but use controlled suite results.
+
+The final inventory added a duplicate-minimum regression. In a disposable clone of the implementation at `c374f8c` with only the external lifecycle harness differing, discovery matched all 660 identities byte for byte in 8.786 seconds. Delivery passed 73/73 in 11.577 seconds, desktop 96/96 in 4.678 seconds and the six fast simulated Workflow tests passed in 30.80 seconds. The separate Firefox journey on the same inventory passed in 15.486 seconds.
+
+A separate service exercise used the unmodified launcher, runner and inventory from `c374f8c` with one additional failing Node assertion in disposable commit `76aa08e`. It took 21.084 seconds, including 9.616 seconds for delivery. The Attempt returned 42 with 73/74, a focused replay selector and 13 NOT RUN records. No native release build started. This checks the actual failure path. Full successful runs, cold and warm budgets and repeated benchmark qualification belong to #101.
+
+The lifecycle check now uses the same reserved Command as delivery. The first exercise stalled because the fixture's private readiness text never reached Watch. Emitting the supported START record after acquiring the marker lock fixed the exercise. The rerun rejected missing results in 7.073 seconds, passed 12/12 Python checks in 15.074 seconds including setup, verified concurrent endpoints, cancellation, restart and draft retention, and rejected a missing SDK component in 7.303 seconds.
+
 ## Local verification for #90
 
 On Linux at `39e7c54`, two complete discovery runs with cached tools took 2.50 and 2.34 seconds. Each matched the reviewed 459 entries byte-for-byte. The standalone quality gate passed all five checks in 12.41 seconds. The service validated the shipped Workflow in disposable state.

@@ -189,7 +189,7 @@ tcp.bind(("127.0.0.1", 34567))
 tcp.listen()
 marker = open("/input/README.md")
 fcntl.flock(marker, fcntl.LOCK_EX)
-print("ready", flush=True)
+print("START python", flush=True)
 time.sleep(120)'
 """
     runner = repo / 'scripts/offline/run.sh'
