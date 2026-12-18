@@ -109,9 +109,13 @@ class Gallery:
 
         async with unix_serve(serve, path=path, close_timeout=0.2):
             await asyncio.to_thread(app.launch)
-            await asyncio.to_thread(app.expect, "Scale exercise")
-            await asyncio.to_thread(self.live, app)
-            await asyncio.to_thread(app.close)
+            try:
+                await asyncio.to_thread(app.expect, "Scale exercise")
+                await asyncio.to_thread(self.live, app)
+            finally:
+                # Stop Watch before closing the socket server, including when
+                # a measurement fails and the client would try to reconnect.
+                await asyncio.to_thread(app.close)
 
     def live(self, app):
         viewport(app, DESKTOP)
