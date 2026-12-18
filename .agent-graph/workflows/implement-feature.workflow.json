@@ -98,10 +98,10 @@
       "id": "prepare",
       "name": "Check branch",
       "metadata": {
-        "summary": "Require an isolated run branch and set main as the merge target."
+        "summary": "Require the generated run branch, agent-graph/run- and 16 letters or digits, and set main as the merge target."
       },
       "profile": "readOnly",
-      "script": "export default function prepare({ checkout }) {\n  const [base, branch] = checkout.trim().split(\"\\n\");\n  if (!/^[a-f0-9]{40}$/.test(base) || !/^agent-graph\\/run-[\\w-]+$/.test(branch)) {\n    throw new Error(\"Start with an isolated Workspace from the updated main branch\");\n  }\n  return { base, branch, target: \"main\" };\n}\n",
+      "script": "// A Step cannot see the Workspace mode. The generated branch name is the\n// evidence of an isolated Run; an existing branch with that name would pass.\nexport default function prepare({ checkout }) {\n  const [base, branch] = checkout.trim().split(\"\\n\");\n  if (!/^[a-f0-9]{40}$/.test(base) || !/^agent-graph\\/run-[A-Za-z0-9]{16}$/.test(branch)) {\n    throw new Error(\"Start with an isolated Workspace from the updated main branch\");\n  }\n  return { base, branch, target: \"main\" };\n}\n",
       "typescript": {
         "inputSchema": {
           "type": "object",
@@ -155,9 +155,9 @@
         "steps": [
           {
             "id": "pr",
-            "name": "Find open PR",
+            "name": "Carry PR forward",
             "metadata": {
-              "summary": "Carry the PR and its last published commit into this pass, even when the previous pass stopped before publishing."
+              "summary": "Pass the PR and its last published commit into this pass, even when the previous pass stopped before publishing. Zero means no PR yet."
             },
             "profile": "readOnly",
             "script": "// The PR this Run published most recently. Zero means none yet.\nexport default function pr({ published, publishedHead, kept, keptHead }) {\n  return published ? { pull: published, head: publishedHead } : { pull: kept, head: keptHead };\n}\n",
@@ -196,7 +196,8 @@
               "type": "object",
               "properties": {
                 "pull": {
-                  "type": "integer"
+                  "type": "integer",
+                  "minimum": 0
                 },
                 "head": {
                   "type": "string"
@@ -262,14 +263,14 @@
             "id": "build",
             "name": "Build app",
             "metadata": {
-              "summary": "Confirm the reported commit is new and checked out with a clean tree, then install from the offline cache, type-check the frontend and build the app."
+              "summary": "Stop the Run unless the reported commit is checked out with a clean tree and sits on top of the last candidate. Then install from the offline cache, type-check the frontend and build the app. A build failure takes another pass."
             },
             "profile": "developer",
             "command": {
               "argv": [
                 "sh",
                 "-ec",
-                "test \"$(git rev-parse HEAD)\" = \"$AG_HEAD\" || { echo 'Candidate HEAD changed' >&2; exit 1; }\nstatus=$(git --no-optional-locks status --porcelain)\ntest -z \"$status\" || { echo 'Commit or remove uncommitted changes' >&2; exit 1; }\ntest \"$AG_HEAD\" != \"$AG_BASE\" && test \"$AG_HEAD\" != \"$AG_PREVIOUS\" || { echo 'Expected a new commit' >&2; exit 1; }\nexport MALLOC_ARENA_MAX=2 NODE_OPTIONS=\"--max-old-space-size=4096 --v8-pool-size=2 --disable-wasm-trap-handler\"\nexport LD_LIBRARY_PATH=/sdk/lib\nexport RAYON_NUM_THREADS=2 GOMAXPROCS=2 UV_THREADPOOL_SIZE=2\nmkdir -p target\ncp -R /sdk/agent-graph-npm/. target/npm-cache/\nnpm --prefix desktop ci --offline --cache=\"$PWD/target/npm-cache\" --no-fund --no-audit\nnpm --prefix desktop run build"
+                "# Stop the Run unless HEAD is the reported commit, the tree is clean and the commit is new.\ntest \"$(git rev-parse HEAD)\" = \"$AG_HEAD\" || { echo 'HEAD is not the reported commit' >&2; exit 2; }\nstatus=$(git --no-optional-locks status --porcelain)\ntest -z \"$status\" || { echo 'Commit or remove uncommitted changes' >&2; exit 2; }\nlast=$AG_PREVIOUS\ntest \"$last\" != 0000000000000000000000000000000000000000 || last=$AG_BASE\ntest \"$AG_HEAD\" != \"$last\" && git merge-base --is-ancestor \"$last\" HEAD || { echo 'Commit on top of the last candidate' >&2; exit 2; }\n# Install from the offline cache and build. A failure takes another pass.\nexport MALLOC_ARENA_MAX=2 NODE_OPTIONS=\"--max-old-space-size=4096 --v8-pool-size=2 --disable-wasm-trap-handler\"\nexport LD_LIBRARY_PATH=/sdk/lib\nexport RAYON_NUM_THREADS=2 GOMAXPROCS=2 UV_THREADPOOL_SIZE=2\nmkdir -p target && cp -R /sdk/agent-graph-npm/. target/npm-cache/ &&\n  npm --prefix desktop ci --offline --cache=\"$PWD/target/npm-cache\" --no-fund --no-audit &&\n  npm --prefix desktop run build || exit 1\n"
               ],
               "timeoutSeconds": 1200,
               "resolveEnvironment": true,
@@ -307,12 +308,17 @@
               ],
               "additionalProperties": false
             },
-            "recovery": {
-              "testFailure": {
-                "fallback": "deliver"
-              }
-            },
             "next": [
+              {
+                "to": "deliver",
+                "when": {
+                  "ref": "steps.build.outputs.exitCode",
+                  "equals": 1
+                },
+                "metadata": {
+                  "label": "Build failed"
+                }
+              },
               {
                 "to": "test"
               }
@@ -322,14 +328,14 @@
             "id": "test",
             "name": "Run tests",
             "metadata": {
-              "summary": "Test branch validation, PR updates, retry behavior and the Linux CI requirement. Then confirm the same commit is checked out with a clean tree."
+              "summary": "Test branch validation, PR updates, retry behavior and the Linux CI requirement. A test failure takes another pass. Stop the Run if the tests moved HEAD or left changes."
             },
             "profile": "developer",
             "command": {
               "argv": [
                 "sh",
                 "-ec",
-                "export MALLOC_ARENA_MAX=2 NODE_OPTIONS=\"--max-old-space-size=4096 --v8-pool-size=2 --disable-wasm-trap-handler\"\nexport LD_LIBRARY_PATH=/sdk/lib\nexport RAYON_NUM_THREADS=2 GOMAXPROCS=2 UV_THREADPOOL_SIZE=2\nnode --test scripts/delivery.test.mjs\ntest \"$(git rev-parse HEAD)\" = \"$AG_HEAD\" || { echo 'Candidate HEAD changed' >&2; exit 1; }\nstatus=$(git --no-optional-locks status --porcelain)\ntest -z \"$status\" || { echo 'Commit or remove uncommitted changes' >&2; exit 1; }\n"
+                "export MALLOC_ARENA_MAX=2 NODE_OPTIONS=\"--max-old-space-size=4096 --v8-pool-size=2 --disable-wasm-trap-handler\"\nexport LD_LIBRARY_PATH=/sdk/lib\nexport RAYON_NUM_THREADS=2 GOMAXPROCS=2 UV_THREADPOOL_SIZE=2\nnode --test scripts/delivery.test.mjs || exit 1\n# Stop the Run if the tests moved HEAD or left changes.\ntest \"$(git rev-parse HEAD)\" = \"$AG_HEAD\" || { echo 'HEAD is not the reported commit' >&2; exit 2; }\nstatus=$(git --no-optional-locks status --porcelain)\ntest -z \"$status\" || { echo 'Commit or remove uncommitted changes' >&2; exit 2; }\n"
               ],
               "timeoutSeconds": 1200,
               "resolveEnvironment": true,
@@ -365,12 +371,17 @@
               ],
               "additionalProperties": false
             },
-            "recovery": {
-              "testFailure": {
-                "fallback": "deliver"
-              }
-            },
             "next": [
+              {
+                "to": "deliver",
+                "when": {
+                  "ref": "steps.test.outputs.exitCode",
+                  "equals": 1
+                },
+                "metadata": {
+                  "label": "Tests failed"
+                }
+              },
               {
                 "to": "review"
               }
@@ -518,13 +529,16 @@
             "id": "ci",
             "name": "Check CI",
             "metadata": {
-              "summary": "Wait up to an hour for GitHub checks on the reviewed commit and collect review feedback."
+              "summary": "Wait up to an hour for GitHub checks on the reviewed commit, including a successful Agent Graph Linux run from this repository's Actions, and collect review feedback. Any other result stops the Run."
             },
             "profile": "readOnly",
             "github": {
               "action": "inspectPull",
               "repository": "BrandonTRamos/Agent-Graph",
               "timeoutSeconds": 3600,
+              "requiredChecks": [
+                "Agent Graph Linux"
+              ],
               "pull": "{{ steps.publish.outputs.pull }}",
               "base": "{{ steps.prepare.outputs.base }}",
               "branch": "{{ steps.prepare.outputs.branch }}",
@@ -535,7 +549,8 @@
               "type": "object",
               "properties": {
                 "pull": {
-                  "type": "integer"
+                  "type": "integer",
+                  "minimum": 1
                 },
                 "url": {
                   "type": "string"
@@ -592,41 +607,8 @@
                 "metadata": {
                   "label": "Changes requested"
                 }
-              },
-              {
-                "to": "linux"
               }
             ]
-          },
-          {
-            "id": "linux",
-            "name": "Require Linux CI",
-            "metadata": {
-              "summary": "Require a successful Agent Graph Linux run from this repository's Actions on the reviewed commit."
-            },
-            "profile": "readOnly",
-            "script": "export default function linux({ checks }) {\n  const passed = checks.some((check) =>\n    check.name === \"Agent Graph Linux\" && check.status === \"COMPLETED\" &&\n    check.conclusion === \"SUCCESS\" &&\n    check.detailsUrl?.startsWith(\"https://github.com/BrandonTRamos/Agent-Graph/actions/runs/\"));\n  if (!passed) throw new Error(\"Missing successful Agent Graph Linux CI for the reviewed commit\");\n  return {};\n}\n",
-            "typescript": {
-              "inputSchema": {
-                "type": "object",
-                "properties": {
-                  "checks": {
-                    "type": "array"
-                  }
-                },
-                "required": [
-                  "checks"
-                ]
-              },
-              "inputs": {
-                "checks": "{{ steps.ci.outputs.checks }}"
-              }
-            },
-            "outputs": {
-              "type": "object",
-              "properties": {},
-              "required": []
-            }
           }
         ]
       },
