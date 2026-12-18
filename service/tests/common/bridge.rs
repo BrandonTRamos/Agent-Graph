@@ -19,9 +19,16 @@ impl Client {
     }
 
     pub async fn with_token(state: &TempDir, token: &str) -> Self {
+        Self::spawn(state, Some(token)).await
+    }
+
+    pub async fn spawn(state: &TempDir, token: Option<&str>) -> Self {
         let mut cmd = tokio::process::Command::new(env!("CARGO_BIN_EXE_agent-graph-mcp"));
         cmd.env("XDG_STATE_HOME", state.path())
-            .env("AGENT_GRAPH_TOKEN", token);
+            .env_remove("AGENT_GRAPH_TOKEN");
+        if let Some(token) = token {
+            cmd.env("AGENT_GRAPH_TOKEN", token);
+        }
         Self(
             ().serve(TokioChildProcess::new(cmd).unwrap())
                 .await

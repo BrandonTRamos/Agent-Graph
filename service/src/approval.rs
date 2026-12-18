@@ -214,14 +214,17 @@ impl Authorization {
             pending: None,
         }
     }
-    pub fn new(snapshot: &Snapshot, policy: Policy) -> Self {
+    pub fn new(snapshot: &Snapshot, policy: Policy, actor: &crate::authority::Actor) -> Self {
         let execution = snapshot.execution();
-        let mut changes = vec![];
-        diff("", policy.approved.as_ref(), Some(&execution), &mut changes);
-        let required = match policy.trust {
-            Trust::OnChange => !changes.is_empty(),
-            Trust::EveryRun => true,
-            Trust::Trusted => false,
+        // An agent start leaves the approved revision and Step permissions intact.
+        let changes = if matches!(actor, crate::authority::Actor::Agent(_))
+            || policy.trust == Trust::Trusted
+        {
+            None
+        } else {
+            let mut changes = vec![];
+            diff("", policy.approved.as_ref(), Some(&execution), &mut changes);
+            (policy.trust == Trust::EveryRun || !changes.is_empty()).then_some(changes)
         };
         let revision = revision(execution.to_string().as_bytes());
         Self {
@@ -229,7 +232,7 @@ impl Authorization {
             trust: policy.trust,
             full_access: policy.full_access.as_ref() == Some(&revision),
             revision,
-            changes: required.then_some(changes),
+            changes,
             sequence: 0,
             pending: None,
             gate_passed: false,

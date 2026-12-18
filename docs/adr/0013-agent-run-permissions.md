@@ -1,6 +1,6 @@
 # Separate agent run permissions from human approval
 
-MCP agents have configurable run permissions so a monitoring agent can inspect a run without gaining control over its execution. A human approval gate always requires a person's approval, even when an agent can override outputs or choose a branch.
+Any process running as the service user can start a saved workflow on the private socket without a credential. This includes local MCP agents. An agent start skips start review and leaves the approved revision unchanged. A supplied credential always selects its scoped permissions. Revoking it removes those permissions while the account retains local start access. A human approval gate always requires a person's approval, even when an agent can override outputs or choose a branch.
 
 | Level | Permitted actions |
 | --- | --- |
@@ -16,11 +16,11 @@ The Agent Graph service stores trust levels and agent permissions separately fro
 
 ## Workflow authoring
 
-Workflow authoring permissions are independent of run permissions. An agent can create, edit, inspect, and validate workflows without gaining permission to execute its changes. Execution can be restricted to previously approved versions, so editing a workflow to remove a gate does not authorize the edited version to run.
+Workflow authoring permissions are independent of run permissions. An authoring grant enables creating, editing, inspecting and validating workflows. Since agents can start edited workflows immediately, the service reserves changes to execution and replacement of referenced prompts in gated workflows for the desktop owner. The owner must also control direct filesystem access to workflow files.
 
 ## Workflow trust levels
 
-Only a human can change a workflow's trust level. It governs approval to start a run. Agent permissions and human approval gates within the workflow still apply at every level.
+Only a human can change a workflow's trust level. It governs desktop starts and automatic triggers. Agent permissions and human approval gates within the workflow still apply at every level.
 
 | Trust level | Approval required to start |
 | --- | --- |

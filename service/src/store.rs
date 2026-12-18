@@ -116,7 +116,7 @@ impl Store {
     pub fn start_workflow(
         &mut self,
         snapshot: crate::workflow::Snapshot,
-        actor: &str,
+        actor: &crate::authority::Actor,
         request: Option<i64>,
         workspace: Option<crate::workspace::Workspace>,
     ) -> Result<Value> {
@@ -127,11 +127,11 @@ impl Store {
             );
         }
         let policy = crate::approval::Policy::load(&self.0, &snapshot.key())?;
-        let authorization = crate::approval::Authorization::new(&snapshot, policy);
+        let authorization = crate::approval::Authorization::new(&snapshot, policy, actor);
         self.create(request, |db, id, host, at| {
             let (run, mut events) =
                 Run::workflow(db, id, host, at, snapshot, workspace, authorization);
-            events[0]["actor"] = json!(actor);
+            events[0]["actor"] = json!(actor.label());
             (run, events)
         })
     }
@@ -155,7 +155,7 @@ impl Store {
                 &tx,
                 id,
                 "started",
-                "Inputs validated. Workflow trust applies.",
+                "Inputs validated. Workflow started.",
                 Some(run.id),
             )?;
         }

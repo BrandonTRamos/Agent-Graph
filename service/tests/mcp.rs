@@ -190,8 +190,8 @@ async fn operate_and_observe_share_desktop_history_without_crossing_grants() {
     );
     let started = operator.call("startWorkflow", start(&source)).await;
     let id = started["run"]["id"].as_i64().unwrap();
-    let decision = &started["run"]["authorization"]["pending"];
-    assert_eq!(decision["kind"], "start");
+    assert_eq!(started["run"]["status"], "running");
+    assert!(started["run"]["authorization"]["pending"].is_null());
     let first = observer.call("watch", watch.clone()).await;
     assert_eq!(first["runs"][0], started["run"]);
     assert_eq!(first["events"][0]["actor"], "agent:operate");
@@ -202,7 +202,6 @@ async fn operate_and_observe_share_desktop_history_without_crossing_grants() {
             .unwrap()
             .contains("Operate")
     );
-    request(&state,json!({"op":"decide","id":id,"decision":decision["id"],"approve":true,"reason":"Check history"})).await;
     for (action, status) in [
         ("pause", "paused"),
         ("resume", "running"),
@@ -219,7 +218,7 @@ async fn operate_and_observe_share_desktop_history_without_crossing_grants() {
     let delta = observer
         .call("watch", json!({"after":first["cursor"]}))
         .await;
-    assert_eq!(delta["events"][0]["kind"], "approved");
+    assert_eq!(delta["events"][0]["kind"], "paused");
     let unrelated = request(&state, json!({"op":"start","seconds":60})).await;
     let operator = Client::connect(&state, &source, false, "operate").await;
     assert!(
@@ -413,9 +412,14 @@ async fn combined_grants_cannot_remove_skip_or_satisfy_human_decisions() {
         json!({"op":"setTrust","source":source,"trust":"onChange"}),
     )
     .await;
-    assert!(agent.call("saveWorkflow", edit).await["revision"].is_string());
-    let changed = agent.call("startWorkflow", start(&source)).await;
-    assert_eq!(changed["run"]["authorization"]["pending"]["kind"], "start");
+    assert!(
+        agent.call("saveWorkflow", edit).await["error"]
+            .as_str()
+            .unwrap()
+            .contains("Gate")
+    );
+    let unchanged = agent.call("loadWorkflow", json!({"source":source})).await;
+    assert_eq!(unchanged["revision"], loaded["revision"]);
 }
 
 #[tokio::test]
@@ -596,7 +600,7 @@ async fn named_agent_events_map_into_the_same_group_and_history_is_scoped() {
     let def = json!({"name":"Triage","version":1,"inputs":{"type":"object","properties":{"issue":{"type":"integer"}},"required":["issue"]},
         "triggers":[{"id":"bot","kind":"agent","filter":{"kind":"issue"},"inputs":{"issue":"{{event.number}}"}},{"id":"human","kind":"manual","inputs":{"issue":"{{event.ticket}}"}}],
         "overlap":{"policy":"skip","groupBy":["issue"]},
-        "steps":[{"id":"work","outputs":{"type":"object","properties":{}},"result":{}}]});
+        "steps":[{"id":"work","waitSeconds":120,"outputs":{"type":"object","properties":{}},"result":{}}]});
     let saved = request(
         &state,
         json!({"op":"saveWorkflow","source":source,"definition":def}),
@@ -606,7 +610,7 @@ async fn named_agent_events_map_into_the_same_group_and_history_is_scoped() {
     let agent = Client::connect(&state, &source, true, "operate").await;
     let caller = json!({"source":source,"trigger":"bot","inputs":{"kind":"issue","number":5}});
     let started = agent.call("startWorkflow", caller.clone()).await;
-    assert_eq!(started["run"]["status"], "paused", "{started}");
+    assert_eq!(started["run"]["status"], "running", "{started}");
     assert_eq!(started["run"]["snapshot"]["inputs"]["issue"], 5);
     let manual = request(
         &state,
@@ -736,8 +740,13 @@ async fn observe_lists_only_the_granted_project_and_inspects_only_its_runs() {
     let args = json!({"id":started["run"]["id"]});
     let info = agent.call("inspectWorkspace", args.clone()).await;
     assert_eq!(info["blocked"], "Run still active", "{info}");
-    assert!(agent.call("cleanWorkspace", args).await["error"].is_string());
+    assert!(agent.call("cleanWorkspace", args.clone()).await["error"].is_string());
     assert!(agent.call("inspectWorkspace", json!({"id":999})).await["error"].is_string());
+    let local = Client::spawn(&state, None).await;
+    let run = local.call("startWorkflow", start(&source)).await;
+    assert_eq!(run["run"]["status"], "running", "{run}");
+    assert_eq!(run["run"]["workspace"]["mode"], "isolated");
+    assert!(local.call("inspectWorkspace", args).await["error"].is_string());
 }
 
 #[tokio::test]
@@ -791,4 +800,89 @@ async fn an_inline_loop_round_trips_through_load_validate_and_save() {
         ),
         "{bad}"
     );
+}
+
+#[tokio::test]
+async fn local_bridge_starts_without_a_grant_but_cannot_control_or_edit() {
+    let state = tempfile::tempdir().unwrap();
+    let _service = launch(&state);
+    let mut def = review();
+    def["steps"][0]["waitSeconds"] = json!(120);
+    let source = prepare(&state, def).await;
+    let client = Client::spawn(&state, None).await;
+    let caps = client.call("capabilities", json!({})).await;
+    assert_eq!(caps["localStart"], true);
+    assert_eq!(caps["level"], "none");
+    let tools = client.0.list_all_tools().await.unwrap();
+    assert_eq!(tools.len(), 4);
+    assert!(tools.iter().any(|t| t.name == "startWorkflow"));
+    for (name, args) in [
+        ("watch", json!({"after":0})),
+        ("loadWorkflow", json!({"source":source})),
+        ("cancel", json!({"id":1})),
+        ("startWorkflow", json!({"source":source,"inputs":{}})),
+        (
+            "startWorkflow",
+            json!({"source":source,"revision":"stale","inputs":{"issue":1,"approved":true}}),
+        ),
+    ] {
+        assert!(client.call(name, args).await["error"].is_string(), "{name}");
+    }
+    let started = client.call("startWorkflow", start(&source)).await;
+    assert_eq!(started["run"]["status"], "running", "{started}");
+    assert!(started["run"]["authorization"]["pending"].is_null());
+    let desktop = request(&state, json!({"op":"watch","after":0})).await;
+    assert_eq!(desktop["events"][0]["actor"], "local agent");
+    let mut manual = start(&source);
+    manual["op"] = json!("startWorkflow");
+    let other = request(&state, manual).await;
+    assert_eq!(other["run"]["authorization"]["pending"]["kind"], "start");
+    let bad = Client::with_token(&state, &"a".repeat(64)).await;
+    assert!(
+        bad.call("startWorkflow", start(&source)).await["error"]
+            .as_str()
+            .unwrap()
+            .contains("revoked")
+    );
+}
+
+#[tokio::test]
+async fn local_agent_trigger_keeps_its_identity_across_queue_and_restart() {
+    let state = tempfile::tempdir().unwrap();
+    let service = launch(&state);
+    let source = prepare(&state, json!({
+        "version":1,"name":"Triage","inputs":{"type":"object","properties":{}},
+        "triggers":[{"kind":"agent","id":"bot","inputs":{}},{"kind":"manual","id":"person","inputs":{}}],
+        "overlap":{"policy":"queue"},
+        "steps":[{"id":"work","result":{},"outputs":{"type":"object","properties":{}}}]
+    })).await;
+    let first = request(
+        &state,
+        json!({"op":"startWorkflow","source":source,"inputs":{}}),
+    )
+    .await;
+    let client = Client::spawn(&state, None).await;
+    let call = |id: &str| json!({"source":source,"trigger":id,"inputs":{}});
+    assert!(client.call("startWorkflow", call("person")).await["error"].is_string());
+    let queued = client.call("startWorkflow", call("bot")).await;
+    assert_eq!(queued["request"]["status"], "queued", "{queued}");
+    assert_eq!(queued["request"]["sourceKind"], "agent");
+    drop(service);
+    let _service = launch(&state);
+    request(&state, json!({"op":"cancel","id":first["run"]["id"]})).await;
+    let mut stream = common::connect(&state, json!({"op":"watch","after":0})).await;
+    loop {
+        let frame = common::receive(&mut stream).await;
+        if frame["runs"].as_array().unwrap().len() == 2 {
+            assert_eq!(frame["runs"][0]["status"], "succeeded", "{frame}");
+            assert!(
+                frame["events"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|e| e["runId"] == 2 && e["actor"] == "local agent")
+            );
+            break;
+        }
+    }
 }

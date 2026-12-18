@@ -3,7 +3,7 @@ use serde_json::json;
 use tempfile::TempDir;
 
 // Request 1 is a desktop start held at initial approval. A second request
-// from the selected source must respect that same group and trust policy.
+// from the selected source must respect that same group. Only agent starts skip review.
 pub async fn verify(state: &TempDir, kind: &str, policy: &str) {
     let mut stream = connect(state, json!({"op":"watch","after":0})).await;
     let mut cursor = 0;
@@ -50,7 +50,12 @@ pub async fn verify(state: &TempDir, kind: &str, policy: &str) {
             },
             "{kind} {policy}"
         );
-        assert_eq!(target[0]["authorization"]["pending"]["kind"], "start");
+        if kind == "agent" && matches!(policy, "parallel" | "replace") {
+            assert_eq!(target[0]["status"], "running");
+            assert!(target[0]["authorization"]["pending"].is_null());
+        } else {
+            assert_eq!(target[0]["authorization"]["pending"]["kind"], "start");
+        }
         assert_eq!(
             target.last().unwrap()["status"],
             if policy == "replace" {

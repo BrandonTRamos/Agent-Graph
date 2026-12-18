@@ -65,7 +65,11 @@ impl Store {
     }
 }
 
-use crate::{Operation, authority::Grant, workflow};
+use crate::{
+    Operation,
+    authority::{Actor, Grant},
+    workflow,
+};
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
@@ -98,7 +102,7 @@ fn enqueue(db: &Connection, request: &Request) -> Result<i64> {
         Some("github") => "New GitHub event matched the filter",
         Some("workflow") => "Workflow outcome matched the filter",
         Some("webhook") => "Authenticated delivery matched the filter",
-        Some("agent") => "Agent with Operate access requested a Run",
+        Some("agent") => "Agent requested a Run",
         _ => "Desktop user requested a Run",
     };
     record(db, id, "requested", reason, None)?;
@@ -132,7 +136,7 @@ impl Service {
     pub fn admit(
         &self,
         snapshot: Snapshot,
-        actor: &str,
+        actor: &Actor,
         grant: Option<&Grant>,
         trigger: Option<String>,
         workspace: workflow::WorkspaceChoice,
@@ -150,10 +154,10 @@ impl Service {
             let id = enqueue(
                 &tx,
                 &Request {
-                    info: json!({"trigger":trigger,"source":snapshot.source,"generation":Policy::load(&tx,&snapshot.key())?.generation,"sourceKind":if grant.is_some(){"agent"}else{"manual"}}),
+                    info: json!({"trigger":trigger,"source":snapshot.source,"generation":Policy::load(&tx,&snapshot.key())?.generation,"sourceKind":if matches!(actor,Actor::Agent(_)){"agent"}else{"manual"}}),
                     subscription: None,
                     workspace,
-                    actor: actor.into(),
+                    actor: actor.label().into(),
                     inputs: snapshot.inputs.clone(),
                     revision: Some(snapshot.revision.clone()),
                     digest: grant.map(|g| g.digest.clone()),
@@ -213,6 +217,13 @@ impl Service {
         if let Some(sub) = request.subscription {
             rules::check(self.store.lock().unwrap().db(), sub, &snapshot)?;
         }
+        // Reconstruct the original caller even when draining a queued request
+        // after restart. Automatic subscriptions also have grants.
+        let actor = match request.info["sourceKind"].as_str() {
+            Some("agent") => Actor::Agent(request.actor.clone()),
+            Some("manual") => Actor::Human,
+            _ => Actor::Trigger(request.actor.clone()),
+        };
         // A terminal cancellation removes a Run from the active group, but
         // cannot confirm a mutation. Keep this dependency across restarts.
         let waiting = request.info["verifyRuns"].as_array();
@@ -253,6 +264,14 @@ impl Service {
                 let mut unresolved = false;
                 for &run_id in &active {
                     let mut run = store.load_run(run_id)?;
+                    if matches!(actor, Actor::Agent(_)) {
+                        ensure!(
+                            run.authorization
+                                .as_ref()
+                                .is_some_and(|auth| request.info["generation"] == auth.generation),
+                            "Cannot replace a Run from a previous import"
+                        );
+                    }
                     if let Some(digest) = &request.digest {
                         ensure!(
                             store.grant(digest)?.permits(&run),
@@ -323,7 +342,7 @@ impl Service {
                 // queued until its command claim is gone, including after restart.
                 if store.matching(&snapshot)?.is_empty() {
                     drop(store);
-                    return self.launch(snapshot, &request.actor, Some(id), request.workspace);
+                    return self.launch(snapshot, &actor, Some(id), request.workspace);
                 }
             }
             if !active.is_empty() || !previous.is_empty() {
@@ -346,7 +365,7 @@ impl Service {
                 return Ok(reply);
             }
         }
-        self.launch(snapshot, &request.actor, Some(id), request.workspace)
+        self.launch(snapshot, &actor, Some(id), request.workspace)
     }
 
     fn drain_requests(self: &Arc<Self>) -> Result<()> {

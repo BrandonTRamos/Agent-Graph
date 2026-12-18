@@ -77,6 +77,10 @@ impl Service {
 }
 
 async fn serve(stream: UnixStream, service: Arc<Service>) -> Result<()> {
+    anyhow::ensure!(
+        stream.peer_cred()?.uid() == unsafe { libc::geteuid() },
+        "Local account required"
+    );
     let desktop = service.desktop.matches(&stream);
     let mut token = None;
     let mut ws = accept_hdr_async(stream, |request: &Request, response| {
@@ -92,13 +96,7 @@ async fn serve(stream: UnixStream, service: Arc<Service>) -> Result<()> {
     })
     .await?;
     let request = ws.next().await.context("missing request")??;
-    if !desktop && token.is_none() {
-        ws.send(Message::text(
-            json!({"error":"Desktop or Workflow grant required"}).to_string(),
-        ))
-        .await?;
-        return Ok(());
-    }
+    let local_agent = !desktop && token.is_none();
     let op = match serde_json::from_str(request.to_text()?) {
         Ok(op) => op,
         Err(_) => {
@@ -107,7 +105,9 @@ async fn serve(stream: UnixStream, service: Arc<Service>) -> Result<()> {
             return Ok(());
         }
     };
-    if let Operation::Watch { mut after } = op {
+    if let Operation::Watch { mut after } = op
+        && !local_agent
+    {
         let _viewer = (desktop && token.is_none()).then(|| service.viewers.watch());
         // Subscribe before reading. Notifications are hints; SQLite owns the cursor.
         let mut changes = service.changes.subscribe();
@@ -139,9 +139,15 @@ async fn serve(stream: UnixStream, service: Arc<Service>) -> Result<()> {
         }
     } else {
         let owner = service.clone();
-        let reply = tokio::task::spawn_blocking(move || owner.action(op, token))
-            .await?
-            .unwrap_or_else(|e| json!({"error":format!("{e:#}")}));
+        let reply = tokio::task::spawn_blocking(move || {
+            if local_agent {
+                owner.local_agent_action(op)
+            } else {
+                owner.action(op, token)
+            }
+        })
+        .await?
+        .unwrap_or_else(|e| json!({"error":format!("{e:#}")}));
         if reply.get("request").is_some()
             || reply.get("run").is_some()
             || reply.get("grants").is_some()

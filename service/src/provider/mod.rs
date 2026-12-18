@@ -82,7 +82,7 @@ impl Provider for Codex {
         let installed = self.scripted() || process::binary("codex").is_some();
         let mut ready = json!({"installed":installed,"signedIn":null,"models":[],"actions":[]});
         if !installed {
-            ready["reason"] = json!("Install standalone Codex 0.178.0 in ~/.local/bin");
+            ready["reason"] = json!("Install standalone Codex in ~/.local/bin");
         } else if let Err(e) = Peer::launch(self.scripted(), None)
             .and_then(|mut peer| peer.discover(&mut ready, || Ok(())))
         {
@@ -124,15 +124,11 @@ impl Peer {
     }
     fn discover(&mut self, ready: &mut Value, mut tick: impl FnMut() -> Result<()>) -> Result<()> {
         let hello=self.call("initialize",json!({"clientInfo":{"name":"agent_graph","version":"1"},"capabilities":{"experimentalApi":true}}),&mut tick)?;
-        let version = hello["userAgent"]
-            .as_str()
-            .and_then(|s| s.split_whitespace().next()?.split_once('/'))
-            .context("Unknown Codex protocol")?
-            .1;
-        ready["version"] = json!(version);
-        ensure!(
-            version == "0.178.0",
-            "Unsupported Codex version. Install standalone 0.178.0."
+        ready["version"] = json!(
+            hello["userAgent"]
+                .as_str()
+                .and_then(|s| s.split_whitespace().next()?.split_once('/'))
+                .and_then(|(_, version)| display_version(version))
         );
         self.send(json!({"method":"initialized"}))?;
         let account = self.call("account/read", json!({"refreshToken":false}), &mut tick)?;
@@ -170,6 +166,19 @@ impl Peer {
         ready["profiles"] = json!(["readOnly", "developer"]);
         Ok(())
     }
+}
+
+// Version strings are display metadata only. Do not publish arbitrary
+// controller output when a CLI changes its banner format.
+fn display_version(text: &str) -> Option<&str> {
+    text.split_whitespace().find(|s| {
+        s.len() <= 64
+            && s.trim_start_matches('v')
+                .starts_with(|c: char| c.is_ascii_digit())
+            && s.bytes()
+                .all(|c| c.is_ascii_alphanumeric() || b".+-_".contains(&c))
+            && crate::execution::reject_credentials(&json!(s)).is_ok()
+    })
 }
 
 fn budget(config: &Value) -> (Instant, u64) {
@@ -220,7 +229,9 @@ fn history(host: &dyn Host, resume: Option<&Value>) -> Result<(String, std::path
         crate::random_uuid()?
     };
     ensure!(valid_uuid(&key), "Invalid session history key");
-    let root = agent_graph_api::state_dir()?.canonicalize()?.join("sessions");
+    let root = agent_graph_api::state_dir()?
+        .canonicalize()?
+        .join("sessions");
     fs::create_dir_all(&root)?;
     ensure!(root.canonicalize()? == root, "Session directory replaced");
     let history = root.join(&key);

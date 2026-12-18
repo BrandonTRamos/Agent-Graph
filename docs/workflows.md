@@ -69,11 +69,13 @@ Use the [local WebSocket](linux.md#public-local-protocol). A Global source is `{
 
 ## Trust and agent grants
 
-In **Workflows**, choose **Access** on the Workflow card. You can also expand **Trust and grants** in the input form after choosing **Run**. The service stores settings in private local state keyed by the canonical project directory (or Global scope) and filename. A new source starts with **Approve on change** and no grants. Replacing a definition at the same path is an edit. Use **Reimport Workflow** when bringing a different Workflow to an existing path. Confirming resets trust, remembered authorizations and grants. Creating a new file through the service at a vacated path also resets access. Existing Runs keep their frozen content. New grants cannot access Runs from a prior import.
+Agents on the same Linux account can [start a Workflow over MCP](mcp.md) without a credential. Direct agent starts and named agent Triggers skip start review, including after edits and under **Approve every run**. They leave the approved revision unchanged. Step gates, Full access checks and integration permissions still apply.
+
+The following start policies apply to desktop starts and automatic Triggers. In **Workflows**, choose **Access** on the Workflow card. You can also expand **Trust and grants** in the input form after choosing **Run**. The service stores settings in private local state keyed by the canonical project directory (or Global scope) and filename. A new source starts with **Approve on change** and no grants. Replacing a definition at the same path is an edit. Use **Reimport Workflow** when bringing a different Workflow to an existing path. Confirming resets trust, remembered authorizations and grants. Creating a new file through the service at a vacated path also resets access. Existing Runs keep their frozen content. New grants cannot access Runs from a prior import.
 
 - **Approve on change** compares execution with the last approved revision. The diff includes referenced Prompt and script contents. Names, description, canvas position, layout and presentation metadata are ignored. Inputs are shown for each Run.
 - **Approve every run** asks even when execution is unchanged.
-- **Trusted** skips start review after edits. An authoring agent cannot change execution through the service on a Trusted Workflow containing a gate. Switch to a review policy for those edits.
+- **Trusted** skips start review after edits.
 
 A Step can specify `"approval": "Publish the verified build"`. Only reaching that Step requests a Human Approval Gate. Approval covers the pending Attempt. A retry that would start the Step again needs a fresh decision. The optional `"profile": "fullAccess"` requests separate authorization before starting a Step, even under Trusted. It applies to that Run unless remembered for the exact execution revision. Unrestricted host access can expose credentials and bypass Workflow controls.
 
@@ -83,7 +85,7 @@ Open **Needs attention** or **Inbox** to review a decision. Check the source, St
 
 See [Connect a local MCP client](mcp.md) for setup and capability discovery.
 
-Choose an agent name and grant authoring and Run access separately. Copy the one-time credential to a secure store. Send it in the WebSocket handshake as `Authorization: Bearer <credential>`. Reusing the name rotates the credential. Revocation also closes existing watches. Credentials are scoped to a single Workflow.
+For editing, observation or Run controls, choose an agent name and grant authoring and Run access separately. Only the owner can change execution or replace referenced Prompts through the service on a Workflow containing a gate, under any trust policy. Copy the one-time credential to a secure store. Send it in the WebSocket handshake as `Authorization: Bearer <credential>`. Reusing the name rotates the credential. Revocation also closes existing watches. Credentials are scoped to a single Workflow.
 
 | Grant | Public operations |
 | --- | --- |
@@ -201,7 +203,7 @@ Besides `loop`, the Loop Step holds only `id`, `name`, `position`, `metadata`, `
 
 Step IDs are unique across the whole file, bodies included. Loops may nest, and `loop.*` always refers to the innermost Loop. The nesting limit is 16 levels along any path, counting the root file and each Loop body. A body Step routes only to Steps of the same body or to its Loop's ID. A Step outside a body routes to the Loop, never into it. Validation names the Step for each of these rules.
 
-The file has one execution revision and one start review. Its approval diff includes body Steps, and presentation fields in a body need no review. A Human Approval Gate or Full access request on a body Step asks on every pass that reaches it. A remembered Full access decision still applies.
+The file has one execution revision and at most one start review. Its approval diff includes body Steps, and presentation fields in a body need no review. A Human Approval Gate or Full access request on a body Step asks on every pass that reaches it. A remembered Full access decision still applies.
 
 The service runs each pass as a child keyed by the Loop Step's ID, so `snapshot.children.<loopId>` holds the body and `steps[].iterations[]` holds the passes with their Steps and Attempts. A pass that requested another has `"repeat": true`. The Loop Step's own Attempt returns `{}`. Body events carry a `callPath` naming the same file. The `routed` event that ends a pass has `to` set to the Loop's ID. Each `loopEvaluated` event reports the limit, outcome and reason: "Pass routed back for another", "Pass ended without routing back", or the limit reason. A paused Run exposes `loopPause`. To extend, send `{"op":"extendLoop","id":42,"decision":"42-loop-3","additional":1,"reason":"Verify the repair"}` using the actual Run and pause IDs. Only the desktop or an Override grant for this Run can extend it. The service records the actor, reason and new limit and resumes this Run with the same snapshot. Resume, retry and extension cannot satisfy pending human decisions.
 

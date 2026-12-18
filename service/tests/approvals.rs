@@ -235,7 +235,9 @@ async fn agent(state: &TempDir, token: &str, op: Value) -> Value {
 async fn independent_grants_scope_reads_controls_and_decisions_to_a_workflow() {
     let state = TempDir::new().unwrap();
     let service = launch(&state);
-    create(&state, definition()).await;
+    let mut gated = definition();
+    gated["steps"][0]["approval"] = json!("Publish");
+    create(&state, gated.clone()).await;
     let author = grant(&state, "Editor", true, "none").await;
     let observer = grant(&state, "Reader", false, "observe").await;
     let operator = grant(&state, "Operator", false, "operate").await;
@@ -245,7 +247,7 @@ async fn independent_grants_scope_reads_controls_and_decisions_to_a_workflow() {
     let _service = launch_unprivileged(&state);
     let watch = json!({"op":"watch","after":0});
     let load = json!({"op":"loadWorkflow","source":source()});
-    let validate = json!({"op":"validateWorkflow","source":source(),"definition":definition()});
+    let validate = json!({"op":"validateWorkflow","source":source(),"definition":gated});
     assert_eq!(
         agent(&state, &author, validate.clone()).await,
         json!({"valid":true})
@@ -278,7 +280,10 @@ async fn independent_grants_scope_reads_controls_and_decisions_to_a_workflow() {
         assert!(result["error"].is_string(), "{result}");
     }
     let first = agent(&state, &operator, start()).await;
-    assert_eq!(first["run"]["status"], "paused", "{first}");
+    assert_eq!(
+        first["run"]["authorization"]["pending"]["kind"], "gate",
+        "{first}"
+    );
     for op in [
         decide(&first["run"], true),
         decide(&first["run"], false),
@@ -343,9 +348,9 @@ async fn removing_a_gate_cannot_authorize_the_edited_workflow() {
     let gate = agent(&state, &editor, start()).await;
     assert_eq!(gate["run"]["authorization"]["pending"]["kind"], "gate");
     trust(&state, "onChange").await;
-    assert!(agent(&state, &editor, edit).await["revision"].is_string());
-    let changed = agent(&state, &editor, start()).await;
-    assert_eq!(changed["run"]["authorization"]["pending"]["kind"], "start");
+    assert!(agent(&state, &editor, edit).await["error"].is_string());
+    let unchanged = agent(&state, &editor, start()).await;
+    assert_eq!(unchanged["run"]["authorization"]["pending"]["kind"], "gate");
     assert_eq!(
         request(&state, decide(&gate["run"], false)).await["run"]["status"],
         "failed"
@@ -466,4 +471,44 @@ async fn override_extends_exhausted_loops_but_cannot_remove_or_skip_nested_gates
     .await;
     let remove=agent(&state,&token,json!({"op":"saveWorkflow","source":source(),"revision":loaded["revision"],"definition":definition()})).await;
     assert!(remove["error"].is_string(), "{remove}");
+}
+
+#[tokio::test]
+async fn local_starts_skip_every_run_review_but_never_decide_or_select_a_workspace() {
+    let state = TempDir::new().unwrap();
+    let service = launch(&state);
+    let mut def = definition();
+    def["steps"][0]["approval"] = json!("Publish");
+    def["steps"][0]["profile"] = json!("fullAccess");
+    create(&state, def).await;
+    trust(&state, "everyRun").await;
+    drop(service);
+    let local = launch_unprivileged(&state);
+    let gate = request(&state, start()).await;
+    assert_eq!(
+        gate["run"]["authorization"]["pending"]["kind"], "gate",
+        "{gate}"
+    );
+    let mut custom = start();
+    custom["mode"] = json!("current");
+    for op in [
+        custom,
+        decide(&gate["run"], true),
+        json!({"op":"grant","source":source(),"author":true,"label":"Self","level":"override"}),
+        json!({"op":"setTrust","source":source(),"trust":"trusted"}),
+        json!({"op":"cancel","id":1}),
+        json!({"op":"watch","after":0}),
+    ] {
+        assert!(request(&state, op).await["error"].is_string());
+    }
+    drop(local);
+    let desktop = launch(&state);
+    let full = request(&state, decide(&gate["run"], true)).await;
+    assert_eq!(
+        full["run"]["authorization"]["pending"]["kind"],
+        "fullAccess"
+    );
+    drop(desktop);
+    let _local = launch_unprivileged(&state);
+    assert!(request(&state, decide(&full["run"], true)).await["error"].is_string());
 }
