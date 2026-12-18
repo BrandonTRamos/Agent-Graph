@@ -253,3 +253,33 @@ pub fn credential_pattern(envelope: bool) -> String {
         | -----BEGIN\s+.*PRIVATE\s+KEY-----"#
     )
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+    use tokio_tungstenite::tungstenite::protocol::Role;
+
+    #[tokio::test]
+    async fn replies_distinguish_empty_results_service_errors_and_invalid_json() -> Result<()> {
+        let (client, peer) = UnixStream::pair()?;
+        let mut replies =
+            Replies(WebSocketStream::from_raw_socket(client, Role::Client, None).await);
+        let mut service = WebSocketStream::from_raw_socket(peer, Role::Server, None).await;
+        for data in [r#"{"runs":[]}"#, r#"{"error":"access denied"}"#, "{"] {
+            service.send(Message::text(data)).await?;
+        }
+        assert_eq!(replies.receive().await?, json!({"runs":[]}));
+        assert_eq!(
+            replies
+                .receive()
+                .await
+                .err()
+                .map(|e| e.to_string())
+                .as_deref(),
+            Some("access denied")
+        );
+        assert!(matches!(replies.receive().await, Err(e) if e.is::<serde_json::Error>()));
+        Ok(())
+    }
+}

@@ -281,3 +281,106 @@ test("Inspector opens only canonical, visible Actions runs through the native sh
   ]);
   assert.match(document.body.textContent, /Opened Actions run/);
 });
+
+test("a pinned Attempt survives Watch updates and yields when restricted", async (t) => {
+  const render = mount(t);
+  globalThis.ResizeObserver = class {
+    observe() {}
+    disconnect() {}
+  };
+  const { default: Inspector } = await vite.ssrLoadModule("/src/Inspector.tsx");
+  const frame = (count, hidden = false) =>
+    render(Inspector, {
+      run: {
+        id: 1,
+        status: "running",
+        steps: [
+          {
+            id: "build",
+            host: "local",
+            attempts: Array.from({ length: count }, (_, i) => ({
+              number: i + 1,
+              startedAt: i + 1,
+              finishedAt: i + 2,
+              output: "result-" + (i + 1),
+              status: "failed",
+              sensitive: hidden && !i,
+            })),
+          },
+        ],
+      },
+      events: [],
+      onSelection() {},
+    });
+  await frame(2);
+  const selected = () =>
+    document.querySelector('button[aria-pressed="true"].btn')?.textContent;
+  assert.equal(selected(), "Attempt 2");
+  await act(() =>
+    Array.from(document.querySelectorAll("button"))
+      .find((b) => b.textContent === "Attempt 1")
+      .click(),
+  );
+  await frame(3);
+  assert.equal(selected(), "Attempt 1");
+  assert.match(document.body.textContent, /result-1/);
+  await frame(3, true);
+  assert.equal(selected(), "Attempt 3");
+  assert.doesNotMatch(document.body.textContent, /result-1|Attempt 1/);
+});
+
+test("Watch rejects stale frames and restricted decisions after a failed request", async (t) => {
+  const render = mount(t);
+  const { useService } = await vite.ssrLoadModule("/src/service.ts");
+  let client, watch;
+  mockIPC((command, args) => {
+    if (command === "watch") {
+      watch = args.updates;
+      return;
+    }
+    if (args.operation.op === "pause") throw new Error("Denied");
+    return { run: { id: 7 } };
+  });
+  function Client() {
+    client = useService();
+    return null;
+  }
+  await render(Client);
+  const run = {
+    id: 7,
+    steps: [{ id: "show" }, { id: "hide", sensitive: true }],
+    authorization: { pending: { stepId: "hide" } },
+    decisions: [{ stepId: "show" }, { stepId: "removed" }, { stepId: "hide" }],
+  };
+  await act(() =>
+    watch.onmessage({
+      cursor: 3,
+      events: [{ seq: 3 }],
+      runs: [run, { id: 8, visibility: "restricted" }],
+    }),
+  );
+  await act(async () => {
+    assert.equal(await client.act({ op: "pause", id: 7 }), undefined);
+  });
+  assert.match(client.error, /Denied/);
+  assert.equal(client.disabled, false);
+  await act(() => watch.onmessage({ cursor: 2, events: [], runs: [] }));
+  assert.equal(client.cursor, 3);
+  assert.deepEqual(client.runs, [
+    {
+      id: 7,
+      steps: [{ id: "show" }],
+      decisions: [{ stepId: "show" }],
+      authorization: undefined,
+    },
+  ]);
+  await act(async () => {
+    assert.equal(await client.act({ op: "cancel", id: 7 }), 7);
+  });
+  assert.equal(client.error, "");
+  await act(() =>
+    watch.onmessage({ cursor: 4, events: [{ seq: 3 }, { seq: 4 }], runs: [] }),
+  );
+  assert.deepEqual(client.events, [{ seq: 3 }, { seq: 4 }]);
+  assert.deepEqual(client.runs, []);
+});

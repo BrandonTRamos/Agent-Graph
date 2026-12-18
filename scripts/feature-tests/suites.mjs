@@ -13,7 +13,7 @@ export function git(...args) {
   });
 }
 
-async function nodeSuite(files, command) {
+export async function nodeSuite(files, command) {
   const shards = [];
   for (const file of files) {
     const names = JSON.parse(
@@ -74,12 +74,15 @@ export const groups = {
   quality: 900,
   api: 900,
   service: 1200,
+  decisions: 1200,
   sdk: 3600,
   canvas: 300,
   installed: 900,
   benchmark: 300,
 };
 export async function discover(group, command) {
+  if (group === "decisions")
+    return (await import("./decisions.mjs")).decisionSuites();
   if (Object.hasOwn(programs, group)) {
     const [argv, marker] = programs[group];
     const id = argv.slice(1).join(" ");

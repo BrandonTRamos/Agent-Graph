@@ -260,3 +260,19 @@ test("a path takes Steps in order and keeps returning its result", () => {
     "Last returns the path's result. Give Merge ticket the same outputs first.",
   );
 });
+
+test("removing a terminal limit fallback keeps the Loop and pauses on exhaustion", () => {
+  const steps: Step[] = [
+    {
+      id: "Fix",
+      loop: { steps: [data("Build")], onLimit: "fallback", fallback: "Stop" },
+    },
+    data("Stop"),
+  ];
+  const original = structuredClone(steps);
+  assert.deepEqual(removeStep(steps, "missing"), original);
+  assert.deepEqual(removeStep(steps, "Stop"), [
+    { id: "Fix", loop: { steps: [data("Build")], onLimit: "pause" } },
+  ]);
+  assert.deepEqual(steps, original);
+});

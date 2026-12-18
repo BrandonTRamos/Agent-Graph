@@ -1,0 +1,314 @@
+// Each shard runs in a private source copy. Only dependencies compiled in
+// this invocation's scratch directory can be reused across Rust faults.
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import {
+  mkdtempSync,
+  realpathSync,
+  readFileSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+
+const unit = "workflow::decisions::";
+const service = ["--bin", "agent-graph-service"];
+const probes = {
+  graph: [
+    "desktop/src/editor/definition.ts",
+    'next.loop.onLimit = "pause"',
+    'next.loop.onLimit = "fail"',
+    "definition",
+    "removing a terminal limit fallback keeps the Loop and pauses on exhaustion",
+  ],
+  run: [
+    "desktop/src/canvas/runState.ts",
+    '["succeeded", "failed"].includes(scope.status)',
+    '["succeeded"].includes(scope.status)',
+    "runState",
+    "a Run that ended skips the Steps it never reached",
+  ],
+  replay: [
+    "desktop/src/replayState.ts",
+    "result.finishedAt === e.at",
+    "true",
+    "evidence",
+    "Replay requires a visible matching completion before revealing a result",
+  ],
+  attempt: [
+    "desktop/src/Inspector.tsx",
+    "attempts.find((a) => attemptId(a) === selected) ??",
+    "",
+    "effects",
+    "a pinned Attempt survives Watch updates and yields when restricted",
+  ],
+  activity: [
+    "desktop/src/evidence.ts",
+    "&& (a.iteration ?? 1) === iteration",
+    "",
+    "evidence",
+    "a reconnect hides only the restricted Attempt in the matching Iteration",
+  ],
+  redaction: [
+    "desktop/src/evidence.ts",
+    "&& restricted(value)",
+    "&& false",
+    "evidence",
+    "evidence preserves empty and false values while masking nested secrets",
+  ],
+  watch: [
+    "desktop/src/service.ts",
+    " || snapshot.cursor < after",
+    "",
+    "effects",
+    "Watch rejects stale frames and restricted decisions after a failed request",
+  ],
+  request: [
+    "local-api/src/lib.rs",
+    "#[serde(deny_unknown_fields)]",
+    "",
+    ["--test", "replies"],
+    "start_requests_default_to_isolation_and_reject_unknown_fields",
+  ],
+  reply: [
+    "local-api/src/lib.rs",
+    'reply["error"]',
+    'reply["ignored"]',
+    ["--lib"],
+    "tests::replies_distinguish_empty_results_service_errors_and_invalid_json",
+  ],
+  validation: [
+    "service/src/workflow/check.rs",
+    "visited.contains(&n)",
+    "true",
+    service,
+    unit + "every_step_requires_a_path_from_the_start",
+  ],
+  reference: [
+    "service/src/workflow/check.rs",
+    "self.certain.contains(path)",
+    "true",
+    service,
+    unit + "optional_references_require_a_typed_default",
+  ],
+  route: [
+    "service/src/run/graph.rs",
+    'actual.or_else(|| rule.get("fallback"))',
+    'rule.get("fallback").or(actual)',
+    service,
+    unit + "explicit_false_beats_route_and_result_defaults",
+  ],
+  approval: [
+    "service/src/approval.rs",
+    "strip_steps(body);",
+    "let _ = body;",
+    service,
+    unit + "approval_ignores_nested_presentation_but_retains_executable_names",
+  ],
+  retry: [
+    "service/src/run/recovery.rs",
+    "prior < limit",
+    "prior <= limit",
+    service,
+    unit + "retry_budget_counts_retries_and_waits_for_the_deadline",
+  ],
+  cleanup: [
+    "service/src/run.rs",
+    '&& args["reviewedHead"] == head',
+    "",
+    service,
+    unit + "cleanup_requires_exact_broker_merge_evidence",
+  ],
+  terminal: [
+    "service/src/execution/redaction.rs",
+    "|| continuation ||",
+    "||",
+    service,
+    "execution::redaction::tests::multiline_secrets_are_filtered_even_across_reads",
+  ],
+  release: [
+    "service/src/github/release.rs",
+    "&& !steps.is_empty() &&",
+    "&&",
+    service,
+    "github::release::tests::exact_amplify_job_and_every_step_must_succeed",
+  ],
+  review: [
+    "service/src/run/review.rs",
+    "reports.iter().all(",
+    "reports.iter().any(",
+    ["--test", "reviews"],
+    "overlapping_fresh_read_only_sessions_return_attributed_split_decision",
+  ],
+
+  layout: [
+    "desktop/src/canvas/view.ts",
+    "MIN_ZOOM = 0.2",
+    "MIN_ZOOM = 0.1",
+    "view",
+    "Fit centers negative bounds and clamps zoom at both extremes",
+  ],
+};
+
+const identities = new Map(
+  Object.keys(probes).map((key) => [key, "fault/" + key]),
+);
+identities.set("desktop", "coverage/desktop");
+identities.set("rust", "coverage/rust");
+
+export function decisionSuites() {
+  const token = randomUUID();
+  return [...identities].map(([key, id]) => {
+    return {
+      ids: [id],
+      async run(command) {
+        const output = await command(
+          [process.execPath, import.meta.filename, key, token],
+          [0, 1],
+        );
+        const result = JSON.parse(output);
+        assert.equal(result.id, id);
+        assert.ok(["passed", "failed"].includes(result.status));
+        if (!Object.hasOwn(probes, key)) {
+          const { meetsBaseline } = await import("./coverage.mjs");
+          const baseline = JSON.parse(
+            readFileSync(join(import.meta.dirname, "coverage.json")),
+          )[key];
+          assert.equal(
+            meetsBaseline(baseline, result.measurements),
+            result.status === "passed",
+          );
+          this.coverage = result.measurements;
+        }
+        return [[id, result.status]];
+      },
+    };
+  });
+}
+
+function check(argv, cwd, allowed = [0]) {
+  const { status, stdout, error, signal } = spawnSync(argv[0], argv.slice(1), {
+    cwd,
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "pipe"],
+    maxBuffer: 4 << 20,
+  });
+  assert.ok(!error && !signal && allowed.includes(status));
+  return { status, stdout };
+}
+
+function nodeCase(cwd, file, name) {
+  const pattern = "^" + name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "$";
+  const { status, stdout } = check(
+    [
+      process.execPath,
+      "--test",
+      "--test-reporter=tap",
+      "--test-name-pattern=" + pattern,
+      "desktop/test/" + file + ".test.ts",
+    ],
+    cwd,
+    [0, 1],
+  );
+  const rows = stdout.split("\n");
+  assert.ok(
+    rows.includes("# tests 1") &&
+      rows.includes("# skipped 0") &&
+      rows.includes("# todo 0"),
+  );
+  assert.ok(rows.includes((status ? "not ok " : "ok ") + "1 - " + name));
+  if (status) assert.match(stdout, /^  code: 'ERR_ASSERTION'$/m);
+  return status === 0;
+}
+
+function rustCase(cwd, target, name) {
+  const { status, stdout } = check(
+    [
+      "cargo",
+      "test",
+      "--offline",
+      "--locked",
+      "--workspace",
+      "--all-features",
+      ...target,
+      "--",
+      "--format",
+      "pretty",
+      "--color",
+      "never",
+      "--exact",
+      name,
+    ],
+    cwd,
+    [0, 101],
+  );
+  const rows = stdout.split("\n");
+  assert.ok(
+    rows.includes("test " + name + " ... " + (status ? "FAILED" : "ok")),
+  );
+  assert.match(
+    stdout,
+    status
+      ? /^test result: FAILED\. 0 passed; 1 failed; 0 ignored;/m
+      : /^test result: ok\. 1 passed; 0 failed; 0 ignored;/m,
+  );
+  if (status)
+    assert.match(stdout, /^assertion (failed:|`left == right` failed)/m);
+  return status === 0;
+}
+
+function sensitive(cwd, [file, before, after, target, name]) {
+  const path = join(cwd, file);
+  assert.equal(realpathSync(path), path);
+  const text = readFileSync(path, "utf8");
+  assert.equal(text.split(before).length, 2);
+  writeFileSync(
+    path,
+    text.replace(before, () => after),
+  );
+  const run = Array.isArray(target) ? rustCase : nodeCase;
+  const survived = run(cwd, target, name);
+  writeFileSync(path, text);
+  const corrected = run(cwd, target, name);
+  return !survived && corrected;
+}
+
+if (import.meta.main) {
+  try {
+    const [key, token] = process.argv.slice(2);
+    assert.match(token, /^[0-9a-f-]{36}$/);
+    const cwd = realpathSync(mkdtempSync(join(tmpdir(), "copy-")));
+    check(["git", "checkout-index", "--all", "--prefix=" + cwd + "/"]);
+    process.env.CARGO_BUILD_JOBS ??= "6";
+    symlinkSync(
+      resolve("desktop/node_modules"),
+      join(cwd, "desktop/node_modules"),
+    );
+    process.env.CARGO_TARGET_DIR = join(tmpdir(), token);
+    const id = identities.get(key);
+    assert.ok(id);
+    let passed, measurements;
+    if (Object.hasOwn(probes, key)) {
+      passed = sensitive(cwd, probes[key]);
+    } else {
+      const coverage = await import("./coverage.mjs");
+      measurements = await coverage[key](cwd, check);
+      const baseline = JSON.parse(
+        readFileSync(join(import.meta.dirname, "coverage.json")),
+      )[key];
+      passed = coverage.meetsBaseline(baseline, measurements);
+    }
+    console.log(
+      JSON.stringify({
+        id,
+        status: passed ? "passed" : "failed",
+        measurements,
+      }),
+    );
+    process.exitCode = passed ? 0 : 1;
+  } catch {
+    process.exitCode = 78;
+  }
+}
