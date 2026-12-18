@@ -1,0 +1,277 @@
+#!/usr/bin/env node
+// Drive the real editor in the service-free preview with headless Firefox
+// over its built-in Marionette protocol, and check the edits it saves.
+// Run after `npm --prefix desktop ci`:
+//
+//   node scripts/canvas_interactions.mjs
+//
+// It covers select, add after a card, drag from the library, connect,
+// delete, undo, redo, reviewers, the Loop tag, validate and save. The
+// preview stands in for the service, so service validation is not covered.
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { readFileSync } from "node:fs";
+import { createServer, connect } from "node:net";
+import { join } from "node:path";
+import { firefox, repo, startPreview } from "./canvas_preview.mjs";
+
+const ELEMENT = "element-6066-11e4-a52e-4f735466cecf";
+
+async function freePort() {
+  const server = createServer();
+  await new Promise((done) => server.listen(0, "127.0.0.1", done));
+  const { port } = server.address();
+  await new Promise((done) => server.close(done));
+  return port;
+}
+
+// Marionette frames each JSON message as `length:json`.
+class Marionette {
+  constructor(socket) {
+    this.socket = socket;
+    this.buffer = Buffer.alloc(0);
+    this.pending = new Map();
+    this.id = 0;
+    this.greeting = new Promise((done) => (this.greeted = done));
+    socket.on("data", (chunk) => {
+      this.buffer = Buffer.concat([this.buffer, chunk]);
+      for (;;) {
+        const colon = this.buffer.indexOf(":");
+        if (colon < 0) return;
+        const length = Number(this.buffer.subarray(0, colon).toString());
+        if (this.buffer.length < colon + 1 + length) return;
+        const message = JSON.parse(
+          this.buffer.subarray(colon + 1, colon + 1 + length).toString(),
+        );
+        this.buffer = this.buffer.subarray(colon + 1 + length);
+        if (!Array.isArray(message)) this.greeted(message);
+        else {
+          const [, id, error, result] = message;
+          const { done, fail } = this.pending.get(id);
+          this.pending.delete(id);
+          if (error) fail(new Error(error.error + ": " + error.message));
+          else done(result);
+        }
+      }
+    });
+  }
+  send(name, params = {}) {
+    const id = ++this.id;
+    const body = Buffer.from(JSON.stringify([0, id, name, params]));
+    this.socket.write(body.length + ":");
+    this.socket.write(body);
+    return new Promise((done, fail) => this.pending.set(id, { done, fail }));
+  }
+}
+
+async function open(port) {
+  for (let attempt = 0; attempt < 100; attempt++) {
+    try {
+      const socket = await new Promise((done, fail) => {
+        const s = connect(port, "127.0.0.1", () => done(s));
+        s.on("error", fail);
+      });
+      const client = new Marionette(socket);
+      await client.greeting;
+      return client;
+    } catch {
+      await new Promise((done) => setTimeout(done, 200));
+    }
+  }
+  throw new Error("Firefox did not open Marionette");
+}
+
+const preview = await startPreview();
+const port = await freePort();
+preview.preferences([
+  `user_pref("marionette.port", ${port});`,
+  'user_pref("ui.prefersReducedMotion", 1);',
+]);
+const browser = spawn(firefox, [
+  "--headless",
+  "--marionette",
+  "--no-remote",
+  "--profile",
+  preview.profile,
+]);
+let client;
+try {
+  client = await open(port);
+  await client.send("WebDriver:NewSession", { capabilities: {} });
+  await client.send("WebDriver:SetWindowRect", { width: 1120, height: 864 });
+  const run = async (script, ...args) =>
+    (await client.send("WebDriver:ExecuteScript", { script, args })).value;
+  const find = async (css) =>
+    (
+      await client.send("WebDriver:FindElement", {
+        using: "css selector",
+        value: css,
+      })
+    ).value;
+  // A real pointer click, so canvas pointer handlers run.
+  async function click(css) {
+    const element = await find(css);
+    await client.send("WebDriver:PerformActions", {
+      actions: [
+        {
+          type: "pointer",
+          id: "mouse",
+          parameters: { pointerType: "mouse" },
+          actions: [
+            {
+              type: "pointerMove",
+              origin: { [ELEMENT]: element[ELEMENT] },
+              x: 0,
+              y: 0,
+            },
+            { type: "pointerDown", button: 0 },
+            { type: "pointerUp", button: 0 },
+          ],
+        },
+      ],
+    });
+    await client.send("WebDriver:ReleaseActions");
+  }
+  const label = (name) => `[aria-label="${name}"]`;
+  const button = (text) =>
+    run(
+      `const b = [...document.querySelectorAll("button")].find((b) => b.textContent.trim() === arguments[0]);
+       if (!b) throw new Error("No button " + arguments[0]); b.click();`,
+      text,
+    );
+  // The draft as the JSON view shows it.
+  async function draft() {
+    await button("JSON");
+    const text = await run(
+      `return document.querySelector("pre.ed-source").textContent`,
+    );
+    await button("Canvas");
+    return JSON.parse(text);
+  }
+  const steps = (definition) => {
+    const all = [];
+    const walk = (list) =>
+      list.forEach((s) => (all.push(s), walk(s.loop?.steps ?? [])));
+    walk(definition.steps);
+    return Object.fromEntries(all.map((s) => [s.id, s]));
+  };
+  const inspector = () =>
+    run(`return document.querySelector(".ed-inspector").textContent`);
+
+  const original = JSON.parse(
+    readFileSync(
+      join(repo, "docs/design/workflow-editor.workflow.json"),
+      "utf8",
+    ),
+  );
+  await client.send("WebDriver:Navigate", {
+    url: preview.url("file=workflow-editor"),
+  });
+
+  // Select cards, a reviewer and the Loop tag.
+  await click(label("Step tests"));
+  assert.match(await inspector(), /Command Step/);
+  await click(label("Reviewer review:reviewer:1"));
+  assert.match(
+    await inspector(),
+    /Reviewer.*Provider.*Model.*Effort.*Focus.*Execution profile/s,
+  );
+  await click(label("Loop fix"));
+  assert.match(await inspector(), /Loop Step.*Maximum Iterations.*At limit/s);
+  await click(label("Step review"));
+  assert.match(await inspector(), /Decision rule/);
+
+  // Add after a card inside the Loop: it takes over the default route.
+  await click(label("Step tests"));
+  await button("Wait");
+  let state = steps(await draft());
+  const added = Object.keys(state).find((id) => !(id in steps(original)));
+  assert.deepEqual(state.tests.next, [{ to: added }]);
+  assert.deepEqual(state[added].next, [{ to: "review" }]);
+  assert.ok(
+    state.fix.loop.steps.some((s) => s.id === added),
+    "inside the Loop",
+  );
+  assert.equal(state[added].position, undefined, "no saved position");
+
+  // Undo and redo.
+  await click(label("Undo"));
+  assert.deepEqual(await draft(), original);
+  await click(label("Redo"));
+  assert.ok(added in steps(await draft()));
+
+  // Delete keeps the path whole.
+  await click(label("Step " + added));
+  await click(label("Remove Step"));
+  assert.deepEqual(await draft(), original);
+
+  // Connect two cards with the ports.
+  await click(label("Connect from implement"));
+  await click(label("Connect to open"));
+  assert.deepEqual(steps(await draft()).implement.next, [
+    { to: "tests" },
+    { to: "open" },
+  ]);
+  await click(label("Undo"));
+
+  // Drag a Step from the library onto a card.
+  const dropped = await run(`
+    const source = [...document.querySelectorAll(".ed-library button")].find((b) => b.textContent.trim() === "Data");
+    const target = document.querySelector('[data-card="implement"]').getBoundingClientRect();
+    const data = new DataTransfer();
+    const at = { clientX: target.x + target.width / 2, clientY: target.y + target.height / 2, bubbles: true, cancelable: true, dataTransfer: data };
+    source.dispatchEvent(new DragEvent("dragstart", { bubbles: true, dataTransfer: data }));
+    const stage = document.querySelector(".cv-stage");
+    stage.dispatchEvent(new DragEvent("dragover", at));
+    stage.dispatchEvent(new DragEvent("drop", at));
+    return true;`);
+  assert.ok(dropped);
+  state = steps(await draft());
+  const data = Object.keys(state).find((id) => !(id in steps(original)));
+  assert.deepEqual(state.implement.next, [{ to: data }]);
+  assert.deepEqual(state[data].next, [{ to: "tests" }]);
+  await click(label("Undo"));
+
+  // A reviewer in parallel, edited in the reviewer inspector.
+  await click(label("Reviewer review:reviewer:0"));
+  await button("Another reviewer");
+  assert.equal(
+    await run(
+      `return document.querySelectorAll('[data-role="reviewer"]').length`,
+    ),
+    3,
+  );
+  await run(`
+    const input = document.querySelector('input[name="reviewerModel"]');
+    const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set;
+    set.call(input, "claude-opus-5-5");
+    input.dispatchEvent(new Event("input", { bubbles: true }));`);
+  const third = (await draft()).steps[0].loop.steps[2].review.reviewers[2];
+  assert.equal(third.model, "claude-opus-5-5");
+  await click(label("Undo"));
+  await click(label("Undo"));
+  assert.deepEqual(await draft(), original);
+
+  // Validate, then save an edit. Every field the edit did not touch is kept.
+  await click(label("Step open"));
+  await run(`
+    const input = document.querySelector('input[name="stepName"]');
+    const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set;
+    set.call(input, "Open PR");
+    input.dispatchEvent(new Event("input", { bubbles: true }));`);
+  await button("Validate");
+  assert.match(
+    await run(`return document.querySelector(".ed-foot").textContent`),
+    /Graph valid/,
+  );
+  await button("Save");
+  const saved = await run(`return window.__previewSaved().definition`);
+  const expected = structuredClone(original);
+  expected.steps[0].loop.steps[3].name = "Open PR";
+  assert.deepEqual(saved, expected);
+  console.log("Canvas interactions passed");
+} finally {
+  await client?.send("WebDriver:DeleteSession").catch(() => {});
+  browser.kill();
+  preview.close();
+}
