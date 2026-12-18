@@ -145,6 +145,20 @@ node scripts/feature-tests.mjs --local decisions fault/boundary-
 
 The two fault pairs alter private copies only. One ignores changed Attempt visibility. One misreports an ignored draft as generated after a merge. The latter checks the refused deletion and both retained files before asserting the classification. Each pair requires the named assertion failure and a corrected pass. Neither uses real credentials, a remote merge or a model. These are focused regressions for known marker formats and authorization transitions. They cannot prove arbitrary text is free of secrets.
 
+At `cffc726`, the reserved Developer probe ran the six focused local commands above in a private Linux namespace against the clean commit. Command duration was 319.096 seconds, including dependency setup, bundling, the fault exercise and exact inventory comparison. These local reports cannot qualify a delivery Attempt.
+
+| Selection | Passed | Seconds |
+| --- | ---: | ---: |
+| Approvals, including cold offline workspace test build | 14/14 | 134.350 |
+| MCP, warm Cargo target | 15/15 | 2.742 |
+| Commands, warm Cargo target | 41/41 | 68.203 |
+| Desktop | 96/96 | 4.815 |
+| Delivery evidence contract | 23/23 | 8.805 |
+| Visibility and cleanup fault pairs, separate cold build | 2/2 | 73.754 |
+
+A separate disposable commit in that probe bypassed Attempt visibility. The evidence shard returned 42 with two failures in 1.499 seconds and replay ID `f24a1cfa46104efe`. The summary and verified report contained none of the planted values. Restoring the original source passed 4/4 in 1.779 seconds. The cleanup pair required the wrong classification to fail after the retention assertions and the restored code to pass. At `f5744c9`, after merging the stress suite, full local discovery matched all 618 reviewed identities in 195.267 seconds and the service validated the combined Workflow.
+
+
 ## Concurrent service stress (#96)
 
 Run `node scripts/feature-tests.mjs --local stress` on a clean Linux candidate with the offline Rust toolchain, Python 3.12, websockets 10.4 and private IPC. Append `fixed` or `generated` for one schedule. The [adapter](../scripts/feature-tests/stress.mjs) builds the actual debug service with two jobs and reuses it across both schedules. The [worker](../scripts/stress/run.py) stages a disposable desktop peer, two local Git Projects and a private socket in each schedule. It uses the controlled service clock and the external write simulator from the recovery tests. No model, network account, real publication or installed service is involved. Run separately from desktop benchmarks.
