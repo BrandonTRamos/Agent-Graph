@@ -1,24 +1,52 @@
 {
-  "version": 1,
-  "name": "Multi-Agent Review",
   "inputs": {
     "type": "object",
     "properties": {
-      "repository": { "type": "string", "pattern": "\\S" },
-      "base": { "type": "string", "pattern": "^[0-9a-f]{40}$" },
-      "head": { "type": "string", "pattern": "^[0-9a-f]{40}$" },
+      "repository": {
+        "type": "string",
+        "pattern": "\\S"
+      },
+      "base": {
+        "type": "string",
+        "pattern": "^[0-9a-f]{40}$"
+      },
+      "head": {
+        "type": "string",
+        "pattern": "^[0-9a-f]{40}$"
+      },
       "reviewers": {
         "type": "array",
         "items": {
           "type": "object",
           "properties": {
-            "id": { "type": "string", "pattern": "^[a-zA-Z_][a-zA-Z0-9_-]*$" },
-            "area": { "type": "string", "pattern": "\\S" },
-            "provider": { "type": "string", "pattern": "\\S" },
-            "model": { "type": "string", "pattern": "\\S" },
-            "effort": { "type": "string", "pattern": "\\S" }
+            "id": {
+              "type": "string",
+              "pattern": "^[a-zA-Z_][a-zA-Z0-9_-]*$"
+            },
+            "area": {
+              "type": "string",
+              "pattern": "\\S"
+            },
+            "provider": {
+              "type": "string",
+              "pattern": "\\S"
+            },
+            "model": {
+              "type": "string",
+              "pattern": "\\S"
+            },
+            "effort": {
+              "type": "string",
+              "pattern": "\\S"
+            }
           },
-          "required": ["id", "area", "provider", "model", "effort"],
+          "required": [
+            "id",
+            "area",
+            "provider",
+            "model",
+            "effort"
+          ],
           "additionalProperties": false
         },
         "minItems": 2,
@@ -35,60 +63,50 @@
         ]
       }
     },
-    "required": ["repository", "base", "head", "reviewers", "strategy"],
+    "required": [
+      "repository",
+      "base",
+      "head",
+      "reviewers",
+      "strategy"
+    ],
     "additionalProperties": false
   },
-  "steps": [
-    {
-      "id": "evaluate",
-      "profile": "readOnly",
-      "review": {
-        "repository": "{{ inputs.repository }}",
-        "base": "{{ inputs.base }}",
-        "head": "{{ inputs.head }}",
-        "reviewers": "{{ inputs.reviewers }}",
-        "strategy": "{{ inputs.strategy }}"
-      },
-      "outputs": {
-        "type": "object",
-        "properties": {
-          "repository": { "type": "string", "pattern": "\\S" },
-          "base": { "type": "string", "pattern": "^[0-9a-f]{40}$" },
-          "reviewedHead": { "type": "string", "pattern": "^[0-9a-f]{40}$" },
-          "verdict": {
-            "type": "string",
-            "enum": ["approve", "requestChanges"]
-          },
-          "approved": { "type": "boolean" },
-          "findings": { "type": "array" },
-          "reports": { "type": "array" },
-          "rationale": { "type": "string", "pattern": "\\S" }
-        },
-        "required": [
-          "repository",
-          "base",
-          "reviewedHead",
-          "verdict",
-          "approved",
-          "findings",
-          "reports",
-          "rationale"
-        ],
-        "additionalProperties": false
-      }
-    }
-  ],
   "outputs": {
     "type": "object",
     "properties": {
-      "repository": { "type": "string", "pattern": "\\S" },
-      "base": { "type": "string", "pattern": "^[0-9a-f]{40}$" },
-      "reviewedHead": { "type": "string", "pattern": "^[0-9a-f]{40}$" },
-      "verdict": { "type": "string", "enum": ["approve", "requestChanges"] },
-      "approved": { "type": "boolean" },
-      "findings": { "type": "array" },
-      "reports": { "type": "array" },
-      "rationale": { "type": "string", "pattern": "\\S" }
+      "repository": {
+        "type": "string",
+        "pattern": "\\S"
+      },
+      "base": {
+        "type": "string",
+        "pattern": "^[0-9a-f]{40}$"
+      },
+      "reviewedHead": {
+        "type": "string",
+        "pattern": "^[0-9a-f]{40}$"
+      },
+      "verdict": {
+        "type": "string",
+        "enum": [
+          "approve",
+          "requestChanges"
+        ]
+      },
+      "approved": {
+        "type": "boolean"
+      },
+      "findings": {
+        "type": "array"
+      },
+      "reports": {
+        "type": "array"
+      },
+      "rationale": {
+        "type": "string",
+        "pattern": "\\S"
+      }
     },
     "required": [
       "repository",
@@ -101,15 +119,5 @@
       "rationale"
     ],
     "additionalProperties": false
-  },
-  "result": {
-    "repository": "{{ steps.evaluate.outputs.repository }}",
-    "base": "{{ steps.evaluate.outputs.base }}",
-    "reviewedHead": "{{ steps.evaluate.outputs.reviewedHead }}",
-    "verdict": "{{ steps.evaluate.outputs.verdict }}",
-    "approved": "{{ steps.evaluate.outputs.approved }}",
-    "findings": "{{ steps.evaluate.outputs.findings }}",
-    "reports": "{{ steps.evaluate.outputs.reports }}",
-    "rationale": "{{ steps.evaluate.outputs.rationale }}"
   }
 }
