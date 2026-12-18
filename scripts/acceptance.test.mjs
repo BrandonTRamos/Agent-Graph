@@ -7,11 +7,13 @@ import test from "node:test";
 const minimum = JSON.parse(
   readFileSync(new URL("test-inventory.json", import.meta.url)),
 );
+const installedJourney =
+  "installed/scripts/smoke.sh#production+ready+keyboard+save+reopen+reconnect+gate+conflict+connect+correction+mcp+disconnected+watch+replay+layout+notifications+review";
 const scenarios = {
   A01: [
     "runs#no_clients_needed_for_completion_and_reconnect_only_replays_missed_events",
     "mcp#operate_and_observe_share_desktop_history_without_crossing_grants",
-    "installed/scripts/smoke.sh",
+    installedJourney,
   ],
   A02: [
     "mcp#competing_editors_preserve_the_running_route_and_watch_agrees_after_restart",
@@ -79,7 +81,7 @@ const scenarios = {
   ],
   A12: [
     "desktop/desktop/test/frames.test.ts#each seek derives Replay's passes from its own event",
-    "installed/scripts/smoke.sh",
+    installedJourney,
   ],
   A13: [
     "github#a_rate_limited_write_waits_for_reset_and_renews_the_gate",
