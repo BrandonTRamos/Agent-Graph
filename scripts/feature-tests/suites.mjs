@@ -13,7 +13,7 @@ export function git(...args) {
   });
 }
 
-async function nodeSuite(files, command) {
+export async function nodeSuite(files, command) {
   const shards = [];
   for (const file of files) {
     const names = JSON.parse(
@@ -74,6 +74,7 @@ export const groups = {
   quality: 900,
   api: 900,
   service: 1200,
+  decisions: 1200,
   fuzz: 1200,
   sdk: 3600,
   canvas: 300,
@@ -81,6 +82,8 @@ export const groups = {
   benchmark: 300,
 };
 export async function discover(group, command, head) {
+  if (group === "decisions")
+    return (await import("./decisions.mjs")).decisionSuites();
   if (group === "fuzz") {
     const { fuzzSuites } = await import("../fuzz/suite.mjs");
     return fuzzSuites(head);

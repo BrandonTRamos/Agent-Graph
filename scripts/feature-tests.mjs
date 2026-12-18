@@ -87,6 +87,7 @@ async function check(name, minimum) {
     for (const shard of shards) {
       exit = null;
       const rows = await shard.run(command);
+      if (shard.coverage) Object.assign(result.coverage ??= {}, shard.coverage);
       for (const [id, status] of rows) {
         if (!["passed", "failed", "ignored", "skipped"].includes(status))
           throw Error();

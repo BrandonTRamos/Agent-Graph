@@ -1,5 +1,7 @@
 mod catalog;
 mod check;
+#[cfg(test)]
+mod decisions;
 pub mod parallel;
 mod prompts;
 use crate::authority::Actor;

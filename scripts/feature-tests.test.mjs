@@ -418,3 +418,117 @@ test("a failure identifies its shard without forwarding successful logs", (t) =>
   );
   assert.match(result.output, /^Verified [0-9a-f]{64}$/m);
 });
+
+test("decision probes reject missing or skipped cases and detect surviving faults", (t) => {
+  const { commit, run, write, cwd } = project(t);
+  write(
+    "scripts/test-inventory.json",
+    JSON.stringify({ decisions: ["fault/layout"] }),
+  );
+  mkdirSync(join(cwd, "desktop/src/canvas"), { recursive: true });
+  write("desktop/src/canvas/view.ts", "export const MIN_ZOOM = 0.2;");
+  const name = "Fit centers negative bounds and clamps zoom at both extremes";
+  const probe = (code) => {
+    write(
+      "desktop/test/view.test.ts",
+      'import test from "node:test"; import assert from "node:assert/strict"; import { MIN_ZOOM } from "../src/canvas/view.ts"; ' +
+        code,
+    );
+    commit();
+    return run({}, ["--local", "decisions", "fault/layout"]);
+  };
+  assert.equal(probe('test("unrelated",()=>{})').status, 78);
+  assert.equal(probe(`test.skip("${name}",()=>{})`).status, 78);
+  assert.equal(probe(`test("${name}",()=>assert.ok(MIN_ZOOM > 0))`).status, 42);
+  assert.equal(
+    probe(`test("${name}",()=>assert.equal(MIN_ZOOM,0.2))`).status,
+    0,
+  );
+});
+
+test("desktop coverage counts both outcomes and keeps unloaded TSX in scope", async () => {
+  const { instrument } = await import("./feature-tests/coverage.mjs");
+  const sites = new Map();
+  const code = instrument(
+    "a.ts",
+    "const answer = (ok: boolean) => ok && ok ? 42 : 0;\nanswer(true);",
+    sites,
+  );
+  instrument("b.tsx", "export const App = () => <p/>;", sites);
+  const hits = new Set();
+  const { stripTypeScriptTypes } = await import("node:module");
+  Function(
+    "globalThis",
+    stripTypeScriptTypes(code),
+  )({
+    __agHit(id, value) {
+      hits.add(arguments.length === 1 ? id : id + Number(!!value));
+      return value;
+    },
+  });
+  assert.deepEqual([...sites.keys()], ["a.ts", "b.tsx"]);
+  assert.equal(
+    sites.get("a.ts").branches.filter((id) => hits.has(id)).length,
+    2,
+  );
+  assert.equal(sites.get("a.ts").branches.length, 4);
+  assert.equal(sites.get("b.tsx").lines.size, 1);
+  assert.ok(
+    [...sites.get("b.tsx").lines.values()].every((id) => !hits.has(id)),
+  );
+});
+
+test("Rust totals exclude test-only lines and retain unexecuted production lines", async () => {
+  const { productionLines } = await import("./feature-tests/coverage.mjs");
+  const bin = "SF:/copy/src.rs\nDA:2,0\nDA:4,0\nend_of_record\n";
+  const tests = "SF:/copy/src.rs\nDA:2,5\nDA:9,1\nend_of_record\n";
+  assert.deepEqual(productionLines("/copy", ["src.rs"], bin, tests), {
+    "src.rs": [1, 2],
+  });
+  assert.throws(() => productionLines("/copy", ["unloaded.rs"], bin, tests));
+});
+
+test("a loss on one module cannot be offset by a gain on another", async () => {
+  const { meetsBaseline } = await import("./feature-tests/decisions.mjs");
+  const before = { a: [1, 2, 2, 2], b: [1, 2, 0, 2] };
+  assert.ok(meetsBaseline(before, before));
+  assert.equal(
+    meetsBaseline(before, { a: [1, 2, 1, 2], b: [2, 2, 2, 2] }),
+    false,
+  );
+  assert.equal(
+    meetsBaseline(before, { a: [0, 2, 2, 2], b: [2, 2, 2, 2] }),
+    false,
+  );
+  assert.throws(() => meetsBaseline(before, { b: [2, 2, 2, 2] }));
+  assert.throws(() => meetsBaseline(before, {}));
+});
+
+test("the saved decision report must include measurements supporting its verdict", async (t) => {
+  const { commit, run } = project(t);
+  commit();
+  const { report } = run();
+  const { verify } = await import("./feature-tests/contract.mjs");
+  const id = createHash("sha256").update("coverage/desktop").digest("hex");
+  const group = report.groups[0];
+  group.name = "decisions";
+  group.expected = group.executed = group.passed = [id];
+  const plan = {
+    context: report.context,
+    nonce: report.nonce,
+    expected: { decisions: [id] },
+  };
+  const status = () => verify(plan, JSON.stringify(report));
+  assert.equal(status(), 78);
+  group.coverage = JSON.parse(
+    readFileSync("scripts/feature-tests/coverage.json"),
+  ).desktop;
+  assert.equal(status(), 0);
+  group.coverage["desktop/src/evidence.ts"][2] = 0;
+  assert.equal(status(), 78);
+  group.status = "FAIL";
+  group.passed = [];
+  group.failed = [id];
+  group.exit = 1;
+  assert.equal(status(), 42);
+});
