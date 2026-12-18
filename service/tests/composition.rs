@@ -411,9 +411,12 @@ async fn inline_loop_rules_are_enforced_with_the_step_named() {
             json!({"op":"validateWorkflow","source":{"file":LOOPED},"definition":def}),
         )
         .await;
-        let expected = format!("Step spin.{field}: a Loop declares no {field}");
         let error = reply["error"].as_str().unwrap_or_default();
-        assert!(error.contains(&expected), "{field}: {reply}");
+        assert!(
+            error.contains("Step spin: a Step does one kind of work. Keep one of")
+                && error.contains(field),
+            "{field}: {reply}"
+        );
     }
 }
 
