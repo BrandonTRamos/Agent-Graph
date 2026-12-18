@@ -1032,17 +1032,31 @@ async fn declared_output_does_not_adopt_a_preexisting_ignored_directory() {
 #[cfg(debug_assertions)]
 #[tokio::test]
 async fn legacy_delivery_uses_recorded_tool_and_build_intervals_and_reclaims_after_merge() {
-    delivery_cleanup(false).await;
+    delivery_cleanup(DeliveryCache::Legacy).await;
 }
 
 #[cfg(debug_assertions)]
 #[tokio::test]
 async fn delivery_rechecks_cache_logs_after_an_agent_changes_a_declared_tree() {
-    delivery_cleanup(true).await;
+    delivery_cleanup(DeliveryCache::Declared).await;
 }
 
 #[cfg(debug_assertions)]
-async fn delivery_cleanup(declared: bool) {
+#[tokio::test]
+async fn delivery_builds_and_intervening_agent_use_separate_scratch_caches() {
+    delivery_cleanup(DeliveryCache::Scratch).await;
+}
+
+#[cfg(debug_assertions)]
+#[derive(Clone, Copy, PartialEq)]
+enum DeliveryCache {
+    Legacy,
+    Declared,
+    Scratch,
+}
+
+#[cfg(debug_assertions)]
+async fn delivery_cleanup(mode: DeliveryCache) {
     use std::os::unix::fs::PermissionsExt;
     let mut f = Fixture::new().await;
     drop(f.service);
@@ -1050,6 +1064,9 @@ async fn delivery_cleanup(declared: bool) {
     fs::create_dir_all(sdk.join("bin")).unwrap();
     fs::set_permissions(&sdk, fs::Permissions::from_mode(0o700)).unwrap();
     fs::create_dir(sdk.join("agent-graph-npm")).unwrap();
+    if mode == DeliveryCache::Scratch {
+        fs::write(sdk.join("agent-graph-npm/seed"), "offline").unwrap();
+    }
     // Run the frozen shell program and a real scripted agent tool. Only the
     // offline npm executable is a fixture. No test inserts execution evidence.
     let npm = sdk.join("bin/npm");
@@ -1058,8 +1075,11 @@ from datetime import datetime, timezone
 from pathlib import Path
 import sys
 if 'ci' in sys.argv:
-    cache = Path('target/npm-cache')
+    cache = Path(next(arg.split('=', 1)[1] for arg in sys.argv if arg.startswith('--cache=')))
     logs = cache / '_logs'
+    if Path('/sdk/agent-graph-npm/seed').exists():
+        assert cache == Path('/tmp/npm-cache') and not logs.exists()
+        assert (cache / 'seed').read_text() == 'offline'
     logs.mkdir(parents=True, exist_ok=True)
     stamp = datetime.now(timezone.utc).strftime('%Y-%m-%dT%H_%M_%S_%f')[:-3]
     args = ' '.join('"' + part + '"' for arg in sys.argv[1:] for part in arg.split('=', 1))
@@ -1067,7 +1087,7 @@ if 'ci' in sys.argv:
     (cache / '_update-notifier-last-checked').touch()
 else:
     dist = Path('desktop/dist')
-    (dist / 'assets').mkdir(parents=True)
+    (dist / 'assets').mkdir(parents=True, exist_ok=True)
     (dist / 'index.html').write_text('index.html')
     (dist / 'assets/index-01234567.js').write_text('x' * 1000)
     print('dist/index.html 0.01 kB\ndist/assets/index-01234567.js 1.00 kB')
@@ -1085,7 +1105,7 @@ else:
     let mut commit = step(r#"git commit --allow-empty -qm tested; printf %s "$(git rev-parse HEAD)""#);
     commit["profile"] = json!("developer");
     commit["next"] = json!([{"to":"install"}]);
-    let install = json!({"id":"install","profile":"developer",
+    let mut install = json!({"id":"install","profile":"developer",
         "agent":{"provider":"scripted","model":"fixture","effort":"high"},
         "prompt":r#"shell: npm --prefix desktop ci --offline --ignore-scripts --cache="$PWD/target/npm-cache" --no-fund --no-audit"#,
         "outputs":{"type":"object","properties":{"answer":{"type":"string"}},"required":["answer"],"additionalProperties":false},
@@ -1097,31 +1117,61 @@ else:
     build["id"] = json!("build");
     build["profile"] = json!("developer");
     build["command"] = shipped["steps"][3]["loop"]["steps"][2]["command"].clone();
-    if declared {
-        // The first build records an empty cache. The agent adds an install
-        // log which survives the next declaring build.
-        commit["command"]["disposableOutputs"] = json!(["target/npm-cache"]);
-        commit["command"]["argv"][2] = json!(format!("mkdir -p ../target/npm-cache; {}",
-            commit["command"]["argv"][2].as_str().unwrap()));
-    } else {
-        build["command"].as_object_mut().unwrap().remove("disposableOutputs");
-    }
     build["command"]["environment"] = json!({"AG_BASE":base,"AG_PREVIOUS":"0000000000000000000000000000000000000000",
         "AG_HEAD":"{{ steps.check.outputs.stdout }}"});
-    f.run(json!([commit, install, build])).await;
+    if mode == DeliveryCache::Scratch {
+        // Use the actual delivery script on both sides of an agent install
+        // with different argument order. The second build checks the new HEAD.
+        commit["next"] = json!([{"to":"first"}]);
+        let mut first = build.clone();
+        first["id"] = json!("first");
+        first["next"] = json!([{"to":"install"}]);
+        install["prompt"] = json!("shell: cp -R /sdk/agent-graph-npm/. /tmp/npm-cache/ && npm ci --cache=/tmp/npm-cache --offline --prefix desktop && git commit --allow-empty -qm revised");
+        install["next"] = json!([{"to":"revision"}]);
+        let mut revision = step(r#"printf %s "$(git rev-parse HEAD)""#);
+        revision["id"] = json!("revision");
+        revision["next"] = json!([{"to":"build"}]);
+        build["command"]["environment"]["AG_PREVIOUS"] = json!("{{ steps.check.outputs.stdout }}");
+        build["command"]["environment"]["AG_HEAD"] = json!("{{ steps.revision.outputs.stdout }}");
+        f.run(json!([commit, first, install, revision, build])).await;
+    } else {
+        build["command"]["argv"][2] = json!(include_str!("fixtures/legacy-offline-build.sh"));
+        if mode == DeliveryCache::Declared {
+            // A legacy agent log survives the older declaring build.
+            build["command"]["disposableOutputs"] = json!(["desktop/node_modules", "desktop/dist", "target/npm-cache"]);
+            commit["command"]["disposableOutputs"] = json!(["target/npm-cache"]);
+            commit["command"]["argv"][2] = json!(format!("mkdir -p ../target/npm-cache; {}",
+                commit["command"]["argv"][2].as_str().unwrap()));
+        } else {
+            build["command"].as_object_mut().unwrap().remove("disposableOutputs");
+        }
+        f.run(json!([commit, install, build])).await;
+    }
     let run = f.done().await;
     assert_eq!(run["status"], "succeeded", "{run}");
     let ws = Path::new(run["workspace"]["path"].as_str().unwrap());
-    assert_eq!(fs::read_dir(ws.join("target/npm-cache/_logs")).unwrap().count(), 2);
-    assert!(ws.join("target/npm-cache/_update-notifier-last-checked").is_file());
+    if mode == DeliveryCache::Scratch {
+        assert!(!ws.join("target/npm-cache").exists());
+        let manifest = &run["workspace"]["outputManifest"];
+        assert!(manifest.get("target/npm-cache").is_none());
+        assert_eq!(manifest["desktop/dist"].as_str().unwrap().len(), 64);
+    } else {
+        assert_eq!(fs::read_dir(ws.join("target/npm-cache/_logs")).unwrap().count(), 2);
+        assert!(ws.join("target/npm-cache/_update-notifier-last-checked").is_file());
+    }
     git(f.repo.path(), &["fetch", ws.to_str().unwrap(), "HEAD"]);
     git(f.repo.path(), &["merge", "--ff-only", "FETCH_HEAD"]);
     let inspect = json!({"op":"inspectWorkspace","id":run["id"]});
-    if declared {
+    if mode == DeliveryCache::Declared {
         let cache = &run["workspace"]["outputManifest"]["target/npm-cache"];
         assert!(cache.as_str().unwrap().starts_with("unverified:"), "{cache}");
     } else {
-        let extra = ws.join("desktop/dist/notes");
+        let extra = if mode == DeliveryCache::Scratch {
+            fs::create_dir_all(ws.join("target/npm-cache")).unwrap();
+            ws.join("target/npm-cache/notes")
+        } else {
+            ws.join("desktop/dist/notes")
+        };
         fs::write(&extra, "keep").unwrap();
         let info = request(&f.state, inspect.clone()).await;
         assert!(info["blocked"].as_str().unwrap().contains("Ignored"), "{info}");
@@ -1131,7 +1181,9 @@ else:
     assert_eq!(info["generated"], true, "{info}");
     drop(f.service);
     let _restart = launch_configured(&f.state, None, true, |cmd| {
-        cmd.env("AGENT_GRAPH_DEVELOPER_TOOLS", "sdk");
+        if mode != DeliveryCache::Scratch {
+            cmd.env("AGENT_GRAPH_DEVELOPER_TOOLS", "sdk");
+        }
     });
     let mut watch = connect(&f.state, json!({"op":"watch","after":0})).await;
     while receive(&mut watch).await["runs"][0]["workspace"]["cleaned"] != true {}

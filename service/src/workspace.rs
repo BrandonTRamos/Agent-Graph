@@ -364,7 +364,9 @@ impl Workspace {
         if !unverified.is_empty() {
             evidence["verifyRoots"] = json!(unverified);
         }
-        evidence["installs"] = if parent.is_some() {
+        // Only the frozen legacy build used a persistent npm cache. A tool
+        // call on its own must never opt a fresh Workspace into log cleanup.
+        evidence["installs"] = if evidence["windows"].as_array().is_none_or(Vec::is_empty) {
             json!([])
         } else if let Ok(windows) = cleanup::install_windows(service.store.lock().unwrap().db(), run.id) {
             json!(windows)
@@ -604,6 +606,23 @@ impl Service {
         Ok(())
     }
 
+    fn pending_cleanup(&self, ws: &Workspace, children: &[Workspace]) -> Result<Option<&'static str>> {
+        let store = self.store.lock().unwrap();
+        let mut pending = store.db().prepare(
+            "SELECT EXISTS(SELECT 1 FROM workspace_cleanup WHERE original=?)",
+        )?;
+        for copy in std::iter::once(ws).chain(children) {
+            if pending.query_row([copy.path.to_str()], |r| r.get::<_, bool>(0))? {
+                return Ok(Some(if copy.path == ws.path {
+                    "Cleanup pending. Check private state permissions and disk space"
+                } else {
+                    "Parallel Workspace cleanup pending. Check private state permissions and disk space"
+                }));
+            }
+        }
+        Ok(None)
+    }
+
     pub(crate) fn apply_workspace_action(
         &self,
         id: i64,
@@ -621,9 +640,6 @@ impl Service {
         if clean && !automatic {
             self.reclaim_storage();
         }
-        if ws.cleaned && clean {
-            return Ok(json!({"run":run}));
-        }
         if automatic {
             ensure!(ws.mode == WorkspaceMode::Isolated && !ws.recovered
                 && (run.status == Status::Succeeded
@@ -632,23 +648,23 @@ impl Service {
         }
         let inspect = matches!(op, Operation::InspectWorkspace { .. });
         if clean || inspect {
-            let store = self.store.lock().unwrap();
-            let mut pending = store.db().prepare(
-                "SELECT EXISTS(SELECT 1 FROM workspace_cleanup WHERE original=?)",
-            )?;
-            for copy in std::iter::once(ws).chain(&children) {
-                if pending.query_row([copy.path.to_str()], |r| r.get::<_, bool>(0))? {
-                    let reason = if copy.path == ws.path {
-                        "Cleanup pending. Check private state permissions and disk space"
-                    } else {
-                        "Parallel Workspace cleanup pending. Check private state permissions and disk space"
-                    };
-                    ensure!(inspect, "{reason}");
-                    return Ok(json!({
-                        "path":ws.path, "branch":ws.branch, "head":null, "dirty":true,
-                        "generated":false, "retainUntil":ws.retain_until(&run), "blocked":reason
-                    }));
+            if let Some(reason) = self.pending_cleanup(ws, &children)? {
+                ensure!(inspect, "{reason}");
+                return Ok(json!({
+                    "path":ws.path, "branch":ws.branch, "head":null, "dirty":true,
+                    "generated":false, "retainUntil":ws.retain_until(&run), "blocked":reason,
+                    "cleanupPending":true
+                }));
+            }
+            if ws.cleaned {
+                if clean {
+                    return Ok(json!({"run":run}));
                 }
+                return Ok(json!({
+                    "path":ws.path, "branch":ws.branch, "head":null, "dirty":false,
+                    "generated":false, "retainUntil":null, "blocked":"Workspace already cleaned",
+                    "cleanupPending":false
+                }));
             }
         }
         children.retain(|w| !w.cleaned);
@@ -688,6 +704,13 @@ impl Service {
             self.changes.send_replace(());
         }
         let latest = self.remove_copies(&run, std::slice::from_ref(ws), None, automatic)?;
+        // The commit retires the checkout even if recursive removal failed.
+        // Notify watchers on that path too, and never acknowledge a pending
+        // deletion as complete on either the initial request or a retry.
+        if let Some(reason) = self.pending_cleanup(ws, &children)? {
+            self.changes.send_replace(());
+            anyhow::bail!("{reason}");
+        }
         Ok(json!({"run":latest}))
     }
 

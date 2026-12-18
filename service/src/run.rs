@@ -648,14 +648,15 @@ impl Run {
 
 const CALLS: &str = "calls another Workflow, which Agent Graph no longer runs. Inspect this Run or start a new one.";
 
-const OFFLINE_BUILD: &str =
+const SCRATCH_BUILD: &str =
+    "78af1e7a17efff174b8aebeadf77fc2c38a493a1f09481484cbf5d0e373d7d25";
+const LEGACY_OFFLINE_BUILD: &str =
     "572044c33564f4026e270f2af8c60cd932010362fe7b577e5c8baa38907985dd";
 
 impl Run {
-    // The offline delivery command predates cleanup manifests. Match its
-    // actual frozen program and Host execution records, never a Step name,
-    // workflow result or a string in a tool transcript. Older passes can
-    // leave npm logs, but only the build of this head can attest Vite output.
+    // Match a frozen shell program and Host execution records. Only the
+    // old program wrote npm cache files in the Workspace. Both can attest
+    // Vite output, but only for a successful build of the inspected head.
     pub(crate) fn build_evidence(&self, head: &str) -> Value {
         fn collect(run: &Run, snapshot: &Snapshot, head: &str, evidence: &mut Value) {
             for (index, step) in run.steps.iter().enumerate() {
@@ -669,8 +670,12 @@ impl Run {
                 if argv[0] != "sh" || argv[1] != "-ec"
                     || argv.as_array().is_none_or(|args| args.len() != 3)
                     || command.get("cwd").is_some()
-                    || argv[2].as_str().is_none_or(|s| crate::digest(s.as_bytes()) != OFFLINE_BUILD)
                 {
+                    continue;
+                }
+                let Some(script) = argv[2].as_str() else { continue };
+                let digest = crate::digest(script.as_bytes());
+                if digest != LEGACY_OFFLINE_BUILD && digest != SCRATCH_BUILD {
                     continue;
                 }
                 for a in &step.attempts {
@@ -686,7 +691,9 @@ impl Run {
                         continue;
                     }
                     let window = json!([a.started_at, end]);
-                    evidence["windows"].as_array_mut().unwrap().push(window.clone());
+                    if digest == LEGACY_OFFLINE_BUILD {
+                        evidence["windows"].as_array_mut().unwrap().push(window.clone());
+                    }
                     if a.status == Status::Succeeded && out["exitCode"] == 0
                         && resources["environment"]["AG_HEAD"] == head
                     {
@@ -714,7 +721,9 @@ mod cleanup_tests {
             "../../.agent-graph/workflows/implement-feature.workflow.json"
         )).unwrap();
         let command = shipped["steps"][3]["loop"]["steps"][2]["command"].clone();
-        assert_eq!(crate::digest(command["argv"][2].as_str().unwrap().as_bytes()), OFFLINE_BUILD);
+        assert_eq!(crate::digest(command["argv"][2].as_str().unwrap().as_bytes()), SCRATCH_BUILD);
+        let legacy = include_str!("../tests/fixtures/legacy-offline-build.sh");
+        assert_eq!(crate::digest(legacy.as_bytes()), LEGACY_OFFLINE_BUILD);
         let mut run = Run::start(1, "host".into(), 0, 1);
         let mut body = Snapshot {
             source: agent_graph_api::Source { project: None, file: "test.workflow.json".into() },
@@ -739,6 +748,11 @@ mod cleanup_tests {
         }
         root.children.insert("wait".into(), body.clone());
         run.snapshot = Some(root);
+        let proof = run.build_evidence("candidate");
+        assert_eq!(proof["windows"], json!([]));
+        assert_eq!(proof["build"], json!([2,12]));
+        body.definition["steps"][0]["command"]["argv"][2] = json!(legacy);
+        run.snapshot.as_mut().unwrap().children.insert("wait".into(), body.clone());
         let proof = run.build_evidence("candidate");
         assert_eq!(proof["windows"], json!([[1,11],[2,12]]));
         assert_eq!(proof["build"], json!([2,12]));

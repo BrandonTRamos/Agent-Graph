@@ -182,6 +182,24 @@ class Cleanup(unittest.TestCase):
         path.write_text(path.read_text() + 'user data')
         self.assertFalse(self.verified())
 
+    def test_log_rejects_extra_text_and_duplicate_arguments_inside_tool_window(self):
+        logs = Path('target/npm-cache/_logs')
+        logs.mkdir()
+        start = time.time_ns() // 1_000_000
+        time.sleep(.02)
+        stamp = datetime.now(timezone.utc).strftime('%Y-%m-%dT%H_%M_%S_%f')[:-3]
+        log = logs / (stamp + 'Z-debug-0.log')
+        header = ('0 verbose cli /sdk/bin/node /sdk/bin/npm\n1 info using npm@11\n'
+                  '2 verbose title npm ci\n')
+        argv = ('3 verbose argv "--prefix" "desktop" "ci" "--offline" "--ignore-scripts" '
+                '"--cache" "/workspace/target/npm-cache" "--no-fund" "--no-audit"\n')
+        footer = '4 warn install-scripts first\n4 warn install-scripts second\n5 verbose exit 0\n6 info ok\n'
+        for extra, tail in [('', ''), ('notes\n', ''), (argv, ''), ('3 verbose argv "other"\n', ''),
+                            ('', '7 info extra\n'), ('', 'trailing data\n')]:
+            log.write_text(header + argv + extra + footer + tail)
+            self.evidence['installs'] = [[start, time.time_ns() // 1_000_000]]
+            self.assertEqual(self.verified(), not (extra or tail))
+
     def test_dist_checks_grouped_sizes_and_hashed_media(self):
         start = time.time_ns() // 1_000_000
         time.sleep(.02)

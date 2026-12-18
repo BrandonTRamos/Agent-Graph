@@ -114,6 +114,30 @@ def generated(path, windows):
     return any(start <= changed <= finish for start, finish in windows)
 
 
+def install_log(data):
+    # An execution interval alone cannot attest arbitrary text appended to a
+    # log. npm repeats the sequence number for multiline diagnostics.
+    require(data.startswith(b'0 verbose cli ') and data.endswith(b'\n'))
+    records = []
+    previous = -1
+    for line in data[:-1].split(b'\n'):
+        row = re.fullmatch(rb'([0-9]+) ((?:verbose|info|http|silly|timing|warn|notice|error) [^\x00\r]*)', line)
+        require(row and int(row[1]) >= previous)
+        previous = int(row[1])
+        records.append(row[2])
+    require(b'info ok' not in records[:-1])
+    require(sum(r.startswith(b'verbose cli ') for r in records) == 1)
+    require(sum(r.startswith(b'info using npm@') for r in records) == 1)
+    require([r for r in records if r.startswith(b'verbose title ')] == [b'verbose title npm ci'])
+    argv = [r for r in records if r.startswith(b'verbose argv ')]
+    require(len(argv) == 1)
+    args = re.fullmatch(rb'verbose argv "--prefix" "desktop" "ci" "--offline" '
+                        rb'("--ignore-scripts" )?"--cache" "/workspace/(?:\./)?target/npm-cache" '
+                        rb'"--no-fund" "--no-audit"', argv[0])
+    require(args)
+    return 'installs' if args[1] else 'windows'
+
+
 def verify_cache(paths, evidence):
     for path in paths:
         relative = path.relative_to(CACHE)
@@ -125,13 +149,8 @@ def verify_cache(paths, evidence):
             require(not data and generated(path, evidence['windows'] + evidence['installs']))
         else:
             match = re.fullmatch(r'_logs/(\d{4}-\d\d-\d\dT\d\d_\d\d_\d\d_\d{3}Z)-debug-\d+\.log', str(relative))
-            require(match and data.startswith(b'0 verbose cli '))
-            require(b'info using npm@' in data and b'verbose title npm ci' in data)
-            args = re.search(rb'^\d+ verbose argv "--prefix" "desktop" "ci" "--offline" '
-                             rb'("--ignore-scripts" )?"--cache" "/workspace/(?:\./)?target/npm-cache" '
-                             rb'"--no-fund" "--no-audit"$', data, re.M)
-            require(args)
-            windows = evidence['installs' if args[1] else 'windows']
+            require(match)
+            windows = evidence[install_log(data)]
             stamp = datetime.strptime(match[1], '%Y-%m-%dT%H_%M_%S_%fZ').replace(tzinfo=timezone.utc)
             start_ms = round(stamp.timestamp() * 1000)
             require(any(start <= start_ms <= end and generated(path, [(start, end)])

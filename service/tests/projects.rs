@@ -891,6 +891,45 @@ async fn legacy_session_expiry_requires_unique_ownership_and_an_old_enough_direc
 }
 
 #[tokio::test]
+async fn committed_parent_cleanup_reports_pending_until_removal_finishes() {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+    let state = TempDir::new().unwrap();
+    let _service = launch(&state);
+    let repo = repo();
+    let project = register(&state, &repo).await;
+    let run = &request(&state, start(&project)).await["run"];
+    let original = path(&run["workspace"]);
+    let meta = original.metadata().unwrap();
+    action(&state, run, "cancel").await;
+
+    // The parent directory allows parking. The tracked file is readable,
+    // but the service cannot unlink it after committing the cleanup.
+    fs::set_permissions(original, fs::Permissions::from_mode(0o500)).unwrap();
+    for _ in 0..2 {
+        let reply = action(&state, run, "cleanWorkspace").await;
+        assert!(reply["error"].as_str().unwrap().contains("Cleanup pending"), "{reply}");
+        let info = action(&state, run, "inspectWorkspace").await;
+        assert_eq!(info["cleanupPending"], true, "{info}");
+        assert_eq!(info.get("head"), Some(&Value::Null));
+        assert!(!original.exists());
+    }
+    let parked = fs::read_dir(original.parent().unwrap()).unwrap()
+        .map(|entry| entry.unwrap())
+        .find(|entry| entry.metadata().unwrap().ino() == meta.ino())
+        .unwrap().path();
+    assert!(parked.join("file").is_file());
+    fs::set_permissions(&parked, meta.permissions()).unwrap();
+    fs::create_dir(original).unwrap();
+    fs::write(original.join("draft"), "keep").unwrap();
+    let done = action(&state, run, "cleanWorkspace").await;
+    assert_eq!(done["run"]["workspace"]["cleaned"], true, "{done}");
+    assert!(!parked.exists());
+    assert_eq!(action(&state, run, "cleanWorkspace").await, done);
+    assert_eq!(action(&state, run, "inspectWorkspace").await["cleanupPending"], false);
+    assert_eq!(fs::read_to_string(original.join("draft")).unwrap(), "keep");
+}
+
+#[tokio::test]
 async fn pending_restore_reports_unknown_head_and_keeps_both_directories() {
     use std::os::unix::fs::MetadataExt;
     let state = TempDir::new().unwrap();

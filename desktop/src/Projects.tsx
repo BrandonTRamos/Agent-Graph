@@ -30,6 +30,7 @@ export interface Project {
 interface Inspection {
   dirty: boolean;
   inspectionError?: string;
+  cleanupPending?: boolean;
   head: string | null;
   branch: string | null;
   retainUntil: number | null;
@@ -418,13 +419,16 @@ export function WorkspacePanel({
   const [busy, setBusy] = useState(false);
   const [refresh, reload] = useState(0);
   useEffect(() => {
-    if (!expanded || !connected || !ws || ws.cleaned) return;
+    if (!expanded || !connected || !ws) return;
     let active = true;
     setInfo(undefined);
     setConfirm(false);
     request<Inspection>("inspectWorkspace", { id: run.id })
       .then((data) => {
-        if (active) setInfo(data);
+        if (active) {
+          setInfo(data);
+          if (ws.cleaned) setError("");
+        }
       })
       .catch((e) => {
         if (active) setError(String(e));
@@ -474,7 +478,12 @@ export function WorkspacePanel({
           }{" "}
           · {ws.branch}
         </strong>
-        {ws.cleaned && " · Cleaned"}
+        {ws.cleaned &&
+          (info?.cleanupPending === false
+            ? " · Cleaned"
+            : info?.cleanupPending
+              ? " · Cleanup pending"
+              : " · Cleanup committed")}
         {error && " · Check workspace"}
       </summary>
       <div>
@@ -482,7 +491,21 @@ export function WorkspacePanel({
           {ws.source} · {ws.target} @ {ws.base.slice(0, 12)}
         </p>
         {ws.cleaned ? (
-          <p>Workspace cleaned</p>
+          <>
+            {info?.cleanupPending === false && <p>Workspace cleaned</p>}
+            {info?.cleanupPending && (
+              <>
+                <p>{info.blocked}</p>
+                <button
+                  disabled={!connected || busy}
+                  onClick={() => change("cleanWorkspace")}
+                >
+                  Retry removal
+                </button>
+              </>
+            )}
+            {error && <p role="alert">{error}</p>}
+          </>
         ) : (
           <>
             <code>{ws.path}</code>
