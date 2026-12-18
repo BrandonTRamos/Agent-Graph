@@ -113,6 +113,7 @@ export interface Run extends Visibility {
 }
 export interface Definition {
   recovery?: Record<string, { fallback?: string }>;
+  script?: string;
   scriptFile?: string;
   typescript?: import("./editor/definition").Step["typescript"];
   loop?: import("./editor/definition").Step["loop"];

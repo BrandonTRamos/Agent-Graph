@@ -3,6 +3,7 @@ import { Triggers } from "./Triggers";
 import { agentStep } from "./Agent";
 import { githubStep } from "./GitHub";
 import { commandStep } from "./Command";
+import { starter } from "./TypeScript";
 import { Fragment, useState, useEffect, useRef } from "react";
 import { invokeOperation as invoke } from "../service";
 import {
@@ -198,7 +199,7 @@ export default function WorkflowEditor({
       position: { x: 0, y: draft.steps.length * 120 },
     };
     if (kind === "TypeScript") {
-      next.scriptFile = "";
+      next.script = starter;
       next.profile = "readOnly";
       next.typescript = {
         inputSchema: { type: "object", properties: {} },
