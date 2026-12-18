@@ -8,12 +8,10 @@
   flex-shrink: 0;
 }
 .round .back,
-.round strong,
-.review-graph strong {
+.round strong {
   color: var(--violet);
 }
-.round .review-card,
-.review-graph > div {
+.round .review-card {
   display: grid;
   gap: 8px;
   background: var(--surface);
@@ -27,7 +25,6 @@
   border-color: var(--violet);
 }
 .round .review-card + .review-card strong,
-.review-graph > div:nth-child(2) strong,
 .round .requestChanges {
   color: var(--orange);
 }
@@ -53,16 +50,6 @@
 }
 .review-rule {
   margin-top: auto;
-}
-.review-graph {
-  display: flex;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-.review-graph > div {
-  flex: 1;
-  padding: 10px;
-  overflow-wrap: anywhere;
 }
 .round article {
   margin: 0;

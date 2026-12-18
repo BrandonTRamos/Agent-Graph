@@ -183,7 +183,13 @@ async def monitor(app, socket_path):
             dict(id=secret, visibility="restricted")])
         batch["parallel"]["branches"][0]["workspace"] = dict(branch="agent-graph/writer-1", path="/private/one")
         batch["parallel"]["integration"] = dict(status="merging", workspace=dict(branch="agent-graph/join", path="/private/join"))
-        runs.append(run(187, "Relay", "Parallel delivery", "running", [batch]))
+        parallel = run(187, "Relay", "Parallel delivery", "running", [batch])
+        # The Workflow the Run froze, so the picture draws one card per path.
+        lane = [dict(id="verify", name="verify", waitSeconds=1)]
+        parallel["snapshot"] = dict(definition=dict(name="Parallel delivery", steps=[
+            dict(id="Delivery", parallel=dict(concurrency=1, branches=[
+                dict(id=path, steps=lane) for path in ("base", "child", "other")]))]))
+        runs.append(parallel)
         reached = event(48, "Delivery", "Milestone reached", runId=187, branchId="base",
                         branchStepId="merge", branchAttempt=1, milestone="pullRequestMerged")
         await ws.send(json.dumps(dict(cursor=48, runs=runs, events=[reached])))
