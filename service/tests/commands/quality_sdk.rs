@@ -41,8 +41,16 @@ async fn finished(f: &Fixture) -> Value {
 }
 
 async fn check(f: &Fixture, exit: i64, expected: &str) -> Value {
+    run_quality(f, exit, expected, false).await
+}
+
+async fn run_quality(f: &Fixture, exit: i64, expected: &str, precheck: bool) -> Value {
     let head = git(f.repo.path(), &["rev-parse", "HEAD"]);
-    let mut prepare = step("mkdir target; echo keep >target/draft");
+    let mut prepare = step(if precheck {
+        "mkdir -p target/quality; echo keep >target/draft; echo private >target/quality/notes"
+    } else {
+        "mkdir target; echo keep >target/draft"
+    });
     prepare["id"] = json!("prepare");
     prepare["profile"] = json!("developer");
     prepare["command"]["cwd"] = json!(".");
@@ -58,9 +66,11 @@ scripts/quality-offline
     );
     build["profile"] = json!("developer");
     build["command"]["cwd"] = json!(".");
-    build["command"]["disposableOutputs"] = json!(["desktop/node_modules", "target/quality"]);
     build["command"]["timeoutSeconds"] = json!(1200);
-    build["command"]["environment"] = json!({"CARGO_TARGET_DIR":"/workspace/target/quality"});
+    if !precheck {
+        build["command"]["disposableOutputs"] = json!(["desktop/node_modules", "target/quality"]);
+        build["command"]["environment"] = json!({"CARGO_TARGET_DIR":"/workspace/target/quality"});
+    }
     let steps = if exit == 0 {
         let mut warm = build.clone();
         warm["id"] = json!("warm");
@@ -169,4 +179,23 @@ async fn boolean_assertion_matches_local_clippy() {
         "#[test]\nfn check() {\n    let ready = true;\n    assert_eq!(ready, true);\n}\n",
     );
     check(&f, 101, "local-api/tests/fixture.rs:4:5 clippy::bool_assert_comparison — Use assert! with the condition.").await;
+}
+
+#[tokio::test]
+#[ignore = "requires a freshly staged AGENT_GRAPH_QUALITY_SDK on a Linux sandbox Host"]
+async fn failed_precheck_removes_only_its_private_build() {
+    let f = candidate(false).await;
+    violation(
+        &f,
+        "local-api/tests/precheck.rs",
+        "compile_error!(\"fixture\");\n",
+    );
+    let run = run_quality(&f, 101, "local-api/tests/precheck.rs:1:1 rustc", true).await;
+    let target = Path::new(run["workspace"]["path"].as_str().unwrap()).join("target");
+    assert_eq!(
+        fs::read_to_string(target.join("quality/notes")).unwrap(),
+        "private\n"
+    );
+    assert_eq!(fs::read_dir(target.join("quality")).unwrap().count(), 1);
+    assert_eq!(fs::read_dir(target).unwrap().count(), 2);
 }

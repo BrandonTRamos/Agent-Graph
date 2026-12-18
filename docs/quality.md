@@ -156,7 +156,7 @@ env -i HOME="$private/home" PATH="$rust/bin:/usr/bin:/bin" \
           cargo test --offline --locked --test commands quality_sdk:: -- --ignored --nocapture --test-threads=1'
 ```
 
-Require all four tests to pass. Discard an incomplete candidate. The test service selects `AGENT_GRAPH_DEVELOPER_TOOLS=gcc,sdk` and `AGENT_GRAPH_SDK_LARGE_BUILDS=1`. These are Host settings. Omit the separate Node bundle because system tools precede SDK tools. The [restricted profile](commands.md#offline-sdk-export) keeps the SDK read-only and denies network access even to child processes.
+Require all five tests to pass. Discard an incomplete candidate. The test service selects `AGENT_GRAPH_DEVELOPER_TOOLS=gcc,sdk` and `AGENT_GRAPH_SDK_LARGE_BUILDS=1`. These are Host settings. Omit the separate Node bundle because system tools precede SDK tools. The [restricted profile](commands.md#offline-sdk-export) keeps the SDK read-only and denies network access even to child processes.
 
 ### Command contract
 
