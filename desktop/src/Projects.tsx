@@ -1,7 +1,7 @@
 import { invokeOperation } from "./service";
 import { useEffect, useState } from "react";
 import { FolderGit2, GitBranch, Play, RefreshCw } from "lucide-react";
-import type { Run } from "./service";
+import type { ProjectOp, Run } from "./service";
 import "./projects.css";
 
 type Mode = "isolated" | "current" | "existing";
@@ -37,28 +37,24 @@ interface Inspection {
   blocked: string | null;
 }
 
-function request<T>(op: import("./service").ProjectOp, fields: object = {}) {
-  return invokeOperation<T>({ op, ...fields });
-}
-
 function Readiness({ project }: { project: number }) {
   const [result, show] = useState<string[]>([]);
   async function check() {
     show(["Checking…"]);
     const [providers, github] = await Promise.allSettled([
-      request<
+      invokeOperation<
         Record<
           string,
           { installed: boolean; signedIn?: boolean; reason?: string }
         >
-      >("providers"),
-      request<{
+      >({ op: "providers" }),
+      invokeOperation<{
         repositories: {
           repository: string;
           ready: boolean;
           canPush: boolean;
         }[];
-      }>("githubReadiness", { project }),
+      }>({ op: "githubReadiness", project }),
     ]);
     show([
       ...(providers.status === "fulfilled"
@@ -116,7 +112,7 @@ export function useProjects(connected: boolean) {
     let active = true;
     setLoading(true);
     setError("");
-    request<{ projects: Project[] }>("projects")
+    invokeOperation<{ projects: Project[] }>({ op: "projects" })
       .then(({ projects }) => {
         if (active) setList(projects);
       })
@@ -191,9 +187,8 @@ export function Projects({
               const form = e.currentTarget;
               const path = new FormData(form).get("repository");
               void submit(async () => {
-                const { project } = await request<{ project: Project }>(
-                  "registerProject",
-                  { path },
+                const { project } = await invokeOperation<{ project: Project }>(
+                  { op: "registerProject", path },
                 );
                 setSelected(project.path);
                 onRegistered(project.path);
@@ -309,7 +304,8 @@ export function Projects({
               void submit(async () => {
                 const seconds = Number(data.get("seconds"));
                 const { run } = project
-                  ? await request<{ run: Run }>("startProject", {
+                  ? await invokeOperation<{ run: Run }>({
+                      op: "startProject",
                       project: project.id,
                       mode,
                       branch: data.get("branch"),
@@ -426,7 +422,7 @@ export function WorkspacePanel({
     let active = true;
     setInfo(undefined);
     setConfirm(false);
-    request<Inspection>("inspectWorkspace", { id: run.id })
+    invokeOperation<Inspection>({ op: "inspectWorkspace", id: run.id })
       .then((data) => {
         if (active) {
           setInfo(data);
@@ -450,12 +446,12 @@ export function WorkspacePanel({
     refresh,
   ]);
   if (!ws) return null;
-  async function change(op: import("./service").ProjectOp) {
+  async function change(op: ProjectOp) {
     setBusy(true);
     setError("");
     setConfirm(false);
     try {
-      await request(op, { id: run.id });
+      await invokeOperation({ op, id: run.id });
     } catch (e) {
       setError(String(e));
     } finally {
