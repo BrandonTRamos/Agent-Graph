@@ -94,7 +94,7 @@ async fn check(case: Case, exit: i64, expected: &str) {
 test "$HOME" = /tmp && test ! -e /home && test -z "$NPM_TOKEN" || exit 90
 if touch /sdk/probe 2>/dev/null; then exit 91; fi
 test "$CARGO_NET_OFFLINE" = true && test "$npm_config_offline" = true || exit 92
-node -e 'require("net").connect(443, "127.0.0.1").on("error", e => process.exit(e.code === "EPERM" ? 0 : 1))'
+node -e 'require("net").connect(443, "127.0.0.1", () => process.exit(1)).on("error", e => process.exit(e.code === "EPERM" ? 0 : 1))'
 scripts/quality-offline
 "#,
     );
@@ -112,9 +112,9 @@ scripts/quality-offline
     };
     f.run(steps).await;
     let run = finished(&f).await;
-    let attempts = run["steps"].as_array().unwrap();
-    assert_eq!(attempts.len(), if case == Case::Valid { 3 } else { 2 });
-    for step in &attempts[1..] {
+    let steps = run["steps"].as_array().unwrap();
+    assert_eq!(steps.len(), if case == Case::Valid { 3 } else { 2 });
+    for step in &steps[1..] {
         let attempts = step["attempts"].as_array().unwrap();
         assert_eq!(attempts.len(), 1, "{step}");
         let result = &attempts[0]["outputs"];
@@ -147,8 +147,24 @@ scripts/quality-offline
                 64
             );
         }
+        // Both output trees are certified, but unrelated ignored work blocks cleanup.
+        let mut inspect = connect(&f.state, json!({"op":"inspectWorkspace","id":run["id"]})).await;
+        let frame = tokio::time::timeout(Duration::from_secs(90), inspect.next())
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        let info: Value = serde_json::from_str(frame.to_text().unwrap()).unwrap();
+        assert!(
+            info["blocked"].as_str().unwrap().contains("Ignored"),
+            "{info}"
+        );
     } else {
         assert_eq!(run["status"], "failed");
+        if case == Case::Incomplete {
+            assert!(!ws.join("desktop/node_modules").exists());
+            assert!(!ws.join("target/quality").exists());
+        }
     }
 }
 
