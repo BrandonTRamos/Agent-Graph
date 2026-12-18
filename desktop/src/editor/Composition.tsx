@@ -1,5 +1,5 @@
 import { Fields, Mapping, variables } from "./Fields";
-import { allSteps } from "./definition";
+import { allSteps, leadsTo, placeOf } from "./definition";
 import type { Definition, Step, Schema } from "./definition";
 
 const empty: Schema = { type: "object", properties: {} };
@@ -63,12 +63,18 @@ export function LoopSetup({
   update: (value: Partial<Step>) => void;
 }) {
   const loop = step.loop!;
+  // The fallback is a Step beside the Loop, in its own list, that does not
+  // lead back to it.
+  const siblings = placeOf(draft.steps, step.id)?.siblings ?? [];
+  const fallbacks = siblings.filter(
+    (s) => s !== step && !leadsTo(siblings, s.id, step.id),
+  );
   const atLimit =
     loop.onLimit === "fail"
       ? "fail the run"
       : loop.onLimit === "fallback"
         ? "go to " +
-          (draft.steps.find((s) => s.id === loop.fallback)?.name ||
+          (siblings.find((s) => s.id === loop.fallback)?.name ||
             loop.fallback ||
             "the fallback step")
         : "pause for an extension";
@@ -121,19 +127,18 @@ export function LoopSetup({
         <label>
           Fallback Step
           <select
+            name="loopFallback"
             value={loop.fallback ?? ""}
             onChange={(e) =>
               update({ loop: { ...loop, fallback: e.target.value } })
             }
           >
             <option value="">Choose a Step</option>
-            {draft.steps
-              .filter((s) => s !== step)
-              .map((s) => (
-                <option key={s.id} value={s.id}>
-                  {s.name} · {s.id}
-                </option>
-              ))}
+            {fallbacks.map((s) => (
+              <option key={s.id} value={s.id}>
+                {s.name || s.id} · {s.id}
+              </option>
+            ))}
           </select>
         </label>
       )}

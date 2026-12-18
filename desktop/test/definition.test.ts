@@ -3,7 +3,12 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
-import { connect, findStep, removeStep } from "../src/editor/definition.ts";
+import {
+  connect,
+  findStep,
+  leadsTo,
+  removeStep,
+} from "../src/editor/definition.ts";
 import type { Definition, Route, Step } from "../src/editor/definition.ts";
 
 const repo = join(import.meta.dirname, "../..");
@@ -169,4 +174,15 @@ test("connect enters a Loop through its first Step", () => {
     connect(steps, "Try", "Begin"),
     "Connect to another Step at the same level.",
   );
+});
+
+test("leadsTo follows routes and fallbacks within a list", () => {
+  const steps = [
+    data("A", [{ to: "B" }]),
+    data("B", []),
+    { ...data("C", []), recovery: { timeout: { fallback: "A" } } },
+  ];
+  assert.equal(leadsTo(steps, "A", "B"), true);
+  assert.equal(leadsTo(steps, "B", "A"), false);
+  assert.equal(leadsTo(steps, "C", "B"), true);
 });

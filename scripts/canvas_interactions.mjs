@@ -332,6 +332,17 @@ try {
     { to: "Fix", when: { ref: "inputs.ok", equals: true } },
     { to: "End" },
   ]);
+
+  // A nested Loop's fallback is chosen from the Steps beside it.
+  await client.send("WebDriver:Navigate", {
+    url: preview.url("file=nested-loops"),
+  });
+  await click(label("Loop Inner"));
+  assert.deepEqual(
+    await run(`const s = document.querySelector('select[name="loopFallback"]');
+      return [s.value, [...s.options].map((o) => o.value)]`),
+    ["Rescue", ["", "Rescue", "End"]],
+  );
   console.log("Canvas interactions passed");
 } finally {
   await client?.send("WebDriver:DeleteSession").catch(() => {});

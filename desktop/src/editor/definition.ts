@@ -203,6 +203,12 @@ function reachable(list: Step[]): Set<string> {
   return seen;
 }
 
+// Whether a Step of a list leads, by any route or fallback, to another.
+export function leadsTo(list: Step[], from: string, to: string) {
+  const first = list.find((s) => s.id === from);
+  return !!first && reachable([first, ...list]).has(to);
+}
+
 // Remove a Step. Every route into it continues to where it went: its
 // default route, or the one place all its routes go. Each route keeps its
 // order, condition and label; none is merged with another to the same
