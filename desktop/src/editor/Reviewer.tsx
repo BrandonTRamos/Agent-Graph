@@ -73,6 +73,9 @@ export function ReviewerInspector({
           </button>
         )}
       </div>
+      <div className="ed-tabs">
+        <button aria-pressed="true">Setup</button>
+      </div>
       {!remove && (
         <small>
           {strategyNames[review.strategy] ?? review.strategy} needs {count}{" "}
@@ -81,9 +84,6 @@ export function ReviewerInspector({
           rule on the decision card to change how many.
         </small>
       )}
-      <div className="ed-tabs">
-        <button aria-pressed="true">Setup</button>
-      </div>
       <label>
         Reviewer ID
         <input

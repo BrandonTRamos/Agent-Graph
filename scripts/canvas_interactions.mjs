@@ -173,10 +173,12 @@ try {
   const offsets = await run(`
     return [...document.querySelectorAll(".cv-port.in, .cv-port.out")].flatMap((port) => {
       const card = port.closest(".cv-card").getBoundingClientRect();
-      const ring = port.getBoundingClientRect();
-      const x = ring.x + ring.width / 2 - (card.x + card.width / 2);
-      const y = ring.y + ring.height / 2 - (port.classList.contains("in") ? card.y : card.bottom);
-      return Math.abs(x) > 1 || Math.abs(y) > 1 || ring.width > 20 ? [port.getAttribute("aria-label") + " " + x + "," + y + " " + ring.width] : [];
+      const box = port.getBoundingClientRect();
+      const style = getComputedStyle(port);
+      const x = box.x + box.width / 2 - (card.x + card.width / 2);
+      const y = box.y + box.height / 2 - (port.classList.contains("in") ? card.y : card.bottom);
+      const off = Math.abs(x) > 1 || Math.abs(y) > 1 || style.padding !== "0px" || style.display !== "grid";
+      return off ? [port.getAttribute("aria-label") + " " + x + "," + y + " " + style.padding + " " + style.display] : [];
     });`);
   assert.deepEqual(offsets, []);
 
