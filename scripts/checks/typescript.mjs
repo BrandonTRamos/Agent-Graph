@@ -1,13 +1,9 @@
-import { sources as inputs } from "./inputs.mjs";
+import { desktopFiles, sourcePath, verifyVersion } from "./inputs.mjs";
 import { relative } from "node:path";
-import { readFileSync } from "node:fs";
 
 export async function typescript() {
   const { default: ts } = await import("../../desktop/node_modules/typescript/lib/typescript.js");
-  const lock = JSON.parse(readFileSync("desktop/package-lock.json", "utf8"));
-  if (ts.version !== lock.packages["node_modules/typescript"].version) {
-    throw new Error("TypeScript version mismatch");
-  }
+  verifyVersion("typescript", ts.version);
   const config = ts.getParsedCommandLineOfConfigFile(
     "desktop/tsconfig.json",
     {
@@ -20,7 +16,7 @@ export async function typescript() {
     { ...ts.sys, onUnRecoverableConfigFileDiagnostic() {} },
   );
   if (!config) return { status: 78, setup: "Restore a readable desktop/tsconfig.json." };
-  const selected = new Set(inputs(["desktop/src", "desktop/test"]));
+  const selected = new Set(desktopFiles());
   // Only narrow discovery. Imported dependencies still participate in type checking.
   const rootNames = config.fileNames.filter((file) => {
     const path = relative(process.cwd(), file);
@@ -55,8 +51,7 @@ export async function typescript() {
     if (file && start !== undefined) {
       const { line, character } = file.getLineAndCharacterOfPosition(start);
       const path = relative(process.cwd(), file.fileName);
-      const safe = /^[a-zA-Z0-9_./-]{1,200}$/.test(path) && !path.startsWith("../");
-      location = `${safe ? path : "[source]"}:${line + 1}:${character + 1}`;
+      location = `${sourcePath(path)}:${line + 1}:${character + 1}`;
     }
     const remedy =
       code === 2322

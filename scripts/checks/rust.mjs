@@ -1,5 +1,6 @@
-import { execFileSync, spawnSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { sourcePath, trackedAndNew } from "./inputs.mjs";
 import { constants } from "node:os";
 import { dirname, join, relative, resolve } from "node:path";
 
@@ -14,20 +15,7 @@ function invoke(command, args, options = {}) {
 }
 
 function sources(patterns) {
-  return execFileSync("git", ["ls-files", "-zco", "--exclude-standard", "--", ...patterns], {
-    encoding: "utf8",
-    stdio: "pipe",
-  })
-    .split("\0")
-    .filter((file) => file && existsSync(file));
-}
-
-function location(file) {
-  return /^[a-zA-Z0-9_./-]{1,200}$/.test(file) &&
-    !file.startsWith("/") &&
-    !file.split("/").includes("..")
-    ? file
-    : "[source]";
+  return trackedAndNew(patterns).filter(existsSync);
 }
 
 export function rustfmt() {
@@ -59,7 +47,7 @@ export function rustfmt() {
     if (match) {
       const file = relative(process.cwd(), match[1]);
       findings.push(
-        `${location(file)}:${match[2]} rustfmt — Format the file with rustfmt --edition 2024.`,
+        `${sourcePath(file)}:${match[2]} rustfmt — Format the file with rustfmt --edition 2024.`,
       );
     }
   }
@@ -67,7 +55,7 @@ export function rustfmt() {
     const file = relative(process.cwd(), name);
     if (files.includes(file))
       findings.push(
-        `${location(file)}:${line}:${column} rustfmt — Fix Rust syntax before formatting.`,
+        `${sourcePath(file)}:${line}:${column} rustfmt — Fix Rust syntax before formatting.`,
       );
   }
   if (!result.status && files.some((file) => !formatted.has(file))) {
@@ -175,7 +163,7 @@ function report(result, cwd, targets) {
       remedies.get(rule) ??
       "Inspect the diagnostic with cargo clippy --locked --workspace --all-targets --all-features -- -D warnings.";
     findings.add(
-      `${location(span.file_name)}:${span.line_start}:${span.column_start} ${rule} — ${remedy}`,
+      `${sourcePath(span.file_name)}:${span.line_start}:${span.column_start} ${rule} — ${remedy}`,
     );
   }
   const last = records.at(-1);
