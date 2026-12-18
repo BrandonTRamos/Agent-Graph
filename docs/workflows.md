@@ -36,7 +36,7 @@ The canvas is derived from the definition every time. Nothing in the file exists
 - A Review shows one card per reviewer side by side, titled after the provider, joining in a decision card such as `Unanimous · 2 inputs`. Select a reviewer to edit it, or the decision card to edit the review rule.
 - A Parallel Step shows a card for the Step, then one column per path. The Steps of a collection, which run once per item, are drawn as stacked cards. Select a path card to edit that Step's name, delay, Agent settings, prompt, inputs and outputs. With a path card selected, the library adds a Data, Wait or Agent Step into that path. A Step added last returns the path's result, so it declares the same outputs and passes on the previous Step's values. The editor keeps at least one Step in each path and never removes a Step a later one reads.
 - Lines carry no labels, except a conditional route that goes forward. Its label is the route's `metadata.label` or is derived from the condition. A route toward a positive outcome such as **Approved** is green.
-- A tall Workflow opens at its top at a readable zoom, never below 75%, and scrolls.
+- A tall Workflow opens at its top at a readable zoom, never below 75%, and scrolls. A wide one opens with its start in view; arrows on the canvas edges show where more lies and move it sideways, as does Shift with the scroll wheel.
 
 Saved files may still hold `position`, `metadata.internal` or `layout` from earlier editors. The editor keeps them on save but no longer reads or writes them. Use the file to edit a path's milestones, dependencies and the Parallel Step's own settings, or shared Markdown content.
 

@@ -168,6 +168,18 @@ try {
     url: preview.url("file=workflow-editor"),
   });
 
+  // Ports sit on the middle of a card's top and bottom edges, where the
+  // lines end, even with the editor's button padding.
+  const offsets = await run(`
+    return [...document.querySelectorAll(".cv-port.in, .cv-port.out")].flatMap((port) => {
+      const card = port.closest(".cv-card").getBoundingClientRect();
+      const ring = port.getBoundingClientRect();
+      const x = ring.x + ring.width / 2 - (card.x + card.width / 2);
+      const y = ring.y + ring.height / 2 - (port.classList.contains("in") ? card.y : card.bottom);
+      return Math.abs(x) > 1 || Math.abs(y) > 1 || ring.width > 20 ? [port.getAttribute("aria-label") + " " + x + "," + y + " " + ring.width] : [];
+    });`);
+  assert.deepEqual(offsets, []);
+
   // Select cards, a reviewer and the Loop tag.
   await click(label("Step tests"));
   assert.match(await inspector(), /Command Step/);
@@ -413,6 +425,28 @@ try {
     card.querySelector(".cv-body").focus();
     return getComputedStyle(card.querySelector(".cv-full")).display;`);
   assert.equal(full, "block", "a clipped name reads in full on focus");
+
+  // A graph wider than the canvas opens with its start in view at a
+  // readable zoom, shows which way the rest lies and moves sideways.
+  await client.send("WebDriver:Navigate", {
+    url: preview.url("file=five-paths"),
+  });
+  const world = () =>
+    run(`const stage = document.querySelector(".cv-stage").getBoundingClientRect();
+      const start = document.querySelector('[data-role="start"]').getBoundingClientRect();
+      const m = new DOMMatrix(getComputedStyle(document.querySelector(".cv-world")).transform);
+      return { x: m.e, zoom: m.a, startIn: start.left >= stage.left && start.right <= stage.right,
+        more: [...document.querySelectorAll(".cv-more")].map((b) => b.getAttribute("aria-label")) };`);
+  const opened = await world();
+  assert.ok(opened.zoom >= 0.75 && opened.startIn, JSON.stringify(opened));
+  assert.ok(opened.more.length > 0, "an edge button shows the hidden side");
+  await click(label(opened.more.at(-1)));
+  assert.notEqual((await world()).x, opened.x);
+  const before = (await world()).x;
+  await run(`document.querySelector(".cv-stage").dispatchEvent(
+    new WheelEvent("wheel", { deltaY: 120, shiftKey: true, bubbles: true, cancelable: true }))`);
+  const moved = (await world()).x - before;
+  assert.ok(Math.abs(moved + 120) < 0.5, "Shift+wheel pans sideways: " + moved);
   console.log("Canvas interactions passed");
 } finally {
   await client?.send("WebDriver:DeleteSession").catch(() => {});

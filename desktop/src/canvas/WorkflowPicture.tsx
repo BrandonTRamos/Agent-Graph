@@ -6,18 +6,20 @@ import {
   type ReactNode,
   type PointerEvent as ReactPointerEvent,
 } from "react";
-import { Maximize, Minus, Plus, ShieldCheck } from "lucide-react";
+import {
+  ChevronLeft,
+  ChevronRight,
+  Maximize,
+  Minus,
+  Plus,
+  ShieldCheck,
+} from "lucide-react";
 import { Glyph, Return, Tile } from "./icons";
 import type { Card, Edge, Picture, Point } from "./presentation";
+import { fitView, initialView, MAX_ZOOM, MIN_ZOOM, type View } from "./view";
 import "./canvas.css";
 
 export const STEP_MIME = "application/x-agent-graph-step";
-
-interface View {
-  x: number;
-  y: number;
-  zoom: number;
-}
 
 interface Props {
   picture: Picture;
@@ -39,46 +41,6 @@ interface Props {
   children?: ReactNode;
 }
 
-const MIN_ZOOM = 0.2;
-const MAX_ZOOM = 2.5;
-const LEGIBLE = 0.75;
-
-// Open legibly: fit a small graph, but never below 75%. A tall graph opens
-// at its top and scrolls.
-export function initialView(
-  picture: Picture,
-  width: number,
-  height: number,
-): View {
-  const b = picture.bounds;
-  const fit = Math.min(1.13, (width - 30) / b.width, (height - 124) / b.height);
-  if (fit >= LEGIBLE)
-    return {
-      zoom: fit,
-      x: (width - (2 * b.x + b.width) * fit) / 2,
-      y: (height - (2 * b.y + b.height) * fit) / 2,
-    };
-  const zoom = Math.max(LEGIBLE, Math.min(1, (width - 30) / b.width));
-  return {
-    zoom,
-    x: (width - (2 * b.x + b.width) * zoom) / 2,
-    y: 62 - b.y * zoom,
-  };
-}
-
-function fitView(picture: Picture, width: number, height: number): View {
-  const b = picture.bounds;
-  const zoom = Math.max(
-    MIN_ZOOM,
-    Math.min(1.13, (width - 30) / b.width, (height - 124) / b.height),
-  );
-  return {
-    zoom,
-    x: (width - (2 * b.x + b.width) * zoom) / 2,
-    y: (height - (2 * b.y + b.height) * zoom) / 2,
-  };
-}
-
 export function WorkflowPicture({
   picture,
   selected,
@@ -96,6 +58,7 @@ export function WorkflowPicture({
 }: Props) {
   const stage = useRef<HTMLDivElement>(null);
   const [view, setView] = useState<View>();
+  const [width, setWidth] = useState(0);
   const viewRef = useRef(view);
   viewRef.current = view;
   const [wire, setWire] = useState<{ from: Card; to?: Point; held: boolean }>();
@@ -110,6 +73,7 @@ export function WorkflowPicture({
   useLayoutEffect(() => {
     const el = stage.current!;
     const measure = () => {
+      setWidth(el.clientWidth);
       if (viewRef.current || !el.clientWidth || !el.clientHeight) return;
       setView(initialView(picture, el.clientWidth, el.clientHeight));
     };
@@ -135,7 +99,10 @@ export function WorkflowPicture({
           e.clientX - rect.left,
           e.clientY - rect.top,
         );
-      } else
+      } else if (e.shiftKey && !e.deltaX)
+        // A plain mouse wheel pans sideways with Shift.
+        setView({ ...current, x: current.x - e.deltaY });
+      else
         setView({
           ...current,
           x: current.x - e.deltaX,
@@ -247,6 +214,14 @@ export function WorkflowPicture({
   }
 
   const v = view ?? { x: 0, y: 0, zoom: 1 };
+  // A graph wider than the canvas shows which way the rest of it lies.
+  const b = picture.bounds;
+  const hidden = {
+    left: !!view && v.x + b.x * v.zoom < 0,
+    right: !!view && v.x + (b.x + b.width) * v.zoom > width,
+  };
+  const slide = (direction: number) =>
+    view && setView({ ...view, x: view.x + direction * width * 0.6 });
   const dragging = (e: React.DragEvent) =>
     !!onDropStep && Array.from(e.dataTransfer.types).includes(STEP_MIME);
   return (
@@ -396,6 +371,26 @@ export function WorkflowPicture({
         </div>
       )}
       {children}
+      {hidden.left && (
+        <button
+          className="cv-more left"
+          aria-label="Show more to the left"
+          title="More to the left · Shift+scroll"
+          onClick={() => slide(1)}
+        >
+          <ChevronLeft />
+        </button>
+      )}
+      {hidden.right && (
+        <button
+          className="cv-more right"
+          aria-label="Show more to the right"
+          title="More to the right · Shift+scroll"
+          onClick={() => slide(-1)}
+        >
+          <ChevronRight />
+        </button>
+      )}
       <div className="cv-tools cv-zoom">
         <button
           aria-label="Zoom out"

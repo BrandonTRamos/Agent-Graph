@@ -272,6 +272,8 @@
 }
 .cv-stage .cv-port {
   position: absolute;
+  padding: 0;
+  box-sizing: border-box;
   width: 18px;
   height: 18px;
   display: grid;
@@ -357,6 +359,39 @@
   width: 1px;
   background: #40424d;
   margin: 0 3px;
+}
+/* Edge buttons for a graph wider than the canvas. */
+.cv-stage .cv-more {
+  position: absolute;
+  top: 50%;
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 64px;
+  padding: 0;
+  transform: translateY(-50%);
+  border: 1px solid #373945;
+  background: #202129;
+  color: var(--cv-ink);
+  box-shadow: 0 3px 9px #0004;
+  cursor: pointer;
+}
+.cv-stage .cv-more:hover:enabled {
+  background: #323440;
+}
+.cv-more.left {
+  left: 0;
+  border-left: 0;
+  border-radius: 0 9px 9px 0;
+}
+.cv-more.right {
+  right: 0;
+  border-right: 0;
+  border-radius: 9px 0 0 9px;
+}
+.cv-more svg {
+  width: 18px;
+  height: 18px;
 }
 .cv-zoom {
   bottom: 13px;
