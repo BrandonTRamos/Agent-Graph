@@ -72,7 +72,7 @@ class Desktop:
                 if (!target?.getClientRects().length || getComputedStyle(target).visibility !== 'visible')
                     return null;
                 if (target.matches(':disabled')) return null;
-                if (target.matches('.review-card, .approval button')) {
+                if (target.matches('.review-card, .approval button, .workflow-card button')) {
                     target.scrollIntoView({block: 'center', inline: 'nearest'});
                 } else if (!target.closest('.cv-stage')) return true;
                 // The canvas pans a focused card or Loop tag into view.
