@@ -35,7 +35,7 @@ impl Run {
                 return None;
             }
             if let Some(child) = step.iterations.last() {
-                snapshot = snapshot.children.get(step.call_key())?;
+                snapshot = snapshot.children.get(&step.id)?;
                 run = child;
             } else {
                 let def = &snapshot.definition["steps"][run.current];
@@ -95,12 +95,10 @@ impl Run {
         let mut step = &self.steps[self.current];
         let mut snapshot = self.snapshot.as_ref().unwrap();
         let mut path = Vec::new();
-        while let Some(child) = step.iterations.last() {
-            if let Some((branch, inner)) = step.branch_scope() {
-                event["branchId"] = json!(branch);
-                event["branchStepId"] = json!(inner);
-            }
-            snapshot = &snapshot.children[step.call_key()];
+        while let Some(child) = step.iterations.last()
+            && let Some(body) = snapshot.children.get(&step.id)
+        {
+            snapshot = body;
             let inner = &child.steps[child.current];
             path.push(
                 json!({"iteration":step.iterations.len(),"file":snapshot.source.file,
@@ -317,12 +315,6 @@ impl Service {
 
     fn execute(&self, id: i64) -> Result<Completion> {
         let run = self.store.lock().unwrap().load_run(id)?;
-        self.execute_view(run)
-    }
-
-    pub(super) fn execute_view(&self, mut run: Run) -> Result<Completion> {
-        let id = run.id;
-        run.workspace = self.dispatch_workspace(&run)?;
         let (_, step, _) = run.pending_work().context("Work unavailable")?;
         let writer = step["profile"] == "developer"
             && (step.get("agent").is_some() || step.get("command").is_some());
@@ -356,7 +348,9 @@ impl Service {
                 event["diff"] = json!(diff);
                 event["artifacts"] = json!(artifacts);
                 event["head"] = json!(head);
-                let a = latest.worker_attempt(&run)?;
+                let a = latest
+                    .active_attempt_mut()
+                    .context("Missing active Attempt")?;
                 a.diff = diff;
                 a.artifacts = artifacts;
                 let tx = store.transaction()?;
@@ -410,7 +404,8 @@ impl Service {
                 .as_str()
                 .map(|target| deployment::Broker::open(target, snapshot, step, inputs))
                 .transpose()?;
-            let source = &snapshot.files[step["scriptFile"].as_str().unwrap()];
+            let source =
+                crate::workflow::script(step, &snapshot.files).context("Missing script")?;
             let result =
                 execution::script(source, inputs, config, || self.check_work(id, None, run))?;
             execution::reject_credentials(&result)?;

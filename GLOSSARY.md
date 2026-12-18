@@ -5,7 +5,7 @@ Agent Graph coordinates coding agents and automation across software development
 ## Language
 
 **Workflow**:
-A graph of **Steps** and the rules that determine which **Steps** come next, including when to repeat them.
+A graph of **Steps** and the rules that determine which **Steps** come next, including when to repeat them. A **Workflow** is one file and never calls another **Workflow**.
 _Avoid_: Flow
 
 **Global Workflow**:
@@ -13,9 +13,6 @@ A **Workflow** reusable across projects. Each project can supply its own inputs 
 
 **Project Workflow**:
 A **Workflow** defined in a project's repository for use within that project.
-
-**Subworkflow**:
-A **Workflow** invoked as one **Step** of a parent **Workflow**. It accepts defined inputs and returns defined outputs to the parent.
 
 **Trigger**:
 A rule that requests a **Run** when a matching event occurs. It can filter events and map their data to **Workflow** inputs.
@@ -30,7 +27,7 @@ One execution of a **Workflow** or the built-in **Wait sample**. Starting the sa
 The working copy of a project's files that **Steps** use during a **Run**.
 
 **Run Snapshot**:
-An immutable copy of the **Workflow** and all referenced **Subworkflows** at every nesting level, including their **Prompts** and custom scripts, captured when a **Run** starts.
+An immutable copy of the **Workflow**, including its **Loop Bodies**, **Prompts** and custom scripts, captured when a **Run** starts.
 
 **Intervention**:
 A recorded decision that changes how a paused **Run** proceeds or ends. It applies only to that **Run** and leaves its **Run Snapshot** intact.
@@ -79,7 +76,7 @@ One execution of a **Step**. Retrying the same **Step** creates another **Attemp
 An execution path within a **Run** that can proceed alongside other paths. A **Workflow** can create one such path for each item in a collection.
 
 **Review Round**:
-One assessment of a specific commit by the reviewers in a **Subworkflow**. A fix that changes the commit starts a new round.
+One assessment of a specific commit by the reviewers of a Multi-Agent Review **Step**. A fix that changes the commit starts a new round.
 
 **Review Verdict**:
 An assessment that approves a commit or requests changes. A **Review Round** keeps each reviewer's verdict alongside the combined verdict.
@@ -106,7 +103,7 @@ A **Step** that returns a typed result from literals and references.
 A **Step** that schedules **Parallel Branches** and joins their results.
 
 **Loop Step**:
-A **Step** that repeats a group of **Steps** as a **Loop**. The group is either its **Loop Body** or a **Subworkflow** it calls.
+A **Step** that repeats its **Loop Body** as a **Loop**.
 
 **Loop Body**:
 The **Steps** a **Loop Step** holds inline in the same **Workflow** file. They share the file's **Step** IDs and data. A route back to the **Loop Step** ends the **Iteration** and requests another. Any other ending leaves the **Loop**, and later **Steps** read the outputs of the final **Iteration**.

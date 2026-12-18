@@ -154,7 +154,7 @@ fn tools(author: bool, level: Level, loops: bool) -> Vec<Tool> {
         }
         tools.push(tool(
             "overrideStep",
-            "Adjust an active paused Step within a local data path. Copy callPath from the active nested Step event. Supply instructions, outputs or an outgoing Step ID as branch.",
+            "Adjust an active paused Step within a local data path. Inside a Loop pass, copy callPath from the active Step event. Supply instructions, outputs or an outgoing Step ID as branch.",
             json!({
                 "id":id,"stepId":{"type":"string"},"attempt":id,"callPath":{"type":"array","items":{"type":"object"}},"reason":{"type":"string"},
                 "instructions":{"type":"string"},"outputs":{"type":"object"},"branch":{"type":"string"}

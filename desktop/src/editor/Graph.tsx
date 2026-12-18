@@ -29,7 +29,6 @@ import {
   Users,
   GitPullRequest,
   Repeat,
-  Layers,
   FileCode2,
   GitFork,
   ShieldCheck,
@@ -42,7 +41,6 @@ export const stepIcons = {
   GitHub: GitPullRequest,
   Command: Terminal,
   Loop: Repeat,
-  Subworkflow: Layers,
   TypeScript: FileCode2,
   Deployment: FileCode2,
   Parallel: GitFork,
@@ -60,12 +58,9 @@ export function StepSymbol({ step }: { step: Step }) {
   );
 }
 
-type Card = Node<
-  { step: Step; active: boolean; open: () => void },
-  "editorStep"
->;
+type Card = Node<{ step: Step; active: boolean }, "editorStep">;
 
-function StepCard({ data: { step, active, open } }: NodeProps<Card>) {
+function StepCard({ data: { step, active } }: NodeProps<Card>) {
   const subtitle = stepSubtitle(step);
   return (
     <div
@@ -87,21 +82,7 @@ function StepCard({ data: { step, active, open } }: NodeProps<Card>) {
           <ShieldCheck aria-label="Approval required" />
         </span>
       )}
-      {step.subworkflow?.file ? (
-        <button
-          className="nodrag ed-drill"
-          aria-label="Open subworkflow"
-          title={step.subworkflow.file}
-          onClick={(e) => {
-            e.stopPropagation();
-            open();
-          }}
-        >
-          Open →
-        </button>
-      ) : (
-        <GripVertical />
-      )}
+      <GripVertical />
       <Handle
         aria-label={"Connect from " + step.id}
         type="source"
@@ -198,7 +179,6 @@ function box(width: number, height: number) {
 interface Props {
   draft: Definition;
   keyOnly: boolean;
-  onOpenSubworkflow: (step: Step) => void;
   selected: string;
   select: (id: string, routes?: boolean) => void;
   connect: (source: string, target: string) => void;
@@ -247,7 +227,6 @@ export function Graph({
   connect,
   edit,
   keyOnly,
-  onOpenSubworkflow,
 }: Props) {
   const folded = Array.isArray(draft.layout?.collapsedGroups)
     ? draft.layout.collapsedGroups
@@ -288,7 +267,6 @@ export function Graph({
       data: {
         step,
         active: selected === step.id,
-        open: () => onOpenSubworkflow(step),
       },
     };
     if (typeof editorGroup === "string" && editorGroup) {

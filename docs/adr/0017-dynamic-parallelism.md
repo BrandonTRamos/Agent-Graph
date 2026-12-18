@@ -1,6 +1,6 @@
 # Run parallel branches over a collection
 
-A workflow can create one parallel branch per item in a collection discovered at runtime, with a configurable concurrency limit. Each branch can invoke a subworkflow and produce a result for downstream steps to collect and process.
+A workflow can create one parallel branch per item in a collection discovered at runtime, with a configurable concurrency limit. Each branch runs its own data, wait and agent steps from the same file and produces a result for downstream steps to collect and process. A branch never calls another workflow ([ADR 0025](0025-one-file-per-workflow.md)).
 
 For example, a workflow can fetch issues labeled `ready-for-agent`, implement and review each issue independently with at most five agents active at once, then merge successful pull requests sequentially.
 

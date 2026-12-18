@@ -49,16 +49,13 @@
   row-gap: 7px;
 }
 .workflow-pipeline span,
-.workflow-pipeline small,
-.used-by,
-.helper-badge {
+.workflow-pipeline small {
   border-radius: 12px;
   padding: 4px 10px;
   background: var(--raised);
   border: 1px solid var(--line);
 }
-.workflow-pipeline b,
-.helper-badge {
+.workflow-pipeline b {
   color: var(--violet);
 }
 .workflow-pipeline svg {
@@ -69,35 +66,20 @@
 .workflow-pipeline span svg {
   color: var(--gold);
 }
-.workflow-pipeline small,
-.used-by {
+.workflow-pipeline small {
   background: none;
   color: var(--sub);
 }
-.helper-badge,
-.used-by {
-  font-size: 11px;
-  justify-self: start;
-  padding-block: 2px;
-}
-.workflow-links,
-.hidden-workflows,
 .workflows .empty {
   color: var(--sub);
   font-size: 12px;
 }
-.workflow-links button,
 .workflows .empty button {
   color: var(--violet);
   display: inline;
   overflow-wrap: anywhere;
 }
-.workflow-links button:focus-visible,
 .workflows .empty button:focus-visible {
   outline: 2px solid var(--violet);
   outline-offset: 3px;
-}
-.hidden-workflows {
-  margin-top: 12px;
-  padding: 6px;
 }

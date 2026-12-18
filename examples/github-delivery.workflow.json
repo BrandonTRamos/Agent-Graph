@@ -27,6 +27,7 @@
   "steps": [
     {
       "id": "readiness",
+      "name": "Check access",
       "profile": "readOnly",
       "github": {
         "action": "readiness",
@@ -51,6 +52,7 @@
     },
     {
       "id": "createIssue",
+      "name": "Create issue",
       "profile": "maintainer",
       "github": {
         "action": "createIssue",
@@ -78,6 +80,7 @@
     },
     {
       "id": "readIssue",
+      "name": "Read issue",
       "profile": "readOnly",
       "github": {
         "action": "readIssue",
@@ -103,6 +106,7 @@
     },
     {
       "id": "updateIssue",
+      "name": "Update issue",
       "profile": "maintainer",
       "github": {
         "action": "updateIssue",
@@ -129,6 +133,7 @@
     },
     {
       "id": "publish",
+      "name": "Publish PR",
       "profile": "maintainer",
       "github": {
         "action": "publish",
@@ -165,6 +170,7 @@
     },
     {
       "id": "updatePull",
+      "name": "Update PR",
       "profile": "maintainer",
       "github": {
         "action": "updatePull",
@@ -197,6 +203,7 @@
     },
     {
       "id": "requestReviews",
+      "name": "Request reviews",
       "profile": "maintainer",
       "github": {
         "action": "requestReviews",
@@ -231,6 +238,7 @@
     },
     {
       "id": "inspectPull",
+      "name": "Check PR",
       "profile": "readOnly",
       "github": {
         "action": "inspectPull",
@@ -271,6 +279,7 @@
     },
     {
       "id": "merge",
+      "name": "Merge PR",
       "profile": "maintainer",
       "github": {
         "action": "merge",

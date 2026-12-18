@@ -220,7 +220,6 @@ const paths={
   cmd:'M4 6l6 6-6 6M12 18h8',
   gate:'M10.5 3a2 2 0 0 1 3 0L21 10.5a2 2 0 0 1 0 3L13.5 21a2 2 0 0 1-3 0L3 13.5a2 2 0 0 1 0-3z M8 12l3 3 5-6',
   pr:'M5 8v8 M8 5a3 3 0 1 1-6 0 3 3 0 0 1 6 0 M8 19a3 3 0 1 1-6 0 3 3 0 0 1 6 0 M13 5h3q3 0 3 3v8 M15 2l-3 3 3 3 M22 19a3 3 0 1 1-6 0 3 3 0 0 1 6 0',
-  sub:'M3 4h18v16H3z M8 9h8v6H8z',
   approve:'M12 2 3 6v6q0 6 9 10 9-4 9-10V6z M8 12l3 3 5-6',
   undo:'M8 4 3 9l5 5 M4 9h10a6 6 0 0 1 0 12h-3',
   redo:'M16 4l5 5-5 5M20 9H10a6 6 0 0 0 0 12h3',
@@ -246,7 +245,7 @@ const providers={
 };
 const kinds={
   trigger:['Trigger','var(--mint)'],agent:['Agent','var(--violet)'],cmd:['Command','var(--blue)'],
-  gate:['Review decision','var(--amber)'],pr:['GitHub','#c0baff'],approve:['Human approval','#ff99b7'],sub:['Subworkflow','#77dbc7']
+  gate:['Review decision','var(--amber)'],pr:['GitHub','#c0baff'],approve:['Human approval','#ff99b7']
 };
 const tpl={
   trigger:{event:'Issue selected'},
@@ -254,8 +253,7 @@ const tpl={
   cmd:{command:'npm test',directory:'.',timeout:300,access:'Developer'},
   gate:{rule:'Unanimous',max:5,limit:'Pause for approval'},
   pr:{action:'Open pull request',base:'main',access:'Maintainer'},
-  approve:{message:'Approve this change before continuing.'},
-  sub:{workflow:'Deploy and verify'}
+  approve:{message:'Approve this change before continuing.'}
 };
 const make=(id,kind,name,settings={})=>({id,kind,name,...tpl[kind],...settings});
 const all=[
@@ -317,7 +315,6 @@ function summary(n){
     case 'cmd':return n.command;
     case 'pr':return 'GitHub · '+n.base;
     case 'approve':return 'Pause for decision';
-    case 'sub':return n.workflow;
     default:return '';
   }
 }
@@ -388,7 +385,7 @@ function form(n,key,title,options,ico){
 }
 const outputs={
   agent:['verdict','findings'],trigger:['issue','repository'],cmd:['exitCode','stdout','stderr'],
-  gate:['verdict','findings'],sub:['result'],approve:['approved'],pr:['url','number']
+  gate:['verdict','findings'],approve:['approved'],pr:['url','number']
 };
 function settingFields(n){
   const field=(...args)=>form(n,...args);
@@ -410,7 +407,6 @@ function settingFields(n){
     case 'trigger':html+=field('event','Trigger',['Issue selected','Manual','MCP request','Issue labeled']);break;
     case 'approve':html+=field('message','Approval request','text');break;
     case 'pr':html+=field('action','Action',['Open pull request','Monitor checks','Request review'])+field('base','Base branch');break;
-    case 'sub':html+=field('workflow','Workflow');break;
   }
   if(n.access)html+=field('access','Execution profile',['Read-only','Developer','Maintainer','Deployment','Full access'],'lock');
   return html;
@@ -504,7 +500,7 @@ function addStep(kind,after=chosen,edge=null,parallel=false){
   let i=1;
   while(node(kind+i))i++;
   const id=kind+i;
-  const names={agent:'Review changes',cmd:'Run command',approve:'Approve release',sub:'Deploy and verify',pr:'Open pull request'};
+  const names={agent:'Review changes',cmd:'Run command',approve:'Approve release',pr:'Open pull request'};
   const n=make(id,kind,names[kind]);
   flow.steps.push(n);
   if(parallel){
@@ -521,7 +517,7 @@ function palette(el,edge=null){
   const item=(kind,text= kinds[kind][0])=>'<button data-kind="'+kind+'">'+tile({kind,provider:'Codex'})+text+'</button>';
   const parallel=!edge&&node(from).kind==='agent'&&incoming(from).length&&outgoing(from).length;
   el.innerHTML='<div class="between"><h2>Add step</h2>'+(el.id==='library'?'<button class="square" title="Close">'+icon('close')+'</button>':'')+
-    '</div><p class="eyebrow">After '+esc(node(from).name)+'</p>'+['agent','cmd','pr','approve','sub'].map(k=>item(k)).join('')+
+    '</div><p class="eyebrow">After '+esc(node(from).name)+'</p>'+['agent','cmd','pr','approve'].map(k=>item(k)).join('')+
     (parallel?'<p class="eyebrow">In parallel</p><button data-kind="parallel"><span class="icon" style="--color:var(--violet)">'+icon('tidy')+'</span>Another agent</button>':'');
   if(el.id==='library')el.querySelector('.square').onclick=hide;
   el.querySelectorAll('[data-kind]').forEach(b=>b.onclick=()=>{

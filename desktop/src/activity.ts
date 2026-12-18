@@ -31,7 +31,7 @@ export const labels = {
   agentChanges: "Workspace changes",
   agentToolResult: "Tool result",
   agentResult: "Agent result",
-  callSucceeded: "Subworkflow finished",
+  callSucceeded: "Loop Step finished",
   loopEvaluated: "Loop evaluated",
   loopExtended: "Loop extended",
   approvalRequested: "Approval requested",

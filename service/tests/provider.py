@@ -51,7 +51,37 @@ for line in sys.stdin:
             continue
         if prompt=="reroute":
             send(method="model/rerouted",params=scope)
-        if prompt.startswith("Iteration ") and "#482 Prevent duplicate exports" in prompt:
+        if prompt.startswith("Implement an Agent Graph feature"):
+            # The feature names one move per pass: "Plan: commit,build,reject".
+            # The commit subject carries the move to the stubbed build, test and reviewers.
+            attempt=int(prompt.split("\nAttempt ",1)[1].split(".",1)[0])
+            move=prompt.split("Plan: ",1)[1].split("\n",1)[0].split(",")[attempt-1]
+            implementing=move
+            if move=="bogus":
+                action={"action":"finish","text":json.dumps({"head":"e"*40,"title":"Deliver","body":"Never committed"})}
+            elif move=="same":
+                action={"action":"workspace_shell","text":"git rev-parse HEAD"}
+            else:
+                action={"action":"workspace_shell","text":
+                        "echo "+str(attempt)+" > pass; git add pass; "+
+                        "git -c user.name=Test -c user.email=test@example.org commit -qm '"+move+" "+str(attempt)+"'; git rev-parse HEAD"}
+        elif "implementing" in globals() and prompt.startswith("Workspace tool result"):
+            output=json.loads(prompt.split(": ",1)[1])
+            assert output["exitCode"]==0
+            action={"action":"finish","text":json.dumps({"head":output["stdout"].strip(),"title":"Deliver","body":"Pass "+implementing})}
+        elif prompt.startswith("Review assignment\n") and json.loads(prompt.splitlines()[1])["reviewer"] in ("deliveryA","deliveryB"):
+            judging=json.loads(prompt.splitlines()[1])
+            action={"action":"workspace_shell","text":"git log -1 --format=%s"}
+        elif "judging" in globals() and prompt.startswith("Workspace tool result"):
+            output=json.loads(prompt.split(": ",1)[1])
+            report={k:judging[k] for k in ("reviewer","base","head")}
+            if output["stdout"].startswith("reject"):
+                report.update(verdict="requestChanges",rationale="Rejected the pass",
+                              findings=[dict(location="pass:1",severity="high",evidence="The commit asks to be rejected")])
+            else:
+                report.update(verdict="approve",findings=[],rationale="Checked "+judging["area"].split("\n",1)[0])
+            action={"action":"finish","text":json.dumps(report)}
+        elif prompt.startswith("Iteration ") and "#482 Prevent duplicate exports" in prompt:
             repair=True
             if "CI requires an audit marker" in prompt:
                 body="if (!atomic_exchange(&keys[user], 1)) jobs++;"

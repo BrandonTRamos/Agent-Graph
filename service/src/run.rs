@@ -21,8 +21,6 @@ pub struct Run {
     #[serde(skip_serializing_if = "Option::is_none")]
     retry_at: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    inputs: Option<Value>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) outputs: Option<Value>,
     // A Loop pass that ended by routing back to its Loop, asking for another.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -45,7 +43,7 @@ pub struct Run {
     pub authorization: Option<crate::approval::Authorization>,
 }
 
-#[derive(Serialize, Deserialize, PartialEq)]
+#[derive(Clone, Copy, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub enum Status {
     Running,
@@ -251,7 +249,6 @@ impl Run {
             id,
             loop_pause: None,
             retry_at: None,
-            inputs: None,
             outputs: None,
             repeat: false,
             workspace: None,
@@ -367,6 +364,9 @@ impl Run {
         actor: &crate::authority::Actor,
     ) -> Result<Vec<Value>, &'static str> {
         use super::Operation;
+        if let Some(refusal) = self.refusal() {
+            return Err(refusal);
+        }
         if let Operation::ExtendLoop {
             decision,
             additional,
@@ -469,8 +469,8 @@ impl Run {
                     .authorization
                     .as_mut()
                     .and_then(|auth| auth.pending.take())
+                    && let Some((auth, _)) = self.decision_scope(pending.depth)
                 {
-                    let (auth, _) = self.decision_scope(pending.depth);
                     auth.pending = Some(pending);
                     auth.withdraw();
                 }
@@ -570,36 +570,80 @@ impl Run {
         }
         let mut events = vec![];
         if kind == "cancelled" {
-            let mut step = &mut self.steps[self.current];
-            loop {
-                if let Some(attempt) = step
-                    .attempts
-                    .last_mut()
-                    .filter(|a| matches!(a.status, Status::Running | Status::Paused))
-                {
-                    if let Some(session) = attempt.session.as_mut() {
-                        session["actions"] = json!([]);
-                    }
-                    attempt.status = Status::Cancelled;
-                    attempt.finished_at = Some(at);
-                }
-                if let Some(batch) = &mut step.parallel {
-                    batch.cancel(at, &event, &mut events);
-                }
-                let Some(child) = step
-                    .iterations
-                    .last_mut()
-                    .filter(|c| c.status != Status::Succeeded)
-                else {
-                    break;
-                };
-                child.status = Status::Cancelled;
-                child.finished_at = Some(at);
-                step = &mut child.steps[child.current];
-            }
+            self.stop(Status::Cancelled, at, &event, &mut events);
         }
         events.push(event);
         self.advance(db, at, &mut events);
         Ok(events)
     }
+
+    // End the active Attempts, passes and Parallel paths with `status`.
+    fn stop(&mut self, status: Status, at: i64, event: &Value, events: &mut Vec<Value>) {
+        let mut step = &mut self.steps[self.current];
+        loop {
+            if let Some(attempt) = step
+                .attempts
+                .last_mut()
+                .filter(|a| matches!(a.status, Status::Running | Status::Paused))
+            {
+                if let Some(session) = attempt.session.as_mut() {
+                    session["actions"] = json!([]);
+                }
+                attempt.status = status;
+                attempt.finished_at = Some(at);
+            }
+            if let Some(batch) = &mut step.parallel {
+                batch.cancel(at, event, events);
+            }
+            let Some(child) = step
+                .iterations
+                .last_mut()
+                .filter(|c| c.status != Status::Succeeded)
+            else {
+                break;
+            };
+            child.status = status;
+            child.finished_at = Some(at);
+            step = &mut child.steps[child.current];
+        }
+    }
+
+    // The Step that calls another Workflow, in a Run stored before ADR 0025.
+    fn caller(&self) -> Option<&str> {
+        crate::workflow::caller(&self.snapshot.as_ref()?.definition["steps"])
+    }
+
+    // Why no action is taken on such a Run.
+    pub(crate) fn refusal(&self) -> Option<&'static str> {
+        self.caller().map(|_| {
+            "This Run calls another Workflow, which Agent Graph no longer runs. Inspect it or start a new Run."
+        })
+    }
+
+    // Such a Run cannot continue. Fail it once, before any queued work, timer
+    // or decision acts on it, and keep its Steps and events for inspection.
+    pub(crate) fn retire(&mut self, at: i64) -> Option<Vec<Value>> {
+        let error = format!("Step {} {CALLS}", self.caller()?);
+        if !matches!(self.status, Status::Running | Status::Paused) {
+            return None;
+        }
+        self.status = Status::Failed;
+        self.finished_at = Some(at);
+        self.loop_pause = None;
+        self.retry_at = None;
+        if let Some(auth) = self.authorization.as_mut() {
+            auth.withdraw();
+        }
+        let mut event = self.event("failed", at);
+        event["error"] = json!(error);
+        let mut events = vec![];
+        self.stop(Status::Failed, at, &event, &mut events);
+        if let Some(attempt) = self.steps[self.current].attempts.last_mut() {
+            attempt.error = Some(error);
+        }
+        events.push(event);
+        Some(events)
+    }
 }
+
+const CALLS: &str = "calls another Workflow, which Agent Graph no longer runs. Inspect this Run or start a new one.";

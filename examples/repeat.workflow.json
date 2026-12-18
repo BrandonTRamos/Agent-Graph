@@ -1,16 +1,60 @@
 {
   "version": 1,
   "name": "Repeat a check",
-  "inputs": { "type": "object", "properties": {} },
+  "inputs": {
+    "type": "object",
+    "properties": {}
+  },
   "steps": [
     {
       "id": "review",
-      "subworkflow": { "scope": "global", "file": "pass.workflow.json", "inputs": {} },
-      "loop": { "until": { "ref": "steps.review.outputs.pass", "equals": 6 } },
-      "outputs": {
-        "type": "object",
-        "properties": { "pass": { "type": "integer" } },
-        "required": ["pass"]
+      "name": "Repeat check",
+      "loop": {
+        "steps": [
+          {
+            "id": "check",
+            "prompt": "Iteration {{ loop.index }}. Previous pass {{ loop.previous.check.outputs.pass ?? 0 }}.",
+            "outputs": {
+              "type": "object",
+              "properties": {
+                "pass": {
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "pass"
+              ]
+            },
+            "result": {
+              "pass": "{{ loop.index }}"
+            },
+            "name": "Check pass",
+            "next": [
+              {
+                "to": "done",
+                "when": {
+                  "ref": "steps.check.outputs.pass",
+                  "equals": 6
+                },
+                "metadata": {
+                  "label": "Sixth pass"
+                }
+              },
+              {
+                "to": "review"
+              }
+            ]
+          },
+          {
+            "id": "done",
+            "name": "Finish",
+            "result": {},
+            "outputs": {
+              "type": "object",
+              "properties": {}
+            }
+          }
+        ]
       }
     }
   ]

@@ -36,7 +36,6 @@ impl Run {
         Self {
             loop_pause: None,
             retry_at: None,
-            inputs: None,
             outputs: None,
             repeat: false,
             id,
@@ -54,8 +53,7 @@ impl Run {
         }
     }
 
-    // A nested invocation receives its starting scope from the caller: a
-    // Subworkflow sees only its mapped inputs, a Loop pass everything before it.
+    // A Loop pass receives its starting scope from the caller: everything before it.
     pub(super) fn advance_graph(
         &mut self,
         db: &rusqlite::Connection,
@@ -165,7 +163,17 @@ impl Run {
                             "timeoutSeconds":config["timeoutSeconds"].as_u64().unwrap_or(300)
                         }))
                     } else if let Some(config) = def.get("review") {
-                        let args=crate::workflow::resolve_references(config,&super::review::CONTRACT["inputs"],"review",&|text,_| Ok(resolve(&context,text))).expect("validated review references");
+                        // Set the literal areas aside, resolve the other fields, then
+                        // render each area once. Inserted text is never read again.
+                        let mut config = config.clone();
+                        let areas: Vec<_> = config["reviewers"].as_array_mut().into_iter().flatten()
+                            .map(|row| row.get_mut("area").map(Value::take)).collect();
+                        let mut args=crate::workflow::resolve_references(&config,&super::review::CONTRACT["inputs"],"review",&|text,_| Ok(resolve(&context,text))).expect("validated review references");
+                        for (row, area) in args["reviewers"].as_array_mut().into_iter().flatten().zip(areas) {
+                            if let Some(Value::String(text)) = area {
+                                row["area"] = json!(render_prompt(&text, &context).expect("validated area"));
+                            }
+                        }
                         Some(json!({"review":args}))
                     } else if github_inputs.is_some() {
                         github_inputs
@@ -192,7 +200,7 @@ impl Run {
                 }
             }
             let mut fallback = None;
-            let outputs = if kind == crate::workflow::StepKind::Call {
+            let outputs = if kind == crate::workflow::StepKind::Loop {
                 let child = snapshot.children.get(&step.id).unwrap();
                 let mut call = super::calls::Call {
                     db,
@@ -237,7 +245,6 @@ impl Run {
                         id: self.id,
                         project: self.workspace.as_ref().map(|ws| ws.project),
                     },
-                    snapshot,
                     def,
                     &mut context,
                     event,
@@ -272,6 +279,8 @@ impl Run {
                         format!("Step {}.{}: {error:#}", step.id, kind.field())
                     } else if kind == crate::workflow::StepKind::Parallel {
                         format!("Step {}.parallel: {error:#}", step.id)
+                    } else if kind == crate::workflow::StepKind::Loop {
+                        format!("{error:#}")
                     } else {
                         format!("Step {}.outputs{error}", step.id)
                     };

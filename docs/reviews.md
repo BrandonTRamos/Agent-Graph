@@ -1,23 +1,25 @@
 # Multi-Agent Review
 
-Copy [the reusable Workflow](../examples/multi-agent-review.workflow.json) into the registered Project’s `.agent-graph/workflows` directory or the [Global Workflow directory](workflows.md). Call it from a Project Workflow with **Subworkflow**. Load the child to copy its output schema. The parent can also map the inputs directly in JSON.
+Add a **Review** Step to the Workflow that produces the change. [The example](../examples/multi-agent-review.workflow.json) is a complete Workflow with one Review Step. Write the reviewers as a literal list in the Step.
 
 ```json
 {
-  "file": "multi-agent-review.workflow.json",
-  "scope": "project",
-  "inputs": {
+  "id": "review",
+  "profile": "readOnly",
+  "review": {
     "repository": "{{ inputs.repository }}",
     "base": "{{ inputs.base }}",
     "head": "{{ steps.implement.outputs.head }}",
     "strategy": "specialized",
     "reviewers": [
       { "id": "isolation", "area": "Data isolation", "provider": "codex", "model": "gpt-6.3-astra", "effort": "high" },
-      { "id": "concurrency", "area": "Concurrency", "provider": "claude", "model": "claude-haiku-5-5", "effort": "low" }
+      { "id": "concurrency", "area": "Concurrency in {{ inputs.feature }}", "provider": "claude", "model": "claude-haiku-5-5", "effort": "low" }
     ]
   }
 }
 ```
+
+A reviewer's `area` may embed references such as `{{ inputs.feature }}`. Validation checks them like Prompt references.
 
 Use the Project's canonical checkout path or its granted GitHub `owner/repository`. Set the provider, model and effort for each assignment from the Host’s [Agent Step catalog](agents.md). Each reviewer starts an independent session, even with the same provider. The provider receives the assignment and can inspect the committed diff with read-only Workspace tools. Reviews can use subscription quota.
 
@@ -43,15 +45,15 @@ If the service stops during a session or the retry budget runs out, inspect the 
 
 ## Route the result
 
-For a call named `review`, branch on `steps.review.outputs.approved`. Only the true route may publish. Map `reviewedHead` to the GitHub Step and compare it with the current candidate. GitHub still checks its own required reviews. On false, send `findings` and `rationale` to the repair Step, run the tests and call the Subworkflow again with the new head.
+For a Step named `review`, branch on `steps.review.outputs.approved`. Only the true route may publish. Map `reviewedHead` to the GitHub Step and compare it with the current candidate. GitHub still checks its own required reviews. On false, route back to the enclosing Loop. The next pass reads `loop.previous.review.outputs.findings` and `rationale`, repairs, runs the tests and reviews the new head.
 
 Both routes return `repository`, `base`, `reviewedHead`, `approved`, `verdict`, `rationale`, all individual `reports` in assignment order and the flattened `findings` with `reviewer` attribution. An adjudicated result preserves even the dismissed evidence. Read the adjudicator's rationale alongside it.
 
-Open the calling Step’s **Reviews** tab to see both current actions and the outstanding verdicts. Select a reviewer for the timeline, resolved Prompt, pinned diff and findings. Choose **Both reviews** to compare again. Watch clients can follow `reviewStarted`, `reviewerStarted`, Agent Session events, `reviewerFinished` and `reviewFinished`. Match the Run, Step, Attempt and full call path. A `reviewFinished` event without a `result` leaves the verdict pending. Each reviewer event carries a zero-based `reviewerIndex` into the round's assignments.
+Open the Review Step’s **Reviews** tab to see both current actions and the outstanding verdicts. Select a reviewer for the timeline, resolved Prompt, pinned diff and findings. Choose **Both reviews** to compare again. Watch clients can follow `reviewStarted`, `reviewerStarted`, Agent Session events, `reviewerFinished` and `reviewFinished`. Match the Run, Step, Attempt and full call path. A `reviewFinished` event without a `result` leaves the verdict pending. Each reviewer event carries a zero-based `reviewerIndex` into the round's assignments.
 
 ## Repair until approved
 
-Copy [Repair until approved](../examples/repair-loop.workflow.json) into the registered Project’s `.agent-graph/workflows` directory. It needs no other Workflow file: the repair Loop holds its implement, build, test and review Steps inline, and `review` is a Multi-Agent Review Step of its own. Open it directly or call it as a Project Subworkflow. Use **Load contract** in the caller to copy the output schema.
+Copy [Repair until approved](../examples/repair-loop.workflow.json) into the registered Project’s `.agent-graph/workflows` directory. It is one file: the repair Loop holds its implement, build, test and review Steps inline, and `review` is a Multi-Agent Review Step of its own. Open it directly, or copy its Steps into a larger Workflow.
 
 Supply five required strings.
 
@@ -63,7 +65,7 @@ Supply five required strings.
 | `buildCommand` | Shell program to rebuild from the current commit, such as `make clean all` |
 | `testCommand` | Shell program to run the regression suite, such as `make test` |
 
-The [Issue to PR caller](issue-to-pr.md) also supplies optional `issueBody` text and a `ciChecks` array from the preceding delivery Iteration. Both are untrusted evidence for the implementer.
+[Issue to PR](issue-to-pr.md) holds its own copy of these Steps and adds the issue text and failed CI checks to the implementer's Prompt as untrusted evidence.
 
 Choose trusted build and test commands. Both run as shell code under the offline Developer profile. Keep generated files ignored and rebuild them each pass. A changed HEAD or dirty Git status blocks the candidate. Check available models and efforts on this Host before starting. The implementation Step defaults to Codex. Edit it to use Claude Code or Antigravity CLI if desired. Reviews assign data isolation to Codex and concurrency to Claude Code.
 
@@ -71,6 +73,6 @@ Each pass starts with `implement`. Its Prompt includes the previous build and te
 
 Open **Iterations** to select a pass, inspect an Attempt and check its route and remaining budget. **Reviews** shows each pinned diff and report. A failed build or test, or a review that requests changes, routes back to the Loop for another pass. An approving review routes to `accepted`, which records the approved commit and ends the pass without routing back. The Loop exits and `ready` checks `steps.accepted.outputs.reviewedHead`. A requested sixth pass pauses for an extension by default.
 
-For a call named `repair`, connect delivery only on `steps.repair.outputs.approved == true`. Use `{{ steps.repair.outputs.reviewedHead }}` as the approved revision and preserve the GitHub Step’s current-head check. Only an approving pass reaches `accepted`, so the Workflow result returns `approved: false` and an empty `reviewedHead` when no commit was approved. A configured `onLimit` fallback therefore hands off no commit, even when the final pass reached a review that requested changes. The example stops before any remote action.
+To deliver, add Steps after `ready` in the same file. Use `{{ steps.accepted.outputs.reviewedHead }}` as the approved revision and preserve the GitHub Step’s current-head check. Only an approving pass reaches `accepted`, so the Workflow result returns `approved: false` and an empty `reviewedHead` when no commit was approved. A configured `onLimit` fallback therefore hands off no commit, even when the final pass reached a review that requested changes. The example stops before any remote action.
 
 Run `cargo test --locked --test repair` for the offline duplicate-export scenario. A C test synchronizes two requests at the initial lookup and reproduces the inspector’s assertion. Scripted Codex and Claude Code processes use the real isolated tools. A local delivery marker stands in for publication.

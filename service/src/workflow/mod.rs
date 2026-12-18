@@ -3,7 +3,7 @@ mod check;
 pub mod parallel;
 mod prompts;
 use agent_graph_api::{Operation, Source};
-use anyhow::{Context, Result, ensure};
+use anyhow::{Context, Result, bail, ensure};
 pub use check::instance;
 use rusqlite::OptionalExtension;
 use serde_json::{Value, json};
@@ -68,7 +68,7 @@ impl super::Service {
                 revision,
                 label,
             } => {
-                let snapshot = read(&source, &mut vec![])?;
+                let snapshot = read(&source)?;
                 ensure!(
                     snapshot.revision == revision,
                     "Workflow changed. Reload before enabling Triggers."
@@ -83,24 +83,15 @@ impl super::Service {
             } => {
                 if text.is_some() && revision.is_some() && trusted_author()? {
                     ensure!(
-                        !read(&source, &mut vec![])?.has_gate(),
+                        !read(&source)?.has_gate(),
                         "Trusted Workflow with gates requires owner review before editing Prompts"
                     );
                 }
-                let projects = if source.project.is_none() {
-                    let store = self.store.lock().unwrap();
-                    let mut query = store.db().prepare("SELECT path FROM projects")?;
-                    query
-                        .query_map([], |r| r.get::<_, String>(0))?
-                        .collect::<Result<Vec<_>, _>>()?
-                } else {
-                    vec![]
-                };
-                prompts::edit(&source, &file, text, revision, grant.is_some(), projects)
+                prompts::edit(&source, &file, text, revision, grant.is_some())
             }
             Operation::LoadWorkflow { source } => load(&source),
             Operation::ValidateWorkflow { source, definition } => {
-                checked(&source, &definition, &path(&source, false)?, &mut vec![])?;
+                checked(&source, &definition, &path(&source, false)?)?;
                 Ok(json!({"valid":true}))
             }
             Operation::SaveWorkflow {
@@ -109,7 +100,7 @@ impl super::Service {
                 revision,
             } => {
                 if revision.is_some() && trusted_author()? {
-                    let before = read(&source, &mut vec![])?;
+                    let before = read(&source)?;
                     if before.has_gate() {
                         // An author must not remove a gate, move the protected action
                         // ahead of it or reroute around it under automatic trust.
@@ -141,7 +132,7 @@ impl super::Service {
                 revision,
             } => {
                 let snapshot = if let Some(id) = &trigger {
-                    let mut snapshot = read(&source, &mut vec![])?;
+                    let mut snapshot = read(&source)?;
                     ensure!(
                         revision.is_none_or(|r| r == snapshot.revision),
                         "Workflow revision changed. Reload before starting."
@@ -264,27 +255,32 @@ pub(crate) enum StepKind {
     Review,
     Script,
     Github,
-    Call,
+    Loop,
     Parallel,
 }
+// A Step does exactly one kind of work, named by one of these fields. The
+// schema states the same rule. A Wait is a result with waitSeconds.
+const KINDS: [(&str, StepKind); 8] = [
+    ("review", StepKind::Review),
+    ("agent", StepKind::Agent),
+    ("command", StepKind::Command),
+    ("github", StepKind::Github),
+    ("typescript", StepKind::Script),
+    ("loop", StepKind::Loop),
+    ("parallel", StepKind::Parallel),
+    ("result", StepKind::Data),
+];
 impl StepKind {
     pub(crate) fn of(def: &Value) -> Self {
-        for (field, kind) in [
-            ("review", Self::Review),
-            ("agent", Self::Agent),
-            ("command", Self::Command),
-            ("github", Self::Github),
-            ("typescript", Self::Script),
-            ("subworkflow", Self::Call),
-            ("loop", Self::Call),
-            ("parallel", Self::Parallel),
-            ("waitSeconds", Self::Wait),
-        ] {
-            if def.get(field).is_some() {
-                return kind;
-            }
+        // Runs stored before Workflows stopped calling other Workflows.
+        if def.get("subworkflow").is_some() {
+            return Self::Loop;
         }
-        Self::Data
+        match KINDS.iter().find(|(field, _)| def.get(*field).is_some()) {
+            Some((_, kind)) if *kind != Self::Data => *kind,
+            _ if def.get("waitSeconds").is_some() => Self::Wait,
+            _ => Self::Data,
+        }
     }
     pub(crate) fn executable(self) -> bool {
         matches!(
@@ -299,7 +295,7 @@ impl StepKind {
             Self::Review => "review",
             Self::Script => "typescript",
             Self::Github => "github",
-            Self::Call => "subworkflow",
+            Self::Loop => "loop",
             Self::Parallel => "parallel",
             Self::Data | Self::Wait => "outputs",
         }
@@ -346,22 +342,53 @@ const INLINE_FIELDS: [&str; 7] = [
     "id", "name", "position", "metadata", "approval", "loop", "next",
 ];
 
-// Explain the inline Loop rules before the schema reports a mismatch.
-fn check_inline(steps: &Value) -> Result<()> {
+/// The first Step, on the main graph, in a Loop body or on a Parallel path, that
+/// calls another Workflow. Only files and Runs from before ADR 0025 have one.
+pub(crate) fn caller(steps: &Value) -> Option<&str> {
+    all_steps(steps).into_iter().find_map(|step| {
+        let paths = step["parallel"]["branches"]
+            .as_array()
+            .into_iter()
+            .flatten();
+        let path_steps = std::iter::once(&step["parallel"])
+            .chain(paths)
+            .flat_map(|path| path["steps"].as_array().into_iter().flatten());
+        std::iter::once(step)
+            .chain(path_steps)
+            .find(|s| s.get("subworkflow").is_some())
+            .map(|s| s["id"].as_str().unwrap_or("?"))
+    })
+}
+
+// Explain removed and inline Loop rules before the schema reports a mismatch.
+fn check_shape(steps: &Value) -> Result<()> {
+    if let Some(id) = caller(steps) {
+        bail!("Step {id}.subworkflow: a Workflow cannot call another Workflow. Inline its Steps.");
+    }
     for step in all_steps(steps) {
+        let id = step["id"].as_str().unwrap_or("?");
+        let kinds: Vec<_> = KINDS
+            .iter()
+            .map(|(field, _)| *field)
+            .filter(|field| step.get(field).is_some())
+            .collect();
+        ensure!(
+            kinds.len() <= 1,
+            "Step {id}: a Step does one kind of work. Keep one of {}.",
+            kinds.join(", ")
+        );
+        ensure!(
+            step["loop"].get("until").is_none(),
+            "Step {id}.loop: a Loop has no until. Put its Steps in loop.steps and route back to {id} to request another pass."
+        );
         if body(step).is_none() {
             continue;
         }
-        let id = step["id"].as_str().unwrap_or("?");
-        ensure!(
-            step["loop"].get("until").is_none(),
-            "Step {id}.loop: an inline Loop has no until. Route back to {id} to request another pass."
-        );
         // The body does the work. The Loop Step only names, places and routes it.
         for field in step.as_object().unwrap().keys() {
             ensure!(
                 INLINE_FIELDS.contains(&field.as_str()),
-                "Step {id}.{field}: an inline Loop declares no {field}. Its body Steps do the work and later Steps read them directly."
+                "Step {id}.{field}: a Loop declares no {field}. Its body Steps do the work and later Steps read them directly."
             );
         }
     }
@@ -376,7 +403,7 @@ fn validate(definition: &Value, file: &std::path::Path) -> Result<Files> {
     if commands {
         crate::execution::reject_credentials(definition)?;
     }
-    check_inline(&definition["steps"])?;
+    check_shape(&definition["steps"])?;
     static VALIDATOR: LazyLock<jsonschema::Validator> =
         LazyLock::new(|| jsonschema::validator_for(&schema()).unwrap());
     if let Err(e) = VALIDATOR.validate(definition) {
@@ -450,31 +477,22 @@ fn path(source: &Source, create: bool) -> Result<PathBuf> {
 pub(crate) use crate::digest as revision;
 
 pub(crate) fn load(source: &Source) -> Result<Value> {
-    let snapshot = read(source, &mut vec![])?;
+    let snapshot = read(source)?;
     Ok(
         json!({"definition":snapshot.definition,"revision":snapshot.revision,"files":snapshot.files}),
     )
 }
 
-// Levels of nesting, counting the root file and each Subworkflow call and
-// inline Loop body on a path. A deeper Run could not be stored and read back.
+// Levels of nesting, counting the file and each inline Loop body on a path.
+// A deeper Run could not be stored and read back.
 const DEPTH: usize = 16;
 
-fn read(source: &Source, stack: &mut Vec<PathBuf>) -> Result<Snapshot> {
+fn read(source: &Source) -> Result<Snapshot> {
     let file = path(source, false)?;
-    ensure!(
-        !stack.contains(&file),
-        "Subworkflow cycle at {}",
-        source.file
-    );
-    ensure!(
-        stack.len() < DEPTH,
-        "Subworkflow nesting exceeds {DEPTH} levels"
-    );
     ensure!(file.is_file(), "Missing Workflow {}", source.file);
     let data = fs::read(&file).with_context(|| format!("Cannot load {}", source.file))?;
     let definition = serde_json::from_slice(&data)?;
-    let (files, children) = checked(source, &definition, &file, stack)?;
+    let (files, children) = checked(source, &definition, &file)?;
     Ok(Snapshot {
         source: source.clone(),
         definition,
@@ -489,21 +507,9 @@ fn checked(
     source: &Source,
     definition: &Value,
     file: &std::path::Path,
-    stack: &mut Vec<PathBuf>,
 ) -> Result<(Files, std::collections::BTreeMap<String, Snapshot>)> {
     let files = validate(definition, file)?;
-    let children = children(source, definition, &files, stack)?;
-    check::graph(definition, &files, &children)?;
-    Ok((files, children))
-}
-fn children(
-    source: &Source,
-    definition: &Value,
-    files: &Files,
-    stack: &mut Vec<PathBuf>,
-) -> Result<std::collections::BTreeMap<String, Snapshot>> {
-    stack.push(path(source, false)?);
-    let children = calls(source, &definition["steps"], stack, |body| Snapshot {
+    let children = bodies(&definition["steps"], 1, &|body| Snapshot {
         source: source.clone(),
         definition: json!({"inputs":definition["inputs"],"steps":body}),
         revision: String::new(),
@@ -511,53 +517,29 @@ fn children(
         children: Default::default(),
         inputs: Value::Null,
     })?;
-    stack.pop();
-    Ok(children)
+    check::graph(definition, &files)?;
+    Ok((files, children))
 }
 
 // An inline Loop body becomes an anonymous child keyed by the Loop's ID, so
 // passes reuse the nested-invocation scheduler. It shares the file's source,
-// inputs and assets, runs under the file's approval and is never reviewed alone.
-fn calls(
-    source: &Source,
+// inputs and assets, and runs under the file's approval.
+fn bodies(
     steps: &Value,
-    stack: &mut Vec<PathBuf>,
-    inline: impl Fn(&Value) -> Snapshot + Copy,
+    depth: usize,
+    inline: &impl Fn(&Value) -> Snapshot,
 ) -> Result<std::collections::BTreeMap<String, Snapshot>> {
     let mut children = std::collections::BTreeMap::new();
     for step in steps.as_array().unwrap() {
         if let Some(body) = body(step) {
             let id = step["id"].as_str().unwrap();
-            // A body is one more level, like a call to another file.
             ensure!(
-                stack.len() < DEPTH,
+                depth < DEPTH,
                 "Step {id}.loop: nesting exceeds {DEPTH} levels"
             );
-            stack.push(stack.last().unwrap().clone());
             let mut child = inline(body);
-            child.children = calls(source, body, stack, inline)?;
-            stack.pop();
+            child.children = bodies(body, depth + 1, inline)?;
             children.insert(id.to_string(), child);
-            continue;
-        }
-        let direct = step
-            .get("subworkflow")
-            .map(|call| (step["id"].as_str().unwrap().to_string(), call));
-        for (id, call) in direct.into_iter().chain(parallel::calls(step)) {
-            let project = if call["scope"] == "project" {
-                Some(source.project.clone().with_context(|| {
-                    format!("Step {id}: project scope requires a Project Workflow")
-                })?)
-            } else {
-                None
-            };
-            let child = Source {
-                project,
-                file: call["file"].as_str().unwrap().to_owned(),
-            };
-            let loaded =
-                read(&child, stack).with_context(|| format!("Step {id}: {}", child.file))?;
-            children.insert(id, loaded);
         }
     }
     Ok(children)
@@ -565,7 +547,7 @@ fn calls(
 
 fn save(source: &Source, definition: Value, expected: Option<String>) -> Result<Value> {
     let file = path(source, true)?;
-    let (files, _) = checked(source, &definition, &file, &mut vec![])?;
+    let (files, _) = checked(source, &definition, &file)?;
     let data = serde_json::to_string_pretty(&definition)? + "\n";
     use std::io::Write;
     let mut temp = tempfile::NamedTempFile::new_in(file.parent().unwrap())?;
@@ -632,7 +614,7 @@ impl Snapshot {
 }
 
 pub(crate) fn capture(source: Source, inputs: Value, expected: Option<String>) -> Result<Snapshot> {
-    let mut snapshot = read(&source, &mut vec![])?;
+    let mut snapshot = read(&source)?;
     ensure!(
         expected.is_none_or(|r| r == snapshot.revision),
         "Workflow revision changed. Reload before starting."
@@ -671,6 +653,13 @@ pub fn prompt<'a>(step: &'a Value, files: &'a Files) -> Option<&'a str> {
     step["prompt"]
         .as_str()
         .or_else(|| files.get(step["promptFile"].as_str()?).map(String::as_str))
+}
+
+// A TypeScript Step holds its source inline or names a file beside the Workflow.
+pub fn script<'a>(step: &'a Value, files: &'a Files) -> Option<&'a str> {
+    step["script"]
+        .as_str()
+        .or_else(|| files.get(step["scriptFile"].as_str()?).map(String::as_str))
 }
 
 pub fn interpolate(
@@ -746,13 +735,46 @@ mod tests {
         for extra in [
             json!({"command":{"argv":["true"]},"profile":"developer"}),
             json!({"agent":{"provider":"codex","model":"m","effort":"low"},"profile":"readOnly","prompt":"Go"}),
-            json!({"subworkflow":{"file":"a.workflow.json","scope":"global","inputs":{}},"outputs":record}),
-            json!({"parallel":{"steps":[{"id":"b","subworkflow":{"file":"a.workflow.json","scope":"global","inputs":{}},"outputs":record}]}}),
+            json!({"parallel":{"steps":[{"id":"b","result":{},"outputs":record}]}}),
             json!({"result":{},"outputs":record}),
             json!({"waitSeconds":5}),
             json!({"recovery":{}}),
         ] {
             assert!(!validator.is_valid(&workflow(extra.clone())), "{extra}");
         }
+    }
+
+    // The schema alone gives a Step exactly one kind of work, as the service does.
+    #[test]
+    fn the_schema_admits_one_kind_of_work_per_step() {
+        let validator = jsonschema::validator_for(&super::schema()).unwrap();
+        let record = json!({"type":"object","properties":{}});
+        let script = json!({"id":"s","profile":"readOnly","script":"export default () => ({})",
+            "typescript":{"inputSchema":record,"inputs":{}},"outputs":record});
+        let workflow = |step: &serde_json::Value| json!({"name":"Mixed","version":1,"inputs":record,"steps":[step]});
+        assert!(validator.is_valid(&workflow(&script)));
+        for (field, value) in [
+            ("command", json!({"argv":["true"]})),
+            ("github", json!({"action":"readiness","repository":"o/r"})),
+            ("result", json!({})),
+            (
+                "agent",
+                json!({"provider":"codex","model":"m","effort":"low"}),
+            ),
+        ] {
+            let mut mixed = script.clone();
+            mixed[field] = value;
+            assert!(!validator.is_valid(&workflow(&mixed)), "{field}");
+        }
+        let mut wait = json!({"id":"w","waitSeconds":5,"result":{},"outputs":record});
+        assert!(validator.is_valid(&workflow(&wait)));
+        wait.as_object_mut().unwrap().remove("result");
+        assert!(!validator.is_valid(&workflow(&wait)));
+        // A script file belongs to a TypeScript Step, or is frozen beside Data.
+        let data = json!({"id":"d","scriptFile":"check.ts","result":{},"outputs":record});
+        assert!(validator.is_valid(&workflow(&data)));
+        let agent = json!({"id":"a","profile":"readOnly","prompt":"Go","scriptFile":"check.ts","outputs":record,
+            "agent":{"provider":"codex","model":"m","effort":"low"}});
+        assert!(!validator.is_valid(&workflow(&agent)));
     }
 }

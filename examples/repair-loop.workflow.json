@@ -2,10 +2,6 @@
   "version": 1,
   "name": "Repair until approved",
   "description": "Implement a fix for the issue, build, test and review it, and repeat until a commit is approved. Pause after five unsuccessful attempts and verify the checkout before handing off the approved commit.",
-  "metadata": {
-    "role": "subworkflow",
-    "internal": true
-  },
   "inputs": {
     "type": "object",
     "properties": {
@@ -48,13 +44,9 @@
   "steps": [
     {
       "id": "repairLoop",
-      "name": "Repair until approved",
-      "position": {
-        "editorGroup": "1. Repair & Review"
-      },
+      "name": "Repair fix",
       "metadata": {
-        "summary": "Feed the previous failure or review findings into each attempt and pause at the five-pass limit.",
-        "internal": false
+        "summary": "Feed the previous failure or review findings into each attempt and pause at the five-pass limit."
       },
       "loop": {
         "maxIterations": 5,
@@ -62,13 +54,9 @@
         "steps": [
           {
             "id": "implement",
-            "name": "Implement or repair the fix",
-            "position": {
-              "editorGroup": "1. Implement & Test"
-            },
+            "name": "Implement fix",
             "metadata": {
-              "summary": "Astra commits a new revision using the issue, CI failures and feedback from earlier attempts.",
-              "internal": false
+              "summary": "Astra commits a new revision using the issue, CI failures and feedback from earlier attempts."
             },
             "profile": "developer",
             "agent": {
@@ -93,22 +81,15 @@
             },
             "next": [
               {
-                "to": "candidate",
-                "metadata": {
-                  "label": "Fix committed"
-                }
+                "to": "candidate"
               }
             ]
           },
           {
             "id": "candidate",
-            "name": "Check the new commit",
-            "position": {
-              "editorGroup": "1. Implement & Test"
-            },
+            "name": "Check commit",
             "metadata": {
-              "summary": "Confirm the reported commit is checked out, differs from the base and previous attempt, and has no uncommitted changes.",
-              "internal": true
+              "summary": "Confirm the reported commit is checked out, differs from the base and previous attempt, and has no uncommitted changes."
             },
             "profile": "readOnly",
             "command": {
@@ -154,22 +135,15 @@
             },
             "next": [
               {
-                "to": "build",
-                "metadata": {
-                  "label": "New commit confirmed"
-                }
+                "to": "build"
               }
             ]
           },
           {
             "id": "build",
-            "name": "Build the project",
-            "position": {
-              "editorGroup": "1. Implement & Test"
-            },
+            "name": "Build project",
             "metadata": {
-              "summary": "Run the supplied build command and send failures back for repair.",
-              "internal": false
+              "summary": "Run the supplied build command and send failures back for repair."
             },
             "profile": "developer",
             "command": {
@@ -218,22 +192,15 @@
             },
             "next": [
               {
-                "to": "test",
-                "metadata": {
-                  "label": "Build passed"
-                }
+                "to": "test"
               }
             ]
           },
           {
             "id": "test",
-            "name": "Run the project tests",
-            "position": {
-              "editorGroup": "1. Implement & Test"
-            },
+            "name": "Run tests",
             "metadata": {
-              "summary": "Run the supplied test command and keep the results for the next attempt.",
-              "internal": false
+              "summary": "Run the supplied test command and keep the results for the next attempt."
             },
             "profile": "developer",
             "command": {
@@ -282,22 +249,15 @@
             },
             "next": [
               {
-                "to": "verify",
-                "metadata": {
-                  "label": "Tests passed"
-                }
+                "to": "verify"
               }
             ]
           },
           {
             "id": "verify",
-            "name": "Recheck the checkout",
-            "position": {
-              "editorGroup": "1. Implement & Test"
-            },
+            "name": "Recheck checkout",
             "metadata": {
-              "summary": "Confirm the build and tests left the same commit checked out and the working tree clean.",
-              "internal": true
+              "summary": "Confirm the build and tests left the same commit checked out and the working tree clean."
             },
             "profile": "readOnly",
             "command": {
@@ -341,22 +301,15 @@
             },
             "next": [
               {
-                "to": "review",
-                "metadata": {
-                  "label": "Commit unchanged"
-                }
+                "to": "review"
               }
             ]
           },
           {
             "id": "review",
-            "name": "Review the tested commit",
-            "position": {
-              "editorGroup": "2. Multi-Agent Review"
-            },
+            "name": "Review fix",
             "metadata": {
-              "summary": "Ask specialist reviewers to inspect the change against the base commit and explain their verdict.",
-              "internal": false
+              "summary": "Ask specialist reviewers to inspect the change against the base commit and explain their verdict."
             },
             "profile": "readOnly",
             "review": {
@@ -441,22 +394,15 @@
                 }
               },
               {
-                "to": "accepted",
-                "metadata": {
-                  "label": "Approved"
-                }
+                "to": "accepted"
               }
             ]
           },
           {
             "id": "accepted",
-            "name": "Hand off the approved commit",
-            "position": {
-              "editorGroup": "2. Multi-Agent Review"
-            },
+            "name": "Keep approved commit",
             "metadata": {
-              "summary": "Record the commit the reviewers approved. Only an approving pass reaches this Step, so a Loop that stops without approval hands off no commit.",
-              "internal": false
+              "summary": "Record the commit the reviewers approved. Only an approving pass reaches this Step, so a Loop that stops without approval hands off no commit."
             },
             "result": {
               "reviewedHead": "{{ steps.review.outputs.reviewedHead }}"
@@ -479,22 +425,15 @@
       },
       "next": [
         {
-          "to": "ready",
-          "metadata": {
-            "label": "Approved"
-          }
+          "to": "ready"
         }
       ]
     },
     {
       "id": "ready",
-      "name": "Verify the approved checkout",
-      "position": {
-        "editorGroup": "2. Final Check"
-      },
+      "name": "Check checkout",
       "metadata": {
-        "summary": "Confirm the working tree is clean and still points to the approved commit.",
-        "internal": true
+        "summary": "Confirm the working tree is clean and still points to the approved commit."
       },
       "profile": "readOnly",
       "command": {

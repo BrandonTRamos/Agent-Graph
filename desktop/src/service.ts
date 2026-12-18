@@ -29,7 +29,6 @@ export interface Attempt extends Visibility {
     operation: unknown;
   };
   branch?: string;
-  subworkflow?: string;
   model?: string;
   inputs?: unknown;
   outputs?: unknown;
@@ -63,7 +62,7 @@ export interface Extension {
   reason: string;
 }
 export interface Run extends Visibility {
-  loopPause?: { id: string; stepId: string; limit: number; until: unknown };
+  loopPause?: { id: string; stepId: string; limit: number };
   inputs?: unknown;
   outputs?: unknown;
   authorization?: {
@@ -114,10 +113,10 @@ export interface Run extends Visibility {
 }
 export interface Definition {
   recovery?: Record<string, { fallback?: string }>;
+  script?: string;
   scriptFile?: string;
   typescript?: import("./editor/definition").Step["typescript"];
   loop?: import("./editor/definition").Step["loop"];
-  subworkflow?: import("./editor/definition").Step["subworkflow"];
   command?: import("./editor/Command").Command;
   id: string;
   name?: string;
@@ -260,7 +259,6 @@ export interface WorkflowCatalogStep {
     | "github"
     | "typescript"
     | "deployment"
-    | "subworkflow"
     | "loop"
     | "parallel"
     | "wait"
@@ -269,8 +267,6 @@ export interface WorkflowCatalogStep {
   internal: boolean;
   summary?: string;
   approval: boolean;
-  subworkflowFile?: string;
-  subworkflowScope?: WorkflowScope;
   loopMaxIterations?: number;
 }
 
@@ -287,15 +283,6 @@ export interface WorkflowCatalogEntry {
   inputCount: number;
   triggerCount: number;
   hasApprovals: boolean;
-  subworkflows: {
-    stepId: string;
-    stepName?: string;
-    file: string;
-    scope: WorkflowScope;
-    isLoop: boolean;
-  }[];
-  usedBy: string[];
-  isSubworkflow: boolean;
   error?: string;
 }
 

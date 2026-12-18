@@ -32,7 +32,7 @@ Live and Replay use the run snapshot so later edits do not change the graph show
 
 Every step is inspectable, including waiting, skipped, and failed steps. The graph gives an overview while the inspector answers what is happening, why it happened, and what happens next. Selecting a step keeps the graph in view on desktop. On iPhone, returning from the detail view restores the selected step and graph position.
 
-- **Status and context.** Show the current action or reason for waiting, timestamps, duration, host, workspace, and execution profile. Identify the branch, subworkflow, loop iteration, and retry attempt where applicable.
+- **Status and context.** Show the current action or reason for waiting, timestamps, duration, host, workspace, and execution profile. Identify the branch, loop iteration, and retry attempt where applicable.
 - **Live activity.** Stream timestamped events. Expand an event to see the agent's messages, tool arguments and results, command output, exit status, or external check details as available. Allow users to stop following new events to read earlier entries without losing their place.
 - **Data and changes.** Show resolved inputs and their sources, the prompt and model for agent steps, validated outputs, file diffs, artifacts, and links to relevant pull requests or checks. Respect access permissions and redact secrets in every view.
 - **Decisions and recovery.** Explain the condition and values that selected a branch, a blocked dependency, the cause of failure, the next retry, or a pending approval. Distinguish unavailable information from an empty result.

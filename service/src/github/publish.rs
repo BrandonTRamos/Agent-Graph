@@ -133,10 +133,7 @@ impl Github {
     pub(super) fn publish(&self, ws: &Workspace, args: &Value, journal: &Journal) -> Result<Value> {
         // A fix is allowed to move only the named open PR's candidate branch.
         // Recovery may observe the new head after our push lost its response.
-        ensure!(
-            args.get("previousHead").is_some() == args.get("pull").is_some(),
-            "Supply previousHead and pull together for a fix"
-        );
+        // Validation supplies pull and previousHead together.
         if let Some(pull) = args.get("pull") {
             let data = self.get(&format!("/pulls/{pull}"))?;
             let mut before = args.clone();

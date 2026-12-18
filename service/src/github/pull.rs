@@ -98,7 +98,10 @@ impl Github {
         {
             "unknown"
         } else {
-            decision(args, pr, &checks)
+            match decision(args, pr, &checks) {
+                "passed" => required(args, &checks, repo),
+                other => other,
+            }
         };
         for check in &mut checks {
             let conclusion = check["conclusion"]
@@ -127,6 +130,38 @@ fn clean_fields(gh: &Github, value: &mut Value) {
         Value::Object(fields) => fields.values_mut().for_each(|v| clean_fields(gh, v)),
         _ => (),
     }
+}
+
+// Each check the Step names must have completed successfully as a GitHub
+// Actions run of this repository. The rollup belongs to the inspected head.
+fn required(args: &Value, checks: &[Value], repo: &str) -> &'static str {
+    let actions = format!("https://github.com/{repo}/actions/runs/");
+    let mut status = "passed";
+    for name in args["requiredChecks"].as_array().into_iter().flatten() {
+        let named: Vec<_> = checks.iter().filter(|c| c["name"] == *name).collect();
+        if named.iter().any(|c| {
+            c["status"] == "COMPLETED"
+                && c["conclusion"] == "SUCCESS"
+                && c["detailsUrl"]
+                    .as_str()
+                    .is_some_and(|url| url.starts_with(&actions))
+        }) {
+            continue;
+        }
+        // A commit status has a state instead of a status, and never counts.
+        let finished = |c: &&Value| {
+            c["status"] == "COMPLETED"
+                || c["state"]
+                    .as_str()
+                    .is_some_and(|s| !matches!(s, "PENDING" | "EXPECTED"))
+        };
+        if named.is_empty() || !named.iter().all(finished) {
+            status = "pending";
+        } else {
+            return "failed";
+        }
+    }
+    status
 }
 
 // GitHub evaluates rulesets and code ownership. Additionally require fresh

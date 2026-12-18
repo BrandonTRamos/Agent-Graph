@@ -2,7 +2,6 @@ import { HumanData } from "./HumanData";
 import {
   canInspect,
   definition,
-  formatCondition,
   hidden,
   loopLimit,
   stepSummary,
@@ -29,13 +28,9 @@ export function LoopPause({
     <section className="approval" aria-label="Loop limit">
       <h2>Loop limit reached · {redact(pause.stepId)}</h2>
       <p>
-        {pause.limit} Iterations complete.{" "}
-        {pause.until
-          ? "The stopping condition is still unmet."
-          : "The last pass asked for another."}{" "}
+        {pause.limit} Iterations complete. The last pass asked for another.
         Extend this Run or cancel.
       </p>
-      {!!pause.until && <p>Stop when {formatCondition(pause.until)}</p>}
       <div className="row">
         <label>
           Extra Iterations{" "}
@@ -144,18 +139,7 @@ export function Iterations({
       : undefined;
   return (
     <>
-      <h3>
-        {redact(
-          (!hidden(raw) &&
-            !def?.loop?.steps &&
-            !hidden(def?.subworkflow) &&
-            ((!hidden(inner) &&
-              !hidden(inner?.source) &&
-              inner?.source?.file) ||
-              def?.subworkflow?.file)) ||
-            "Iterations",
-        )}
-      </h3>
+      <h3>{redact("Iterations")}</h3>
       {def?.loop && !hidden(def.loop) && (
         <p>
           {child
@@ -163,8 +147,6 @@ export function Iterations({
             : `Limit ${limit}`}
           {" · "}
           {redact(def.loop.onLimit ?? "pause")}
-          {!!def.loop.until &&
-            " · Stop when " + formatCondition(def.loop.until)}
         </p>
       )}
       <div className="row iteration-picker">

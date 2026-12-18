@@ -99,6 +99,93 @@ async fn frozen_typescript_transforms_typed_inputs_before_a_visible_route() {
     );
 }
 
+// A script written in the Workflow file is frozen with the definition, and an
+// edit to it shows in the next approval like any other change.
+#[tokio::test]
+async fn inline_script_is_frozen_in_the_snapshot_and_edits_need_approval() {
+    let _slot = SLOTS.acquire().await.unwrap();
+    let state = TempDir::new().unwrap();
+    let _service = launch_scripts(&state);
+    let doubled = "export default ({n}) => ({n:n+n})";
+    let mut def = definition();
+    let step = def["steps"][0].as_object_mut().unwrap();
+    step.remove("scriptFile");
+    step.insert("script".into(), json!(doubled));
+    for (field, value) in [("scriptFile", json!("compute.ts")), ("script", json!(" "))] {
+        let mut bad = def.clone();
+        bad["steps"][0][field] = value;
+        let reply = request(
+            &state,
+            json!({"op":"validateWorkflow","source":source(),"definition":bad}),
+        )
+        .await;
+        assert!(reply["error"].is_string(), "{field} {reply}");
+    }
+    let mut data = def.clone();
+    data["steps"][1]["script"] = json!(doubled);
+    let reply = request(
+        &state,
+        json!({"op":"validateWorkflow","source":source(),"definition":data}),
+    )
+    .await;
+    assert!(reply["error"].is_string(), "{reply}");
+    // A Step does one kind of work. A script beside other work is refused,
+    // never run as one and shown as the other.
+    let pull = json!({"action":"inspectPull","repository":"o/r","pull":1,"base":"b","branch":"c","target":"main","head":"h"});
+    let reviewers = json!([{"id":"a","area":"x","provider":"codex","model":"m","effort":"high"},
+        {"id":"b","area":"y","provider":"codex","model":"m","effort":"high"}]);
+    for (field, value) in [
+        ("command", json!({"argv":["true"]})),
+        ("github", pull),
+        ("result", json!({"n":1})),
+        (
+            "parallel",
+            json!({"concurrency":1,"branches":[{"id":"a","steps":[{"id":"b","result":{},"outputs":{"type":"object"}}]}]}),
+        ),
+        (
+            "review",
+            json!({"repository":"o/r","base":"b","head":"h","strategy":"specialized","reviewers":reviewers}),
+        ),
+        (
+            "agent",
+            json!({"provider":"codex","model":"m","effort":"high"}),
+        ),
+    ] {
+        let mut mixed = def.clone();
+        mixed["steps"][0][field] = value;
+        let reply = request(
+            &state,
+            json!({"op":"validateWorkflow","source":source(),"definition":mixed}),
+        )
+        .await;
+        let error = reply["error"].as_str().unwrap_or_default();
+        assert!(error.contains("one kind of work"), "{field} {reply}");
+    }
+    save(&state, def.clone()).await;
+    let run = start(&state).await;
+    assert_eq!(run["snapshot"]["definition"]["steps"][0]["script"], doubled);
+    assert_eq!(run["snapshot"]["files"], json!({}));
+    // Editing the file after launch cannot change what this Run executes.
+    let zero = "export default () => ({n:0})";
+    def["steps"][0]["script"] = json!(zero);
+    let file = state
+        .path()
+        .join("agent-graph/workflows/compute.workflow.json");
+    fs::write(&file, def.to_string()).unwrap();
+    approve(&state, &run).await;
+    let msg = settled(&state).await;
+    assert_eq!(msg["runs"][0]["status"], "succeeded", "{msg}");
+    assert_eq!(
+        msg["runs"][0]["steps"][0]["attempts"][0]["outputs"]["n"],
+        42
+    );
+    let next = start(&state).await;
+    assert_eq!(
+        next["authorization"]["pending"]["changes"],
+        json!([{"path":"/definition/steps/0/script","before":doubled,"after":zero}])
+    );
+}
+
 #[tokio::test]
 async fn invalid_result_never_reaches_history_or_the_route() {
     let _slot = SLOTS.acquire().await.unwrap();

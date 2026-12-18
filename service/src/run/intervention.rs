@@ -42,19 +42,13 @@ impl Store {
         // A Loop body is part of its file. Data it changes reaches every
         // Step of that file, not only the Steps of the body.
         let mut snapshot = run.snapshot.as_ref().unwrap();
-        let mut file = snapshot;
+        let file = snapshot;
         let mut step = &mut run.steps[run.current];
-        while !step.iterations.is_empty() {
-            let inline = snapshot.definition["steps"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .any(|s| s["id"] == step.call_key() && workflow::body(s).is_some());
-            snapshot = &snapshot.children[step.call_key()];
-            if !inline {
-                file = snapshot;
-            }
-            let child = step.iterations.last_mut().unwrap();
+        while let Some(child) = step.iterations.last_mut() {
+            snapshot = snapshot
+                .children
+                .get(&step.id)
+                .context("Missing Loop body")?;
             step = &mut child.steps[child.current];
         }
         let def = snapshot.definition["steps"]

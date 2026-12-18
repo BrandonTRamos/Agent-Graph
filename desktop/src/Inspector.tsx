@@ -853,7 +853,7 @@ function Panel({
               {script?.command && (
                 <Field label="Command" value={script.command} />
               )}
-              {script?.scriptFile && (
+              {script?.typescript && (
                 <>
                   <Field
                     label="Input mapping"
@@ -863,16 +863,20 @@ function Panel({
                         : script.typescript?.inputs
                     }
                   />
-                  <Field
-                    label={script.scriptFile}
-                    value={run.snapshot?.files?.[script.scriptFile]}
-                  />
+                  {/* The source frozen for this Run: inline, or a captured file. */}
+                  {script.scriptFile ? (
+                    <Field
+                      label={script.scriptFile}
+                      value={run.snapshot?.files?.[script.scriptFile]}
+                    />
+                  ) : (
+                    <Field label="Script" value={script.script} />
+                  )}
                 </>
               )}
               {attempt?.deployment && (
                 <Field label="Deployment" value={attempt.deployment} />
               )}
-              <Field label="Nested call" value={attempt?.subworkflow} />
               {attempt?.session ? (
                 <Field label="Agent Session" value={attempt.session} />
               ) : (

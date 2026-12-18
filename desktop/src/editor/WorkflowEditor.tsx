@@ -3,6 +3,7 @@ import { Triggers } from "./Triggers";
 import { agentStep } from "./Agent";
 import { githubStep } from "./GitHub";
 import { commandStep } from "./Command";
+import { starter } from "./TypeScript";
 import { Fragment, useState, useEffect, useRef } from "react";
 import { invokeOperation as invoke } from "../service";
 import {
@@ -15,7 +16,6 @@ import {
   CheckCircle2,
   GitBranch,
   Save,
-  ArrowLeft,
   X,
 } from "lucide-react";
 import { Returns } from "./Composition";
@@ -36,19 +36,9 @@ interface Props {
 
 const library = [
   ["Core steps", ["Agent", "Command", "GitHub", "Review"]],
-  ["Flow & Reuse", ["Loop", "Subworkflow", "Wait"]],
+  ["Flow", ["Loop", "Wait"]],
   ["Data & Scripts", ["TypeScript", "Data"]],
 ] as const;
-
-interface EditorContext {
-  source: Source;
-  saved?: Workflow;
-  draft: Definition;
-  selected: string;
-  past: Definition[];
-  future: Definition[];
-  keyOnly: boolean;
-}
 
 function reviewStep(): Pick<Step, "review" | "profile" | "outputs"> {
   return {
@@ -66,16 +56,13 @@ function reviewStep(): Pick<Step, "review" | "profile" | "outputs"> {
 }
 
 export default function WorkflowEditor({
-  source: rootSource,
+  source,
   initial,
   selectedStep,
   disabled,
   onExit,
 }: Props) {
-  const [source, setSource] = useState(rootSource);
-  const [navStack, setNavStack] = useState<EditorContext[]>([]);
   const [keyOnly, setKeyOnly] = useState(false);
-  const parent = navStack.at(-1);
   const [saved, setSaved] = useState(initial);
   const savedAny = useRef(false);
   const [draft, setDraft] = useState<Definition>(
@@ -109,78 +96,8 @@ export default function WorkflowEditor({
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const dirty = saved?.definition !== draft;
-  const rootSaved = navStack.length ? navStack[0].saved : saved;
-  const parentDirty = navStack.some(
-    (context) => context.saved?.definition !== context.draft,
-  );
   const [external, setExternal] = useState("");
-  const [confirm, setConfirm] = useState<"close" | "reload" | "back">();
-  function showWorkflow(context: EditorContext) {
-    setSource(context.source);
-    setSaved(context.saved);
-    replace(context.draft);
-    select(context.selected);
-    past.current = context.past;
-    future.current = context.future;
-    setKeyOnly(context.keyOnly);
-    setJson(false);
-    setExternal("");
-    setValid(context.saved?.definition === context.draft);
-    refresh((g) => g + 1);
-  }
-
-  async function openSubworkflow(step: Step) {
-    const call = step.subworkflow;
-    if (!call?.file || disabled || busy) return;
-    const child = {
-      file: call.file,
-      project: call.scope === "project" ? source.project : undefined,
-    };
-    if (call.scope === "project" && !child.project)
-      return setError("Choose a project before opening a project workflow.");
-    if (
-      [source, ...navStack.map((c) => c.source)].some(
-        (s) => s.file === child.file && s.project === child.project,
-      )
-    )
-      return setError("This workflow is already open in the current path.");
-    setBusy(true);
-    try {
-      const workflow = await load(child);
-      // A parent draft stays in memory, including its independent undo history.
-      setNavStack([
-        ...navStack,
-        {
-          source,
-          saved,
-          draft,
-          selected,
-          past: past.current,
-          future: future.current,
-          keyOnly,
-        },
-      ]);
-      showWorkflow({
-        source: child,
-        saved: workflow,
-        draft: workflow.definition,
-        selected: "",
-        past: [],
-        future: [],
-        keyOnly: false,
-      });
-    } catch (e) {
-      setError(String(e));
-    } finally {
-      setBusy(false);
-    }
-  }
-  function back(discard = false) {
-    if (!parent) return;
-    if (dirty && !discard) return setConfirm("back");
-    setNavStack(navStack.slice(0, -1));
-    showWorkflow(parent);
-  }
+  const [confirm, setConfirm] = useState<"close" | "reload">();
   function load(source: Source) {
     return invoke<Workflow>("act", {
       operation: { op: "loadWorkflow", source },
@@ -255,10 +172,14 @@ export default function WorkflowEditor({
   }
   function add(kind: (typeof library)[number][1][number]) {
     setKeyOnly(false);
-    const call = kind === "Loop" || kind === "Subworkflow";
-    let index = draft.steps.length + 1;
-    while (allSteps(draft.steps).some((s) => s.id === "step" + index)) index++;
-    const id = "step" + index;
+    const ids = new Set(allSteps(draft.steps).map((s) => s.id));
+    const fresh = () => {
+      let index = ids.size + 1;
+      while (ids.has("step" + index)) index++;
+      ids.add("step" + index);
+      return "step" + index;
+    };
+    const id = fresh();
     const next: Step = {
       id,
       name: kind,
@@ -273,12 +194,12 @@ export default function WorkflowEditor({
               ? commandStep()
               : {
                   outputs: { type: "object", properties: {} },
-                  result: call || kind === "TypeScript" ? undefined : {},
+                  result: kind === "TypeScript" ? undefined : {},
                 }),
       position: { x: 0, y: draft.steps.length * 120 },
     };
     if (kind === "TypeScript") {
-      next.scriptFile = "";
+      next.script = starter;
       next.profile = "readOnly";
       next.typescript = {
         inputSchema: { type: "object", properties: {} },
@@ -286,10 +207,14 @@ export default function WorkflowEditor({
         timeoutSeconds: 300,
       };
     }
-    if (call) {
-      next.subworkflow = { file: "", scope: "global", inputs: {} };
-      if (kind === "Loop")
-        next.loop = { until: { ref: "loop.index", equals: 5 } };
+    if (kind === "Loop") {
+      // A Loop holds its body inline; start it with one Data Step.
+      const empty = { type: "object", properties: {} } as const;
+      delete next.outputs;
+      delete next.result;
+      next.loop = {
+        steps: [{ id: fresh(), name: "Data", outputs: empty, result: {} }],
+      };
     }
     const steps = draft.steps.map((s) =>
       s === step && !s.next?.length ? { ...s, next: [{ to: id }] } : s,
@@ -399,21 +324,6 @@ export default function WorkflowEditor({
             <GitBranch /> {source.project ?? "Global"} / {source.file}
           </small>
           <div className="ed-crumbs">
-            {parent && (
-              <>
-                <button
-                  onClick={() => back()}
-                  title={"Back to " + parent.source.file}
-                >
-                  <ArrowLeft />
-                  <span>
-                    {parent.draft.name || parent.source.file}
-                    {parent.saved?.definition !== parent.draft && " *"}
-                  </span>
-                </button>{" "}
-                /
-              </>
-            )}
             <h1 id="workflow-title">{draft.name || "Untitled Workflow"}</h1>
           </div>
         </div>
@@ -441,14 +351,8 @@ export default function WorkflowEditor({
         </button>
         <button
           className="btn primary"
-          disabled={disabled || dirty || !!external || !!parent}
-          title={
-            parent
-              ? "Return to the top-level workflow to test run"
-              : dirty
-                ? "Save before running"
-                : "Enter Run inputs"
-          }
+          disabled={disabled || dirty || !!external}
+          title={dirty ? "Save before running" : "Enter Run inputs"}
           onClick={() => request("run")}
         >
           <Play />
@@ -456,9 +360,7 @@ export default function WorkflowEditor({
         </button>
         <button
           onClick={() =>
-            dirty || parentDirty
-              ? setConfirm("close")
-              : onExit(rootSaved, false, savedAny.current)
+            dirty ? setConfirm("close") : onExit(saved, false, savedAny.current)
           }
           aria-label="Close editor"
         >
@@ -498,7 +400,6 @@ export default function WorkflowEditor({
             <Graph
               key={generation + ":" + draft.steps.length + ":" + keyOnly}
               keyOnly={keyOnly}
-              onOpenSubworkflow={openSubworkflow}
               edit={edit}
               draft={draft}
               selected={selected}
@@ -553,7 +454,6 @@ export default function WorkflowEditor({
             {step ? (
               <Inspector
                 source={source}
-                onOpenSubworkflow={openSubworkflow}
                 promptSaved={(text) => {
                   const file = step.promptFile;
                   if (saved && file)
@@ -646,20 +546,12 @@ export default function WorkflowEditor({
       <div className="ed-foot">
         {confirm ? (
           <>
-            <span>
-              {confirm === "close" && parentDirty
-                ? "Discard unsaved changes in all open workflows?"
-                : "Discard unsaved changes?"}
-            </span>
+            <span>Discard unsaved changes?</span>
             <button onClick={() => setConfirm(undefined)}>Keep editing</button>
             {confirm === "close" ? (
-              <button
-                onClick={() => onExit(rootSaved, false, savedAny.current)}
-              >
+              <button onClick={() => onExit(saved, false, savedAny.current)}>
                 Discard and close
               </button>
-            ) : confirm === "back" ? (
-              <button onClick={() => back(true)}>Discard and go back</button>
             ) : (
               <button onClick={() => request("reload")}>
                 Discard and reload
@@ -680,7 +572,6 @@ export default function WorkflowEditor({
               </>
             )}{" "}
             · {draft.steps.length} Steps
-            {parentDirty && " · Unsaved parent changes"}
           </>
         )}
       </div>

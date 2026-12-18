@@ -135,6 +135,8 @@ pub(crate) fn gate(args: &Value, approval: &str) -> Option<String> {
     Some(format!("{repo}{pull} · {head} · {approval}"))
 }
 
+// The file is checked with references unresolved; a Step checks its resolved
+// inputs again with the same rules before it runs.
 pub fn validate(
     args: &Value,
     profile: &Value,
@@ -167,9 +169,24 @@ pub fn validate(
     for field in required {
         ensure!(args.get(field).is_some(), "Missing {field}")
     }
+    // publish takes pull and previousHead together: 0 and "" open a PR, and a
+    // PR number with its last published commit moves that PR forward.
+    if action == Publish {
+        ensure!(
+            args.get("pull").is_some() == args.get("previousHead").is_some(),
+            "Supply pull and previousHead together: a PR number and its last published commit to update it, or 0 and \"\" to open one"
+        );
+    }
     for (field, value) in args.as_object().context("Expected GitHub settings")? {
+        if opens_pull(args) && matches!(field.as_str(), "pull" | "previousHead") {
+            continue;
+        }
         if field == "waitForReview" {
             ensure!(action == InspectPull, "waitForReview requires inspectPull");
+            continue;
+        }
+        if field == "requiredChecks" {
+            ensure!(action == InspectPull, "requiredChecks requires inspectPull");
             continue;
         }
         if field == "reviewers" || field == "timeoutSeconds" {
@@ -418,8 +435,20 @@ pub fn execute(ws: &Workspace, args: &Value, profile: &Value, journal: Journal) 
     result
 }
 
+fn opens_pull(args: &Value) -> bool {
+    args["action"] == "publish" && args["pull"] == 0 && args["previousHead"] == ""
+}
+
 fn execute_inner(ws: &Workspace, args: &Value, profile: &Value, journal: Journal) -> Result<Value> {
     validate(args, profile, |_, _| bail!("Invalid resolved GitHub input"))?;
+    // Publication opens a PR when it is given neither pull nor previousHead.
+    let mut args = args.clone();
+    if opens_pull(&args) {
+        let fields = args.as_object_mut().context("Expected GitHub settings")?;
+        fields.remove("pull");
+        fields.remove("previousHead");
+    }
+    let args = &args;
     let gh = Github::open(&ws.source, args, profile)?;
     let repo = &gh.grant.repository;
     let url = format!("https://github.com/{repo}");

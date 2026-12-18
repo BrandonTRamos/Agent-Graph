@@ -6,6 +6,11 @@ interface Props {
   update: (patch: Partial<Step>) => void;
 }
 
+export const starter = `export default function run(inputs) {
+  return {};
+}
+`;
+
 export function ScriptSetup({
   step,
   update,
@@ -13,22 +18,57 @@ export function ScriptSetup({
 }: Props & { files: Record<string, string> }) {
   const config = step.typescript!;
   const path = step.scriptFile ?? "";
+  // A Step holds its source inline or names a file, never both.
+  const inline = step.script !== undefined;
   return (
     <>
       <label>
-        TypeScript file
-        <input
-          name="scriptFile"
-          placeholder="scripts/transform.ts"
-          value={path}
-          onChange={(e) => update({ scriptFile: e.target.value })}
-        />
+        Source
+        <select
+          name="scriptSource"
+          value={inline ? "inline" : "file"}
+          onChange={(e) =>
+            update(
+              e.target.value === "inline"
+                ? {
+                    script: Object.hasOwn(files, path) ? files[path] : starter,
+                    scriptFile: undefined,
+                  }
+                : { scriptFile: "", script: undefined },
+            )
+          }
+        >
+          <option value="inline">In this Workflow</option>
+          <option value="file">TypeScript file</option>
+        </select>
       </label>
+      {inline ? (
+        <label>
+          TypeScript source
+          <textarea
+            name="script"
+            rows={10}
+            spellCheck={false}
+            value={step.script}
+            onChange={(e) => update({ script: e.target.value })}
+          />
+        </label>
+      ) : (
+        <label>
+          TypeScript file
+          <input
+            name="scriptFile"
+            placeholder="scripts/transform.ts"
+            value={path}
+            onChange={(e) => update({ scriptFile: e.target.value })}
+          />
+        </label>
+      )}
       <small>
-        Relative to the Workflow. Export a default function that accepts the
-        mapped inputs and returns a JSON object.
+        {inline ? "" : "Relative to the Workflow. "}Export a default function
+        that accepts the mapped inputs and returns a JSON object.
       </small>
-      {Object.hasOwn(files, path) && <pre>{files[path]}</pre>}
+      {!inline && Object.hasOwn(files, path) && <pre>{files[path]}</pre>}
       <label>
         Execution Profile
         <select

@@ -428,27 +428,11 @@ async fn parallel_work_waits_for_the_owners_decision_before_admitting_any_branch
 async fn override_extends_exhausted_loops_but_cannot_remove_or_skip_nested_gates() {
     let state = TempDir::new().unwrap();
     let _service = launch(&state);
-    let mut child = definition();
-    child["outputs"] = json!({"type":"object","properties":{}});
-    child["result"] = json!({});
-    child["steps"][0]["approval"] = json!("Check each pass");
-    let child_source = json!({"file":"gated.workflow.json"});
-    let reply = request(
-        &state,
-        json!({"op":"saveWorkflow","source":child_source,"definition":child}),
-    )
-    .await;
-    assert!(reply["revision"].is_string());
-    request(
-        &state,
-        json!({"op":"setTrust","source":child_source,"trust":"trusted"}),
-    )
-    .await;
+    let schema = json!({"type":"object","properties":{}});
     let mut def = definition();
-    def["steps"][0].as_object_mut().unwrap().remove("result");
-    def["steps"][0]["subworkflow"] =
-        json!({"scope":"global","file":"gated.workflow.json","inputs":{}});
-    def["steps"][0]["loop"] = json!({"maxIterations":1,"until":{"ref":"loop.index","equals":2}});
+    def["steps"] = json!([{"id":"publish","loop":{"maxIterations":1,"steps":[
+        {"id":"check","approval":"Check each pass","result":{},"outputs":schema,"next":[{"to":"publish"}]}
+    ]}}]);
     create(&state, def).await;
     trust(&state, "trusted").await;
     let operator = grant(&state, "runner", false, "operate").await;

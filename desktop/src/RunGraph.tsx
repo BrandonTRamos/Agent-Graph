@@ -27,7 +27,6 @@ import {
   Timer,
   Terminal,
   Repeat,
-  Layers,
   FileCode2,
   GitFork,
   Braces,
@@ -42,7 +41,6 @@ import type { Run, Activity, Step } from "./service";
 
 import {
   edgeLabel,
-  formatCondition,
   hidden,
   isInternalStepDef,
   reviewBranch,
@@ -129,7 +127,6 @@ const icons = {
   command: Terminal,
   github: GitPullRequest,
   loop: Repeat,
-  subworkflow: Layers,
   typescript: FileCode2,
   deployment: FileCode2,
   parallel: GitFork,
@@ -403,10 +400,6 @@ function Navigation({
           </div>
           <small>
             {calls.length} / {loopLimit(def, step)} passes
-            {def?.loop &&
-              !hidden(def.loop) &&
-              !!def.loop.until &&
-              " · Stop when " + formatCondition(def.loop.until)}
           </small>
         </>
       )}

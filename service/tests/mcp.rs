@@ -499,24 +499,19 @@ async fn loop_extension_follows_service_support_and_requires_override() {
     if !supports_loops {
         return;
     }
-    let child = json!({"file":"child.workflow.json"});
     let schema = json!({"type":"object","properties":{"n":{"type":"integer"}},"required":["n"]});
-    let mut def = json!({"name":"Child","version":1,"inputs":schema,"steps":[{"id":"work","result":{"n":"{{ inputs.n }}"},"outputs":schema}],"outputs":schema,"result":{"n":"{{ steps.work.outputs.n }}"}});
-    let saved = request(
+    let body = json!([
+        {"id":"tick","result":{"n":"{{ loop.index }}"},"outputs":schema,
+         "next":[{"to":"stop","when":{"ref":"loop.index","equals":6}},{"to":"work"}]},
+        {"id":"stop","result":{"n":"{{ inputs.n }}"},"outputs":schema}
+    ]);
+    let def = json!({"name":"Review","version":1,"inputs":schema,"steps":[{"id":"work","loop":{"steps":body}}]});
+    prepare(&state, def).await;
+    request(
         &state,
-        json!({"op":"saveWorkflow","source":child,"definition":def}),
+        json!({"op":"setTrust","source":source,"trust":"trusted"}),
     )
     .await;
-    assert!(saved["revision"].is_string(), "{saved}");
-    def["steps"][0] = json!({"id":"work","outputs":schema,"subworkflow":{"scope":"global","file":child["file"],"inputs":{"n":"{{ inputs.n }}"}},"loop":{"until":{"ref":"loop.index","equals":6}}});
-    prepare(&state, def).await;
-    for scope in [&source, &child] {
-        request(
-            &state,
-            json!({"op":"setTrust","source":scope,"trust":"trusted"}),
-        )
-        .await;
-    }
     let operator = Client::connect(&state, &source, false, "operate").await;
     let agent = Client::connect(&state, &source, false, "override").await;
     let start = operator

@@ -48,15 +48,9 @@ export interface Step {
     { maxRetries?: number; delaySeconds?: number; fallback?: string }
   >;
   parallel?: unknown;
-  subworkflow?: {
-    file: string;
-    scope: string;
-    inputs: Record<string, unknown>;
-  };
-  // A Subworkflow Loop stops on until. An inline Loop holds its body in steps.
+  // A Loop holds its body in steps. Routing back to the Loop asks for another pass.
   loop?: {
-    until?: NonNullable<Route["when"]>;
-    steps?: Step[];
+    steps: Step[];
     maxIterations?: number;
     onLimit?: string;
     fallback?: string;
@@ -78,6 +72,7 @@ export interface Step {
   waitSeconds?: number;
   prompt?: string;
   promptFile?: string;
+  script?: string;
   scriptFile?: string;
   typescript?: {
     inputSchema: Schema;
@@ -123,7 +118,6 @@ export interface Workflow {
 
 const kindLabels = {
   loop: "Loop",
-  subworkflow: "Subworkflow",
   review: "Review",
   agent: "Agent",
   github: "GitHub",
@@ -170,17 +164,6 @@ export function stepSubtitle(step: Step) {
   const summary = step.metadata?.summary;
   if (typeof summary === "string" && summary.trim()) return summary;
   const kind = stepKindLabel(step);
-  if (step.subworkflow) {
-    const child =
-      step.subworkflow.file?.replace(/\.workflow\.json$/, "") ||
-      "Choose a workflow";
-    return (
-      kind +
-      " · " +
-      child +
-      (step.loop ? " (×" + (step.loop.maxIterations ?? 5) + ")" : "")
-    );
-  }
   if (step.review)
     return step.review.strategy ? "Review · " + step.review.strategy : kind;
   if (step.agent) {

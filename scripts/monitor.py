@@ -126,7 +126,7 @@ async def monitor(app, socket_path):
         app.expect("Recheck export")
         assert "Inspect file 41" not in app.text()
         codex["attempts"][-1].update(
-            workspace="/work/relay", branch="fix/482", profile="Read-only", subworkflow="Multi-Agent Review",
+            workspace="/work/relay", branch="fix/482", profile="Read-only",
             inputs=[dict(value="e862f10", source="Implement fix.outputs.head"),
                     dict(value=secret, sensitive=True)],
             outputs=dict(approved=False, apiKey=secret),
@@ -146,7 +146,7 @@ async def monitor(app, socket_path):
         app.click("Changes")
         app.expect("Artifacts", "Empty", "return jobs.insertOrGet(key)")
         app.click("Details")
-        app.expect("/work/relay", "fix/482", "Read-only", "Multi-Agent Review")
+        app.expect("/work/relay", "fix/482", "Read-only")
         app.click("Evaluate reviews")
         app.expect("Both approvals required")
         app.click("Changes")

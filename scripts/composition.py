@@ -1,4 +1,4 @@
-"""Author a bounded Subworkflow, inspect history and extend via the installed client."""
+"""Author an inline Loop, inspect its passes and extend it via the installed client."""
 import json
 
 
@@ -6,16 +6,13 @@ def exercise_composition(app, home):
     folder = home / ".config/agent-graph/workflows"
     empty = {"type": "object", "properties": {}}
     schema = {"type": "object", "properties": {"pass": {"type": "integer"}}, "required": ["pass"]}
-    child = {"name": "Check", "version": 1, "inputs": empty, "steps": [
-        {"id": "check", "outputs": schema, "result": {"pass": "{{ loop.index }}"}}
-    ], "outputs": schema, "result": {"pass": "{{ steps.check.outputs.pass }}"}}
-    (folder / "check.workflow.json").write_text(json.dumps(child))
 
     def fill(name, text):
         field = app.element(f"//input[@name='{name}']")
         app.call(field + "/clear", {})
         app.call(field + "/value", {"text": text})
 
+    # Adding a Loop in the editor creates an inline body in the same file.
     app.click("Dashboard")
     app.click("Open Workflow")
     app.click("Change Workflow")
@@ -23,31 +20,33 @@ def exercise_composition(app, home):
     fill("file", "repeat.workflow.json")
     app.click("New Workflow")
     app.click("Loop")
-    fill("childFile", "check.workflow.json")
-    app.click("Load contract")
-    app.expect("pass", "integer")
-    fill("untilValue", "6")
     app.click("Save")
     app.expect("Saved")
     saved = json.loads((folder / "repeat.workflow.json").read_text())
-    assert saved["steps"][0]["loop"]["until"] == {"ref": "loop.index", "equals": 6}
+    assert len(saved["steps"][0]["loop"]["steps"]) == 1
+
+    # The body routes back until the sixth pass, so the Loop pauses at its limit.
+    repeat = {"name": "Repeat", "version": 1, "inputs": empty, "steps": [
+        {"id": "repeat", "name": "Repeat check", "loop": {"maxIterations": 5, "steps": [
+            {"id": "check", "name": "Check pass", "outputs": schema, "result": {"pass": "{{ loop.index }}"},
+             "next": [{"to": "done", "when": {"ref": "loop.index", "equals": 6}}, {"to": "repeat"}]},
+            {"id": "done", "name": "Finish", "outputs": empty, "result": {}}
+        ]}}
+    ]}
+    (folder / "repeat.workflow.json").write_text(json.dumps(repeat))
+    app.click("Reload")
+    app.expect("Repeat")
     app.click("Test run")
     app.click("Start Workflow")
     app.expect("Review execution")
-    fill("decisionReason", "Review parent")
+    fill("decisionReason", "Review the Workflow")
     app.click("Approve")
-    app.expect("Review execution", "Iteration 1", "check.workflow.json")
-    fill("decisionReason", "Review child")
-    app.click("Approve")
-    app.expect("Loop limit reached", "Extend Loop")
+    app.expect("Loop limit reached", "The last pass asked for another.", "Extend Loop")
     app.click("Iterations")
     app.click("Iteration 2")
-    raw_outputs = "//div[h3='Returned outputs']/button[normalize-space(.)='Raw JSON']"
-    app.click_xpath(raw_outputs)
-    app.expect('"pass": 2', 'Iteration 2 of 5 · 3 remaining', 'Attempt 1', 'Stopping condition unmet')
+    app.expect("Iteration 2 of 5 · 3 remaining", "Attempt 1", "Pass routed back for another")
     fill("extensionReason", "One extra pass")
     app.click("Extend Loop")
-    app.expect("Succeeded", "Iteration 6", '"pass": 2', "Iteration 2 of 5 · 3 remaining")
+    app.expect("Succeeded", "Iteration 6", "Iteration 2 of 5 · 3 remaining")
     app.click("Iteration 6")
-    app.click_xpath(raw_outputs)
-    app.expect('"pass": 6', "Iteration 6 of 6 · 0 remaining", "Stopping condition met")
+    app.expect("Iteration 6 of 6 · 0 remaining", "Pass ended without routing back")

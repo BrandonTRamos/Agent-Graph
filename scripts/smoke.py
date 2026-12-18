@@ -29,18 +29,13 @@ def start_wait(app, seconds):
 
 
 def check_library(app):
-    # The composition exercise saved a global loop which calls Check.
+    # The composition exercise saved a global Workflow with an inline Loop.
     app.click("Dashboard")
     app.click("Workflows")
-    app.expect("Runnable Workflows", "Global · repeat.workflow.json", "Subworkflows (1)",
-               "1 internal subworkflow hidden")
+    app.expect("Workflows", "Global · repeat.workflow.json")
     assert "Run directly" not in app.text()
     app.click("example")
     app.expect("Global · repeat.workflow.json", "example · review.workflow.json")
-    app.click("Subworkflows (1)")
-    app.expect("Reusable Subworkflows", "Global · check.workflow.json", "Run directly", "Used by")
-    app.click("Subworkflows (1)")
-    app.expect("1 internal subworkflow hidden")
     app.click("All projects")
 
 

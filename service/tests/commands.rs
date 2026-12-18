@@ -496,75 +496,32 @@ async fn writer_supplied_git_metadata_cannot_redirect_later_inspection_to_the_ho
     assert!(reply["error"].is_string(), "{reply}");
 }
 
-async fn run_loop(f: &Fixture, steps: Value, trust: &str) -> Value {
-    let source = json!({"file":"body.workflow.json","project":f.repo.path()});
-    let outputs =
-        json!({"type":"object","properties":{"log":{"type":"string"}},"required":["log"]});
-    let body = json!({"name":"Body","version":1,"inputs":{"type":"object","properties":{}},
-        "steps":steps,"outputs":outputs,"result":{"log":"{{ steps.check.outputs.stdout }}"}});
-    let saved = request(
-        &f.state,
-        json!({"op":"saveWorkflow","source":source,"definition":body}),
-    )
-    .await;
-    assert!(saved["revision"].is_string(), "{saved}");
-    let policy = request(
-        &f.state,
-        json!({"op":"setTrust","source":source,"trust":trust}),
-    )
-    .await;
-    assert_eq!(policy["trust"], trust);
-    f.run(json!([{"id":"repeat","outputs":outputs,
-        "subworkflow":{"scope":"project","file":"body.workflow.json","inputs":{}},
-        "loop":{"until":{"ref":"loop.index","equals":2}}}]))
+async fn run_loop(f: &Fixture, steps: Value) -> Value {
+    f.run(json!([{"id":"repeat","loop":{"maxIterations":2,"steps":steps}}]))
         .await
 }
 
 #[tokio::test]
-async fn loop_commands_wait_for_each_child_approval_and_share_only_the_private_workspace() {
+async fn loop_commands_share_only_the_private_workspace() {
     let f = Fixture::new().await;
     let mut write = step("echo pass >> log");
     write["id"] = json!("write");
     write["profile"] = json!("developer");
     write["next"] = json!([{"to":"check"}]);
-    let read =
+    let mut read =
         step(r#"test -z "$GH_TOKEN"; if (echo bad >>log) 2>/dev/null; then exit 1; fi; cat log"#);
-    let mut run = run_loop(&f, json!([write, read]), "everyRun").await;
+    read["next"] = json!([{"to":"repeat","when":{"ref":"loop.index","equals":1}}]);
+    let run = run_loop(&f, json!([write, read])).await;
     let log = Path::new(run["workspace"]["path"].as_str().unwrap()).join("src/log");
-    assert!(!log.exists());
+    let run = f.done().await;
+    assert_eq!(run["status"], "succeeded", "{run}");
     for i in 1..=2 {
-        let decision = &run["authorization"]["pending"];
-        assert_eq!(decision["kind"], "start", "{run}");
-        assert_eq!(decision["call"]["iteration"], i);
-        assert_eq!(decision["source"]["file"], "body.workflow.json");
-        let mut c = f.watch().await;
-        assert_eq!(receive(&mut c).await["runs"][0]["status"], "paused");
-        let reply = request(
-            &f.state,
-            json!({"op":"decide","id":run["id"],"decision":decision["id"],
-                "approve":true,"reason":"Check private build"}),
-        )
-        .await;
-        assert_eq!(reply["run"]["status"], "running", "{reply}");
-        loop {
-            run = receive(&mut c).await["runs"][0].clone();
-            if run["status"] != "running" {
-                break;
-            }
-        }
-        assert_eq!(
-            run["status"],
-            if i == 1 { "paused" } else { "succeeded" },
-            "{run}"
-        );
         let body = &run["steps"][0]["iterations"][i - 1];
-        assert_eq!(body["outputs"]["log"], "pass\n".repeat(i));
-        assert_eq!(
-            body["steps"][1]["attempts"][0]["resources"]["workspace"],
-            "readOnly"
-        );
-        assert_eq!(fs::read_to_string(&log).unwrap(), "pass\n".repeat(i));
+        let check = &body["steps"][1]["attempts"][0];
+        assert_eq!(check["outputs"]["stdout"], "pass\n".repeat(i));
+        assert_eq!(check["resources"]["workspace"], "readOnly");
     }
+    assert_eq!(fs::read_to_string(&log).unwrap(), "pass\n".repeat(2));
     assert!(!f.repo.path().join("src/log").exists());
     let frame = receive(&mut f.watch().await).await;
     let events = frame["events"].as_array().unwrap();
@@ -580,59 +537,7 @@ async fn loop_commands_wait_for_each_child_approval_and_share_only_the_private_w
 }
 
 #[tokio::test]
-async fn nested_command_inputs_are_checked_before_saving_the_parent_or_requesting_approval() {
-    let f = Fixture::new().await;
-    let child = json!({"file":"nested.workflow.json","project":f.repo.path()});
-    let inputs =
-        json!({"type":"object","properties":{"value":{"type":"string"}},"required":["value"]});
-    let outputs = json!({"type":"object","properties":{}});
-    let body = json!({"name":"Nested","version":1,"inputs":inputs,
-        "steps":[step("pwd")],"outputs":outputs,"result":{}});
-    let reply = request(
-        &f.state,
-        json!({"op":"saveWorkflow","source":child,"definition":body}),
-    )
-    .await;
-    assert!(reply["revision"].is_string(), "{reply}");
-    let source = json!({"file":"parent.workflow.json","project":f.repo.path()});
-    let marker = "Bearer synthetic-nested-canary";
-    let mut parent = json!({"name":"Parent","version":1,"inputs":inputs,
-        "steps":[{"id":"call","outputs":outputs,"subworkflow":{"scope":"project",
-        "file":child["file"],"inputs":{"value":marker}}}]});
-    let denied = request(
-        &f.state,
-        json!({"op":"saveWorkflow","source":source,"definition":parent}),
-    )
-    .await;
-    assert!(
-        denied["error"]
-            .as_str()
-            .is_some_and(|e| e.contains("Credential"))
-    );
-    assert!(!denied.to_string().contains(marker));
-    parent["steps"][0]["subworkflow"]["inputs"]["value"] = json!("{{ inputs.value }}");
-    let saved = request(
-        &f.state,
-        json!({"op":"saveWorkflow","source":source,"definition":parent}),
-    )
-    .await;
-    assert!(saved["revision"].is_string(), "{saved}");
-    let denied = request(
-        &f.state,
-        json!({"op":"startWorkflow","source":source,"inputs":{"value":marker}}),
-    )
-    .await;
-    assert!(
-        denied["error"]
-            .as_str()
-            .is_some_and(|e| e.contains("Credential"))
-    );
-    assert!(!denied.to_string().contains(marker));
-    assert_eq!(receive(&mut f.watch().await).await["runs"], json!([]));
-}
-
-#[tokio::test]
-async fn trusted_child_cannot_launch_unapproved_or_unsupported_privileged_commands() {
+async fn loop_body_cannot_launch_unapproved_or_unsupported_privileged_commands() {
     for profile in [
         json!("fullAccess"),
         json!("maintainer"),
@@ -644,11 +549,11 @@ async fn trusted_child_cannot_launch_unapproved_or_unsupported_privileged_comman
         let mut command = step("");
         command["command"]["argv"] = json!(["touch", "launched"]);
         command["profile"] = profile.clone();
-        let run = run_loop(&f, json!([command]), "trusted").await;
+        let run = run_loop(&f, json!([command])).await;
         let done = if profile == "fullAccess" {
             let pending = &run["authorization"]["pending"];
             assert_eq!(pending["kind"], "fullAccess");
-            assert_eq!(pending["source"]["file"], "body.workflow.json");
+            assert_eq!(pending["source"]["file"], "test.workflow.json");
             assert_eq!(pending["call"]["stepId"], "check");
             let denied = request(
                 &f.state,
@@ -819,91 +724,6 @@ async fn project_workflow_checkout_choice_survives_trigger_admission() {
         let done = f.done().await;
         assert_eq!(done["status"], "succeeded", "{done}");
     }
-}
-
-#[tokio::test]
-async fn parallel_subworkflow_writers_integrate_only_after_validation() {
-    let f = Fixture::new().await;
-    let source = json!({"file":"write.workflow.json","project":f.repo.path()});
-    let mut write = step(
-        "echo ready; while test ! -e proceed; do sleep 0.05; done; rm proceed; echo written > $AG_NAME; git add $AG_NAME; git commit -m written",
-    );
-    write["profile"] = json!("developer");
-    write["command"]["resolveEnvironment"] = json!(true);
-    write["command"]["environment"] = json!({"AG_NAME":"{{ inputs.name }}"});
-    let schema =
-        json!({"type":"object","properties":{"name":{"type":"string"}},"required":["name"]});
-    let child = json!({"version":1,"name":"Write","inputs":schema,"steps":[write],"outputs":schema,"result":{"name":"{{ inputs.name }}"}});
-    let saved = request(
-        &f.state,
-        json!({"op":"saveWorkflow","source":source,"definition":child}),
-    )
-    .await;
-    assert!(saved["revision"].is_string(), "{saved}");
-    request(
-        &f.state,
-        json!({"op":"setTrust","source":source,"trust":"everyRun"}),
-    )
-    .await;
-    let branches=["a","b"].map(|id| json!({"id":id,"steps":[{"id":"write","subworkflow":{"scope":"project","file":"write.workflow.json","inputs":{"name":"{{ branch.id }}"}},"outputs":schema,"milestone":"tested"}]}));
-    let first=f.run(json!([{"id":"batch","parallel":{"concurrency":2,"branches":branches,"integration":{"validation":{"argv":["sh","-ec","test -f src/a && test -f src/b"]}}},"outputs":{"type":"object","properties":{"results":{"type":"array","items":{"type":"object","properties":{"id":{"type":"string"},"outputs":{"type":"object"}}}}},"required":["results"]}}])).await;
-    let gate = |r: &Value| r["authorization"]["pending"].clone();
-    assert_eq!(gate(&first)["kind"], "start", "{first}");
-    let second = approve(&f.state, &first).await;
-    assert_eq!(gate(&second)["kind"], "start", "{second}");
-    assert_ne!(gate(&first)["id"], gate(&second)["id"]);
-    assert_eq!(
-        gate(&first)["call"]["inputs"]["name"],
-        "a",
-        "{}",
-        gate(&first)
-    );
-    assert_eq!(
-        gate(&second)["call"]["inputs"]["name"],
-        "b",
-        "{}",
-        gate(&second)
-    );
-    let running = approve(&f.state, &second).await;
-    assert_eq!(running["status"], "running", "{running}");
-    let mut watch = f.watch().await;
-    let mut ready = std::collections::HashSet::new();
-    loop {
-        let frame = receive(&mut watch).await;
-        for e in frame["events"].as_array().unwrap() {
-            if e["kind"] == "commandOutput" && e["stdout"] == "ready\n" {
-                assert_eq!(e["callPath"][0]["stepId"], "check");
-                ready.insert(e["branchId"].as_str().unwrap().to_owned());
-            }
-        }
-        assert_eq!(
-            frame["runs"][0]["status"], "running",
-            "both writers must be active before either finishes: {ready:?}"
-        );
-        if ready.len() == 2 {
-            assert!(ready.contains("a") && ready.contains("b"));
-            for branch in frame["runs"][0]["steps"][0]["parallel"]["branches"]
-                .as_array()
-                .unwrap()
-            {
-                fs::write(
-                    Path::new(branch["workspace"]["path"].as_str().unwrap()).join("src/proceed"),
-                    "",
-                )
-                .unwrap();
-            }
-            break;
-        }
-    }
-    let run = f.done().await;
-    assert_eq!(run["status"], "succeeded", "{run}");
-    let batch = &run["steps"][0]["parallel"];
-    assert_ne!(
-        batch["branches"][0]["workspace"]["path"],
-        batch["branches"][1]["workspace"]["path"]
-    );
-    assert_eq!(batch["integration"]["status"], "integrated");
-    assert!(!f.repo.path().join("src/a").exists());
 }
 
 #[tokio::test]

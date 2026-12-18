@@ -117,8 +117,7 @@
   fill: var(--violet);
 }
 .kind-agent,
-.kind-loop,
-.kind-subworkflow {
+.kind-loop {
   --accent: var(--violet);
 }
 .kind-review,

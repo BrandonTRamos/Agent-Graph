@@ -2,6 +2,8 @@
 mod common;
 #[path = "github/delivery.rs"]
 mod delivery;
+#[path = "github/implement.rs"]
+mod implement;
 use common::*;
 use serde_json::{Value, json};
 use std::{
@@ -652,6 +654,84 @@ async fn unknown_check_conclusion_and_missing_review_decision_cannot_pass() {
         );
     }
 }
+// An inspection that names required checks passes only when each completed
+// successfully as a GitHub Actions run of this repository on the inspected
+// revision. One still running or not yet reported keeps it pending, and one
+// that finished any other way fails it.
+#[tokio::test]
+async fn inspection_requires_named_checks_from_this_repositorys_actions() {
+    let linux = json!({"name":"Agent Graph Linux","status":"COMPLETED","conclusion":"SUCCESS","isRequired":false,
+        "detailsUrl":"https://github.com/test/demo/actions/runs/10/job/20"});
+    let with = |change: Value| {
+        let mut check = linux.clone();
+        check
+            .as_object_mut()
+            .unwrap()
+            .extend(change.as_object().unwrap().clone());
+        Some(check)
+    };
+    for (check, status) in [
+        (Some(linux.clone()), "passed"),
+        (with(json!({"conclusion":"SKIPPED"})), "failed"),
+        (with(json!({"conclusion":"NEUTRAL"})), "failed"),
+        (
+            with(json!({"detailsUrl":"https://example.org/actions/runs/10/job/20"})),
+            "failed",
+        ),
+        (
+            with(json!({"detailsUrl":"https://github.com/other/demo/actions/runs/10/job/20"})),
+            "failed",
+        ),
+        (with(json!({"name":"Agent Graph Linux (old)"})), "pending"),
+        (
+            with(json!({"status":"IN_PROGRESS","conclusion":null})),
+            "pending",
+        ),
+        (
+            Some(
+                json!({"name":"Agent Graph Linux","state":"SUCCESS","isRequired":false,
+            "detailsUrl":"https://github.com/test/demo/actions/runs/10/job/20"}),
+            ),
+            "failed",
+        ),
+        (None, "pending"),
+    ] {
+        let mut pr = evidence();
+        if let Some(check) = &check {
+            pr["statusCheckRollup"]["contexts"]["nodes"]
+                .as_array_mut()
+                .unwrap()
+                .push(check.clone());
+        }
+        let f = Fixture::new(move |_, _| graphql(&pr)).await;
+        let mut inspect = pull("inspectPull");
+        inspect["github"]["requiredChecks"] = json!(["Agent Graph Linux"]);
+        f.start(vec![inspect]).await;
+        let run = f.done().await;
+        assert_eq!(run["status"], "succeeded", "{run}");
+        let out = &run["steps"][0]["attempts"][0]["outputs"];
+        assert_eq!(out["status"], status, "{check:?}");
+    }
+    // Only an inspection names required checks, and it names at least one.
+    let f = Fixture::new(|_, _| None).await;
+    let source = json!({"file":"github.workflow.json","project":f.repo.path()});
+    for (action, checks) in [
+        ("merge", json!(["ci"])),
+        ("inspectPull", json!([])),
+        ("inspectPull", json!([""])),
+    ] {
+        let mut s = pull(action);
+        s["github"]["requiredChecks"] = checks;
+        let reply = request(
+            &f.state,
+            json!({"op":"validateWorkflow","source":source,"definition":{"version":1,
+            "name":"Checks","inputs":{"type":"object","properties":{}},"steps":[s]}}),
+        )
+        .await;
+        assert!(reply["error"].is_string(), "{action} {reply}");
+    }
+}
+
 #[tokio::test]
 async fn publish_fix_requires_matching_open_pull_before_touching_its_branch() {
     let f = Fixture::new(|route, _| match route {
@@ -671,6 +751,83 @@ async fn publish_fix_requires_matching_open_pull_before_touching_its_branch() {
             .contains("Unexpected pull request"),
         "{run}"
     );
+}
+
+// A publish takes pull and previousHead together. 0 and "" open a PR, written
+// in the file or resolved from references, and a PR number with its last
+// published commit updates that PR. The file is checked by the same rule
+// the Step applies when it runs.
+#[tokio::test]
+async fn publish_takes_pull_and_previous_head_together() {
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
+    let calls = Arc::new(AtomicUsize::new(0));
+    let count = calls.clone();
+    let f = Fixture::new(move |_, _| {
+        count.fetch_add(1, Ordering::SeqCst);
+        Some((403, json!({})))
+    })
+    .await;
+    let source = json!({"file":"github.workflow.json","project":f.repo.path()});
+    let check = |pull: Option<Value>, previous: Option<Value>| {
+        let mut publish = pull_step("publish", pull, previous);
+        publish["github"]["title"] = json!("Fix");
+        json!({"op":"validateWorkflow","source":source,"definition":{"version":1,"name":"Delivery",
+            "inputs":{"type":"object","properties":{}},"steps":[publish]}})
+    };
+    for (pull, previous, valid) in [
+        (Some(json!(0)), Some(json!("")), true),
+        (None, None, true),
+        (Some(json!(7)), Some(json!(MERGED)), true),
+        (Some(json!(7)), None, false),
+        (None, Some(json!(MERGED)), false),
+        (Some(json!(0)), Some(json!(MERGED)), false),
+        (Some(json!(7)), Some(json!("")), false),
+        (Some(json!(-1)), Some(json!("")), false),
+    ] {
+        let reply = request(&f.state, check(pull.clone(), previous.clone())).await;
+        assert_eq!(
+            reply["error"].is_null(),
+            valid,
+            "{pull:?} {previous:?}: {reply}"
+        );
+    }
+    // References that resolve to a PR number without its last commit stop the
+    // Step before it touches GitHub.
+    let record = json!({"type":"object","properties":{"pull":{"type":"integer"},
+        "head":{"type":"string"}},"required":["pull","head"]});
+    let carried =
+        json!({"id":"pr","result":{"pull":7,"head":""},"outputs":record,"next":[{"to":"deliver"}]});
+    let mut publish = pull_step(
+        "publish",
+        Some(json!("{{ steps.pr.outputs.pull }}")),
+        Some(json!("{{ steps.pr.outputs.head }}")),
+    );
+    publish["github"]["title"] = json!("Fix");
+    f.start(vec![carried, publish]).await;
+    let run = f.done().await;
+    assert_eq!(run["status"], "failed", "{run}");
+    let error = run["steps"][1]["attempts"][0]["error"].as_str().unwrap();
+    assert!(
+        error.contains("Expected full lowercase Git SHA for previousHead"),
+        "{error}"
+    );
+    assert_eq!(calls.load(Ordering::SeqCst), 0);
+}
+fn pull_step(action: &str, number: Option<Value>, previous: Option<Value>) -> Value {
+    let mut step = pull(action);
+    let github = step["github"].as_object_mut().unwrap();
+    github.remove("pull");
+    github.remove("previousHead");
+    if let Some(number) = number {
+        github.insert("pull".into(), number);
+    }
+    if let Some(head) = previous {
+        github.insert("previousHead".into(), head);
+    }
+    step
 }
 
 #[tokio::test]
@@ -1096,55 +1253,6 @@ async fn owner_checks_project_readiness_before_starting_a_run() {
     let ready = request(&f.state, json!({"op":"githubReadiness","project":1})).await;
     assert_eq!(ready["repositories"][0]["canPush"], true, "{ready}");
     assert!(!ready.to_string().contains(SECRET));
-}
-
-#[tokio::test]
-async fn parallel_dependency_waits_for_broker_verified_deployment_after_merge() {
-    let f = Fixture::new(move |path, _| match path {
-        "POST /graphql" => graphql(&evidence()),
-        "PUT /repos/test/demo/pulls/7/merge" => ok(json!({"merged":true,"sha":MERGED})),
-        p if p.starts_with("GET /repos/test/demo/deployments?") => deployments(MERGED),
-        "GET /repos/test/demo/deployments/88/statuses?per_page=1" => deployed("success"),
-        "GET /repos/test/demo/actions/runs/42" => actions_run(MERGED),
-        _ => panic!("unexpected {path}"),
-    })
-    .await;
-    let empty = json!({"type":"object","properties":{}});
-    let mut calls = vec![];
-    for (name, mut operation) in [("merged", pull("merge")), ("deployed", deployment(10))] {
-        let file = format!("{name}.workflow.json");
-        let source = json!({"project":f.repo.path(),"file":file});
-        operation["approval"] = json!(name);
-        let def = json!({"version":1,"name":name,"inputs":empty,"steps":[operation],"outputs":empty,"result":{}});
-        let saved = request(
-            &f.state,
-            json!({"op":"saveWorkflow","source":source,"definition":def}),
-        )
-        .await;
-        assert!(saved["revision"].is_string(), "{saved}");
-        request(
-            &f.state,
-            json!({"op":"setTrust","source":source,"trust":"trusted"}),
-        )
-        .await;
-        calls.push(json!({"id":name,"subworkflow":{"scope":"project","file":file,"inputs":{}},"outputs":empty,"milestone":name}));
-    }
-    let batch = json!({"id":"batch","parallel":{"concurrency":2,"branches":[{"id":"release","steps":calls},{"id":"consumer","dependsOn":[{"branchId":"release","milestone":"deployed"}],"steps":[{"id":"after","result":{},"outputs":empty}]}]},"outputs":{"type":"object","properties":{"results":{"type":"array","items":{"type":"object","properties":{"id":{"type":"string"},"outputs":{"type":"object"}}}}},"required":["results"]}});
-    f.start(vec![batch]).await;
-    for expected in [json!([]), json!(["merged"])] {
-        let run = f.done().await;
-        assert_eq!(run["status"], "paused", "{run}");
-        let branches = &run["steps"][0]["parallel"]["branches"];
-        assert_eq!(branches[0]["milestones"], expected);
-        assert_eq!(branches[1]["status"], "blocked");
-        let approved = approve(&f.state, &run).await;
-        assert_eq!(approved["status"], "running", "{approved}");
-    }
-    let run = f.done().await;
-    assert_eq!(run["status"], "succeeded", "{run}");
-    let branches = &run["steps"][0]["parallel"]["branches"];
-    assert_eq!(branches[0]["milestones"], json!(["merged", "deployed"]));
-    assert_eq!(branches[1]["status"], "succeeded");
 }
 
 #[path = "common/overlap.rs"]

@@ -4,7 +4,7 @@ Open a Step and select its Attempt. The failure, next action and scheduled retry
 
 Use **Resume** after restoring a sign-in. For an unknown write, inspect the remote system and choose **Resume** to check again. For a surviving session, **Resume** tries to reconnect to that session. The local [provider processes](agents.md) cannot survive service termination. For an interrupted Agent Step, inspect the retained Workspace and use Retry for a fresh session. The service never starts a replacement turn on restart. Only a person can resume these decisions. **Cancel** stops scheduling. It cannot undo external work. A cancelled operation with an unresolved effect cannot be retried blindly.
 
-For an interrupted [Multi-Agent Review](reviews.md), choose **Retry** on the failed Run. Each missing report needs a fresh read-only session. Valid reports for the same inputs and pinned diff survive within the invocation. A correction scheduled before a restart still runs when due. Set the recovery policy on the review Step inside the Subworkflow.
+For an interrupted [Multi-Agent Review](reviews.md), choose **Retry** on the failed Run. Each missing report needs a fresh read-only session. Valid reports for the same inputs and pinned diff survive within the invocation. A correction scheduled before a restart still runs when due. Set the recovery policy on the review Step itself, including inside a Loop.
 
 ## Configure a Step
 

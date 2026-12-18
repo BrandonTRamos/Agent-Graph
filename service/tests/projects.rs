@@ -492,7 +492,7 @@ async fn desktop_lists_saved_project_workflows_without_following_links() {
 }
 
 #[tokio::test]
-async fn catalog_resolves_calls_by_scope_and_summarizes_steps() {
+async fn catalog_lists_workflows_by_scope_and_summarizes_steps() {
     let state = TempDir::new().unwrap();
     let _service = launch(&state);
     let a = repo();
@@ -514,16 +514,21 @@ async fn catalog_resolves_calls_by_scope_and_summarizes_steps() {
             {"id":"validate","command":{},"metadata":{"internal":true}},
             {"id":"run","name":"Retry delivery","position":{"editorGroup":"Delivery"},
              "metadata":{"summary":"Retry until approved."},"approval":"Proceed?",
-             "subworkflow":{"scope":"project","file":"pass.workflow.json"},"loop":{"maxIterations":4}},
-            {"id":"global","subworkflow":{"scope":"global","file":"pass.workflow.json"}},
-            {"id":"again","subworkflow":{"scope":"global","file":"pass.workflow.json"}},
+             "loop":{"maxIterations":4,"steps":[{"id":"inner"}]}},
+            {"id":"global","waitSeconds":1},
+            {"id":"again","agent":{}},
             {"id":"result","metadata":{"internal":false}}
         ]
     });
     fs::write(local.join("z.workflow.json"), parent.to_string()).unwrap();
-    fs::write(global.join("a.workflow.json"), json!({
-        "name":"Audit","steps":[{"id":"check","subworkflow":{"scope":"global","file":"pass.workflow.json"}}]
-    }).to_string()).unwrap();
+    fs::write(
+        global.join("a.workflow.json"),
+        json!({
+            "name":"Audit","steps":[{"id":"check"}]
+        })
+        .to_string(),
+    )
+    .unwrap();
 
     let reply = request(&state, json!({"op":"listWorkflows"})).await;
     let entries = reply["workflows"].as_array().unwrap();
@@ -549,8 +554,6 @@ async fn catalog_resolves_calls_by_scope_and_summarizes_steps() {
     );
     assert_eq!(delivery["name"], "Deliver");
     assert_eq!(delivery["description"], parent["description"]);
-    assert_eq!(delivery["isSubworkflow"], false);
-    assert_eq!(delivery["usedBy"], json!([]));
     assert_eq!(delivery["stepCount"], 6);
     assert_eq!(delivery["keyStepCount"], 4);
     assert_eq!(delivery["inputCount"], 2);
@@ -566,34 +569,24 @@ async fn catalog_resolves_calls_by_scope_and_summarizes_steps() {
         json!({
             "id":"run","kind":"loop","name":"Retry delivery","group":"Delivery",
             "summary":"Retry until approved.","internal":false,"approval":true,
-            "subworkflowFile":"pass.workflow.json","subworkflowScope":"project","loopMaxIterations":4
+            "loopMaxIterations":4
         })
     );
-    assert_eq!(delivery["steps"][3]["kind"], "subworkflow");
+    assert_eq!(delivery["steps"][3]["kind"], "wait");
     assert_eq!(delivery["steps"][5]["internal"], false);
-    assert_eq!(
-        delivery["subworkflows"],
-        json!([
-            {"stepId":"run","stepName":"Retry delivery","file":"pass.workflow.json","scope":"project","isLoop":true},
-            {"stepId":"global","file":"pass.workflow.json","scope":"global","isLoop":false},
-            {"stepId":"again","file":"pass.workflow.json","scope":"global","isLoop":false}
-        ])
-    );
-    assert_eq!(local[1]["usedBy"], json!(["Deliver"]));
-    assert_eq!(local[1]["isSubworkflow"], true);
+    assert_eq!(local[1]["name"], "Pass");
     let sibling = entries
         .iter()
         .find(|e| e["projectId"] == other["id"])
         .unwrap();
-    assert_eq!(sibling["usedBy"], json!([]));
-    assert_eq!(sibling["isSubworkflow"], false);
+    assert_eq!(sibling["name"], "Pass");
     assert_eq!(entries[3]["name"], "Audit");
     assert_eq!(
         entries[4],
         json!({
             "name":"Pass","source":{"file":"pass.workflow.json"},"scope":"global",
-            "steps":[],"subworkflows":[],"stepCount":0,"keyStepCount":0,"inputCount":0,
-            "triggerCount":0,"hasApprovals":false,"isSubworkflow":true,"usedBy":["Audit","Deliver"]
+            "steps":[],"stepCount":0,"keyStepCount":0,"inputCount":0,
+            "triggerCount":0,"hasApprovals":false
         })
     );
 }
@@ -623,7 +616,7 @@ async fn catalog_handles_invalid_json_and_skips_links_and_missing_folders() {
     fs::write(
         dir.join("helper.workflow.json"),
         json!({
-            "description":"  ","metadata":{"role":"subworkflow"},
+            "description":"  ",
             "steps":[{"id":"r","review":{},"agent":{}},{"id":"a","agent":{}},
                 {"id":"g","github":{}},{"id":"d","typescript":{},"profile":"deployment"},
                 {"id":"t","typescript":{}},{"id":"c","command":{}},
@@ -640,7 +633,6 @@ async fn catalog_handles_invalid_json_and_skips_links_and_missing_folders() {
     assert_eq!(entries[0]["steps"], json!([]));
     assert_eq!(entries[1]["name"], "Helper");
     assert!(entries[1].get("description").is_none());
-    assert_eq!(entries[1]["isSubworkflow"], true);
     assert_eq!(entries[1]["hasApprovals"], false);
     let kinds: Vec<_> = entries[1]["steps"]
         .as_array()
@@ -661,7 +653,7 @@ async fn catalog_handles_invalid_json_and_skips_links_and_missing_folders() {
             "wait"
         ]
     );
-    assert_eq!(entries[2]["isSubworkflow"], true);
+    assert_eq!(entries[2]["name"], "Internal");
 }
 
 #[tokio::test]
@@ -697,24 +689,19 @@ async fn catalog_requires_the_desktop_even_with_an_override_grant() {
 }
 
 #[tokio::test]
-async fn catalog_finds_helpers_inside_parallel_paths_without_inflating_step_counts() {
+async fn catalog_counts_only_top_level_steps() {
     let state = TempDir::new().unwrap();
     let _service = launch(&state);
     let dir = state.path().join("agent-graph/workflows");
     fs::create_dir_all(&dir).unwrap();
-    fs::write(dir.join("helper.workflow.json"), "{}").unwrap();
-    let call = json!({"id":"check","subworkflow":{"scope":"global","file":"helper.workflow.json"}});
+    let wait = json!({"id":"check","waitSeconds":1});
     let parent = json!({"name":"Batch","steps":[
-        {"id":"each","parallel":{"collection":"{{ inputs.items }}","steps":[call]}},
-        {"id":"fixed","parallel":{"branches":[{"id":"one","steps":[{"id":"inner","parallel":{"steps":[call]}}]}]}}
+        {"id":"each","parallel":{"collection":"{{ inputs.items }}","steps":[wait]}},
+        {"id":"spin","loop":{"steps":[wait, {"id":"more"}]}}
     ]});
     fs::write(dir.join("batch.workflow.json"), parent.to_string()).unwrap();
     let reply = request(&state, json!({"op":"listWorkflows"})).await;
-    let entries = &reply["workflows"];
-    assert_eq!(entries[0]["stepCount"], 2);
-    assert_eq!(entries[0]["subworkflows"].as_array().unwrap().len(), 2);
-    assert_eq!(entries[1]["usedBy"], json!(["Batch"]));
-    assert_eq!(entries[1]["isSubworkflow"], true);
+    assert_eq!(reply["workflows"][0]["stepCount"], 2, "{reply}");
 }
 
 #[tokio::test]
@@ -745,30 +732,6 @@ async fn catalog_allows_a_symlinked_config_home_but_not_workflow_directories() {
     fs::rename(&agent, &moved).unwrap();
     symlink(moved, agent).unwrap();
     assert_eq!(request(&state, list).await, json!({"workflows":[]}));
-}
-
-#[tokio::test]
-async fn catalog_ignores_self_calls_and_keeps_explicit_workflows_runnable() {
-    let state = TempDir::new().unwrap();
-    let _service = launch(&state);
-    let dir = state.path().join("agent-graph/workflows");
-    fs::create_dir_all(&dir).unwrap();
-    let caller = json!({"steps":[
-        {"id":"self","subworkflow":{"scope":"global","file":"caller.workflow.json"}},
-        {"id":"other","subworkflow":{"scope":"global","file":"other.workflow.json"}}
-    ]});
-    fs::write(dir.join("caller.workflow.json"), caller.to_string()).unwrap();
-    fs::write(
-        dir.join("other.workflow.json"),
-        r#"{"metadata":{"role":"workflow"}}"#,
-    )
-    .unwrap();
-    let reply = request(&state, json!({"op":"listWorkflows"})).await;
-    let entries = &reply["workflows"];
-    assert_eq!(entries[0]["usedBy"], json!([]));
-    assert_eq!(entries[0]["isSubworkflow"], false);
-    assert_eq!(entries[1]["usedBy"], json!(["Caller"]));
-    assert_eq!(entries[1]["isSubworkflow"], false);
 }
 
 #[tokio::test]

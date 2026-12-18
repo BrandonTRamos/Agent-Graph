@@ -51,27 +51,9 @@ impl Snapshot {
 
     // Exclude only known presentation fields at their defined positions.
     // A result or a JSON Schema property named "layout" still affects execution.
+    // The definition holds inline Loop bodies, so it is the whole execution.
     fn execution(&self) -> Value {
-        let mut execution = json!({"definition":logic(self.definition.clone()),"files":self.files});
-        self.dependencies(&mut execution);
-        execution
-    }
-
-    // The definition already holds inline Loop bodies. List only the
-    // Workflows they call, by the calling Step's ID.
-    fn dependencies(&self, execution: &mut Value) {
-        for (id, child) in &self.children {
-            let inline = self.definition["steps"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .any(|s| s["id"] == *id && crate::workflow::body(s).is_some());
-            if inline {
-                child.dependencies(execution);
-            } else {
-                execution["children"][id] = child.execution();
-            }
-        }
+        json!({"definition":logic(self.definition.clone()),"files":self.files})
     }
 }
 
@@ -101,6 +83,17 @@ fn strip_steps(def: &mut Value) {
         }
         if let Some(body) = step.get_mut("loop") {
             strip_steps(body);
+        }
+        if let Some(parallel) = step.get_mut("parallel") {
+            strip_steps(parallel);
+            for path in parallel
+                .get_mut("branches")
+                .and_then(Value::as_array_mut)
+                .into_iter()
+                .flatten()
+            {
+                strip_steps(path);
+            }
         }
         for edge in step
             .get_mut("next")
@@ -190,11 +183,11 @@ pub struct Decision {
 }
 
 impl Authorization {
-    pub(crate) fn identify(&self, pending: &mut Decision, snapshot: &Snapshot, inputs: &Value) {
+    // Name the pass whose Step asks for the decision.
+    pub(crate) fn identify(&self, pending: &mut Decision, snapshot: &Snapshot) {
         pending.source = Some(json!(snapshot.source));
-        pending.call = Some(
-            json!({"stepId":pending.step_id,"trust":self.trust,"revision":self.revision,"inputs":inputs}),
-        );
+        pending.call =
+            Some(json!({"stepId":pending.step_id,"trust":self.trust,"revision":self.revision}));
     }
     pub(crate) fn allows_full_access(&self) -> bool {
         self.full_access && self.pending.is_none()
@@ -341,7 +334,9 @@ impl Store {
             "Only Full access authorization can be remembered"
         );
         let at = now();
-        let (auth, snapshot) = run.decision_scope(pending.depth);
+        let (auth, snapshot) = run
+            .decision_scope(pending.depth)
+            .context("Stale decision. Refresh the Run.")?;
         if approve {
             if pending.kind == DecisionKind::FullAccess {
                 auth.full_access = true;
@@ -381,5 +376,22 @@ impl Store {
         Self::save(&tx, &run, events)?;
         tx.commit()?;
         Ok(json!({"run":run}))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    #[test]
+    fn step_names_inside_parallel_paths_are_presentation() {
+        let def = |name: &str| {
+            let step = json!({"id":"a","name":name,"result":{},"outputs":{}});
+            json!({"steps":[
+                {"id":"each","parallel":{"concurrency":1,"collection":"{{ inputs.items }}","steps":[step]}},
+                {"id":"paths","parallel":{"concurrency":1,"branches":[{"id":"p","steps":[step]}]}}
+            ]})
+        };
+        assert_eq!(super::logic(def("One")), super::logic(def("Two")));
     }
 }

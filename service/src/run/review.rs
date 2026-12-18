@@ -1,4 +1,4 @@
-//! Multi-Agent Review is a normal callable Workflow. Its evaluate Step
+//! Multi-Agent Review is a built-in Step. It
 //! owns one command lease, with one independent Agent Session per assignment.
 use super::{Run, Status, agent::ToolContext, external::Failure};
 use crate::{Service, Store, execution, now, provider, workspace::Workspace};
@@ -58,7 +58,12 @@ impl Service {
             "Review cancelled"
         );
         let mut event = run.work_event(kind, now());
-        let round = &mut current.worker_attempt(run)?.resources.as_mut().unwrap()["round"];
+        let round = &mut current
+            .active_attempt_mut()
+            .context("Missing active Attempt")?
+            .resources
+            .as_mut()
+            .unwrap()["round"];
         if let Some(i) = index {
             event["reviewerIndex"] = json!(i);
             let row = &mut round["reviewers"][i];

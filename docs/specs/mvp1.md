@@ -14,7 +14,7 @@ Ship an installable Linux desktop app and an independent local service. A person
 
 ### Reference Workflow — Issue to PR
 
-Ship an editable example using ordinary Steps and a reusable **Multi-Agent Review** Subworkflow. The name matches the design studies. The delivery path continues through deployment verification.
+Ship an editable example in one Workflow file using ordinary Steps and a **Multi-Agent Review** Step. The name matches the design studies. The delivery path continues through deployment verification.
 
 | Phase | What the user sees | What allows progress |
 | --- | --- | --- |
@@ -40,7 +40,7 @@ The example can use Antigravity CLI for implementation or fixes. Provider assign
 5. As a Workflow author, I want file, visual and MCP edits to preserve one another's settings and layout, so that I can switch editors safely.
 6. As a Workflow author, I want inline and shared Markdown Prompts with a list of affected Workflows, so that I understand the impact of editing instructions.
 7. As a Workflow author, I want typed input forms, output references, autocomplete and validation, so that I can catch missing values before execution.
-8. As a Workflow author, I want to compose Subworkflows and isolated TypeScript computations, so that I can reuse logic while keeping routing visible.
+8. As a Workflow author, I want inline Loops and isolated TypeScript computations in one file, so that I can repeat work while keeping routing visible.
 9. As a Workflow author, I want conditions and bounded Loops with previous results, so that I can automate repeated fixes without running indefinitely.
 10. As an authoring agent, I want to discover, inspect, create, edit and validate Workflows through MCP, so that I can prepare automation without permission to execute it.
 
@@ -49,7 +49,7 @@ The example can use Antigravity CLI for implementation or fixes. Provider assign
 11. As an operator, I want to start a Run from the desktop or MCP with validated inputs, so that both clients follow the same rules.
 12. As an operator, I want schedules, GitHub events, webhooks and Workflow events with filters and mappings, so that routine work can begin unattended.
 13. As an operator, I want to group overlapping requests by repository and issue, so that duplicate work follows my chosen policy.
-14. As a developer, I want each Run to use a frozen definition, so that editing a shared Prompt or nested Workflow cannot change work in flight.
+14. As a developer, I want each Run to use a frozen definition, so that editing a shared Prompt or script cannot change work in flight.
 15. As a developer, I want isolated branches and worktrees, so that concurrent changes leave my checkout intact.
 16. As a developer, I want parallel writers to integrate and test their combined work, so that conflicts or regressions surface before delivery.
 17. As a developer, I want to inspect and recover retained Workspaces, so that cancellation or failure cannot cost me unfinished work.
@@ -72,7 +72,7 @@ The example can use Antigravity CLI for implementation or fixes. Provider assign
 ### Control access and recover
 
 30. As a Host owner, I want to grant authoring and Run permissions separately, so that a monitoring agent cannot start work or rewrite a Workflow.
-31. As a Host owner, I want trust settings and an execution diff covering nested dependencies, so that I know what I am authorizing.
+31. As a Host owner, I want trust settings and an execution diff covering referenced Prompts and scripts, so that I know what I am authorizing.
 32. As a Host owner, I want every Human Approval Gate reserved for a person, so that an agent cannot authorize its own protected action.
 33. As a Host owner, I want each Step restricted to specific resources and credentials, so that an agent or script cannot exceed its role.
 34. As a Host owner, I want explicit control over Full access, so that even a trusted Workflow cannot silently gain unrestricted access.
@@ -104,8 +104,8 @@ The numbers below refer to Agent Graph's architecture decisions. They establish 
 ### Definitions and execution · ADRs 0005–0012, 0017, 0019, 0023
 
 - One declarative `.workflow.json` definition and JSON Schema serve all editors. Preserve layout, prompts, links, references and conditions across round trips. Detect conflicting edits before overwriting a newer revision. Keep graph control flow declarative. Execute custom TypeScript only inside an isolated Step.
-- Validate graph structure, explicit Loop boundaries, direct and indirect Subworkflow cycles, typed inputs and availability of referenced outputs before execution. Require a guard or compatible fallback wherever a path can omit a value. Validate each result before it reaches a consumer.
-- Resolve Global and Project Workflows recursively into the immutable Run Snapshot, including every referenced Prompt and custom script. Bind approval to the execution content captured for the Run. A retry of the original Run uses its snapshot. A new Run captures current definitions.
+- Validate graph structure, explicit Loop boundaries, typed inputs and availability of referenced outputs before execution. Require a guard or compatible fallback wherever a path can omit a value. Validate each result before it reaches a consumer.
+- Capture the Workflow file into the immutable Run Snapshot, including its Loop bodies and every referenced Prompt and custom script. A Workflow never calls another Workflow ([ADR 0025](../adr/0025-one-file-per-workflow.md)). Bind approval to the execution content captured for the Run. A retry of the original Run uses its snapshot. A new Run captures current definitions.
 - Keep current, immediately previous and ordered historical Iteration outputs distinct. A skipped Step yields no current value. A retry creates a new Attempt within the same Iteration. Default to five Iterations. A normal exit on the fifth succeeds. A requested sixth pauses unless the author selected failure or a fallback branch.
 - Manual, agent, scheduled, GitHub, webhook and Workflow event Triggers share input mapping, validation and authorization. Within each overlap group support parallel, queue, skip and replace. Replacement waits for safe cancellation.
 - Support fixed branches and a branch per runtime collection item. Bound concurrency, collect attributed results and enforce each Dependency's milestone. By default continue independent branches and block unmet dependents. Also support fail fast and pause all. Reevaluate eligibility after recovery.
@@ -121,8 +121,8 @@ The numbers below refer to Agent Graph's architecture decisions. They establish 
 | Override | Operate plus extend a Loop, add instructions, override outputs and choose a branch within the authorized bounds. |
 | Human only | Grant permissions, set trust, authorize Full access and satisfy Human Approval Gates. |
 
-- The service stores authority outside repository files. Imports start with **Approve on change** and no inherited grants. Also support **Trusted** and **Approve every run**. Show execution changes against the last approved revision, including transitive dependencies. Presentation-only edits retain approval.
-- Evaluate a child's own trust when reached. A skipped call requests nothing. An **Approve every run** child requires a fresh decision at every invocation. An agent cannot satisfy or route around a required human decision through edits, overrides, retries or nested calls.
+- The service stores authority outside repository files. Imports start with **Approve on change** and no inherited grants. Also support **Trusted** and **Approve every run**. Show execution changes against the last approved revision, including referenced Prompt and script contents. Presentation-only edits retain approval.
+- A Loop body is part of its file. One start review covers the whole file, bodies included. A Human Approval Gate or Full access request on a body Step asks on every pass that reaches it, and a pass that skips the Step requests nothing. An agent cannot satisfy or route around a required human decision through edits, overrides or retries.
 - Enforce Read-only, Developer, Maintainer, Deployment and custom profiles with host restrictions on files, processes, tools, network and credentials. Block before launch if enforcement is unavailable. Full access requires explicit human authorization per Run unless remembered for the exact execution revision. Warn that unrestricted host access can reach resources outside workflow controls.
 - Persist progress, outputs, timers, pending decisions, retry schedules and recorded Interventions. A pause prevents new work from starting and shows any still-running operations. Cancellation stops scheduling and reports external effects that remain. Neither action implies rollback.
 - Reattach surviving sessions where possible. Verify interrupted writes against observable outcomes before repeating them. If the outcome stays unknown, pause for human intervention. Preserve completed work. Record the actor, action and reason for each Intervention without mutating the snapshot.
@@ -140,7 +140,7 @@ The numbers below refer to Agent Graph's architecture decisions. They establish 
 ### Desktop experience · ADR 0021
 
 - Use the reviewed dashboard, editor and inspector as visual references. Lead with pending decisions, active Runs and recent failures. Provide project navigation, tabs, split views, resizable panels, terminal and diagnostics, keyboard shortcuts and saved layout. Use a compact charcoal default theme with restrained accents and a light option.
-- Share one canvas across Edit, Live and Replay. Live and Replay use the Run Snapshot. Keep the graph visible beside the selected Step. Identify its current action or wait reason, timestamps, duration, Host, Workspace, profile, branch, nested call, Iteration and Attempt.
+- Share one canvas across Edit, Live and Replay. Live and Replay use the Run Snapshot. Keep the graph visible beside the selected Step. Identify its current action or wait reason, timestamps, duration, Host, Workspace, profile, branch, Loop pass, Iteration and Attempt.
 - Show resolved inputs and sources, prompt, model, messages, tool calls and results, terminal output, diffs, artifacts, validated outputs, retry timing and evaluated routing conditions where available. Redact secrets before storing or broadcasting activity. Enforce access in every view and through MCP.
 - Show concurrent reviewers together, including outstanding verdicts, commit and decision rule. Open either timeline and return to the combined view. Interleave events in Replay without revealing later results. Preserve selected history and scroll position when following is off.
 - Configure notifications per Workflow with grouping, quiet hours and direct navigation. Cover approvals, questions, completion, failures, deployments, rate limits, sign-in problems, stalls and configured thresholds.
@@ -156,12 +156,12 @@ The repository currently has design studies and no application test suite. Reuse
 | ID | Exercise | Required evidence |
 | --- | --- | --- |
 | A01 | Install on Linux, register a repository and launch from the desktop. Disconnect all clients during implementation. | The service continues. Reopening the app and observing through MCP show the same Run, history and current action. |
-| A02 | Create via MCP, edit visually, edit the file, then reopen in both clients. Try an invalid reference, cyclic call and conflicting save. | Both clients preserve all unrelated fields and layout. Errors identify the affected Step or revision before execution or data loss. |
+| A02 | Create via MCP, edit visually, edit the file, then reopen in both clients. Try an invalid reference, a call to another Workflow and a conflicting save. | Both clients preserve all unrelated fields and layout. Errors identify the affected Step or revision before execution or data loss. |
 | A03 | Execute the example with a failing test, a fix, a passing test and two concurrent reviewers. Claude Code approves first. Codex requests changes. | Both sessions overlap on the same diff. No pull request opens. The next fix receives the attributed finding. Tests repeat and both reviewers reassess the new head. |
 | A04 | Obtain two approvals, publish, then change the pull request head while CI is running. Deliver an outdated check result and a deployment for another revision. | Stale approvals and checks cannot authorize merge. After fresh review, passing requirements and any human gate, exactly one merge occurs. Only matching deployment success completes the Run. |
 | A05 | Return missing, malformed and stale reports. Recover one reviewer, then exercise adjudicated and sequential strategies. | No invalid response counts as a verdict. Valid reports for the unchanged revision remain available. The strategy, individual evidence and combined rationale are inspectable. |
 | A06 | Retry a failed Step, skip it on a later pass, exit on pass five and separately request pass six. | Attempts stay separate. Skipped output stays absent. The fifth exit succeeds. The overrun pauses, fails or follows the configured fallback. A human extension affects only that Run. |
-| A07 | Change a nested Prompt after launch, restart, retry and start fresh. Repeat with a layout-only edit and a skipped child. | The original retains its snapshot. A new execution change shows a diff. Layout preserves trust. Only reached children prompt according to their own policy. |
+| A07 | Change a Prompt used inside a Loop body after launch, restart, retry and start fresh. Repeat with a layout-only edit and a gate on a body Step. | The original retains its snapshot. A new execution change shows a diff. Layout preserves trust. The body gate asks on every pass that reaches it and on no other. |
 | A08 | Exercise every permission level through MCP, including an author-only caller, edited gates and Override attempts. Deny host isolation and request Full access. | Unauthorized actions produce no protected effect. Enforced profiles block forbidden reads, writes, network and credentials. Only a person grants exceptions. Planted secrets never appear in history, logs or client output. |
 | A09 | Stop the service during a pending gate, a retry delay and a successful remote write whose response was lost. Reboot and reconnect. | Pending decisions and timers survive. Reconciliation finds the existing write or pauses on uncertainty. No duplicate write or completed Step is repeated. |
 | A10 | Run two parallel writers, force a conflict and fail integration tests. Cancel with dirty files and advance beyond retention. | Separate branches protect the original checkout. Downstream work waits for tested integration. Bounded recovery pauses safely. Unmerged and dirty work remains recoverable. |

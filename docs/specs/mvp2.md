@@ -45,7 +45,7 @@ Install the native macOS and iPhone clients and pair each once with the Linux se
 14. As a Workflow author, I want a warning when another client saved first, so that I can reconcile my changes without overwriting theirs.
 15. As an operator, I want to see the selected project, revision, typed inputs, Workspace and Host before launch, so that I can catch a wrong target.
 16. As an operator, I want to start a Run on either device, so that I can begin work away from Linux.
-17. As an approver, I want to see execution changes including nested Subworkflows and Prompts, so that I know exactly what I am authorizing.
+17. As an approver, I want to see execution changes including Loop bodies and Prompts, so that I know exactly what I am authorizing.
 18. As a developer, I want to distinguish a saved edit for future Runs from an Intervention in this Run, so that I never change an active Run by accident.
 
 ### Follow a Run
