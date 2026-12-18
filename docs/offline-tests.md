@@ -23,10 +23,11 @@ Only package-owned public distribution files selected by the stager and checked 
 
 ## Public acceptance
 
-[The exercise](../scripts/offline/acceptance.py) copies the service and stages its own test peer, Project, synthetic secret, sibling SDK, selected SDK and private state. It uses the service socket to save, approve and watch actual Developer Commands. It works on committed HEAD only. The optional `PROBE_ONLY=developer` and `PROBE_ONLY=lifecycle` selections are focused diagnostics and cannot certify the entire environment.
+[The exercise](../scripts/offline/acceptance.py) copies the service and stages its own test peer, Project, synthetic secret, sibling SDK, selected SDK and private state. It uses the service socket to save, approve and watch actual Developer Commands. It works on committed HEAD only. The optional `PROBE_ONLY=developer`, `PROBE_ONLY=verdicts` and `PROBE_ONLY=lifecycle` selections are focused diagnostics and cannot certify the entire environment.
 
 - The ordinary [Developer probe](../scripts/offline/developer.sh) compiles and starts the actual service, checks kernel denials, creates a Git fixture and runs the desktop Node group via the local evidence contract.
 - The separate `["agent-graph-offline-tests","probe"]` Command takes only AG_HEAD. It tests loopback HTTP and IPC, verifies read-only inputs, installs locked packages, builds release and automation clients twice, runs the exact nested Developer socket-denial regression, checks process counters and starts a Wait Run through an installed WebKitGTK client on private Xvfb and D-Bus. It requires a positive one-test result. This diagnostic cannot supply suite evidence.
+- The verdict exercise checks a failing assertion (42 and a replay command), a skip (78) and a corrected revision (0) without forwarding the planted failure text.
 - The lifecycle exercise commits isolated fixtures in its temporary clone. A no-op with exit zero must stop. A bounded Python inventory must produce a verified report. Two simultaneous Runs bind the same port in different namespaces and hold distinct locks on their own inputs. Cancellation and service death followed by restart must release both locks, retire the original sandbox records and preserve a draft. Removing the disposable SDK's Clippy driver must stop with setup exit 78. The fixtures have no reviewers, provider sessions or publication operations.
 
 ## Command contract for integration

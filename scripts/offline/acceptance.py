@@ -86,6 +86,42 @@ async def developer():
     assert 'PASS desktop ' in result['stdout']
 
 
+def commit():
+    subprocess.run(['git', '-C', repo, 'add', 'scripts', 'desktop'], check=True)
+    subprocess.run(['git', '-C', repo, '-c', 'user.name=Test', '-c', 'user.email=test@example.org',
+                    'commit', '-qm', 'Evidence fixture'], check=True)
+    return subprocess.check_output(['git', '-C', repo, 'rev-parse', 'HEAD'], text=True).strip()
+
+
+async def verdicts():
+    # Bound this exercise to one test in a new clone. The full inventory is
+    # never rewritten in the source checkout or in a delivery Workspace.
+    cases = repo / 'desktop/test'
+    cases.rename(root / 'original-cases')
+    cases.mkdir()
+    (repo / 'scripts/offline/run.sh').write_text('exec node scripts/feature-tests.mjs --isolated\n')
+    inventory = repo / 'scripts/test-inventory.json'
+    original = inventory.read_bytes()
+    inventory.write_text(json.dumps(dict(desktop=['desktop/test/repair.test.mjs#fault'])))
+    for sample, code in [
+        ("test('fault',()=>assert.fail('planted-private'))", 42),
+        ("test.skip('fault',()=>{})", 78),
+        ("test('fault',()=>assert.ok(true))", 0),
+    ]:
+        (cases / 'repair.test.mjs').write_text(
+            'import test from "node:test";import assert from "node:assert/strict";' + sample)
+        env = dict(AG_HEAD=commit(), AG_TEST_CONTEXT='service-v1', AG_TEST_GROUPS='desktop',
+                   AG_TEST_INVENTORY=hashlib.sha256(inventory.read_bytes()).hexdigest())
+        result = await finished(await start(['agent-graph-offline-tests'], env))
+        assert result['exitCode'] == code
+        assert ('REPAIR desktop' in result['stdout']) == (code == 42)
+        assert ('Verified ' in result['stdout']) == (code != 78)
+        assert 'planted-private' not in str(result)
+    inventory.write_bytes(original)
+    cases.rename(root / 'verdict-cases')
+    (root / 'original-cases').rename(cases)
+
+
 async def lifecycle():
     global service
     # A hostile fixture must not be able to reach its source, state, sibling
@@ -108,11 +144,6 @@ print("ready", flush=True)
 time.sleep(120)'
 """
     runner = repo / 'scripts/offline/run.sh'
-
-    def commit():
-        subprocess.run(['git', '-C', repo, '-c', 'user.name=Test', '-c', 'user.email=test@example.org',
-                        'commit', '-qam', 'Evidence fixture'], check=True)
-        return subprocess.check_output(['git', '-C', repo, 'rev-parse', 'HEAD'], text=True).strip()
 
     # Even a zero exit cannot pass without a report. Follow with a real
     # bounded inventory through the same Command and evidence check.
@@ -164,6 +195,8 @@ time.sleep(120)'
 async def prove():
     head = subprocess.check_output(['git', '-C', repo, 'rev-parse', 'HEAD'], text=True).strip()
     await request(dict(op='registerProject', path=str(repo)))
+    if os.getenv('PROBE_ONLY') == 'verdicts':
+        return await verdicts()
     if os.getenv('PROBE_ONLY') == 'developer':
         return await developer()
     if os.getenv('PROBE_ONLY') == 'lifecycle':
@@ -171,6 +204,7 @@ async def prove():
     result = await finished(await start(['agent-graph-offline-tests', 'probe'], dict(AG_HEAD=head)))
     assert result['exitCode'] == 0 and 'Isolation probe complete' in result['stdout']
     await developer()
+    await verdicts()
     await lifecycle()
 
 
