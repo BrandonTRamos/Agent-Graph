@@ -1,0 +1,132 @@
+#!/usr/bin/python3 -I
+"""Stage public inputs for Agent Graph quality checks in a new state root."""
+import hashlib
+import json
+import os
+from pathlib import Path
+import platform
+import shutil
+import subprocess
+import sys
+import tempfile
+import tomllib
+
+NODE = "node-v22.24.0-linux-x64"
+NODE_SHA256 = "d97f6cf3dcda8aac8401ffc168b0e6b6debb387a10816752e40e4bc88de33fa2"
+# Public and private Requires closure for the locked GTK/WebKit, X11 and SSL
+# probes. Clippy needs pkg-config metadata, not the desktop's runtime libraries.
+PACKAGES = """
+libatk-bridge2.0-dev libatk1.0-dev libatspi2.0-dev libblkid-dev libbrotli-dev
+libcairo2-dev libdatrie-dev libdbus-1-dev libdeflate-dev libegl-dev libepoxy-dev
+libexpat1-dev libffi-dev libfontconfig-dev libfreetype-dev libfribidi-dev
+libgdk-pixbuf-2.0-dev libgl-dev libglib2.0-dev libgraphite2-dev libgtk-3-dev
+libharfbuzz-dev libjavascriptcoregtk-4.1-dev libjpeg-turbo8-dev liblzma-dev
+libmount-dev libnghttp2-dev libpango1.0-dev libpcre2-dev libpixman-1-dev libpng-dev libpsl-dev
+libselinux1-dev libsepol-dev libsharpyuv-dev libsoup-3.0-dev libsqlite3-dev libssl-dev
+libsysprof-capture-4-dev libthai-dev libtiff-dev libwayland-dev libwebkit2gtk-4.1-dev
+libwebp-dev libx11-dev libxau-dev libxcb-render0-dev libxcb-shm0-dev libxcb1-dev
+libxcomposite-dev libxcursor-dev libxdamage-dev libxdmcp-dev libxext-dev libxfixes-dev
+libxft-dev libxi-dev libxinerama-dev libxkbcommon-dev libxrandr-dev libxrender-dev
+libxtst-dev libzstd-dev shared-mime-info x11proto-dev zlib1g-dev
+""".split()
+
+
+def digest(path):
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def run(*args, **kwargs):
+    subprocess.run(args, check=True, **kwargs)
+
+
+def output(*args):
+    return subprocess.check_output(args, text=True).strip()
+
+
+def public_locks():
+    cargo = tomllib.loads(Path("Cargo.lock").read_text())
+    for crate in cargo["package"]:
+        if "source" in crate and (
+            crate["source"] != "registry+https://github.com/rust-lang/crates.io-index"
+            or not crate.get("checksum")
+        ):
+            sys.exit("Expected only locked crates.io sources")
+    npm = json.loads(Path("desktop/package-lock.json").read_text())
+    for name, package in npm["packages"].items():
+        if name and not (
+            package.get("resolved", "").startswith("https://registry.npmjs.org/")
+            and package.get("integrity", "").startswith("sha512-")
+        ):
+            sys.exit("Expected only locked public npm sources")
+
+
+def native(sdk):
+    run("apt-get", "download", *PACKAGES)
+    metadata = sdk / "pkgconfig"
+    metadata.mkdir()
+    for deb in sorted(Path.cwd().glob("*.deb")):
+        run("dpkg-deb", "-x", deb, "native")
+    for pc in Path("native/usr").glob("**/pkgconfig/*.pc"):
+        shutil.copyfile(pc, metadata / pc.name)
+    run("pkgconf", "--print-errors", "--exists", "webkit2gtk-4.1", "gdk-x11-3.0", "x11", "openssl",
+        env={"PKG_CONFIG_LIBDIR": str(metadata)})
+    for tool in ["ar", "ranlib", "pkg-config"]:
+        shutil.copy("/usr/bin/" + tool, sdk / "bin" / tool)
+    for lib in ["libbfd-2.42-system.so", "libsframe.so.1", "libzstd.so.1", "libpkgconf.so.3"]:
+        shutil.copy("/usr/lib/x86_64-linux-gnu/" + lib, sdk / "lib" / lib)
+
+
+def stage(state, temp, rust):
+    root = Path(__file__).resolve().parents[1]
+    os.chdir(temp)
+    os.environ.clear()
+    os.environ.update(HOME=str(temp), XDG_STATE_HOME=str(state),
+                      PATH=f"{temp}/{NODE}/bin:{rust}/bin:/usr/bin:/bin")
+    # No worktree overlays, .cargo config, .npmrc, personal registries or logs.
+    with open("source.tar", "wb") as archive:
+        run("git", "-C", root, "archive", "HEAD", "Cargo.toml", "Cargo.lock", "service",
+            "local-api", "desktop/src-tauri", "desktop/package.json", "desktop/package-lock.json",
+            stdout=archive)
+    run("tar", "-xf", "source.tar")
+    public_locks()
+    if not output("rustc", "--version").startswith("rustc 1.100.1 (20ddd0171 "):
+        sys.exit("Select the Rust 1.100.1 GNU toolchain with rustfmt and Clippy")
+    run("curl", "-qfsS", f"https://nodejs.org/dist/v22.24.0/{NODE}.tar.xz", "-o", "node.tar.xz")
+    if digest(Path("node.tar.xz")) != NODE_SHA256:
+        sys.exit("Node checksum mismatch")
+    run("tar", "-xf", "node.tar.xz")
+    run(root / "scripts/stage-offline-sdk.sh")
+    sdk = state / "agent-graph/developer-sdk"
+    for tool in ["rustfmt", "cargo-fmt", "cargo-clippy", "clippy-driver"]:
+        shutil.copy(rust / "bin" / tool, sdk / "bin" / tool)
+    native(sdk)
+    run("npm", "--prefix", "desktop", "ci", "--ignore-scripts", "--no-audit", "--no-fund",
+        "--cache", temp / "npm-cache")
+    (sdk / "agent-graph-npm").mkdir()
+    (temp / "npm-cache/_cacache").rename(sdk / "agent-graph-npm/_cacache")
+    config = output("cargo", "vendor", "--locked", "--versioned-dirs", "vendor")
+    Path("vendor").rename(sdk / "vendor")
+    (sdk / "config.toml").write_text(config.replace('directory = "vendor"', 'directory = "/sdk/vendor"') + "\n")
+    with (state / "inputs.sha256").open("w") as manifest:
+        for item in [Path("Cargo.lock"), Path("desktop/package-lock.json"), Path("node.tar.xz"),
+                     *sorted(Path.cwd().glob("*.deb"))]:
+            print(digest(item), item.name, file=manifest)
+    with (state / "sdk.sha256").open("w") as manifest:
+        for path in sorted(sdk.rglob("*")):
+            if path.is_symlink():
+                sys.exit(f"Unexpected link in SDK: {path}")
+            if path.is_file():
+                print(digest(path), " " + str(path.relative_to(sdk)), file=manifest)
+    print(sdk)
+
+
+if __name__ == "__main__":
+    if len(sys.argv) != 2 or platform.machine() != "x86_64":
+        sys.exit("Usage on x86_64 Ubuntu 24.04: scripts/stage-quality-sdk NEW_STATE_ROOT")
+    os.umask(0o077)
+    destination = Path(sys.argv[1]).absolute()
+    destination.mkdir()
+    toolchain = Path(output("rustc", "--print", "sysroot"))
+    with tempfile.TemporaryDirectory(dir=destination) as scratch:
+        stage(destination, Path(scratch), toolchain)

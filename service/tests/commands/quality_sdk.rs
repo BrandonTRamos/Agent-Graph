@@ -2,7 +2,7 @@ use super::*;
 use futures_util::StreamExt;
 use std::{process::Command, time::Duration};
 
-async fn check() {
+async fn check(missing: bool) {
     let mut f = Fixture::new().await;
     let sdk = f.state.path().join("agent-graph/developer-sdk");
     assert!(
@@ -14,6 +14,9 @@ async fn check() {
             .unwrap()
             .success()
     );
+    if missing {
+        fs::remove_file(sdk.join("bin/clippy-driver")).unwrap();
+    }
     drop(f.service);
     f.service = launch_configured(&f.state, None, true, |cmd| {
         cmd.env_clear()
@@ -65,6 +68,16 @@ scripts/quality-offline
     let result = &attempt["outputs"];
     eprintln!("{result}");
     assert_eq!(result["timedOut"], false, "{attempt}");
+    if missing {
+        assert_eq!(result["exitCode"], 78);
+        assert!(
+            result["stdout"]
+                .as_str()
+                .unwrap()
+                .contains("SETUP Missing clippy-driver")
+        );
+        return;
+    }
     assert_eq!(result["exitCode"], 0, "{attempt}");
     let summary = result["stdout"].as_str().unwrap();
     assert!(summary.contains(&format!("Quality at {head} (clean)")));
@@ -87,5 +100,11 @@ scripts/quality-offline
 #[tokio::test]
 #[ignore = "requires a freshly staged AGENT_GRAPH_QUALITY_SDK on a Linux sandbox Host"]
 async fn cold_checkout_passes_offline() {
-    check().await;
+    check(false).await;
+}
+
+#[tokio::test]
+#[ignore = "requires a freshly staged AGENT_GRAPH_QUALITY_SDK on a Linux sandbox Host"]
+async fn missing_component_stops_without_fallback() {
+    check(true).await;
 }
