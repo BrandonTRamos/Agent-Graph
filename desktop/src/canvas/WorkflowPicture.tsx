@@ -24,6 +24,7 @@ import { fitView, initialView, MAX_ZOOM, MIN_ZOOM, type View } from "./view";
 import "./canvas.css";
 
 export const STEP_MIME = "application/x-agent-graph-step";
+const STRIP = 43;
 
 // Card renders so far, counted only under automation: the benchmark reads it
 // to check that an event redraws only the cards whose state changed.
@@ -113,10 +114,11 @@ export function WorkflowPicture({
     const el = stage.current!;
     const measure = () => {
       setWidth(el.clientWidth);
-      if (viewRef.current || !el.clientWidth || !el.clientHeight) return;
+      const height = el.clientHeight - (run ? STRIP : 0);
+      if (viewRef.current || !el.clientWidth || height <= 0) return;
       const saved = savedView(viewKey);
       fresh.current = !saved;
-      setView(saved ?? initialView(picture, el.clientWidth, el.clientHeight));
+      setView(saved ?? initialView(picture, el.clientWidth, height));
     };
     measure();
     const observer = new ResizeObserver(measure);
@@ -126,8 +128,10 @@ export function WorkflowPicture({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // The editor floats its tools over the canvas; a Run puts them below it.
+  // The editor floats its tools over the canvas; a Run keeps them in a
+  // strip along the bottom that no card enters.
   const floating = !run;
+  const strip = floating ? 0 : STRIP;
   // Bring a card or Loop tag fully into view, when it is not, by the
   // shortest slide. Keyboard focus and a new selection reveal their card.
   const reveal = useCallback(
@@ -160,13 +164,13 @@ export function WorkflowPicture({
       const dy = shift(
         v.y + box.y * v.zoom,
         box.height * v.zoom,
-        el.clientHeight,
+        el.clientHeight - strip,
         16,
         floating ? 72 : 16,
       );
       if (dx || dy) setView({ ...v, x: v.x + dx, y: v.y + dy });
     },
-    [picture, floating],
+    [picture, floating, strip],
   );
   const pressed = useRef(false);
   const shown = useRef(selected);
@@ -404,7 +408,7 @@ export function WorkflowPicture({
         title="Fit graph"
         onClick={() => {
           const el = stage.current!;
-          setView(fitView(picture, el.clientWidth, el.clientHeight));
+          setView(fitView(picture, el.clientWidth, el.clientHeight - strip));
         }}
       >
         <Maximize />
@@ -426,7 +430,7 @@ export function WorkflowPicture({
       {zoomTools}
     </>
   );
-  const drawing = (
+  return (
     <div
       ref={stage}
       className={"cv-stage" + (wire ? " linking" : "") + (run ? " cv-run" : "")}
@@ -484,71 +488,76 @@ export function WorkflowPicture({
       }}
     >
       {view && (
-        <div
-          className="cv-world"
-          style={{
-            transform: `translate(${v.x}px, ${v.y}px) scale(${v.zoom})`,
-          }}
-        >
-          <Wires
-            edges={picture.edges}
-            done={run?.done.join()}
-            hot={run?.hot.join()}
-            taken={run?.taken.join()}
-            onSelectEdge={onSelectEdge ? selectEdge : undefined}
-          />
-          {wire?.to && (
-            <svg className="cv-wires" width="1" height="1">
-              <path
-                className="cv-route wire"
-                d={`M${wire.from.x + wire.from.width / 2} ${wire.from.y + wire.from.height} L${wire.to.x} ${wire.to.y}`}
+        <Clip strip={strip}>
+          <div
+            className="cv-world"
+            style={{
+              transform: `translate(${v.x}px, ${v.y}px) scale(${v.zoom})`,
+            }}
+          >
+            <Wires
+              edges={picture.edges}
+              done={run?.done.join()}
+              hot={run?.hot.join()}
+              taken={run?.taken.join()}
+              onSelectEdge={onSelectEdge ? selectEdge : undefined}
+            />
+            {wire?.to && (
+              <svg className="cv-wires" width="1" height="1">
+                <path
+                  className="cv-route wire"
+                  d={`M${wire.from.x + wire.from.width / 2} ${wire.from.y + wire.from.height} L${wire.to.x} ${wire.to.y}`}
+                />
+              </svg>
+            )}
+            <Labels edges={picture.edges} />
+            {drawn.tags.map((tag) => (
+              <TagView
+                key={tag.loop}
+                tag={tag}
+                loop={run?.loops[tag.loop]}
+                selected={selected === tag.loop}
+                onSelect={selectTag}
               />
-            </svg>
-          )}
-          <Labels edges={picture.edges} />
-          {drawn.tags.map((tag) => (
-            <TagView
-              key={tag.loop}
-              tag={tag}
-              loop={run?.loops[tag.loop]}
-              selected={selected === tag.loop}
-              onSelect={selectTag}
-            />
-          ))}
-          {picture.cards.map((card) => (
-            <CardView
-              key={card.id}
-              card={card}
-              selected={selected === card.id}
-              state={run?.cards[card.id]}
-              editable={editable}
-              linking={!!wire}
-              start={editable && canStart(card)}
-              link={
-                !wire
-                  ? undefined
-                  : wire.from.id === card.id
-                    ? "from"
-                    : canLink(wire.from, card)
-                      ? "to"
-                      : undefined
-              }
-              onSelect={selectCard}
-            />
-          ))}
-        </div>
+            ))}
+            {picture.cards.map((card) => (
+              <CardView
+                key={card.id}
+                card={card}
+                selected={selected === card.id}
+                state={run?.cards[card.id]}
+                editable={editable}
+                linking={!!wire}
+                start={editable && canStart(card)}
+                link={
+                  !wire
+                    ? undefined
+                    : wire.from.id === card.id
+                      ? "from"
+                      : canLink(wire.from, card)
+                        ? "to"
+                        : undefined
+                }
+                onSelect={selectCard}
+              />
+            ))}
+          </div>
+        </Clip>
       )}
       {children}
-      {floating && tools}
+      {tools}
     </div>
   );
-  return !floating ? (
-    <>
-      {drawing}
-      {tools}
-    </>
+}
+
+// A Run draws its graph above a strip of tools that no card enters.
+function Clip({ strip, children }: { strip: number; children: ReactNode }) {
+  return strip ? (
+    <div className="cv-clip" style={{ bottom: strip }}>
+      {children}
+    </div>
   ) : (
-    drawing
+    children
   );
 }
 
