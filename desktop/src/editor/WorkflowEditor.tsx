@@ -5,7 +5,7 @@ import { githubStep } from "./GitHub";
 import { commandStep } from "./Command";
 import { starter } from "./TypeScript";
 import { Fragment, useState, useEffect, useMemo, useRef } from "react";
-import { invokeOperation as invoke } from "../service";
+import { invokeOperation } from "../service";
 import {
   Play,
   Workflow as CanvasIcon,
@@ -171,9 +171,7 @@ export default function WorkflowEditor({
   const [external, setExternal] = useState("");
   const [confirm, setConfirm] = useState<"close" | "reload">();
   function load(source: Source) {
-    return invoke<Workflow>("act", {
-      operation: { op: "loadWorkflow", source },
-    });
+    return invokeOperation<Workflow>({ op: "loadWorkflow", source });
   }
   useEffect(() => {
     if (!saved || disabled || busy) return;
@@ -358,8 +356,10 @@ export default function WorkflowEditor({
         }
       }
       if (action === "validate" || action === "run") {
-        await invoke("act", {
-          operation: { op: "validateWorkflow", source, definition: draft },
+        await invokeOperation({
+          op: "validateWorkflow",
+          source,
+          definition: draft,
         });
         setValid(true);
         setError("");
@@ -369,13 +369,11 @@ export default function WorkflowEditor({
       const result =
         action === "reload"
           ? await load(source)
-          : await invoke<Workflow>("act", {
-              operation: {
-                op: "saveWorkflow",
-                source,
-                definition: draft,
-                revision: saved?.revision,
-              },
+          : await invokeOperation<Workflow>({
+              op: "saveWorkflow",
+              source,
+              definition: draft,
+              revision: saved?.revision,
             });
       setExternal("");
       if (action === "save") savedAny.current = true;

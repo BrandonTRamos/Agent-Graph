@@ -133,9 +133,7 @@ export function WorkflowsView({
     if (!connected) return;
     const controller = new AbortController();
     setError("");
-    invokeOperation<WorkflowCatalogResponse>("act", {
-      operation: { op: "listWorkflows" },
-    })
+    invokeOperation<WorkflowCatalogResponse>({ op: "listWorkflows" })
       .then((result) => {
         if (!controller.signal.aborted) setData(result);
       })

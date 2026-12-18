@@ -343,11 +343,16 @@ type DesktopOperation =
       from?: string;
       until?: string;
     };
-export function invokeOperation<T>(
-  command: "act",
-  args: { operation: DesktopOperation },
-) {
-  return invoke<T>(command, args);
+export function invokeOperation<T>(operation: DesktopOperation) {
+  return invoke<T>("act", { operation });
+}
+
+export function notify(run: number, category: string) {
+  return invoke<boolean>("notify", { run, category });
+}
+
+export function openActionsRun(owner: string, repository: string, id: string) {
+  return invoke<void>("open_actions_run", { owner, repository, id });
 }
 
 export function useService() {
@@ -417,7 +422,7 @@ export function useService() {
     setBusy(true);
     setError("");
     try {
-      const { run } = await invokeOperation<{ run: Run }>("act", { operation });
+      const { run } = await invokeOperation<{ run: Run }>(operation);
       return run.id;
     } catch (e) {
       setError(String(e));

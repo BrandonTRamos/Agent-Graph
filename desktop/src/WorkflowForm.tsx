@@ -3,7 +3,7 @@ import { createPortal } from "react-dom";
 import { useImperativeHandle, useEffect, type Ref } from "react";
 import { WorkflowAccess } from "./Access";
 import { lazy, Suspense, useRef, useState } from "react";
-import { invokeOperation as invoke } from "./service";
+import { invokeOperation } from "./service";
 import { Play } from "lucide-react";
 import "./workflow.css";
 
@@ -95,8 +95,9 @@ export function WorkflowForm({
     setError("");
     setBusy(true);
     try {
-      const loaded = await invoke<Workflow>("act", {
-        operation: { op: "loadWorkflow", source: selected },
+      const loaded = await invokeOperation<Workflow>({
+        op: "loadWorkflow",
+        source: selected,
       });
       setSource(selected);
       setProjectScope(!!selected.project);
@@ -126,8 +127,8 @@ export function WorkflowForm({
   useEffect(() => {
     if (!picking || !dialog.current?.open) return;
     let active = true;
-    invoke<{ projects: { path: string; workflows?: string[] }[] }>("act", {
-      operation: { op: "projects" },
+    invokeOperation<{ projects: { path: string; workflows?: string[] }[] }>({
+      op: "projects",
     })
       .then(({ projects }) => {
         if (active)
@@ -230,12 +231,10 @@ export function WorkflowForm({
             ? JSON.parse(String(new FormData(form).get("event")))
             : parse(form, schema.properties),
         };
-        const { run, request } = await invoke<{
+        const { run, request } = await invokeOperation<{
           run?: { id: number };
           request: TriggerActivity;
-        }>("act", {
-          operation,
-        });
+        }>(operation);
         if (!run) {
           setError(request.status + " · " + request.reason);
           return;
@@ -472,14 +471,14 @@ export function WorkflowForm({
                           onClick={async (e) => {
                             const form = e.currentTarget.form!;
                             try {
-                              const { projects } = await invoke<{
+                              const { projects } = await invokeOperation<{
                                 projects: {
                                   id: number;
                                   path: string;
                                   head: string;
                                   branch: string;
                                 }[];
-                              }>("act", { operation: { op: "projects" } });
+                              }>({ op: "projects" });
                               const project = projects.find(
                                 (p) => p.path === source.project,
                               );
@@ -498,13 +497,11 @@ export function WorkflowForm({
                                 "branch",
                                 "agent-graph/" + crypto.randomUUID(),
                               );
-                              const { repositories } = await invoke<{
+                              const { repositories } = await invokeOperation<{
                                 repositories: { repository: string }[];
-                              }>("act", {
-                                operation: {
-                                  op: "githubReadiness",
-                                  project: project.id,
-                                },
+                              }>({
+                                op: "githubReadiness",
+                                project: project.id,
                               });
                               if (repositories.length !== 1)
                                 throw Error(

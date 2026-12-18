@@ -1,4 +1,4 @@
-import { invokeOperation as invoke } from "./service";
+import { invokeOperation } from "./service";
 import { useEffect, useState } from "react";
 import { FolderGit2, GitBranch, Play, RefreshCw } from "lucide-react";
 import type { Run } from "./service";
@@ -38,7 +38,7 @@ interface Inspection {
 }
 
 function request<T>(op: import("./service").ProjectOp, fields: object = {}) {
-  return invoke<T>("act", { operation: { op, ...fields } });
+  return invokeOperation<T>({ op, ...fields });
 }
 
 function Readiness({ project }: { project: number }) {
@@ -319,8 +319,9 @@ export function Projects({
                           ? Number(data.get("days"))
                           : undefined,
                     })
-                  : await invoke<{ run: Run }>("act", {
-                      operation: { op: "start", seconds },
+                  : await invokeOperation<{ run: Run }>({
+                      op: "start",
+                      seconds,
                     });
                 select(run.id);
               }, setSampleError);

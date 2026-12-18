@@ -183,3 +183,99 @@ test("Inspector keeps a panned viewport and only reports new selections to the l
     ["update", "test"],
   ]);
 });
+
+test("the shared client wraps a desktop operation in the act command", async (t) => {
+  mount(t);
+  const { invokeOperation } = await vite.ssrLoadModule("/src/service.ts");
+  const calls = [];
+  mockIPC((command, args) => {
+    calls.push([command, args]);
+    return { workflows: [] };
+  });
+  const result = await invokeOperation({ op: "listWorkflows" });
+  assert.deepEqual(calls, [["act", { operation: { op: "listWorkflows" } }]]);
+  assert.deepEqual(result, { workflows: [] });
+});
+
+test("Run controls request changes and wait for Watch to update Run state", async (t) => {
+  const render = mount(t);
+  const { useService } = await vite.ssrLoadModule("/src/service.ts");
+  const calls = [];
+  let watch;
+  mockIPC((command, args) => {
+    if (command === "watch") {
+      watch = args.updates;
+      return;
+    }
+    calls.push([command, args]);
+    return { run: { id: 7, status: "paused" } };
+  });
+  let client;
+  function Client() {
+    client = useService();
+    return null;
+  }
+  await render(Client);
+  assert.ok(client.disabled);
+  const frame = (cursor, status) =>
+    act(() =>
+      watch.onmessage({
+        cursor,
+        events: [],
+        runs: [{ id: 7, status, steps: [] }],
+      }),
+    );
+  await frame(1, "running");
+  assert.ok(!client.disabled);
+  for (const op of ["pause", "resume", "cancel", "retry"]) {
+    await act(async () => {
+      assert.equal(await client.act({ op, id: 7 }), 7);
+    });
+    assert.deepEqual(calls.pop(), ["act", { operation: { op, id: 7 } }]);
+    assert.equal(client.runs[0].status, "running");
+  }
+  await frame(2, "paused");
+  assert.equal(client.runs[0].status, "paused");
+});
+
+test("Inspector opens only canonical, visible Actions runs through the native shell", async (t) => {
+  const render = mount(t);
+  globalThis.ResizeObserver = class {
+    observe() {}
+    disconnect() {}
+  };
+  const { default: Inspector } = await vite.ssrLoadModule("/src/Inspector.tsx");
+  const calls = [];
+  mockIPC((command, args) => {
+    calls.push([command, args]);
+  });
+  const url = "https://github.com/owner/repo/actions/runs/123";
+  await render(Inspector, {
+    run: {
+      id: 1,
+      status: "running",
+      steps: [{ id: "build", host: "local", attempts: [] }],
+    },
+    events: [{ url }, { url, sensitive: true }, { url: url + "/logs" }].map(
+      (github, seq) => ({
+        seq,
+        github,
+        at: 1,
+        runId: 1,
+        stepId: "build",
+        attempt: 1,
+        kind: "completed",
+      }),
+    ),
+    onSelection() {},
+  });
+  const links = Array.from(document.querySelectorAll("button")).filter(
+    (button) => button.textContent === "Open Actions run",
+  );
+  assert.equal(links.length, 1);
+  await act(() => links[0].click());
+  assert.deepEqual(calls, [
+    ["open_actions_run", { owner: "owner", repository: "repo", id: "123" }],
+  ]);
+  assert.match(document.body.textContent, /Opened Actions run/);
+});

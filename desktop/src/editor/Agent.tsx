@@ -1,4 +1,4 @@
-import { invokeOperation as invoke } from "../service";
+import { invokeOperation } from "../service";
 import { useEffect, useState } from "react";
 import type { Definition, Source, Step } from "./definition";
 
@@ -49,7 +49,7 @@ export function AgentFields({
   useEffect(() => {
     let active = true;
     setError("");
-    invoke<Record<string, Provider>>("act", { operation: { op: "providers" } })
+    invokeOperation<Record<string, Provider>>({ op: "providers" })
       .then((data) => {
         if (active) setCatalog(data);
       })
@@ -219,13 +219,11 @@ export function SharedPrompt({
   async function submit(write: boolean) {
     setBusy(true);
     try {
-      const next = await invoke<Prompt>("act", {
-        operation: {
-          op: "prompt",
-          source,
-          file,
-          ...(write ? { revision: loaded?.revision, text } : {}),
-        },
+      const next = await invokeOperation<Prompt>({
+        op: "prompt",
+        source,
+        file,
+        ...(write ? { revision: loaded?.revision, text } : {}),
       });
       setLoaded(next);
       edit(next.text);
