@@ -23,7 +23,9 @@ def probe():
             raise AssertionError('Writable input')
     for tool in ['WebKitWebDriver', 'Xvfb', 'dbus-run-session', 'firefox', 'rustc', 'node']:
         assert shutil.which(tool), tool
-    assert subprocess.check_output(['fc-list']).strip()
+    for family, expected in [('Arial', b'Liberation Sans'), ('sans-serif', b'Noto Sans'),
+                             ('monospace', b'DejaVu Sans Mono')]:
+        assert subprocess.check_output(['fc-match', '-f', '%{family}', family]) == expected
     assert subprocess.check_output(['git', 'remote']) == b''
     with socket.socket(socket.AF_UNIX) as ipc:
         ipc.bind('/tmp/private.sock')

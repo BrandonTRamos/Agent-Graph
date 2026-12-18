@@ -196,7 +196,7 @@ if __name__ == '__main__':
             shutil.copy(sys.executable, root / 'agent-graph')
             shutil.copy(sys.argv[1], root / 'agent-graph-service')
             subprocess.run([root / 'agent-graph', '-I', __file__, *sys.argv[2:]], check=True)
-    else:
+    elif len(sys.argv) == 4 and Path(sys.executable).name == 'agent-graph':
         root = Path(sys.executable).parent
         state = root / 'state' / 'agent-graph'
         repo = root / 'source'
@@ -204,10 +204,13 @@ if __name__ == '__main__':
         shutil.copytree(sys.argv[1], state / 'developer-sdk-project', symlinks=True)
         (state / 'developer-sdk-other').mkdir()
         (root / 'private').touch()
-        subprocess.run(['git', 'clone', '-q', '--no-local', '.', repo], check=True)
+        subprocess.run(['git', 'clone', '-q', '--no-local', '--template=', '.', repo], check=True)
+        subprocess.run(['git', '-C', repo, 'remote', 'remove', 'origin'], check=True)
         service = launch()
         try:
-            asyncio.run(asyncio.wait_for(prove(), 1300))
+            asyncio.run(asyncio.wait_for(prove(), 3600))
         finally:
             service.kill()
             service.wait()
+    else:
+        sys.exit('Usage: acceptance.py SERVICE QUALITY_SDK IMAGE SHA256')

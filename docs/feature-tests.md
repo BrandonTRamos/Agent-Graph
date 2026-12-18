@@ -1,5 +1,7 @@
 # Candidate test evidence
 
+For restricted execution and the Host acceptance exercise, see [Offline Linux test Command](offline-tests.md).
+
 [Implement feature](workflows.md) freezes the group names and inventory digest on Run tests. This is the #90 contract. The existing Command still runs its original selection until #100 connects the isolated environments from #91. The contract performs no publication, model calls or service administration. Discovery itself executes candidate code. Run it only on a trusted revision or inside the isolated test environment.
 
 ## Reproduce or update

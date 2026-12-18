@@ -18,7 +18,7 @@ LLVM = '0b5daa0ac9606041741552495a5bd8824623afe723a05d7f5deb657264c696bd'
 DRIVER = 'f789015ff4711d545758b834ddda87d05bcd857c24c5cbb15416b397dd560fc8'
 TOOLS = """
 ar as awk basename bash bwrap cat chmod cmp cp cut dash date dbus-daemon dbus-run-session
-desktop-file-validate dirname env expr false fc-list file find flock fmt gcc getopt git
+desktop-file-validate dirname env expr false fc-list fc-match file find flock fmt gcc getopt git
 grep head hostname install ld ln ls make mcookie mkdir mktemp mv notify-send pkgconf
 python3.12 ranlib readlink realpath rm rmdir sed setsid sha256sum sleep sort stat stty
 systemd-analyze tail tar tee timeout touch tr true uname uniq wc which xauth xkbcomp
@@ -30,7 +30,7 @@ lib/python3/dist-packages/dbus lib/python3/dist-packages/websockets lib/firefox
 lib/x86_64-linux-gnu/webkit2gtk-4.1 lib/x86_64-linux-gnu/girepository-1.0
 lib/x86_64-linux-gnu/gdk-pixbuf-2.0 lib/x86_64-linux-gnu/dri lib/x86_64-linux-gnu/gio
 lib/x86_64-linux-gnu/gconv lib/x86_64-linux-gnu/gtk-3.0 lib/x86_64-linux-gnu/systemd
-share/X11/xkb share/X11/locale share/fonts/truetype/dejavu share/fonts/truetype/liberation2
+share/X11/xkb share/X11/locale share/fonts/truetype/dejavu share/fonts/truetype/liberation
 share/fonts/truetype/ubuntu share/glib-2.0/schemas share/glvnd share/git-core
 share/icons/Adwaita share/dbus-1 share/mime share/gir-1.0 share/zoneinfo/Etc
 lib/systemd/user
@@ -58,7 +58,8 @@ def stage(root, sdk, llvm, driver):
     (root / 'etc/hosts').write_text('127.0.0.1 localhost offline\n')
     (root / 'etc/machine-id').write_text('0123456789abcdef0123456789abcdef\n')
     (root / 'etc/fonts/fonts.conf').write_text(
-        '<fontconfig><dir>/usr/share/fonts</dir><cachedir>/tmp/fonts</cachedir></fontconfig>')
+        '<fontconfig><dir>/usr/share/fonts</dir><cachedir>/tmp/fonts</cachedir>'
+        '<include>/etc/fonts/conf.d</include></fontconfig>')
     # Never copy a Host directory wholesale. Only distribution-owned regular
     # files matching package metadata, then pin the full result with SHA-256.
     known = {}
@@ -85,6 +86,11 @@ def stage(root, sdk, llvm, driver):
         shutil.copy(src, dest)
         dest.chmod(0o755 if os.access(src, os.X_OK) else 0o644)
 
+    for name in ['10-hinting-slight', '10-yes-antialias', '30-metric-aliases',
+                 '45-latin', '49-sansserif', '56-language-selector-prefer', '60-latin']:
+        copy(Path('/usr/share/fontconfig/conf.avail', name + '.conf'), 'etc/fonts/conf.d/' + name + '.conf')
+    for style in ['Regular', 'Bold', 'Italic', 'BoldItalic']:
+        copy(Path(f'/usr/share/fonts/truetype/noto/NotoSans-{style}.ttf'))
     for name in TOOLS:
         copy(Path('/usr/bin', name))
     for alias, target in [('python3', 'python3.12'), ('sh', 'dash'), ('cc', 'gcc'), ('pkg-config', 'pkgconf'),
