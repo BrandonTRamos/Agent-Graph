@@ -233,30 +233,7 @@ async fn run_delivery(plan: &str, failing: usize, linux: &'static str, checks: C
         Fixture::new(move |route, data| endpoint(&mut seen.lock().unwrap(), route, data)).await;
     drop(f._service);
     if checks != Checks::Quick {
-        let sdk = f.state.path().join("agent-graph/developer-sdk");
-        assert!(
-            Command::new("cp")
-                .arg("-a")
-                .arg(std::env::var_os("AGENT_GRAPH_QUALITY_SDK").unwrap())
-                .arg(&sdk)
-                .status()
-                .unwrap()
-                .success()
-        );
-        assert!(!sdk.is_symlink() && !sdk.join("bin").is_symlink());
-        if checks == Checks::Incomplete {
-            fs::remove_file(sdk.join("bin/clippy-driver")).unwrap();
-        }
-        git(
-            &f.repo,
-            &[
-                "fetch",
-                "--no-tags",
-                concat!(env!("CARGO_MANIFEST_DIR"), "/.."),
-                "HEAD",
-            ],
-        );
-        git(&f.repo, &["checkout", "-B", "main", "FETCH_HEAD"]);
+        quality_checkout(&f.state, &f.repo, checks == Checks::Incomplete);
     }
     git(
         &f.repo,

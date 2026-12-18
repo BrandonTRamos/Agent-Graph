@@ -113,6 +113,35 @@ pub fn git(path: impl AsRef<std::path::Path>, args: &[&str]) -> String {
     String::from_utf8(out.stdout).unwrap().trim().into()
 }
 
+// Both offline suites exercise a disposable SDK and a committed source tree.
+#[allow(dead_code)]
+pub fn quality_checkout(state: &TempDir, repo: &TempDir, incomplete: bool) {
+    let sdk = state.path().join("agent-graph/developer-sdk");
+    assert!(
+        Command::new("cp")
+            .arg("-a")
+            .arg(std::env::var_os("AGENT_GRAPH_QUALITY_SDK").unwrap())
+            .arg(&sdk)
+            .status()
+            .unwrap()
+            .success()
+    );
+    assert!(!sdk.is_symlink() && !sdk.join("bin").is_symlink());
+    if incomplete {
+        std::fs::remove_file(sdk.join("bin/clippy-driver")).unwrap();
+    }
+    git(
+        repo,
+        &[
+            "fetch",
+            "--no-tags",
+            concat!(env!("CARGO_MANIFEST_DIR"), "/.."),
+            "HEAD",
+        ],
+    );
+    git(repo, &["checkout", "-B", "main", "FETCH_HEAD"]);
+}
+
 #[allow(dead_code)]
 pub async fn approve(state: &TempDir, run: &Value) -> Value {
     let reply=request(state,serde_json::json!({"op":"decide","id":run["id"],"decision":run["authorization"]["pending"]["id"],"approve":true,"reason":"Test fixture"})).await;
