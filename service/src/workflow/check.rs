@@ -409,6 +409,10 @@ fn walk<'a>(
             mapping(&fields, &config["inputs"], &config["inputSchema"], &label)?;
         }
         if let Some(config) = step.get("parallel") {
+            ensure!(
+                config["integration"]["validation"].get("disposableOutputs").is_none(),
+                "Step {id}: integration validation already runs in a disposable copy. Remove disposableOutputs"
+            );
             let writes = super::parallel::agents(step).any(|s| s["profile"] == "developer");
             ensure!(
                 writes == config.get("integration").is_some(),

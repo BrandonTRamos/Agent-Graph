@@ -229,6 +229,10 @@ fn spawn_command(
         if verifier_sdk.is_some() {
             selected.push("python3");
         }
+        if verifier_sdk == Some(false) {
+            // Birth time is checked only by the fixed output verifier.
+            selected.push("stat");
+        }
         if verifier_sdk == Some(true) {
             ensure!(
                 super::ensure_enforceable(&Value::from("developer"))?["tools"]

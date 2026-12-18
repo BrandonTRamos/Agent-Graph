@@ -109,6 +109,38 @@ class Cleanup(unittest.TestCase):
         self.assertIsNone(probe(roots))
         self.assertIsNotNone(probe(roots, False))
 
+    def test_scoped_proof_checks_all_survivors_in_the_requested_root(self):
+        self.evidence['verifyRoots'] = ['target/npm-cache']
+        self.assertTrue(self.verified())
+        Path('target/npm-cache/notes').write_text('keep')
+        self.assertFalse(self.verified())
+        self.evidence['verifyRoots'] = ['target']
+        self.assertFalse(self.verified())
+
+    def test_git_probe_tolerates_fsck_warnings_but_rejects_unreachable_work(self):
+        def probe():
+            with tempfile.TemporaryDirectory() as scratch:
+                return subprocess.run(['sh', '-ec', (HERE / 'check.sh').read_text(),
+                                       'check', 'finished', scratch], capture_output=True, check=True)
+
+        # Preserve an old tree with a zero-padded mode in reachable history.
+        blob = git('rev-parse', 'HEAD:.gitignore').decode().strip()
+        tree = subprocess.check_output(['git', 'hash-object', '--literally', '-w', '-t', 'tree', '--stdin'],
+                                       input=b'0100644 file\0' + bytes.fromhex(blob)).strip().decode()
+        identity = ['-c', 'user.name=Test', '-c', 'user.email=test@example.org']
+        old = git(*identity, 'commit-tree', tree, '-m', 'legacy').decode().strip()
+        merged = git(*identity, 'commit-tree', 'HEAD^{tree}', '-p', 'HEAD', '-p', old,
+                     '-m', 'retain old history').decode().strip()
+        git('update-ref', 'HEAD', merged)
+        check = subprocess.run(['git', 'fsck', '--no-progress', '--no-reflogs', '--unreachable'],
+                               capture_output=True, check=True)
+        self.assertIn(b'zeroPaddedFilemode', check.stderr)
+        result = probe()
+        self.assertEqual(result.stdout, b'ignored\n')
+        self.assertEqual(result.stderr, b'')
+        subprocess.check_output(['git', 'hash-object', '-w', '--stdin'], input=b'keep me')
+        self.assertEqual(probe().stdout, b'unreachable\n')
+
     def test_reject_changes_inside_and_outside_generated_directories(self):
         self.assertTrue(self.verified())
         for name in ['.env', 'target/notes', 'target/npm-cache/key', 'desktop/node_modules/fixture/notes',

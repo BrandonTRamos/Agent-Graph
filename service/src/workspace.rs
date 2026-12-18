@@ -10,6 +10,7 @@ use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{collections::BTreeMap, fs, os::unix::fs::MetadataExt, path::PathBuf};
+use std::time::{Duration, Instant};
 use tempfile::TempDir;
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -294,17 +295,21 @@ impl Workspace {
         }
     }
 
-    // Only enroll directories created by the command. A later command may
-    // refresh a digest only if the previous snapshot still matches exactly.
-    pub(crate) fn output_roots(&self, command: &Value) -> Option<Vec<String>> {
+    // A writer between builds can invalidate one root while leaving others
+    // untouched. Only that root needs proof of replacement at the next build.
+    pub(crate) fn output_roots(&self, command: &Value) -> Option<(Vec<String>, Vec<String>)> {
         if !self.sandbox_git || self.mode != WorkspaceMode::Isolated || self.recovered {
             return None;
         }
         let roots: Vec<String> = serde_json::from_value(command.get("disposableOutputs")?.clone()).ok()?;
-        let before = crate::execution::output_fingerprints(self, &roots, false).ok()?;
-        roots.iter().zip(before).all(|(root, digest)| {
-            digest == "absent" || self.output_manifest.get(root) == Some(&digest)
-        }).then_some(roots)
+        let before = crate::execution::output_fingerprints(self, &roots, false, None).ok()?;
+        let mut changed = Vec::new();
+        for (root, digest) in roots.iter().zip(before) {
+            if digest != "absent" && self.output_manifest.get(root) != Some(&digest) {
+                changed.push(root.clone());
+            }
+        }
+        Some((roots, changed))
     }
 
     fn ignored_blocker(
@@ -320,20 +325,42 @@ impl Workspace {
         {
             return Some("Ignored files retained");
         }
+        let mut unverified = Vec::new();
         if !self.output_manifest.is_empty() {
             let roots: Vec<_> = self.output_manifest.keys().cloned().collect();
-            let matches = crate::execution::output_fingerprints(self, &roots, true).is_ok_and(|actual| {
-                actual.iter().zip(self.output_manifest.values())
-                    .all(|(digest, expected)| digest == "absent" || digest == expected)
-            });
-            return (!matches).then_some("Ignored files differ from recorded command outputs or could not be verified");
+            let actual = match crate::execution::output_fingerprints(self, &roots, true, None) {
+                Ok(actual) => actual,
+                Err(e) if e.is::<crate::execution::ArtifactTimeout>() => return Some("Ignored file verification timed out"),
+                Err(_) => return Some("Ignored files outside recorded outputs or unsafe output tree"),
+            };
+            for ((root, expected), digest) in self.output_manifest.iter().zip(actual) {
+                if digest == "absent" {
+                    continue;
+                }
+                let expected = if let Some(hash) = expected.strip_prefix("unverified:") {
+                    unverified.push(root);
+                    hash
+                } else {
+                    expected.as_str()
+                };
+                if digest != expected {
+                    return Some("Ignored files differ from recorded command outputs");
+                }
+            }
+            if unverified.is_empty() {
+                return None;
+            }
         }
-        // Legacy copies have no fingerprints. Never fall back on a mismatch.
+        // Legacy copies require complete verification. For a recorded build,
+        // only roots with possible survivors still need independent proof.
         let mut evidence = if parent.is_none() {
             run.build_evidence(head)
         } else {
             json!({"windows":[]})
         };
+        if !unverified.is_empty() {
+            evidence["verifyRoots"] = json!(unverified);
+        }
         evidence["installs"] = if parent.is_some() {
             json!([])
         } else if let Ok(windows) = cleanup::install_windows(service.store.lock().unwrap().db(), run.id) {
@@ -343,7 +370,9 @@ impl Workspace {
         };
         match crate::execution::verify_artifacts(self, &evidence) {
             Ok(true) => None,
+            Ok(false) if !unverified.is_empty() => Some("Ignored output changed before the build and full replacement could not be verified"),
             Ok(false) => Some("Ignored files could not be verified as generated build outputs"),
+            Err(e) if e.is::<crate::execution::ArtifactTimeout>() => Some("Ignored file verification timed out"),
             Err(_) => Some("Ignored files retained. Check the original offline SDK export and sandbox availability"),
         }
     }
@@ -390,9 +419,11 @@ impl Workspace {
         if automatic && let Some(reason) = blocked {
             anyhow::bail!("{reason}");
         }
-        let tree = crate::execution::inspect_tree(self, blocked.is_none())?;
+        let tree = crate::execution::inspect_tree(self, blocked.is_none())
+            .map_err(|error| if automatic { error.context(DeferSweep) } else { error })?;
         if blocked.is_none() {
             blocked = match tree.as_str() {
+                "timeout" => Some("Workspace Git inspection timed out"),
                 "changes" => Some("Uncommitted changes"),
                 "index" => Some("Hidden index changes or submodules"),
                 "unreachable" => Some("Unreachable work remains in Git"),
@@ -408,6 +439,9 @@ impl Workspace {
         {
             blocked = Some("Workspace changed. Inspect again.");
         }
+        if automatic && let Some(reason) = blocked {
+            return Err(anyhow::Error::msg(reason).context(DeferSweep));
+        }
         let generated = tree == "ignored" && blocked.is_none();
         let dirty = matches!(tree.as_str(), "changes" | "index") || tree == "ignored" && !generated;
         result["dirty"] = json!(dirty);
@@ -415,6 +449,49 @@ impl Workspace {
         result["blocked"] = json!(blocked);
         result["retainUntil"] = json!(self.retain_until(run));
         Ok(result)
+    }
+}
+
+// Only expensive failures after the merge check cause backoff. A delay
+// can postpone a sweep, never authorize deletion or skip manual checks.
+#[derive(Debug)]
+struct DeferSweep;
+
+impl std::fmt::Display for DeferSweep {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Workspace verification deferred")
+    }
+}
+
+#[derive(Default)]
+pub(crate) struct Sweep {
+    delays: BTreeMap<(i64, i64), (Instant, Duration)>,
+}
+
+impl Sweep {
+    fn due(&self, key: (i64, i64), now: Instant) -> bool {
+        self.delays.get(&key).is_none_or(|(until, _)| *until <= now)
+    }
+
+    fn defer(&mut self, key: (i64, i64), now: Instant) {
+        let delay = self.delays.get(&key)
+            .map_or(Duration::from_secs(120), |(_, previous)| *previous * 2)
+            .min(Duration::from_secs(3600));
+        self.delays.insert(key, (now + delay, delay));
+    }
+}
+
+#[test]
+fn verification_backoff_is_bounded_and_specific_to_one_completion() {
+    let mut sweep = Sweep::default();
+    let mut now = Instant::now();
+    for seconds in [120, 240, 480, 960, 1920, 3600, 3600] {
+        sweep.defer((1, 100), now);
+        assert!(sweep.due((2, 100), now));
+        assert!(sweep.due((1, 101), now));
+        now += Duration::from_secs(seconds);
+        assert!(!sweep.due((1, 100), now - Duration::from_secs(1)));
+        assert!(sweep.due((1, 100), now));
     }
 }
 
@@ -442,18 +519,34 @@ impl Service {
         cleanup::warn(cleanup::reap(self));
     }
 
-    pub fn sweep_workspaces(&self) -> Result<()> {
+    pub(crate) fn sweep_workspaces(&self, sweep: &mut Sweep) -> Result<()> {
         self.reclaim_storage();
-        let ids = {
+        let candidates = {
             let store = self.store.lock().unwrap();
-            let mut query=store.db().prepare("SELECT id FROM runs WHERE json_extract(state,'$.workspace.mode')='isolated'
-                AND json_extract(state,'$.workspace.cleaned')=0 AND json_extract(state,'$.workspace.recovered')=0
-                AND json_extract(state,'$.status') IN ('cancelled','failed','succeeded') ORDER BY id")?;
-            query.query_map([], |row| row.get(0))?.collect::<Result<Vec<i64>, _>>()?
+            let mut query = store.db().prepare(
+                "SELECT id, json_extract(state,'$.finishedAt') FROM runs
+                 WHERE json_extract(state,'$.workspace.mode')='isolated'
+                   AND json_extract(state,'$.workspace.cleaned')=0
+                   AND json_extract(state,'$.workspace.recovered')=0
+                   AND json_extract(state,'$.finishedAt') IS NOT NULL
+                   AND json_extract(state,'$.status') IN ('cancelled','failed','succeeded') ORDER BY id"
+            )?;
+            query.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
+                .collect::<Result<Vec<(i64, i64)>, _>>()?
         };
-        for id in ids {
-            if self.apply_workspace_action(id, Operation::CleanWorkspace { id }, true).is_ok() {
-                self.changes.send_replace(());
+        sweep.delays.retain(|key, _| candidates.binary_search(key).is_ok());
+        for key @ (id, _) in candidates {
+            if !sweep.due(key, Instant::now()) {
+                continue;
+            }
+            match self.apply_workspace_action(id, Operation::CleanWorkspace { id }, true) {
+                Err(error) if error.is::<DeferSweep>() => sweep.defer(key, Instant::now()),
+                result => {
+                    sweep.delays.remove(&key);
+                    if result.is_ok() {
+                        self.changes.send_replace(());
+                    }
+                }
             }
         }
         Ok(())
@@ -467,7 +560,7 @@ impl Service {
         let lock = self.workspace_lock(id);
         let _guard = lock.lock().unwrap();
         let mut run = self.store.lock().unwrap().load_run(id)?;
-        let children: Vec<_> = run.parallel_workspaces().into_iter().map(|w| w.clone()).collect();
+        let mut children: Vec<_> = run.all_parallel_workspaces().into_iter().map(|w| w.clone()).collect();
         let ws = run.workspace.as_ref().context("Run has no Workspace")?;
         let clean = matches!(op, Operation::CleanWorkspace { .. });
         if ws.cleaned && clean {
@@ -480,14 +573,29 @@ impl Service {
                     || ws.retain_until(&run).is_some_and(|due| due <= crate::now())),
                 "Retention still active");
         }
-        if matches!(op, Operation::InspectWorkspace { .. }) {
-            let pending = self.store.lock().unwrap().db().query_row(
+        let inspect = matches!(op, Operation::InspectWorkspace { .. });
+        if clean || inspect {
+            let store = self.store.lock().unwrap();
+            let mut pending = store.db().prepare(
                 "SELECT EXISTS(SELECT 1 FROM workspace_cleanup WHERE original=?)",
-                [ws.path.to_str()], |r| r.get::<_, bool>(0))?;
-            if pending {
-                return Ok(json!({"path":ws.path,"branch":ws.branch,"dirty":true,
-                    "blocked":"Cleanup pending. Check private state permissions and disk space"}));
+            )?;
+            for copy in std::iter::once(ws).chain(&children) {
+                if pending.query_row([copy.path.to_str()], |r| r.get::<_, bool>(0))? {
+                    let reason = if copy.path == ws.path {
+                        "Cleanup pending. Check private state permissions and disk space"
+                    } else {
+                        "Parallel Workspace cleanup pending. Check private state permissions and disk space"
+                    };
+                    ensure!(inspect, "{reason}");
+                    return Ok(json!({
+                        "path":ws.path, "branch":ws.branch, "head":null, "dirty":true,
+                        "generated":false, "retainUntil":ws.retain_until(&run), "blocked":reason
+                    }));
+                }
             }
+        }
+        children.retain(|w| !w.cleaned);
+        if inspect {
             let mut info = ws.inspect(&run, None, self, false)?;
             if info["blocked"].is_null() && self.store.lock().unwrap().has_work(id)? {
                 info["blocked"] = json!("Worker still active");
@@ -516,7 +624,10 @@ impl Service {
         if !children.is_empty() {
             ws.verify()?;
             self.remove_copies(&run, &children, Some(ws), automatic)
-                .map_err(|e| anyhow::anyhow!("Parallel Workspace retained: {e}"))?;
+                .map_err(|e| {
+                    let reason = format!("Parallel Workspace retained: {e}");
+                    e.context(reason)
+                })?;
             self.changes.send_replace(());
         }
         let latest = self.remove_copies(&run, std::slice::from_ref(ws), None, automatic)?;

@@ -257,8 +257,6 @@ impl Service {
             | Operation::Resume { id }
             | Operation::Retry { id }
             | Operation::Cancel { id } => {
-                let workspace = matches!(op, Operation::Retry { .. }).then(|| self.workspace_lock(id));
-                let _workspace = workspace.as_ref().map(|lock| lock.lock().unwrap());
                 let _admission =
                     matches!(op, Operation::Retry { .. }).then(|| self.admission.lock().unwrap());
                 let mut store = self.store.lock().unwrap();
@@ -269,6 +267,13 @@ impl Service {
                         "Operate grant required for this Run"
                     );
                 }
+                // Never wait for long-running inspection while holding the
+                // permissions, admission or store lock. Retry must not see
+                // the intermediate parked name.
+                let workspace = matches!(op, Operation::Retry { .. }).then(|| self.workspace_lock(id));
+                let _workspace = workspace.as_ref().map(|lock| {
+                    lock.try_lock().map_err(|_| anyhow::anyhow!("Workspace inspection or cleanup in progress. Retry shortly."))
+                }).transpose()?;
                 let cancel = matches!(op, Operation::Cancel { .. });
                 if matches!(op, Operation::Retry { .. }) {
                     ensure!(

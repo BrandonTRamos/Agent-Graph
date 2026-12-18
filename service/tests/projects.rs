@@ -889,3 +889,75 @@ async fn legacy_session_expiry_requires_unique_ownership_and_an_old_enough_direc
         }
     }
 }
+
+#[tokio::test]
+async fn pending_restore_reports_unknown_head_and_keeps_both_directories() {
+    use std::os::unix::fs::MetadataExt;
+    let state = TempDir::new().unwrap();
+    let service = launch(&state);
+    let repo = repo();
+    let project = register(&state, &repo).await;
+    let run = &request(&state, start(&project)).await["run"];
+    let cancelled = action(&state, run, "cancel").await;
+    let original = path(&run["workspace"]);
+    drop(service);
+
+    // Offline crash fixture. A replacement occupies the original name, so
+    // startup must leave the uncommitted rename pending and report it safely.
+    let parked = original.with_file_name(".cleanup-interrupted");
+    fs::rename(original, &parked).unwrap();
+    fs::create_dir(original).unwrap();
+    fs::write(original.join("file"), "replacement").unwrap();
+    let meta = parked.metadata().unwrap();
+    let db = rusqlite::Connection::open(state.path().join("agent-graph/state.sqlite")).unwrap();
+    db.execute("INSERT INTO workspace_cleanup(original,parked,device,inode) VALUES(?,?,?,?)",
+        (original.to_str(), parked.to_str(), meta.dev() as i64, meta.ino() as i64)).unwrap();
+    drop(db);
+    let _restart = launch(&state);
+    let info = action(&state, run, "inspectWorkspace").await;
+    assert_eq!(info.get("head"), Some(&Value::Null), "{info}");
+    assert_eq!(info["generated"], false);
+    assert_eq!(info["retainUntil"], cancelled["run"]["finishedAt"].as_i64().unwrap() + 7 * 86_400_000);
+    assert!(info["blocked"].as_str().unwrap().contains("pending"));
+    assert!(action(&state, run, "cleanWorkspace").await["error"].as_str().unwrap().contains("pending"));
+    assert_eq!(fs::read_to_string(original.join("file")).unwrap(), "replacement");
+    assert_eq!(fs::read_to_string(parked.join("file")).unwrap(), "committed");
+}
+
+#[tokio::test]
+async fn disposable_outputs_require_separate_safe_roots_on_developer_commands() {
+    let state = TempDir::new().unwrap();
+    let _service = launch(&state);
+    let repo = repo();
+    register(&state, &repo).await;
+    let source = json!({"file":"outputs.workflow.json","project":repo.path()});
+    let command = |profile: &str, roots: Value| json!({
+        "id":"build","profile":profile,"command":{"argv":["sh","-ec","true"],"disposableOutputs":roots},
+        "outputs":{"type":"object","properties":{}}
+    });
+    let definition = |step: Value| json!({"version":1,"name":"Outputs",
+        "inputs":{"type":"object","properties":{}},"steps":[step]});
+    let valid = definition(command("developer", json!(["out", "out-other", "web/dist"])));
+    let reply = request(&state, json!({"op":"validateWorkflow","source":source,"definition":valid})).await;
+    assert_eq!(reply["valid"], true, "{reply}");
+    let mut invalid = vec![command("readOnly", json!(["out"]))];
+    for roots in [json!(["."]), json!([".."]), json!([".git"]), json!(["src/../out"]),
+        json!(["dir/.git/objects"]), json!(["out/sub", "out"]), json!(["out", "out/sub"])] {
+        invalid.push(command("developer", roots));
+    }
+    let parallel = json!({"id":"batch","parallel":{"concurrency":1,
+        "branches":[{"id":"left","steps":[{"id":"edit","profile":"developer","prompt":"Edit",
+            "agent":{"provider":"codex","model":"m","effort":"high"},
+            "outputs":{"type":"object","properties":{}}}]}],
+        "integration":{"validation":{"argv":["sh","-ec","true"],"disposableOutputs":["out"]}}},
+        "outputs":{"type":"object","properties":{"results":{"type":"array","items":{"type":"object",
+            "properties":{"id":{"type":"string"},"outputs":{"type":"object"}}}}},"required":["results"]}});
+    invalid.push(parallel);
+    for step in invalid {
+        for op in ["validateWorkflow", "saveWorkflow"] {
+            let reply = request(&state, json!({"op":op,"source":source,"definition":definition(step.clone())})).await;
+            let error = reply["error"].as_str().unwrap_or_default();
+            assert!(error.contains("output") || error.contains("disposableOutputs"), "{op} {step} {reply}");
+        }
+    }
+}

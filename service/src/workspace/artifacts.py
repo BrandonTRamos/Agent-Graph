@@ -156,6 +156,14 @@ def verify(evidence):
                                                 '--exclude-standard', '-z').split(b'\0') if p}
     require(ignored)
     roots = (Path('node_modules'), Path('desktop/node_modules'), CACHE, Path('desktop/dist'))
+    if 'verifyRoots' in evidence:
+        # The Host already checked complete manifest coverage and exact
+        # post-build digests. Verify every root it could not re-enroll.
+        requested = {Path(name) for name in evidence['verifyRoots']}
+        require(requested and requested <= set(roots))
+        roots = tuple(requested)
+        ignored = {path for path in ignored if any(path.is_relative_to(root) for root in roots)}
+        require(all(any(path.is_relative_to(root) for path in ignored) for root in roots))
     # Reject unrelated work before decompressing any dependency archives.
     require(all(any(path.is_relative_to(root) for root in roots) for path in ignored))
     for root in roots:

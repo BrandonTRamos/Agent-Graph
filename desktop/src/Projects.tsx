@@ -29,7 +29,7 @@ export interface Project {
 }
 interface Inspection {
   dirty: boolean;
-  head: string;
+  head: string | null;
   branch: string | null;
   retainUntil: number | null;
   blocked: string | null;
@@ -487,8 +487,13 @@ export function WorkspacePanel({
             <code>{ws.path}</code>
             {info && (
               <p>
-                {info.branch ?? "Detached HEAD"} @ {info.head.slice(0, 12)} ·{" "}
-                {info.dirty ? "Uncommitted changes" : "Clean files"} ·{" "}
+                {info.branch ?? "Detached HEAD"} ·{" "}
+                {info.head && (
+                  <>
+                    {info.head.slice(0, 12)} ·{" "}
+                    {info.dirty ? "Uncommitted changes" : "Clean files"} ·{" "}
+                  </>
+                )}
                 {info.blocked ?? "Eligible for cleanup"}
               </p>
             )}
@@ -521,7 +526,7 @@ export function WorkspacePanel({
               )}
               {owned &&
                 finished &&
-                info &&
+                info?.head &&
                 !info.blocked &&
                 (confirm ? (
                   <>

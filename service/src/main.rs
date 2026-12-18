@@ -226,9 +226,15 @@ async fn main() -> Result<()> {
     tokio::spawn(service.clone().triggers());
     let cleanup = service.clone();
     tokio::spawn(async move {
+        let mut sweep = workspace::Sweep::default();
         loop {
             let owner = cleanup.clone();
-            let _ = tokio::task::spawn_blocking(move || owner.sweep_workspaces()).await;
+            sweep = tokio::task::spawn_blocking(move || {
+                if owner.sweep_workspaces(&mut sweep).is_err() {
+                    eprintln!("Workspace sweep failed. Check service storage.");
+                }
+                sweep
+            }).await.unwrap_or_default();
             tokio::time::sleep(Duration::from_secs(60)).await;
         }
     });

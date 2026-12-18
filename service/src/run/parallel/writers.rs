@@ -440,6 +440,11 @@ impl Service {
 
 impl Run {
     pub(crate) fn parallel_workspaces(&mut self) -> Vec<&mut Workspace> {
+        self.all_parallel_workspaces().into_iter().filter(|w| !w.cleaned).collect()
+    }
+
+    // A committed cleanup may still have a parked directory awaiting removal.
+    pub(crate) fn all_parallel_workspaces(&mut self) -> Vec<&mut Workspace> {
         let mut workspaces = Vec::new();
         for step in &mut self.steps {
             if let Some(batch) = &mut step.parallel {
@@ -457,10 +462,9 @@ impl Run {
                 );
             }
             for child in &mut step.iterations {
-                workspaces.extend(child.parallel_workspaces());
+                workspaces.extend(child.all_parallel_workspaces());
             }
         }
-        workspaces.retain(|w| !w.cleaned);
         workspaces
     }
 }

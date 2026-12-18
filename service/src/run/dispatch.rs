@@ -326,14 +326,18 @@ impl Service {
         let declared = before.as_ref().and_then(|_| {
             run.workspace.as_ref()?.output_roots(&step["command"])
         });
+        let started = now();
         let result = self.execute_step(id, &run);
+        let ended = now();
         if let (Some(head), Some(ws)) = (before, &run.workspace) {
-            let captured = declared.and_then(|roots| {
+            let captured = declared.and_then(|(roots, changed)| {
                 let Completion::Output(out) = result.as_ref().ok()? else { return None };
                 if out["timedOut"] != false || !out["exitCode"].is_number() {
                     return None;
                 }
-                let digests = execution::output_fingerprints(ws, &roots, false).ok()?;
+                let digests = execution::output_fingerprints(
+                    ws, &roots, false, Some((&changed, started, ended)),
+                ).ok()?;
                 Some(roots.into_iter().zip(digests))
             });
             // Never copy file contents into history. Collect a bounded, filtered

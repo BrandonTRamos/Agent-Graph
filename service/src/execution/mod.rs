@@ -192,11 +192,34 @@ pub(crate) fn inspect_tree(ws: &Workspace, finished: bool) -> Result<String> {
         None,
         |_| Ok(()),
     )?;
+    if out["timedOut"] == true {
+        return Ok("timeout".into());
+    }
     ensure!(
         out["exitCode"] == 0 && out["stderr"] == "",
         "Cannot verify Workspace files, index or Git objects"
     );
     Ok(out["stdout"].as_str().unwrap().trim().to_owned())
+}
+
+#[derive(Debug)]
+pub(crate) struct ArtifactTimeout;
+
+impl std::fmt::Display for ArtifactTimeout {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Ignored file verification timed out")
+    }
+}
+
+impl std::error::Error for ArtifactTimeout {}
+
+fn artifact_probe(ws: &Workspace, config: &Value, sdk: bool) -> Result<Value> {
+    let guard = sandbox::verify_artifacts(ws, config, sdk)?;
+    let out = supervise(guard, config, |_| Ok(()))?;
+    if out["timedOut"] == true {
+        return Err(ArtifactTimeout.into());
+    }
+    Ok(out)
 }
 
 // A digest per declared directory keeps output independent of file count.
@@ -205,18 +228,22 @@ pub(crate) fn output_fingerprints(
     ws: &Workspace,
     roots: &[String],
     complete: bool,
+    refresh: Option<(&[String], i64, i64)>,
 ) -> Result<Vec<String>> {
     let config = json!({
         "argv":["python3", "-I", "-S", "-B", "-c", include_str!("../workspace/outputs.py"),
-            json!([roots, complete]).to_string()],
+            json!([roots, complete, refresh]).to_string()],
         "timeoutSeconds":60, "environment":git_env()
     });
-    let guard = sandbox::verify_artifacts(ws, &config, false)?;
-    let out = supervise(guard, &config, |_| Ok(()))?;
+    let out = artifact_probe(ws, &config, false)?;
     ensure!(out["exitCode"] == 0 && out["stderr"] == "", "Cannot verify declared outputs");
     let values: Vec<String> = serde_json::from_str(out["stdout"].as_str().unwrap())?;
-    ensure!(values.len() == roots.len() && values.iter().all(|v| {
-        v == "absent" || v.len() == 64 && v.bytes().all(|b| b.is_ascii_hexdigit())
+    ensure!(values.len() == roots.len() && values.iter().zip(roots).all(|(v, root)| {
+        let digest = match v.strip_prefix("unverified:") {
+            Some(raw) if refresh.is_some_and(|(changed, _, _)| changed.contains(root)) => raw,
+            _ => v.as_str(),
+        };
+        v == "absent" || digest.len() == 64 && digest.bytes().all(|b| b.is_ascii_hexdigit())
     }), "Invalid output fingerprint");
     Ok(values)
 }
@@ -227,8 +254,7 @@ pub(crate) fn verify_artifacts(ws: &Workspace, evidence: &Value) -> Result<bool>
             evidence.to_string()],
         "timeoutSeconds":45, "environment":git_env()
     });
-    let guard = sandbox::verify_artifacts(ws, &config, true)?;
-    let out = supervise(guard, &config, |_| Ok(()))?;
+    let out = artifact_probe(ws, &config, true)?;
     ensure!(out["exitCode"] != 2, "Offline SDK export does not match");
     Ok(out["exitCode"] == 0 && out["stdout"] == "verified\n" && out["stderr"] == "")
 }
