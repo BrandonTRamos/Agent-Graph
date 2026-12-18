@@ -163,13 +163,17 @@ impl Run {
                             "timeoutSeconds":config["timeoutSeconds"].as_u64().unwrap_or(300)
                         }))
                     } else if let Some(config) = def.get("review") {
+                        // Set the literal areas aside, resolve the other fields, then
+                        // render each area once. Inserted text is never read again.
                         let mut config = config.clone();
-                        for row in config["reviewers"].as_array_mut().into_iter().flatten() {
-                            if let Some(text) = row["area"].as_str() {
-                                row["area"] = json!(render_prompt(text, &context).expect("validated area"));
+                        let areas: Vec<_> = config["reviewers"].as_array_mut().into_iter().flatten()
+                            .map(|row| row.get_mut("area").map(Value::take)).collect();
+                        let mut args=crate::workflow::resolve_references(&config,&super::review::CONTRACT["inputs"],"review",&|text,_| Ok(resolve(&context,text))).expect("validated review references");
+                        for (row, area) in args["reviewers"].as_array_mut().into_iter().flatten().zip(areas) {
+                            if let Some(Value::String(text)) = area {
+                                row["area"] = json!(render_prompt(&text, &context).expect("validated area"));
                             }
                         }
-                        let args=crate::workflow::resolve_references(&config,&super::review::CONTRACT["inputs"],"review",&|text,_| Ok(resolve(&context,text))).expect("validated review references");
                         Some(json!({"review":args}))
                     } else if github_inputs.is_some() {
                         github_inputs

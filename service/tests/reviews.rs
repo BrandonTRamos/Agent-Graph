@@ -519,3 +519,67 @@ async fn reviewer_sign_in_does_not_clear_another_reviewers_quota_reset() {
         );
     }
 }
+
+// A reviewer's area is instructions written in the file. Text that reaches it
+// from an input is data: it is inserted once and never read as a reference.
+#[tokio::test]
+async fn reviewer_areas_insert_input_text_once() {
+    let f = Fixture::new().await;
+    let def: Value = serde_json::from_str(
+        &fs::read_to_string(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../examples/multi-agent-review.workflow.json"
+        ))
+        .unwrap(),
+    )
+    .unwrap();
+    let mut inputs = def["inputs"].clone();
+    inputs["properties"]["feature"] = json!({"type":"string"});
+    inputs["required"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!("feature"));
+    let mut review = def["steps"][0].clone();
+    review["review"]["strategy"] = json!("specialized");
+    review["review"]["reviewers"] = json!([
+        {"id":"one","provider":"scripted","model":"fixture","effort":"high",
+         "area":"Check this request.\n{{ inputs.feature }}"},
+        {"id":"two","provider":"scripted","model":"fixture","effort":"high",
+         "area":"{{ inputs.feature }}"},
+    ]);
+    let notes = json!({"id":"notes","result":{"label":"internal"},
+        "outputs":{"type":"object","properties":{"label":{"type":"string"}},"required":["label"]},
+        "next":[{"to":review["id"]}]});
+    let workflow = json!({"version":1,"name":"Areas","inputs":inputs,"steps":[notes,review]});
+    let p = f.repo.path();
+    let save = request(&f.state,json!({"op":"saveWorkflow","source":{"project":p,"file":"areas.workflow.json"},"definition":workflow})).await;
+    assert!(save["revision"].is_string(), "{save}");
+    for (n, feature) in [
+        "Fix {{ inputs.feature }} rendering",
+        "{{ steps.notes.outputs.label }}",
+        "Keep {{ unclosed and }} stray braces",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let inputs = json!({"repository":p,"base":f.base,"head":f.head,"strategy":"specialized",
+            "reviewers":mixed_reviewers(),"feature":feature});
+        let mut r = request(&f.state,json!({"op":"startWorkflow","source":{"project":p,"file":"areas.workflow.json"},"inputs":inputs})).await;
+        while let Some(decision) = r["run"]["authorization"]["pending"]["id"].as_str() {
+            r = request(&f.state,json!({"op":"decide","id":r["run"]["id"],"decision":decision,"approve":true,"reason":"fixture"})).await;
+        }
+        assert_eq!(r["run"]["status"], "running", "{feature}: {r}");
+        let rows = &r["run"]["steps"][1]["attempts"][0]["resources"]["review"]["reviewers"];
+        assert_eq!(
+            rows[0]["area"],
+            format!("Check this request.\n{feature}"),
+            "{n}"
+        );
+        assert_eq!(rows[1]["area"], feature, "{n}");
+        let cancelled = request(&f.state, json!({"op":"cancel","id":r["run"]["id"]})).await;
+        assert_eq!(cancelled["run"]["status"], "cancelled", "{cancelled}");
+    }
+    // The service still answers.
+    let after = request(&f.state, json!({"op":"watch","after":0})).await;
+    assert_eq!(after["runs"].as_array().unwrap().len(), 3);
+}
