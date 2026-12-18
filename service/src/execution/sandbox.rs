@@ -156,13 +156,13 @@ pub(super) fn spawn_with_pack(
     config: &Value,
     pack: Option<&File>,
 ) -> Result<super::Guard> {
-    spawn_command(ws, profile, config, pack, false)
+    spawn_command(ws, profile, config, pack, None)
 }
 
 // Only this fixed verifier can request the extra read-only mounts. Never
 // derive an internal inspection capability from a Workflow command field.
-pub(super) fn verify_artifacts(ws: &Workspace, config: &Value) -> Result<super::Guard> {
-    spawn_command(ws, &Value::from("readOnly"), config, None, true)
+pub(super) fn verify_artifacts(ws: &Workspace, config: &Value, sdk: bool) -> Result<super::Guard> {
+    spawn_command(ws, &Value::from("readOnly"), config, None, Some(sdk))
 }
 
 fn spawn_command(
@@ -170,7 +170,7 @@ fn spawn_command(
     profile: &Value,
     config: &Value,
     pack: Option<&File>,
-    verifier: bool,
+    verifier_sdk: Option<bool>,
 ) -> Result<super::Guard> {
     let workspace = ws.open_for_step(profile == "readOnly")?;
     let info = super::teardown::record()?;
@@ -226,8 +226,10 @@ fn spawn_command(
             .iter()
             .map(|v| v.as_str().unwrap())
             .collect();
-        if verifier {
+        if verifier_sdk.is_some() {
             selected.push("python3");
+        }
+        if verifier_sdk == Some(true) {
             ensure!(
                 super::ensure_enforceable(&Value::from("developer"))?["tools"]
                     .as_array()
@@ -290,7 +292,7 @@ fn spawn_command(
         cmd.args(["--symlink", "usr/bin", "/bin"]);
         // A dedicated Host export only. Never execute SDK binaries (even
         // through the loader) outside the sandbox or mount the parent state.
-        let sdk = if verifier || developer && selected.contains(&"sdk") {
+        let sdk = if verifier_sdk == Some(true) || developer && selected.contains(&"sdk") {
             use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
             selected.retain(|name| *name != "sdk");
             let dir = File::options()

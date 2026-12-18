@@ -57,35 +57,80 @@ fn park(db: &Connection, root: &Path, path: &Path, inode: u64) -> Result<PathBuf
     Ok(parked)
 }
 
-// Only called with the store lock held, never during a live stage/commit.
-pub(super) fn reconcile(db: &Connection) -> Result<()> {
+struct Pending {
+    original: PathBuf,
+    parked: PathBuf,
+    device: u64,
+    inode: u64,
+}
+
+fn pending(db: &Connection, committed: bool) -> Result<Vec<Pending>> {
     let mut stmt = db.prepare(
-        "SELECT original,parked,device,inode,committed FROM workspace_cleanup",
+        "SELECT original,parked,device,inode FROM workspace_cleanup WHERE committed=?",
     )?;
-    let pending = stmt.query_map([], |r| Ok((
-        PathBuf::from(r.get::<_, String>(0)?), PathBuf::from(r.get::<_, String>(1)?),
-        r.get::<_, i64>(2)? as u64, r.get::<_, i64>(3)? as u64, r.get::<_, bool>(4)?,
-    )))?.collect::<Result<Vec<_>, _>>()?;
-    for (original, parked, dev, inode, committed) in pending {
-        match parked.symlink_metadata() {
+    let rows = stmt.query_map([committed], |r| Ok(Pending {
+        original: PathBuf::from(r.get::<_, String>(0)?),
+        parked: PathBuf::from(r.get::<_, String>(1)?),
+        device: r.get::<_, i64>(2)? as u64,
+        inode: r.get::<_, i64>(3)? as u64,
+    }))?;
+    Ok(rows.collect::<Result<Vec<_>, _>>()?)
+}
+
+impl Pending {
+    fn finish(&self, committed: bool) -> Result<()> {
+        match self.parked.symlink_metadata() {
             Ok(_) => {
-                if owned(&parked, dev, inode).is_err() {
-                    continue;
-                }
+                owned(&self.parked, self.device, self.inode)?;
                 if committed {
-                    if fs::remove_dir_all(&parked).is_err() {
-                        continue;
-                    }
-                } else if rename(&parked, &original).is_err() {
-                    continue;
+                    fs::remove_dir_all(&self.parked)?;
+                } else {
+                    rename(&self.parked, &self.original)?;
                 }
-                // Make the directory change durable before forgetting the intent.
-                fs::File::open(parked.parent().context("Missing cleanup root")?)?.sync_all()?;
             }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
-            Err(_) => continue,
+            Err(e) => return Err(e.into()),
         }
-        db.execute("DELETE FROM workspace_cleanup WHERE parked=?", [parked.to_str()])?;
+        fs::File::open(self.parked.parent().context("Missing cleanup root")?)?.sync_all()?;
+        Ok(())
+    }
+
+    fn forget(&self, db: &Connection) -> Result<()> {
+        db.execute("DELETE FROM workspace_cleanup WHERE parked=?", [self.parked.to_str()])?;
+        Ok(())
+    }
+}
+
+pub(super) fn warn(result: Result<()>) {
+    if result.is_err() {
+        eprintln!("Workspace cleanup pending. Check private state permissions and disk space.");
+    }
+}
+
+// At startup no operation is live. During normal operation only roll back
+// our own paths, under both the Run lock and store lock.
+pub(super) fn restore(db: &Connection, paths: Option<&[PathBuf]>) -> Result<()> {
+    for entry in pending(db, false)? {
+        if paths.is_none_or(|paths| paths.contains(&entry.original)) {
+            warn(entry.finish(false).and_then(|_| entry.forget(db)));
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn recover(db: &Connection) -> Result<()> {
+    restore(db, None)?;
+    for entry in pending(db, true)? {
+        warn(entry.finish(true).and_then(|_| entry.forget(db)));
+    }
+    Ok(())
+}
+
+pub(super) fn reap(service: &Service) -> Result<()> {
+    let entries = pending(service.store.lock().unwrap().db(), true)?;
+    for entry in entries {
+        // No Git operations or recursive deletion under the scheduler lock.
+        warn(entry.finish(true).and_then(|_| entry.forget(service.store.lock().unwrap().db())));
     }
     Ok(())
 }
@@ -107,11 +152,13 @@ pub(super) fn sessions(db: &Connection) -> Result<()> {
     let mut stmt = db.prepare(
         "SELECT s.history,s.device,s.inode,json_extract(r.state,'$.finishedAt')
          FROM session_dirs s JOIN runs r ON r.id=s.run
-         WHERE json_extract(r.state,'$.status')='succeeded'
-           AND json_extract(r.state,'$.workspace.cleaned')=1
-           AND json_extract(r.state,'$.workspace.recovered')=0
+         WHERE json_extract(r.state,'$.status') IN ('succeeded','failed','cancelled')
+           AND json_extract(r.state,'$.finishedAt') IS NOT NULL
+           AND (json_extract(r.state,'$.workspace.cleaned')=1 OR
+                (json_extract(r.state,'$.status')='succeeded' AND json_extract(r.state,'$.finishedAt')<=?))
+           AND coalesce(json_extract(r.state,'$.workspace.recovered'),0)=0
            AND NOT EXISTS (SELECT 1 FROM commands WHERE id=r.id)")?;
-    let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, identity(r, 1)?,
+    let rows = stmt.query_map([crate::now().saturating_sub(7 * 86_400_000)], |r| Ok((r.get::<_, String>(0)?, identity(r, 1)?,
         identity(r, 2)?, r.get::<_, i64>(3)?)))?.collect::<Result<Vec<_>, _>>()?;
     let root = agent_graph_api::state_dir()?.canonicalize()?.join("sessions");
     for (key, device, inode, finished) in rows {
@@ -134,9 +181,22 @@ pub(super) fn sessions(db: &Connection) -> Result<()> {
                     db.execute("UPDATE session_dirs SET device=?,inode=? WHERE history=?",
                         (meta.dev() as i64, meta.ino() as i64, &key))?;
                 }
-                if fs::remove_dir_all(&path).is_err() {
-                    continue;
+                // Commit retirement while recovery and retry are excluded.
+                // The same journal then handles recursive deletion off-lock.
+                let retire = || -> Result<()> {
+                    let parked = park(db, &root, &path, meta.ino())?;
+                    let tx = db.unchecked_transaction()?;
+                    ensure!(tx.execute("UPDATE workspace_cleanup SET committed=1 WHERE parked=?",
+                        [parked.to_str()])? == 1, "Missing transcript cleanup intent");
+                    tx.execute("DELETE FROM session_dirs WHERE history=?", [&key])?;
+                    tx.commit()?;
+                    Ok(())
+                };
+                if let Err(error) = retire() {
+                    warn(Err(error));
+                    warn(restore(db, Some(std::slice::from_ref(&path))));
                 }
+                continue;
             }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
             Err(_) => continue,
@@ -201,7 +261,7 @@ fn interrupted_cleanup_restores_or_finishes_only_the_parked_inode() -> Result<()
     }
     let parked = {
         let mut store = Store::open(&file)?;
-        reconcile(store.db())?;
+        recover(store.db())?;
         assert_eq!(fs::read_to_string(path.join("keep"))?, "unfinished");
         let parked = park(store.db(), root, &path, inode)?;
         let run = Run::start(1, "host".into(), 1, 1);
@@ -211,8 +271,8 @@ fn interrupted_cleanup_restores_or_finishes_only_the_parked_inode() -> Result<()
     fs::create_dir(&path)?;
     fs::write(path.join("unrelated"), "new")?;
     let store = Store::open(&file)?;
-    reconcile(store.db())?;
-    reconcile(store.db())?;
+    recover(store.db())?;
+    recover(store.db())?;
     assert!(!parked.exists());
     assert_eq!(fs::read_to_string(path.join("unrelated"))?, "new");
     Ok(())

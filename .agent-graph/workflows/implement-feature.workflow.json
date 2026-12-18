@@ -267,6 +267,7 @@
             },
             "profile": "developer",
             "command": {
+              "disposableOutputs": ["desktop/node_modules", "desktop/dist", "target/npm-cache"],
               "argv": [
                 "sh",
                 "-ec",

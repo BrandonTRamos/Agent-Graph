@@ -48,6 +48,8 @@ fn now() -> i64 {
 struct Service {
     viewers: alerts::Viewers,
     admission: Mutex<()>,
+    workspace_locks: Mutex<std::collections::HashMap<i64, std::sync::Weak<Mutex<()>>>>,
+    reclaim: Mutex<()>,
     permissions: std::sync::RwLock<()>,
     desktop: authority::Desktop,
     store: Mutex<Store>,
@@ -197,6 +199,7 @@ async fn main() -> Result<()> {
         fs::remove_file(&socket)?;
     }
     let mut store = Store::open(&dir.join("state.sqlite"))?;
+    workspace::recover_cleanup(&store);
     store.retire_callers()?;
     store.recover_work()?;
     store.tick()?;
@@ -204,6 +207,8 @@ async fn main() -> Result<()> {
         viewers: Default::default(),
         desktop: authority::Desktop::installed(),
         admission: Default::default(),
+        workspace_locks: Default::default(),
+        reclaim: Default::default(),
         permissions: Default::default(),
         store: Mutex::new(store),
         reschedule: Notify::new(),

@@ -60,11 +60,54 @@ class Cleanup(unittest.TestCase):
         fixture(self.sdk, 10)
         self.evidence = {'windows': [], 'installs': []}
 
-    def verified(self):
+    def verification_result(self):
         script = (HERE / 'artifacts.py').read_text().replace('/sdk/agent-graph-npm', str(self.sdk / 'agent-graph-npm'))
         result = subprocess.run([sys.executable, '-I', '-S', '-B', '-c', script, json.dumps(self.evidence)],
                                 stdout=subprocess.PIPE, check=False)
+        return result
+
+    def verified(self):
+        result = self.verification_result()
         return result.returncode == 0 and result.stdout == b'verified\n'
+
+    def test_legacy_sdk_drift_has_a_distinct_blocking_result(self):
+        self.assertTrue(self.verified())
+        archive = next(p for p in self.sdk.rglob('*') if p.is_file())
+        archive.write_bytes(b'changed export')
+        self.assertEqual(self.verification_result().returncode, 2)
+        archive.unlink()
+        self.assertEqual(self.verification_result().returncode, 2)
+        Path('.env').write_text('retain')
+        self.assertEqual(self.verification_result().returncode, 1)
+
+    def test_fingerprints_cover_all_ignored_files_without_sdk_access(self):
+        def probe(roots, complete=True):
+            result = subprocess.run([sys.executable, '-I', '-S', '-B', HERE / 'outputs.py',
+                                     json.dumps([roots, complete])], stdout=subprocess.PIPE)
+            if result.returncode == 0:
+                return json.loads(result.stdout)
+
+        roots = ['desktop/node_modules', 'target', 'desktop/dist']
+        before = probe(roots)
+        self.assertEqual(before[-1], 'absent')
+        self.sdk.rename('.git/retired-sdk')
+        self.assertEqual(probe(roots), before)
+        self.assertIsNone(probe(['target']))
+        self.assertIsNone(probe(['.git']))
+        self.assertIsNone(probe(['../outside']))
+        Path('target/link').symlink_to('../desktop')
+        self.assertIsNone(probe(['target/link/absent'], False))
+        self.assertIsNone(probe(roots))
+        Path('target/link').unlink()
+        before = probe(roots)
+        path = Path('desktop/node_modules/fixture/long-dependency-module-name-0.js')
+        times = path.stat()
+        path.write_bytes(b'x' * times.st_size)
+        os.utime(path, ns=(times.st_atime_ns, times.st_mtime_ns))
+        self.assertNotEqual(probe(roots)[0], before[0])
+        Path('.env').write_text('keep')
+        self.assertIsNone(probe(roots))
+        self.assertIsNotNone(probe(roots, False))
 
     def test_reject_changes_inside_and_outside_generated_directories(self):
         self.assertTrue(self.verified())
@@ -123,7 +166,7 @@ class Cleanup(unittest.TestCase):
 
 
 if __name__ == '__main__':
-    if len(sys.argv) == 2:
-        fixture(Path(sys.argv[1]), 5804)
+    if len(sys.argv) in (2, 3):
+        fixture(Path(sys.argv[1]), int(sys.argv[2]) if len(sys.argv) == 3 else 5804)
     else:
         unittest.main()

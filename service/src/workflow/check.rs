@@ -316,6 +316,17 @@ fn walk<'a>(
                 "Step {id}: local execution recovery requires an isolated Command Step"
             );
         }
+        if let Some(roots) = step["command"]["disposableOutputs"].as_array() {
+            ensure!(step["profile"] == "developer", "Disposable outputs require Developer");
+            for root in roots {
+                let path = root.as_str().unwrap();
+                ensure!(
+                    path.split('/').all(|part| !matches!(part, "" | "." | ".." | ".git"))
+                        && !roots.iter().any(|other| path.starts_with(&format!("{}/", other.as_str().unwrap()))),
+                    "Step {id}: choose separate Workspace-relative output directories"
+                );
+            }
+        }
         if step["command"]["resolveEnvironment"] == true {
             ensure!(
                 matches!(step["profile"].as_str(), Some("developer" | "readOnly")),

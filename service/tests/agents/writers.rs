@@ -58,6 +58,14 @@ async fn writers_commit_in_private_parallel_branches_and_publish_a_tested_merge(
     assert!(!path(first).exists() && !path(second).exists());
     assert!(!path(&b["integration"]["workspace"]).exists());
     assert!(path(&run["workspace"]).join("left").exists());
+    let sessions = f.state.path().join("agent-graph/sessions");
+    assert!(fs::read_dir(&sessions).unwrap().count() >= 2);
+    let parent = path(&run["workspace"]);
+    git(f.repo.path(), &["fetch", parent.to_str().unwrap(), "HEAD"]);
+    git(f.repo.path(), &["merge", "--ff-only", "FETCH_HEAD"]);
+    let done = request(&f.state, json!({"op":"cleanWorkspace","id":run["id"]})).await;
+    assert_eq!(done["run"]["workspace"]["cleaned"], true, "{done}");
+    assert_eq!(fs::read_dir(sessions).unwrap().count(), 0);
 }
 
 const CONFLICT: &str = "echo {{ branch.id }} > src/test.c; git commit -am {{ branch.id }}";

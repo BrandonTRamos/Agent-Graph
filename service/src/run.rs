@@ -648,6 +648,9 @@ impl Run {
 
 const CALLS: &str = "calls another Workflow, which Agent Graph no longer runs. Inspect this Run or start a new one.";
 
+const OFFLINE_BUILD: &str =
+    "572044c33564f4026e270f2af8c60cd932010362fe7b577e5c8baa38907985dd";
+
 impl Run {
     // The offline delivery command predates cleanup manifests. Match its
     // actual frozen program and Host execution records, never a Step name,
@@ -655,8 +658,6 @@ impl Run {
     // leave npm logs, but only the build of this head can attest Vite output.
     pub(crate) fn build_evidence(&self, head: &str) -> Value {
         fn collect(run: &Run, snapshot: &Snapshot, head: &str, evidence: &mut Value) {
-            const OFFLINE_BUILD: &str =
-                "572044c33564f4026e270f2af8c60cd932010362fe7b577e5c8baa38907985dd";
             for (index, step) in run.steps.iter().enumerate() {
                 if let Some(body) = snapshot.children.get(&step.id) {
                     for child in &step.iterations {
@@ -700,5 +701,62 @@ impl Run {
             collect(self, snapshot, head, &mut evidence);
         }
         evidence
+    }
+}
+
+#[cfg(test)]
+mod cleanup_tests {
+    use super::*;
+
+    #[test]
+    fn shipped_build_in_a_loop_attests_only_the_successful_command_and_head() {
+        let shipped: Value = serde_json::from_str(include_str!(
+            "../../.agent-graph/workflows/implement-feature.workflow.json"
+        )).unwrap();
+        let command = shipped["steps"][3]["loop"]["steps"][2]["command"].clone();
+        assert_eq!(crate::digest(command["argv"][2].as_str().unwrap().as_bytes()), OFFLINE_BUILD);
+        let mut run = Run::start(1, "host".into(), 0, 1);
+        let mut body = Snapshot {
+            source: agent_graph_api::Source { project: None, file: "test.workflow.json".into() },
+            definition: json!({"steps":[{"command":command}]}),
+            revision: String::new(),
+            inputs: json!({}),
+            files: Default::default(),
+            children: Default::default(),
+        };
+        let mut root = body.clone();
+        root.definition = json!({"steps":[{"id":"wait"}]});
+        for i in 1..=2 {
+            let mut pass = Run::start(1, "host".into(), i, 1);
+            let attempt = &mut pass.steps[0].attempts[0];
+            attempt.status = if i == 1 { Status::Failed } else { Status::Succeeded };
+            attempt.finished_at = Some(i + 10);
+            attempt.external = Some(external::External::new(external::Kind::Command));
+            attempt.profile = Some(json!("developer"));
+            attempt.resources = Some(json!({"environment":{"AG_HEAD":"candidate"}}));
+            attempt.outputs = Some(json!({"exitCode":2-i,"stdout":"report"}));
+            run.steps[0].iterations.push(pass);
+        }
+        root.children.insert("wait".into(), body.clone());
+        run.snapshot = Some(root);
+        let proof = run.build_evidence("candidate");
+        assert_eq!(proof["windows"], json!([[1,11],[2,12]]));
+        assert_eq!(proof["build"], json!([2,12]));
+        assert_eq!(proof["report"], "report");
+        assert!(run.build_evidence("different")["build"].is_null());
+        body.definition["steps"][0]["command"]["cwd"] = json!("other");
+        let original = run.snapshot.as_mut().unwrap().children.insert("wait".into(), body).unwrap();
+        assert_eq!(run.build_evidence("candidate")["windows"], json!([]));
+        run.snapshot.as_mut().unwrap().children.insert("wait".into(), original);
+        run.steps[0].iterations[1].steps[0].attempts[0].profile = Some(json!("readOnly"));
+        assert!(run.build_evidence("candidate")["build"].is_null());
+        let attempt = &mut run.steps[0].iterations[1].steps[0].attempts[0];
+        attempt.profile = Some(json!("developer"));
+        attempt.external = Some(external::External::new(external::Kind::LocalSession));
+        assert!(run.build_evidence("candidate")["build"].is_null());
+        let attempt = &mut run.steps[0].iterations[1].steps[0].attempts[0];
+        attempt.external = Some(external::External::new(external::Kind::Command));
+        attempt.intervention = Some(Default::default());
+        assert!(run.build_evidence("candidate")["build"].is_null());
     }
 }

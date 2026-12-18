@@ -250,6 +250,20 @@ async fn deliver(plan: &str, failing: usize, linux: &'static str) -> Delivery {
         if run["status"] == "running" {
             continue;
         }
+        if run["status"] == "succeeded" {
+            // Only the simulated broker saw the merge. The registered local
+            // target still points at the old base.
+            assert_eq!(git(&f.repo, &["rev-parse", "HEAD"]), run["workspace"]["base"]);
+            let info = request(&f.state, json!({"op":"inspectWorkspace","id":run["id"]})).await;
+            assert_eq!(info["head"], run["outputs"]["reviewedHead"], "{info}");
+            assert!(info["blocked"].is_null(), "{info}");
+            let sessions = f.state.path().join("agent-graph/sessions");
+            assert!(fs::read_dir(&sessions).unwrap().count() >= 3);
+            let cleaned = request(&f.state, json!({"op":"cleanWorkspace","id":run["id"]})).await;
+            assert_eq!(cleaned["run"]["workspace"]["cleaned"], true, "{cleaned}");
+            assert_eq!(fs::read_dir(sessions).unwrap().count(), 0);
+            assert_eq!(cleaned["run"]["outputs"], run["outputs"]);
+        }
         return Delivery {
             run: run.clone(),
             remote,

@@ -323,8 +323,19 @@ impl Service {
             .as_ref()
             .filter(|_| writer)
             .and_then(|ws| execution::inspect_git(ws, &["rev-parse", "--verify", "HEAD"]).ok());
+        let declared = before.as_ref().and_then(|_| {
+            run.workspace.as_ref()?.output_roots(&step["command"])
+        });
         let result = self.execute_step(id, &run);
         if let (Some(head), Some(ws)) = (before, &run.workspace) {
+            let captured = declared.and_then(|roots| {
+                let Completion::Output(out) = result.as_ref().ok()? else { return None };
+                if out["timedOut"] != false || !out["exitCode"].is_number() {
+                    return None;
+                }
+                let digests = execution::output_fingerprints(ws, &roots, false).ok()?;
+                Some(roots.into_iter().zip(digests))
+            });
             // Never copy file contents into history. Collect a bounded, filtered
             // Git summary in the read-only sandbox, even on command failure.
             let diff = execution::inspect_git(
@@ -347,6 +358,9 @@ impl Service {
             let mut store = self.store.lock().unwrap();
             let mut latest = store.load_run(id)?;
             if latest.work_pending() {
+                if let Some(entries) = captured {
+                    latest.workspace.as_mut().unwrap().output_manifest.extend(entries);
+                }
                 let mut event = run.work_event("workspaceChanges", now());
                 event["diff"] = json!(diff);
                 event["artifacts"] = json!(artifacts);

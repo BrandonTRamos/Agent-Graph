@@ -199,17 +199,38 @@ pub(crate) fn inspect_tree(ws: &Workspace, finished: bool) -> Result<String> {
     Ok(out["stdout"].as_str().unwrap().trim().to_owned())
 }
 
-pub(crate) fn verify_artifacts(ws: &Workspace, evidence: &Value) -> Result<()> {
+// A digest per declared directory keeps output independent of file count.
+// Only the internal read-only probe reports digests. Never use command stdout.
+pub(crate) fn output_fingerprints(
+    ws: &Workspace,
+    roots: &[String],
+    complete: bool,
+) -> Result<Vec<String>> {
+    let config = json!({
+        "argv":["python3", "-I", "-S", "-B", "-c", include_str!("../workspace/outputs.py"),
+            json!([roots, complete]).to_string()],
+        "timeoutSeconds":60, "environment":git_env()
+    });
+    let guard = sandbox::verify_artifacts(ws, &config, false)?;
+    let out = supervise(guard, &config, |_| Ok(()))?;
+    ensure!(out["exitCode"] == 0 && out["stderr"] == "", "Cannot verify declared outputs");
+    let values: Vec<String> = serde_json::from_str(out["stdout"].as_str().unwrap())?;
+    ensure!(values.len() == roots.len() && values.iter().all(|v| {
+        v == "absent" || v.len() == 64 && v.bytes().all(|b| b.is_ascii_hexdigit())
+    }), "Invalid output fingerprint");
+    Ok(values)
+}
+
+pub(crate) fn verify_artifacts(ws: &Workspace, evidence: &Value) -> Result<bool> {
     let config = json!({
         "argv":["python3", "-I", "-S", "-B", "-c", include_str!("../workspace/artifacts.py"),
             evidence.to_string()],
         "timeoutSeconds":45, "environment":git_env()
     });
-    let guard = sandbox::verify_artifacts(ws, &config)?;
+    let guard = sandbox::verify_artifacts(ws, &config, true)?;
     let out = supervise(guard, &config, |_| Ok(()))?;
-    ensure!(out["exitCode"] == 0 && out["stdout"] == "verified\n" && out["stderr"] == "",
-        "Ignored files differ from verified build outputs");
-    Ok(())
+    ensure!(out["exitCode"] != 2, "Offline SDK export does not match");
+    Ok(out["exitCode"] == 0 && out["stdout"] == "verified\n" && out["stderr"] == "")
 }
 
 // Only a binary pack crosses this boundary. Git sees no authorization,

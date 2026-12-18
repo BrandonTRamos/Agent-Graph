@@ -799,3 +799,93 @@ async fn inspect_large_indexes_and_ignored_trees_without_losing_blockers() {
     assert_eq!(done["run"]["workspace"]["cleaned"], true, "{done}");
     assert!(!work.exists());
 }
+
+// Construct an interrupted installation in a new test state directory. There
+// is no Run snapshot to edit and the only data here belongs to this test.
+#[tokio::test]
+async fn startup_reconciles_both_sides_of_the_cleanup_commit_before_ready() {
+    use std::os::unix::fs::MetadataExt;
+    let state = TempDir::new().unwrap();
+    let root = state.path().join("agent-graph/workspaces");
+    fs::create_dir_all(&root).unwrap();
+    let db = rusqlite::Connection::open(state.path().join("agent-graph/state.sqlite")).unwrap();
+    db.execute_batch("CREATE TABLE workspace_cleanup(original TEXT PRIMARY KEY,
+        parked TEXT UNIQUE NOT NULL, device INTEGER NOT NULL, inode INTEGER NOT NULL,
+        committed INTEGER NOT NULL DEFAULT 0);").unwrap();
+    for committed in [false, true] {
+        let parked = root.join(format!(".cleanup-{committed}"));
+        let original = root.join(format!("run-{committed}"));
+        fs::create_dir(&parked).unwrap();
+        fs::write(parked.join("file"), "original").unwrap();
+        let meta = parked.metadata().unwrap();
+        db.execute("INSERT INTO workspace_cleanup VALUES(?,?,?,?,?)",
+            (original.to_str(), parked.to_str(), meta.dev() as i64, meta.ino() as i64, committed)).unwrap();
+    }
+    drop(db);
+    fs::create_dir(root.join("run-true")).unwrap();
+    fs::write(root.join("run-true/file"), "replacement").unwrap();
+    for _ in 0..2 {
+        let _service = launch(&state);
+        assert_eq!(fs::read_to_string(root.join("run-false/file")).unwrap(), "original");
+        assert_eq!(fs::read_to_string(root.join("run-true/file")).unwrap(), "replacement");
+        assert!(!root.join(".cleanup-false").exists());
+        assert!(!root.join(".cleanup-true").exists());
+    }
+}
+
+#[cfg(debug_assertions)]
+#[tokio::test]
+async fn legacy_session_expiry_requires_unique_ownership_and_an_old_enough_directory() {
+    use std::time::{SystemTime, UNIX_EPOCH};
+    for newer in [false, true] {
+        let state = TempDir::new().unwrap();
+        let sessions = state.path().join("agent-graph/sessions");
+        fs::create_dir_all(&sessions).unwrap();
+        // Pre-upgrade fixture with only the old event schema. Start and
+        // complete the actual Run through the local protocol below.
+        let db = rusqlite::Connection::open(state.path().join("agent-graph/state.sqlite")).unwrap();
+        db.execute_batch("CREATE TABLE events(seq INTEGER PRIMARY KEY, event TEXT NOT NULL);").unwrap();
+        let key = |n| format!("930eae6c-739e-4b64-9e46-44e10ff8a43{n}");
+        for n in 1..=4 {
+            fs::create_dir(sessions.join(key(n))).unwrap();
+        }
+        for (n, id) in [(1,1), (2,1), (3,1), (3,2), (4,1)] {
+            let mut event = json!({"kind":"sessionStarted","runId":id,"data":{"history":key(n)}});
+            match n {
+                1 => event["reviewerIndex"] = json!(0),
+                2 => event["branchId"] = json!("left"),
+                4 => event["kind"] = json!("agentResult"),
+                _ => (),
+            }
+            db.execute("INSERT INTO events(event) VALUES(?)", [event.to_string()]).unwrap();
+        }
+        drop(db);
+        let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_millis() as i64;
+        let finish = now + if newer { -86_400_000 } else { 86_400_000 };
+        let service = launch_at(&state, Some(finish - 60_000));
+        let repo = repo();
+        let p = register(&state, &repo).await;
+        let run = &request(&state, start(&p)).await["run"];
+        assert_eq!(run["id"], 1);
+        drop(service);
+        let service = launch_at(&state, Some(finish));
+        let frame = request(&state, json!({"op":"watch","after":0})).await;
+        assert_eq!(frame["runs"][0]["status"], "succeeded");
+        assert!(sessions.join(key(1)).exists());
+        drop(service);
+        let _restart = launch_at(&state, Some(finish + 7 * 86_400_000));
+        if !newer {
+            for _ in 0..100 {
+                if !sessions.join(key(1)).exists() && !sessions.join(key(2)).exists() { break; }
+                tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+            }
+            assert!(path(&run["workspace"]).is_dir());
+        } else {
+            let result = action(&state, run, "cleanWorkspace").await;
+            assert_eq!(result["run"]["workspace"]["cleaned"], true, "{result}");
+        }
+        for n in 1..=4 {
+            assert_eq!(sessions.join(key(n)).exists(), newer || n >= 3);
+        }
+    }
+}

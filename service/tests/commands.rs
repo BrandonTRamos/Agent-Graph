@@ -911,7 +911,7 @@ async fn sandbox_verifies_large_npm_trees_and_sweeps_only_after_merge() {
     assert!(original.len() > 256 * 1024);
     let inspect = json!({"op":"inspectWorkspace","id":run["id"]});
     let info = request(&f.state, inspect.clone()).await;
-    assert_eq!(info["generated"], true, "{info}");
+    assert_eq!(info["generated"], false, "unmerged copies skip hashing: {info}");
     assert!(info["blocked"].as_str().unwrap().contains("unmerged"));
     git(f.repo.path(), &["fetch", ws.to_str().unwrap(), "HEAD"]);
     git(f.repo.path(), &["merge", "--ff-only", "FETCH_HEAD"]);
@@ -923,6 +923,7 @@ async fn sandbox_verifies_large_npm_trees_and_sweeps_only_after_merge() {
     fs::remove_file(notes).unwrap();
     let info = request(&f.state, inspect).await;
     assert!(info["blocked"].is_null() && info["dirty"] == false, "{info}");
+    assert_eq!(info["generated"], true, "{info}");
     drop(f.service);
     let _restart = launch_configured(&f.state, None, true, |cmd| {
         cmd.env("AGENT_GRAPH_DEVELOPER_TOOLS", "sdk");
@@ -962,4 +963,203 @@ async fn failed_run_keeps_ignored_work_even_after_retention_expires() {
     assert!(request(&f.state, json!({"op":"cleanWorkspace","id":id})).await["error"].is_string());
     let ws = Path::new(run["workspace"]["path"].as_str().unwrap());
     assert_eq!(fs::read_to_string(ws.join("src/node_modules/draft")).unwrap(), "keep\n");
+}
+
+#[tokio::test]
+async fn declared_outputs_use_host_fingerprints_without_an_sdk() {
+    check_declared_outputs(false).await;
+    check_declared_outputs(true).await;
+}
+
+async fn check_declared_outputs(tamper: bool) {
+    let f = Fixture::new().await;
+    fs::write(f.repo.path().join(".gitignore"), "/out/\n.env\n").unwrap();
+    git(f.repo.path(), &["add", ".gitignore"]);
+    git(f.repo.path(), &["commit", "-m", "ignore build"]);
+    let mut first = step("mkdir ../out; echo original > ../out/result");
+    first["profile"] = json!("developer");
+    first["command"]["disposableOutputs"] = json!(["out"]);
+    let mut second = first.clone();
+    first["next"] = json!([{"to":"again"}]);
+    second["id"] = json!("again");
+    second["command"]["argv"][2] = json!("echo final > ../out/result; git commit --allow-empty -m verified");
+    f.run(json!([first, second])).await;
+    let run = f.done().await;
+    assert_eq!(run["status"], "succeeded", "{run}");
+    assert_eq!(run["workspace"]["outputManifest"]["out"].as_str().unwrap().len(), 64);
+    let ws = Path::new(run["workspace"]["path"].as_str().unwrap());
+    git(f.repo.path(), &["fetch", ws.to_str().unwrap(), "HEAD"]);
+    git(f.repo.path(), &["merge", "--ff-only", "FETCH_HEAD"]);
+    let info = request(&f.state, json!({"op":"inspectWorkspace","id":run["id"]})).await;
+    assert_eq!(info["generated"], true, "{info}");
+    if tamper {
+        fs::write(ws.join("out/result"), "draft\n").unwrap();
+    }
+    drop(f.service);
+    let _restart = launch(&f.state);
+    if !tamper {
+        let mut watch = connect(&f.state, json!({"op":"watch","after":0})).await;
+        while receive(&mut watch).await["runs"][0]["workspace"]["cleaned"] != true {}
+        assert!(!ws.exists());
+        return;
+    }
+    let blocked = request(&f.state, json!({"op":"cleanWorkspace","id":run["id"]})).await;
+    assert!(blocked["error"].as_str().unwrap().contains("Ignored"), "{blocked}");
+    assert_eq!(fs::read_to_string(ws.join("out/result")).unwrap(), "draft\n");
+}
+
+#[tokio::test]
+async fn declared_output_does_not_adopt_a_preexisting_ignored_directory() {
+    let f = Fixture::new().await;
+    let mut first = step("echo out/ > .gitignore; git add .gitignore; git commit -m ignore; mkdir out; echo keep > out/draft");
+    first["profile"] = json!("developer");
+    let mut second = first.clone();
+    first["next"] = json!([{"to":"build"}]);
+    second["id"] = json!("build");
+    second["command"]["argv"][2] = json!("echo generated > out/result");
+    second["command"]["disposableOutputs"] = json!(["src/out"]);
+    f.run(json!([first, second])).await;
+    let run = f.done().await;
+    assert_eq!(run["status"], "succeeded", "{run}");
+    let ws = Path::new(run["workspace"]["path"].as_str().unwrap());
+    git(f.repo.path(), &["fetch", ws.to_str().unwrap(), "HEAD"]);
+    git(f.repo.path(), &["merge", "--ff-only", "FETCH_HEAD"]);
+    let blocked = request(&f.state, json!({"op":"cleanWorkspace","id":run["id"]})).await;
+    assert!(blocked["error"].is_string(), "{blocked}");
+    assert_eq!(fs::read_to_string(ws.join("src/out/draft")).unwrap(), "keep\n");
+}
+
+#[cfg(debug_assertions)]
+#[tokio::test]
+async fn legacy_delivery_uses_recorded_tool_and_build_intervals_and_reclaims_after_merge() {
+    use std::os::unix::fs::PermissionsExt;
+    let mut f = Fixture::new().await;
+    drop(f.service);
+    let sdk = f.state.path().join("agent-graph/developer-sdk");
+    fs::create_dir_all(sdk.join("bin")).unwrap();
+    fs::set_permissions(&sdk, fs::Permissions::from_mode(0o700)).unwrap();
+    fs::create_dir(sdk.join("agent-graph-npm")).unwrap();
+    // Run the frozen shell program and a real scripted agent tool. Only the
+    // offline npm executable is a fixture. No test inserts execution evidence.
+    let npm = sdk.join("bin/npm");
+    fs::write(&npm, r#"#!/usr/bin/python3
+from datetime import datetime, timezone
+from pathlib import Path
+import sys
+if 'ci' in sys.argv:
+    cache = Path('target/npm-cache')
+    logs = cache / '_logs'
+    logs.mkdir(parents=True, exist_ok=True)
+    stamp = datetime.now(timezone.utc).strftime('%Y-%m-%dT%H_%M_%S_%f')[:-3]
+    args = ' '.join('"' + part + '"' for arg in sys.argv[1:] for part in arg.split('=', 1))
+    (logs / (stamp + 'Z-debug-0.log')).write_text('0 verbose cli /sdk/bin/npm\n1 info using npm@11\n7 verbose title npm ci\n8 verbose argv ' + args + '\n')
+    (cache / '_update-notifier-last-checked').touch()
+else:
+    dist = Path('desktop/dist')
+    (dist / 'assets').mkdir(parents=True)
+    (dist / 'index.html').write_text('index.html')
+    (dist / 'assets/index-01234567.js').write_text('x' * 1000)
+    print('dist/index.html 0.01 kB\ndist/assets/index-01234567.js 1.00 kB')
+"#).unwrap();
+    fs::set_permissions(&npm, fs::Permissions::from_mode(0o755)).unwrap();
+    f.service = launch_configured(&f.state, None, true, |cmd| {
+        cmd.env_clear().env("PATH", "/usr/bin:/bin")
+            .env("AGENT_GRAPH_TEST_PROVIDER", "1")
+            .env("AGENT_GRAPH_DEVELOPER_TOOLS", "sdk,python3");
+    });
+    fs::write(f.repo.path().join(".gitignore"), "/target/\ndesktop/dist/\n").unwrap();
+    git(f.repo.path(), &["add", ".gitignore"]);
+    git(f.repo.path(), &["commit", "-m", "ignore outputs"]);
+    let base = git(f.repo.path(), &["rev-parse", "HEAD"]);
+    let mut commit = step(r#"git commit --allow-empty -qm tested; printf %s "$(git rev-parse HEAD)""#);
+    commit["profile"] = json!("developer");
+    commit["next"] = json!([{"to":"install"}]);
+    let install = json!({"id":"install","profile":"developer",
+        "agent":{"provider":"scripted","model":"fixture","effort":"high"},
+        "prompt":r#"shell: npm --prefix desktop ci --offline --ignore-scripts --cache="$PWD/target/npm-cache" --no-fund --no-audit"#,
+        "outputs":{"type":"object","properties":{"answer":{"type":"string"}},"required":["answer"],"additionalProperties":false},
+        "next":[{"to":"build"}]});
+    let shipped: Value = serde_json::from_str(include_str!(
+        "../../.agent-graph/workflows/implement-feature.workflow.json"
+    )).unwrap();
+    let mut build = step("");
+    build["id"] = json!("build");
+    build["profile"] = json!("developer");
+    build["command"] = shipped["steps"][3]["loop"]["steps"][2]["command"].clone();
+    build["command"].as_object_mut().unwrap().remove("disposableOutputs");
+    build["command"]["environment"] = json!({"AG_BASE":base,"AG_PREVIOUS":"0000000000000000000000000000000000000000",
+        "AG_HEAD":"{{ steps.check.outputs.stdout }}"});
+    f.run(json!([commit, install, build])).await;
+    let run = f.done().await;
+    assert_eq!(run["status"], "succeeded", "{run}");
+    let ws = Path::new(run["workspace"]["path"].as_str().unwrap());
+    assert_eq!(fs::read_dir(ws.join("target/npm-cache/_logs")).unwrap().count(), 2);
+    assert!(ws.join("target/npm-cache/_update-notifier-last-checked").is_file());
+    git(f.repo.path(), &["fetch", ws.to_str().unwrap(), "HEAD"]);
+    git(f.repo.path(), &["merge", "--ff-only", "FETCH_HEAD"]);
+    let inspect = json!({"op":"inspectWorkspace","id":run["id"]});
+    let extra = ws.join("desktop/dist/notes");
+    fs::write(&extra, "keep").unwrap();
+    let info = request(&f.state, inspect.clone()).await;
+    assert!(info["blocked"].as_str().unwrap().contains("Ignored"), "{info}");
+    fs::remove_file(extra).unwrap();
+    let info = request(&f.state, inspect).await;
+    assert_eq!(info["generated"], true, "{info}");
+    drop(f.service);
+    let _restart = launch_configured(&f.state, None, true, |cmd| {
+        cmd.env("AGENT_GRAPH_DEVELOPER_TOOLS", "sdk");
+    });
+    let mut watch = connect(&f.state, json!({"op":"watch","after":0})).await;
+    while receive(&mut watch).await["runs"][0]["workspace"]["cleaned"] != true {}
+    assert!(!ws.exists());
+}
+
+#[cfg(debug_assertions)]
+#[tokio::test]
+async fn sdk_matches_cannot_override_failed_cancelled_or_recovered_retention() {
+    for case in ["failed", "cancelled", "recovered", "succeeded"] {
+        let f = Fixture::with_tools("sdk").await;
+        let sdk = f.state.path().join("agent-graph/developer-sdk");
+        assert!(std::process::Command::new("python3")
+            .arg(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/workspace_artifacts.py"))
+            .arg(&sdk).arg("10").current_dir(f.repo.path()).status().unwrap().success());
+        let mut command = step(match case {
+            "cancelled" => "sleep 5",
+            "failed" => "exit 1",
+            _ => "true",
+        });
+        command["profile"] = json!("developer");
+        let started = f.run(json!([command])).await;
+        let id = &started["id"];
+        if case == "cancelled" {
+            request(&f.state, json!({"op":"cancel","id":id})).await;
+        }
+        let run = f.done().await;
+        if case == "recovered" {
+            assert_eq!(run["status"], "succeeded");
+            let recovered = request(&f.state, json!({"op":"recoverWorkspace","id":id})).await;
+            assert_eq!(recovered["run"]["workspace"]["recovered"], true);
+        } else {
+            assert_eq!(run["status"], case, "{run}");
+        }
+        let ws = Path::new(run["workspace"]["path"].as_str().unwrap());
+        for dir in ["desktop/node_modules", "target"] {
+            assert!(std::process::Command::new("cp").arg("-R")
+                .arg(f.repo.path().join(dir)).arg(ws.join(dir)).status().unwrap().success());
+        }
+        let expired = run["finishedAt"].as_i64().unwrap() + 8 * 86_400_000;
+        drop(f.service);
+        let _restart = launch_configured(&f.state, Some(expired), true, |cmd| {
+            cmd.env("AGENT_GRAPH_DEVELOPER_TOOLS", "sdk");
+        });
+        let info = request(&f.state, json!({"op":"inspectWorkspace","id":id})).await;
+        assert_eq!(info["generated"], case == "succeeded", "{case} {info}");
+        let result = request(&f.state, json!({"op":"cleanWorkspace","id":id})).await;
+        if case == "succeeded" {
+            assert_eq!(result["run"]["workspace"]["cleaned"], true, "{result}");
+        } else {
+            assert!(result["error"].as_str().unwrap().contains("Ignored"), "{case} {result}");
+            assert!(ws.join("desktop/node_modules/fixture").is_dir());
+        }
+    }
 }

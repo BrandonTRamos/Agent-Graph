@@ -257,6 +257,8 @@ impl Service {
             | Operation::Resume { id }
             | Operation::Retry { id }
             | Operation::Cancel { id } => {
+                let workspace = matches!(op, Operation::Retry { .. }).then(|| self.workspace_lock(id));
+                let _workspace = workspace.as_ref().map(|lock| lock.lock().unwrap());
                 let _admission =
                     matches!(op, Operation::Retry { .. }).then(|| self.admission.lock().unwrap());
                 let mut store = self.store.lock().unwrap();
