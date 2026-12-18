@@ -597,3 +597,128 @@ async fn a_call_to_another_workflow_is_rejected_with_the_step_named() {
         assert_eq!(reply["error"], expected, "{reply}");
     }
 }
+
+// Combined scenarios carried over from called Workflows to Loop bodies.
+fn returning(steps: Value, result: &str) -> Value {
+    let mut def = looped(steps);
+    def["outputs"] = record();
+    def["result"] = json!({ "n": result });
+    def
+}
+
+#[tokio::test]
+async fn resuming_parallel_work_in_a_loop_body_admits_ready_paths_while_a_peer_still_runs() {
+    let state = TempDir::new().unwrap();
+    let service = launch_at(&state, Some(0));
+    let wait = |seconds: u64| json!([{"id":"wait","outputs":record(),"result":{"n":1},"waitSeconds":seconds}]);
+    let outputs = json!({"type":"object","properties":{"results":{"type":"array","items":{
+        "type":"object","properties":{"id":{"type":"string"},"outputs":{"type":"object"}},"required":["id","outputs"]
+    }}},"required":["results"]});
+    let def = looped(json!([
+        {"id":"pass","loop":{"maxIterations":1,"steps":[
+            {"id":"fan","outputs":outputs,"parallel":{"concurrency":2,"branches":[
+                {"id":"long","steps":wait(5)},{"id":"short","steps":wait(1)},{"id":"third","steps":wait(2)}
+            ]},"next":[{"to":"work"}]},
+            {"id":"work","result":{"n":"{{ inputs.n }}"},"outputs":record()}
+        ]}}
+    ]));
+    let run = run_looped(&state, &def).await;
+    let id = &run["id"];
+    request(&state, json!({"op":"pause","id":id})).await;
+    drop(service);
+    let _service = launch_at(&state, Some(1000));
+    let reply = request(&state, json!({"op":"resume","id":id})).await;
+    let pass = &step(&reply["run"], "pass")["iterations"][0];
+    let branches = &step(pass, "fan")["parallel"]["branches"];
+    assert_eq!(branches[0]["status"], "running", "{reply}");
+    assert_eq!(branches[1]["status"], "succeeded");
+    assert_eq!(branches[2]["status"], "running");
+}
+
+#[tokio::test]
+async fn a_body_result_uses_its_typed_fallback_when_the_pass_skips_the_step() {
+    let state = TempDir::new().unwrap();
+    let _service = launch(&state);
+    let def = |fallback: &str| {
+        returning(
+            json!([
+                {"id":"pass","loop":{"maxIterations":1,"steps":[
+                    {"id":"work","result":{"n":"{{ inputs.n }}"},"outputs":record(),
+                     "next":[{"to":"review","when":{"ref":"inputs.n","equals":1}}]},
+                    {"id":"review","outputs":record(),"result":{"n":2}}
+                ]},"next":[{"to":"report"}]},
+                {"id":"report","outputs":record(),"result":{"n":format!("{{{{ steps.review.outputs.n{fallback} }}}}")}}
+            ]),
+            "{{ steps.report.outputs.n }}",
+        )
+    };
+    let run = run_looped(&state, &def(" ?? 0")).await;
+    assert_eq!(run["status"], "succeeded", "{run}");
+    assert_eq!(run["outputs"]["n"], 0, "{run}");
+    // Without a fallback, or with one of the wrong type, the reference to a
+    // body Step the pass can skip is rejected before the Run starts.
+    for (fallback, expected) in [
+        ("", "steps.review.outputs.n may be missing"),
+        (" ?? \"zero\"", "Incompatible fallback"),
+    ] {
+        write(&state, LOOPED, &def(fallback));
+        let reply = request(
+            &state,
+            json!({"op":"startWorkflow","source":{"file":LOOPED},"inputs":{"n":7}}),
+        )
+        .await;
+        let error = reply["error"].as_str().unwrap_or_default();
+        assert!(error.contains(expected), "{fallback}: {reply}");
+    }
+}
+
+#[tokio::test]
+async fn a_body_override_can_choose_local_data_but_cannot_change_the_gate_or_return_value() {
+    let state = TempDir::new().unwrap();
+    let service = launch_at(&state, Some(1000));
+    let def = |result: &str| {
+        returning(
+            json!([
+                {"id":"pass","loop":{"maxIterations":1,"steps":[
+                    {"id":"choose","waitSeconds":2,"outputs":record(),"result":{"n":1},
+                     "next":[{"to":"left","when":{"ref":"steps.choose.outputs.n","equals":1}},{"to":"right"}]},
+                    {"id":"left","outputs":record(),"result":{"n":1},"next":[{"to":"work"}]},
+                    {"id":"right","outputs":record(),"result":{"n":"{{ steps.choose.outputs.n }}"},"next":[{"to":"work"}]},
+                    {"id":"work","approval":"Verify independently","outputs":record(),"result":{"n":"{{ inputs.n }}"}}
+                ]}}
+            ]),
+            result,
+        )
+    };
+    let path = |iteration: i64| json!([{"file":LOOPED,"iteration":iteration,"stepId":"choose","attempt":1}]);
+    let change = |id: &Value, iteration: i64| {
+        json!({"op":"overrideStep","id":id,"stepId":"choose","attempt":1,"reason":"Use alternate display",
+            "branch":"right","outputs":{"n":8},"callPath":path(iteration)})
+    };
+    // The return value reads a Step the override would reach.
+    let run = run_looped(&state, &def("{{ steps.right.outputs.n ?? 0 }}")).await;
+    request(&state, json!({"op":"pause","id":run["id"]})).await;
+    let refused = request(&state, change(&run["id"], 1)).await;
+    let error = refused["error"].as_str().unwrap_or_default();
+    assert!(error.contains("protected or external Step"), "{refused}");
+    request(&state, json!({"op":"cancel","id":run["id"]})).await;
+
+    let run = run_looped(&state, &def("{{ steps.work.outputs.n }}")).await;
+    let id = &run["id"];
+    request(&state, json!({"op":"pause","id":id})).await;
+    // A stale call path is refused.
+    let stale = request(&state, change(id, 2)).await;
+    assert!(stale["error"].is_string(), "{stale}");
+    let adjusted = request(&state, change(id, 1)).await;
+    assert_eq!(adjusted["run"]["status"], "paused", "{adjusted}");
+    drop(service);
+    let _service = launch_at(&state, Some(5000));
+    let reply = request(&state, json!({"op":"resume","id":id})).await;
+    let gate = &reply["run"];
+    assert_eq!(gate["authorization"]["pending"]["kind"], "gate", "{reply}");
+    let pass = &step(gate, "pass")["iterations"][0];
+    assert_eq!(outputs(pass, "right")["n"], 8);
+    let finished = approve(&state, gate).await;
+    assert_eq!(finished["status"], "succeeded", "{finished}");
+    assert_eq!(finished["outputs"]["n"], 7);
+}
