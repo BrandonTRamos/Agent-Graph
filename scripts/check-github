@@ -30,6 +30,9 @@ def report(output, status):
         if result == "FAILED":
             block = output.partition(f"---- {name} stdout ----")[2].lstrip().split("\n\n")[0]
             location = re.search(r"service/tests/github\.rs:\d+:\d+", block)
+            case = re.search(r'Linux Some\("(SUCCESS|SKIPPED|CANCELLED|FAILURE)"\)', block)
+            if case:
+                line += f" ({case[1]})"
             if location:
                 line += f" at {location[0]}"
             values = re.findall(
@@ -53,6 +56,8 @@ def main():
     revision = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
     lines = [f"GitHub delivery at {revision}"]
     if subprocess.check_output(["git", "status", "--porcelain"]):
+        if os.environ.get("GITHUB_ACTIONS") == "true":
+            sys.exit("CI checkout contains changes outside the tested revision")
         lines.append("Working tree contains local changes")
     head = os.environ.get("PR_HEAD")
     if head:
