@@ -43,7 +43,7 @@ The baseline at `d8e8927` had 282 service integration cases. Hosted Linux select
 | canvas | 1 | 300 | scripts/canvas_interactions.mjs, Firefox Marionette with private profile and loopback preview. |
 | installed | 1 | 900 | scripts/smoke.sh, staged release binaries, test client, WebKitWebDriver, Xvfb, private bus, installed service and scripted Watch. |
 | visual | 6 | 180 | [Installed WebKitGTK comparisons](visual-tests.md), one ordered session with independently pinned PNGs, DOM checks and retained failure crops. |
-| benchmark | 1 | 300 | scripts/smoke.sh --benchmark, same installation plus stable process counters and exclusive measurement time. |
+| benchmark | 1 | 300 | [Installed benchmark](desktop-benchmark.md), with exclusive measurement time and verification of raw counters, workload and budgets. |
 
 Limits are ceilings per invocation, including discovery. An outer Command may stop sooner. The SDK and installed suites require a proven isolated environment before Workflow execution. Run SDK tests serially. Keep the two delivery SDK exercises outside their own recursive verification path. Never supply Host accounts or fall back to Full access. The local runner supplies no containment for untrusted code. It bounds each process to 4 MiB combined output, kills the process group on timeout or interruption, and removes per-group scratch. The Host owns detached-process cleanup, network isolation, SDK integrity and disposal of candidate build outputs.
 
