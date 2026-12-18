@@ -84,6 +84,8 @@ test("strict desktop check identifies the checkout and saves positive evidence o
   assert.ok(result.output.includes(revision));
   assert.match(result.output, /clean/);
   assert.match(result.report, /PASS TypeScript.*1 file/);
+  assert.match(result.report, /PASS ESLint \(1 file/);
+  assert.match(result.report, /PASS Prettier \([1-9]\d* files/);
   const passes = result.output.match(/^PASS /gm).length;
   assert.ok(result.output.includes(`\n${passes}/${passes} checks passed\n`));
   assert.equal(git("status", "--porcelain"), "");

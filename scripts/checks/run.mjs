@@ -1,4 +1,4 @@
-import { eslint } from "./desktop.mjs";
+import { eslint, prettier } from "./desktop.mjs";
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { realpathSync, writeFileSync } from "node:fs";
@@ -23,6 +23,7 @@ function checkout() {
 const checks = [
   ["TypeScript", typescript, "Install locked dependencies with npm --prefix desktop ci."],
   ["ESLint", eslint, "Restore desktop/eslint.config.mjs and run npm --prefix desktop ci."],
+  ["Prettier", prettier, "Install locked dependencies with npm --prefix desktop ci."],
 ];
 const lines = [];
 let passed = 0;

@@ -522,12 +522,14 @@ export function WorkspacePanel({
                       ? "File status unknown"
                       : info.dirty
                         ? "Uncommitted changes"
-                        : "Clean files"} ·{" "}
+                        : "Clean files"}{" "}
+                    ·{" "}
                   </>
                 )}
-                {info.inspectionError && info.inspectionError !== info.blocked && (
-                  <>{info.inspectionError} · </>
-                )}
+                {info.inspectionError &&
+                  info.inspectionError !== info.blocked && (
+                    <>{info.inspectionError} · </>
+                  )}
                 {info.blocked ?? "Eligible for cleanup"}
               </p>
             )}

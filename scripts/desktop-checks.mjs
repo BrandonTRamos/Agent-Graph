@@ -80,4 +80,29 @@ export function Example({ title }: { title: string }) {
     effect + "  }, []);\n  return null;\n}\n",
     effect + "  }, [title]);\n  return null;\n}\n",
   );
+  check(
+    "formatting drift is reported without fixing the file",
+    "Prettier",
+    /format/i,
+    "export const title='Desktop';\n",
+    'export const title = "Desktop";\n',
+  );
+
+  test("Prettier syntax errors keep exit 2 without exposing file content or unsafe paths", (t) => {
+    const { path, run, write } = project(t);
+    const file = "desktop/src/unsafe\n::error::private-token.css";
+    const bad = ".private-token { color: red;\n";
+    write(file, bad);
+    const result = run();
+    assert.equal(result.status, 2, result.output);
+    assert.match(result.output, /FAIL Prettier/);
+    assert.match(result.report, /\[source\]:1:1 Prettier.*syntax/);
+    assert.doesNotMatch(
+      result.report + result.output,
+      /private-token|::error::/,
+    );
+    assert.equal(readFileSync(path(file), "utf8"), bad);
+    write(file, ".private-token {\n  color: red;\n}\n");
+    assert.equal(run().status, 0);
+  });
 }
