@@ -34,6 +34,7 @@ import {
   overlay,
   passEvents,
   runDefinition,
+  shownPasses,
   statusOf,
   type LoopRun,
   type Passes as Chosen,
@@ -172,8 +173,17 @@ function Scope({
   );
   const focus = cursor ?? destination?.event;
   const initialFocus = focus && cardFor(focus, cards, loops);
-  const [passes, choosePasses] = useState<Chosen>(
-    () => initialFocus?.passes ?? {},
+  // The passes a reader chose while watching Live. Replay never changes
+  // them: it derives its own from the event it stands on at every seek,
+  // and a pass picked in Replay lasts only until the next seek.
+  const [livePasses, choosePasses] = useState<Chosen>(() =>
+    !cursor && destination?.event ? (initialFocus?.passes ?? {}) : {},
+  );
+  const [picked, pick] = useState<{ seq: number; passes: Chosen }>();
+  const passes = useMemo(
+    () => shownPasses(livePasses, cursor, picked),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [livePasses, cursor?.seq, picked],
   );
   const view = useMemo(
     () => overlay(picture, definition, root, events, passes, synthetic),
@@ -210,7 +220,8 @@ function Scope({
     const target = focus && cardFor(focus, cards, loops);
     if (target && (cursor || last.destination !== destination)) {
       select(target.key);
-      choosePasses((chosen) => ({ ...chosen, ...target.passes }));
+      // A notification opens Live on its pass; Replay derives its own.
+      if (!cursor) choosePasses((chosen) => ({ ...chosen, ...target.passes }));
     } else if (destination?.step && last.destination !== destination)
       select(destination.step);
   }
@@ -316,10 +327,22 @@ function Scope({
       }
       branch={t.card?.branch}
       loop={t.loop ? view.loops[t.loop] : undefined}
-      held={view.cards[t.key]?.status === "paused"}
-      choosePass={(pass) =>
-        choosePasses((chosen) => ({ ...chosen, [t.id]: pass }))
-      }
+      status={view.cards[t.key]?.status}
+      choosePass={(pass) => {
+        // No pass follows the latest.
+        const change = (chosen: Chosen) => {
+          const next = { ...chosen };
+          if (pass === undefined) delete next[t.id];
+          else next[t.id] = pass;
+          return next;
+        };
+        if (cursor)
+          pick((before) => ({
+            seq: cursor.seq,
+            passes: change(before?.seq === cursor.seq ? before.passes : {}),
+          }));
+        else choosePasses(change);
+      }}
       focus={anchor(t.place.path, t.id)}
       {...extra}
     />
@@ -596,9 +619,9 @@ interface PanelProps {
   branch?: string;
   // A Loop tag shows the passes and picks the one the cards draw.
   loop?: LoopRun;
-  // The card waits on the Run's pause: a Loop limit or an approval.
-  held?: boolean;
-  choosePass: (pass: number) => void;
+  // The selected card's own state, as the picture draws it.
+  status?: string;
+  choosePass: (pass?: number) => void;
   focus?: Activity;
   replay: boolean;
   split?: () => void;
@@ -619,7 +642,7 @@ function Panel({
   onReviewer,
   branch: path,
   loop,
-  held,
+  status,
   choosePass,
   focus,
   replay,
@@ -728,9 +751,9 @@ function Panel({
           <h1 className="copy">{title}</h1>
           <Status
             value={
-              loop?.paused || held
+              loop?.paused
                 ? "paused"
-                : (attempt?.status ?? statusOf(scope, step))
+                : (status ?? attempt?.status ?? statusOf(scope, step))
             }
           />
           {split && (

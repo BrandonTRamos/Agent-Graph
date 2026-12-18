@@ -3,6 +3,7 @@
 // definition always produces the same cards, edges, tags and coordinates.
 // Sizes, gaps and curves follow docs/design/workflow-editor.html.
 import type { Definition, Route, Step } from "../editor/definition";
+import { redact } from "../evidence.ts";
 
 export interface Point {
   x: number;
@@ -66,6 +67,12 @@ export interface Edge {
   to: string;
   // The Step whose route or order this edge draws.
   step: string;
+  // The Loops around the Steps this edge joins: the pass it belongs to.
+  loops: string[];
+  // A route between Steps names the Step it enters, or for a return the
+  // Loop it asks for another pass. Lines inside a Step and from the start
+  // pill have none.
+  route?: string;
   // A limit edge leaves a Loop's rail for its fallback after the last pass.
   kind: "plain" | "fork" | "good" | "return" | "limit";
   path: string;
@@ -268,8 +275,12 @@ function githubSubtitle(github: NonNullable<Step["github"]>) {
   return "GitHub";
 }
 
-function strategyName(strategy: string) {
-  return strategy ? words(strategy) : "Review";
+// A strategy or reviewer list given by `{{ … }}` is chosen when the Run
+// starts: the card says so instead of showing the braces.
+function strategyName(strategy: unknown) {
+  return typeof strategy === "string" && strategy && !reference(strategy)
+    ? words(strategy)
+    : "Review";
 }
 
 function plural(count: number, one: string) {
@@ -298,13 +309,14 @@ export function iconOf(step: Step): Icon {
 export function subtitleOf(step: Step): string {
   if (step.review) {
     const reviewers = step.review.reviewers;
-    return (
-      strategyName(step.review.strategy) +
-      " · " +
-      (Array.isArray(reviewers)
-        ? plural(reviewers.length, "input")
-        : (reference(String(reviewers)) ?? "inputs"))
-    );
+    const strategy = strategyName(step.review.strategy);
+    if (Array.isArray(reviewers))
+      return strategy + " · " + plural(reviewers.length, "input");
+    if (typeof reviewers === "string" && reference(reviewers))
+      return strategy === "Review"
+        ? "Reviewers from input"
+        : strategy + " · Reviewers from input";
+    return strategy;
   }
   if (step.agent) {
     const name = providerName(step.agent.provider);
@@ -608,6 +620,9 @@ interface Item {
 
 interface Plan {
   card: Card;
+  // The Step that routes back: the card's own, or the Loop or Review
+  // around it.
+  step: string;
   lane: boolean;
   // Where the line drops to the lane, right of the anchor.
   x: number;
@@ -677,7 +692,7 @@ export function flowLabel(hops: Hop[]): { text: string; tone: Label["tone"] } {
     }
   }
   if (failures.length) texts.push("On " + failures.join(" or "));
-  const text = texts.join(" or ");
+  const text = redact(texts.join(" or "));
   return {
     text,
     tone:
@@ -850,6 +865,9 @@ function build(definition: Definition, widths: Widths, wide: Set<string>) {
       height: CARD_HEIGHT,
       ...fields,
     };
+    // No card shows a credential, in the editor or a Run.
+    made.title = redact(made.title);
+    made.subtitle = redact(made.subtitle);
     const need = neededWidth(made);
     if (crowded) sibling = Math.max(sibling, need);
     else single = Math.max(single, need);
@@ -859,7 +877,13 @@ function build(definition: Definition, widths: Widths, wide: Set<string>) {
   };
 
   // Lines between cards, drawn once every card has its place.
-  const internal: { from: Card; to: Card; step: string; fork: boolean }[] = [];
+  const internal: {
+    from: Card;
+    to: Card;
+    step: string;
+    loops: string[];
+    fork: boolean;
+  }[] = [];
   const lines: (() => void)[] = [];
   const returns: (() => void)[] = [];
   const tagged: (() => void)[] = [];
@@ -934,7 +958,13 @@ function build(definition: Definition, widths: Widths, wide: Set<string>) {
       );
       const gap = n > 1 ? FORK_GAP : ROW_GAP;
       for (const c of row)
-        internal.push({ from: c, to: decision, step: step.id, fork: n > 1 });
+        internal.push({
+          from: c,
+          to: decision,
+          step: step.id,
+          loops: within,
+          fork: n > 1,
+        });
       return {
         left: Math.min(-decision.width / 2, offset(0, n) - row[0].width / 2),
         right: Math.max(
@@ -1005,6 +1035,7 @@ function build(definition: Definition, widths: Widths, wide: Set<string>) {
             from: j ? lane[j - 1] : header,
             to: c,
             step: step.id,
+            loops: within,
             fork: !j && n > 1,
           });
           left = Math.min(left, offset(k, n) - c.width / 2);
@@ -1051,8 +1082,9 @@ function build(definition: Definition, widths: Widths, wide: Set<string>) {
 
   function loop(step: Step, within: string[], crowded: boolean): Block {
     const body = list(step.loop!.steps ?? [], [...within, step.id], crowded);
-    const text =
-      (step.name || step.id) + " · " + (step.loop!.maxIterations ?? 5) + "×";
+    const text = redact(
+      (step.name || step.id) + " · " + (step.loop!.maxIterations ?? 5) + "×",
+    );
     const width = tagWidth(text);
     const rail = body.right + RAIL_GAP;
     const entry = () =>
@@ -1078,13 +1110,15 @@ function build(definition: Definition, widths: Widths, wide: Set<string>) {
       const top = entry();
       const x = absRail();
       top.side = true;
-      const add = (s: Card, path: Path) => {
+      const add = (s: Card, from: string, path: Path) => {
         s.side = true;
         edges.push({
           id: s.id + ">" + step.id + ":return",
           from: s.id,
           to: top.id,
-          step: s.step,
+          step: from,
+          loops: [...within, step.id],
+          route: step.id,
           kind: "return",
           path: path.d,
           points: path.points,
@@ -1094,6 +1128,7 @@ function build(definition: Definition, widths: Widths, wide: Set<string>) {
         // Only the first card asks for another pass: a small loop on its side.
         add(
           top,
+          body.plans[0].step,
           new Path().move(right(top), cy(top) + 9).corners(
             [
               { x, y: cy(top) + 9 },
@@ -1117,7 +1152,7 @@ function build(definition: Definition, widths: Widths, wide: Set<string>) {
             8,
           );
           path.corners([{ x, y: join.y - 14 }]);
-          add(s, path);
+          add(s, join.plan.step, path);
           continue;
         }
         const route: Point[] = join.plan.lane
@@ -1142,7 +1177,7 @@ function build(definition: Definition, widths: Widths, wide: Set<string>) {
           // Another return draws this lane: join it.
           route.push({ x: join.drop + 14, y: join.y });
         else route.push({ x, y: join.y }, { x, y: join.y - 14 });
-        add(s, path.corners(route, join.plan.lane ? 10 : 14));
+        add(s, join.plan.step, path.corners(route, join.plan.lane ? 10 : 14));
       }
     });
     tagged.push(() => {
@@ -1506,14 +1541,26 @@ function build(definition: Definition, widths: Widths, wide: Set<string>) {
               bottom(c) + 4 > y0,
           );
         if (!blocked(right(s), rail, y - 2, y + 2)) {
-          plans.push({ card: s, lane: false, x: rail, layer: l });
+          plans.push({
+            card: s,
+            step: steps[i].id,
+            lane: false,
+            x: rail,
+            layer: l,
+          });
           continue;
         }
         const drop = right(s) + SIBLING_GAP / 2;
         const clear =
           !blocked(right(s), drop, y - 2, y + 2) &&
           !blocked(drop, drop, y, heights[l] + LANE_GAP);
-        plans.push({ card: s, lane: true, x: clear ? drop : NaN, layer: l });
+        plans.push({
+          card: s,
+          step: steps[i].id,
+          lane: true,
+          x: clear ? drop : NaN,
+          layer: l,
+        });
         lane[l] = true;
       }
     }
@@ -1717,6 +1764,8 @@ function build(definition: Definition, widths: Widths, wide: Set<string>) {
               from: card?.id ?? blocks[f.from].railCard!().id,
               to: target.id,
               step: steps[f.from].id,
+              loops: within,
+              route: steps[f.to].id,
               kind: f.limit
                 ? "limit"
                 : tone === "good" && text
@@ -1782,6 +1831,7 @@ function build(definition: Definition, widths: Widths, wide: Set<string>) {
       from: start.id,
       to: target.id,
       step: "",
+      loops: [],
       kind: "plain",
       path: path.d,
       points: path.points,
@@ -1801,6 +1851,7 @@ function build(definition: Definition, widths: Widths, wide: Set<string>) {
       from: link.from.id,
       to: link.to.id,
       step: link.step,
+      loops: link.loops,
       kind: "plain",
       path: path.d,
       points: path.points,

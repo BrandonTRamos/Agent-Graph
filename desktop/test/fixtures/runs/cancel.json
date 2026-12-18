@@ -1,0 +1,203 @@
+{
+ "run": {
+  "coordinator": "pop-os",
+  "finishedAt": 1000,
+  "id": 1,
+  "remainingEffects": [],
+  "seconds": 0,
+  "snapshot": {
+   "definition": {
+    "inputs": {
+     "properties": {
+      "n": {
+       "type": "integer"
+      }
+     },
+     "required": [
+      "n"
+     ],
+     "type": "object"
+    },
+    "name": "Looped",
+    "steps": [
+     {
+      "id": "pass",
+      "loop": {
+       "maxIterations": 1,
+       "steps": [
+        {
+         "id": "mark",
+         "next": [
+          {
+           "to": "hold"
+          }
+         ],
+         "outputs": {
+          "properties": {
+           "n": {
+            "type": "integer"
+           }
+          },
+          "required": [
+           "n"
+          ],
+          "type": "object"
+         },
+         "result": {
+          "n": "{{ loop.index }}"
+         }
+        },
+        {
+         "id": "hold",
+         "outputs": {
+          "properties": {},
+          "type": "object"
+         },
+         "result": {},
+         "waitSeconds": 60
+        }
+       ]
+      }
+     }
+    ],
+    "version": 1
+   },
+   "inputs": {
+    "n": 7
+   },
+   "source": {
+    "file": "looped.workflow.json",
+    "project": null
+   }
+  },
+  "startedAt": 1000,
+  "status": "cancelled",
+  "steps": [
+   {
+    "attempts": [
+     {
+      "finishedAt": 1000,
+      "number": 1,
+      "output": null,
+      "startedAt": 1000,
+      "status": "cancelled"
+     }
+    ],
+    "host": "pop-os",
+    "id": "pass",
+    "iterations": [
+     {
+      "coordinator": "pop-os",
+      "finishedAt": 1000,
+      "id": 1,
+      "remainingEffects": null,
+      "startedAt": 1000,
+      "status": "cancelled",
+      "steps": [
+       {
+        "attempts": [
+         {
+          "finishedAt": 1000,
+          "number": 1,
+          "output": null,
+          "outputs": {
+           "n": 1
+          },
+          "startedAt": 1000,
+          "status": "succeeded"
+         }
+        ],
+        "host": "pop-os",
+        "id": "mark"
+       },
+       {
+        "attempts": [
+         {
+          "finishedAt": 1000,
+          "number": 1,
+          "output": null,
+          "startedAt": 1000,
+          "status": "cancelled"
+         }
+        ],
+        "host": "pop-os",
+        "id": "hold"
+       }
+      ]
+     }
+    ]
+   }
+  ]
+ },
+ "events": [
+  {
+   "actor": "local user",
+   "at": 1000,
+   "attempt": 1,
+   "kind": "started",
+   "runId": 1,
+   "seq": 1,
+   "stepId": "pass"
+  },
+  {
+   "at": 1000,
+   "attempt": 1,
+   "callPath": [
+    {
+     "attempt": 1,
+     "file": "looped.workflow.json",
+     "iteration": 1,
+     "stepId": "mark"
+    }
+   ],
+   "kind": "stepSucceeded",
+   "runId": 1,
+   "seq": 2,
+   "stepId": "pass"
+  },
+  {
+   "at": 1000,
+   "attempt": 1,
+   "callPath": [
+    {
+     "attempt": 1,
+     "file": "looped.workflow.json",
+     "iteration": 1,
+     "stepId": "mark"
+    }
+   ],
+   "conditions": [],
+   "kind": "routed",
+   "runId": 1,
+   "seq": 3,
+   "stepId": "pass",
+   "to": "hold"
+  },
+  {
+   "at": 1000,
+   "attempt": 1,
+   "callPath": [
+    {
+     "attempt": 1,
+     "file": "looped.workflow.json",
+     "iteration": 1,
+     "stepId": "hold"
+    }
+   ],
+   "kind": "stepStarted",
+   "runId": 1,
+   "seq": 4,
+   "stepId": "pass"
+  },
+  {
+   "actor": "local user",
+   "at": 1000,
+   "attempt": 1,
+   "kind": "cancelled",
+   "remainingEffects": [],
+   "runId": 1,
+   "seq": 5,
+   "stepId": "pass"
+  }
+ ]
+}

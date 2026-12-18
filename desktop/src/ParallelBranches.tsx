@@ -31,6 +31,9 @@ export interface Batch extends Visibility {
   };
   concurrency: number;
   branches: Branch[];
+  // Replay could not learn every path from the definition and the Run's
+  // inputs: its counts have no total.
+  partial?: boolean;
 }
 
 export function capacity(batch: Batch) {

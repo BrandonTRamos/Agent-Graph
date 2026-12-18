@@ -158,10 +158,11 @@ export class Recorder {
     return this;
   }
 
-  route(where: Where, to: string, reason: string) {
+  // The service records each route a finished Step takes.
+  route(where: Where, to: string, reason?: string) {
     const { step } = this.find(where);
-    step.attempts.at(-1)!.routing = reason;
-    this.emit(where, "routed", { to, reason });
+    step.attempts.at(-1)!.routing = reason ?? "→ " + to;
+    this.emit(where, "routed", { to, ...(reason && { reason }) });
     return this;
   }
 
@@ -222,8 +223,10 @@ export function reviewRunning(snapshot: Run["snapshot"]) {
   const r = new Recorder(184, "Prevent duplicate exports", snapshot);
   r.start(...pass(1, "implement")).wait(56);
   r.finish(pass(1, "implement"), "succeeded", { head: "e862f10" });
+  r.route(pass(1, "implement"), "tests");
   r.start(...pass(1, "tests")).wait(8);
   r.finish(pass(1, "tests"), "succeeded", { exitCode: 0, stdout: "12 passed" });
+  r.route(pass(1, "tests"), "review");
   r.start(...pass(1, "review"))
     .review(pass(1, "review"), reviewers)
     .wait(1);

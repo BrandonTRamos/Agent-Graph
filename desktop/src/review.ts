@@ -84,6 +84,10 @@ export function project(start: Activity, stream: Activity[]) {
     rows,
     finished: events.some((e) => e.kind === "reviewFinished"),
     recovery: events.find((e) => e.recovery)?.recovery,
+    // The service scheduled another Attempt; a failure without one is final.
+    retry: events.some(
+      (e) => e.kind === "retryScheduled" && e.recovery?.retryAt != null,
+    ),
     result: result && !restricted(result) ? result : undefined,
   };
 }

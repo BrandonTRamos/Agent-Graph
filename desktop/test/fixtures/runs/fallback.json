@@ -1,0 +1,363 @@
+{
+ "run": {
+  "coordinator": "pop-os",
+  "finishedAt": 1797566047623,
+  "id": 3,
+  "remainingEffects": null,
+  "seconds": 0,
+  "snapshot": {
+   "definition": {
+    "inputs": {
+     "properties": {
+      "n": {
+       "type": "integer"
+      }
+     },
+     "required": [
+      "n"
+     ],
+     "type": "object"
+    },
+    "name": "Looped",
+    "steps": [
+     {
+      "id": "spin",
+      "loop": {
+       "fallback": "after",
+       "maxIterations": 2,
+       "onLimit": "fallback",
+       "steps": [
+        {
+         "id": "tick",
+         "next": [
+          {
+           "to": "spin"
+          }
+         ],
+         "outputs": {
+          "properties": {
+           "n": {
+            "type": "integer"
+           }
+          },
+          "required": [
+           "n"
+          ],
+          "type": "object"
+         },
+         "result": {
+          "n": "{{ loop.index }}"
+         }
+        }
+       ]
+      },
+      "next": [
+       {
+        "to": "done"
+       }
+      ]
+     },
+     {
+      "id": "done",
+      "outputs": {
+       "properties": {},
+       "type": "object"
+      },
+      "result": {}
+     },
+     {
+      "id": "after",
+      "outputs": {
+       "properties": {
+        "n": {
+         "type": "integer"
+        }
+       },
+       "required": [
+        "n"
+       ],
+       "type": "object"
+      },
+      "result": {
+       "n": "{{ steps.tick.outputs.n }}"
+      }
+     }
+    ],
+    "version": 1
+   },
+   "inputs": {
+    "n": 7
+   },
+   "source": {
+    "file": "looped.workflow.json",
+    "project": null
+   }
+  },
+  "startedAt": 1797566047623,
+  "status": "succeeded",
+  "steps": [
+   {
+    "attempts": [
+     {
+      "finishedAt": 1797566047623,
+      "number": 1,
+      "output": null,
+      "outputs": {},
+      "startedAt": 1797566047623,
+      "status": "succeeded"
+     }
+    ],
+    "host": "pop-os",
+    "id": "spin",
+    "iterations": [
+     {
+      "coordinator": "pop-os",
+      "finishedAt": 1797566047623,
+      "id": 3,
+      "remainingEffects": null,
+      "repeat": true,
+      "startedAt": 1797566047623,
+      "status": "succeeded",
+      "steps": [
+       {
+        "attempts": [
+         {
+          "finishedAt": 1797566047623,
+          "number": 1,
+          "output": null,
+          "outputs": {
+           "n": 1
+          },
+          "startedAt": 1797566047623,
+          "status": "succeeded"
+         }
+        ],
+        "host": "pop-os",
+        "id": "tick"
+       }
+      ]
+     },
+     {
+      "coordinator": "pop-os",
+      "finishedAt": 1797566047623,
+      "id": 3,
+      "remainingEffects": null,
+      "repeat": true,
+      "startedAt": 1797566047623,
+      "status": "succeeded",
+      "steps": [
+       {
+        "attempts": [
+         {
+          "finishedAt": 1797566047623,
+          "number": 1,
+          "output": null,
+          "outputs": {
+           "n": 2
+          },
+          "startedAt": 1797566047623,
+          "status": "succeeded"
+         }
+        ],
+        "host": "pop-os",
+        "id": "tick"
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "attempts": [],
+    "host": "pop-os",
+    "id": "done"
+   },
+   {
+    "attempts": [
+     {
+      "finishedAt": 1797566047623,
+      "number": 1,
+      "output": null,
+      "outputs": {
+       "n": 2
+      },
+      "startedAt": 1797566047623,
+      "status": "succeeded"
+     }
+    ],
+    "host": "pop-os",
+    "id": "after"
+   }
+  ]
+ },
+ "events": [
+  {
+   "actor": "local user",
+   "at": 1797566047623,
+   "attempt": 1,
+   "kind": "started",
+   "runId": 3,
+   "seq": 25,
+   "stepId": "spin"
+  },
+  {
+   "at": 1797566047623,
+   "attempt": 1,
+   "callPath": [
+    {
+     "attempt": 1,
+     "file": "looped.workflow.json",
+     "iteration": 1,
+     "stepId": "tick"
+    }
+   ],
+   "kind": "stepSucceeded",
+   "runId": 3,
+   "seq": 26,
+   "stepId": "spin"
+  },
+  {
+   "at": 1797566047623,
+   "attempt": 1,
+   "callPath": [
+    {
+     "attempt": 1,
+     "file": "looped.workflow.json",
+     "iteration": 1,
+     "stepId": "tick"
+    }
+   ],
+   "conditions": [],
+   "kind": "routed",
+   "runId": 3,
+   "seq": 27,
+   "stepId": "spin",
+   "to": "spin"
+  },
+  {
+   "at": 1797566047623,
+   "attempt": 1,
+   "callPath": [
+    {
+     "attempt": 1,
+     "file": "looped.workflow.json",
+     "iteration": 1,
+     "stepId": "tick"
+    }
+   ],
+   "kind": "callSucceeded",
+   "runId": 3,
+   "seq": 28,
+   "stepId": "spin"
+  },
+  {
+   "at": 1797566047623,
+   "attempt": 1,
+   "iteration": 1,
+   "kind": "loopEvaluated",
+   "limit": 2,
+   "outcome": "repeat",
+   "reason": "Pass routed back for another",
+   "remaining": 1,
+   "runId": 3,
+   "seq": 29,
+   "stepId": "spin"
+  },
+  {
+   "at": 1797566047623,
+   "attempt": 1,
+   "callPath": [
+    {
+     "attempt": 1,
+     "file": "looped.workflow.json",
+     "iteration": 2,
+     "stepId": "tick"
+    }
+   ],
+   "kind": "stepSucceeded",
+   "runId": 3,
+   "seq": 30,
+   "stepId": "spin"
+  },
+  {
+   "at": 1797566047623,
+   "attempt": 1,
+   "callPath": [
+    {
+     "attempt": 1,
+     "file": "looped.workflow.json",
+     "iteration": 2,
+     "stepId": "tick"
+    }
+   ],
+   "conditions": [],
+   "kind": "routed",
+   "runId": 3,
+   "seq": 31,
+   "stepId": "spin",
+   "to": "spin"
+  },
+  {
+   "at": 1797566047623,
+   "attempt": 1,
+   "callPath": [
+    {
+     "attempt": 1,
+     "file": "looped.workflow.json",
+     "iteration": 2,
+     "stepId": "tick"
+    }
+   ],
+   "kind": "callSucceeded",
+   "runId": 3,
+   "seq": 32,
+   "stepId": "spin"
+  },
+  {
+   "at": 1797566047623,
+   "attempt": 1,
+   "iteration": 2,
+   "kind": "loopEvaluated",
+   "limit": 2,
+   "outcome": "fallback",
+   "reason": "Loop limit reached. Taking fallback",
+   "remaining": 0,
+   "runId": 3,
+   "seq": 33,
+   "stepId": "spin"
+  },
+  {
+   "at": 1797566047623,
+   "attempt": 1,
+   "kind": "stepSucceeded",
+   "runId": 3,
+   "seq": 34,
+   "stepId": "spin"
+  },
+  {
+   "at": 1797566047623,
+   "attempt": 1,
+   "conditions": [],
+   "kind": "routed",
+   "runId": 3,
+   "seq": 35,
+   "stepId": "spin",
+   "to": "after"
+  },
+  {
+   "at": 1797566047623,
+   "attempt": 1,
+   "kind": "stepSucceeded",
+   "runId": 3,
+   "seq": 36,
+   "stepId": "after"
+  },
+  {
+   "at": 1797566047623,
+   "attempt": 1,
+   "kind": "succeeded",
+   "runId": 3,
+   "seq": 37,
+   "stepId": "after"
+  }
+ ]
+}

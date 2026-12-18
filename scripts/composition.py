@@ -46,10 +46,10 @@ def exercise_composition(app, home):
     # The tag opens the pass picker; the body cards follow the chosen pass.
     app.click("Loop repeat")
     app.click("Pass 2 · Routed back")
-    app.expect("Repeat check · 2/5 · Paused", "5 of 5 passes run · 0 left",
+    app.expect("Repeat check · 5/5 · Pass 2 · Paused", "5 of 5 passes run · 0 left",
                "Pass routed back for another")
     fill("extensionReason", "One extra pass")
     app.click("Extend Loop")
-    app.expect("Succeeded", "Pass 6 · Ended", "Repeat check · 2/")
+    app.expect("Succeeded", "Pass 6 · Ended", "Repeat check · 6/6 · Pass 2")
     app.click("Pass 6 · Ended")
-    app.expect("Repeat check · 6/", "6 of", "Pass ended without routing back")
+    app.expect("Repeat check · 6/6", "6 of", "Pass ended without routing back")

@@ -2,7 +2,13 @@ import { HumanData, humanize } from "./HumanData";
 import { useState } from "react";
 import { Status, reason } from "./presentation";
 import { evidence, hidden, restricted, redact } from "./evidence";
-import { latest, statusOf, type LoopRun } from "./canvas/runState";
+import {
+  latest,
+  statusOf,
+  words,
+  type LoopRun,
+  type Status as State,
+} from "./canvas/runState";
 import type { Step as StepDef } from "./editor/definition";
 import type { Step, Activity, Run, Extension } from "./service";
 
@@ -76,8 +82,16 @@ const outcomes: Record<string, string> = {
   fail: "Routed back · Failed at limit",
 };
 
+// A pass in words: how the Loop decided after it, or else how its own Run
+// stands, so a pass that failed or was cancelled never reads as running.
+function passState(state: State | undefined, outcome?: string) {
+  if (outcome) return outcomes[outcome] ?? humanize(outcome);
+  if (state === "succeeded") return "Ended";
+  return state ? words[state] : "Running";
+}
+
 // The pass picker of an inline Loop. The body cards on the canvas draw the
-// chosen pass; each pass tells how it ended.
+// chosen pass; each pass tells how it ended. Latest follows each new pass.
 export function Passes({
   loop,
   events,
@@ -86,7 +100,7 @@ export function Passes({
 }: {
   loop: LoopRun;
   events: Activity[];
-  choose: (pass: number) => void;
+  choose: (pass?: number) => void;
   replay: boolean;
 }) {
   if (!loop.passes) return <p>No pass yet · Limit {loop.limit}</p>;
@@ -100,20 +114,25 @@ export function Passes({
         {Math.max(0, loop.limit - loop.passes)} left
       </p>
       <div className="row">
-        {Array.from({ length: loop.passes }, (_, i) => i + 1).map((pass) => {
-          const outcome = ended(pass)?.outcome;
-          return (
-            <button
-              key={pass}
-              className="btn"
-              aria-pressed={pass === loop.pass}
-              onClick={() => choose(pass)}
-            >
-              Pass {pass} ·{" "}
-              {outcome ? (outcomes[outcome] ?? humanize(outcome)) : "Running"}
-            </button>
-          );
-        })}
+        <button
+          className="btn"
+          aria-pressed={!loop.pinned}
+          title="Show each new pass as it starts"
+          onClick={() => choose(undefined)}
+        >
+          Latest
+        </button>
+        {Array.from({ length: loop.passes }, (_, i) => i + 1).map((pass) => (
+          <button
+            key={pass}
+            className="btn"
+            aria-pressed={loop.pinned && pass === loop.pass}
+            onClick={() => choose(pass)}
+          >
+            Pass {pass} ·{" "}
+            {passState(loop.states[pass - 1], ended(pass)?.outcome)}
+          </button>
+        ))}
       </div>
       {shown?.reason && <p>{redact(shown.reason)}</p>}
       {loop.paused && !replay && (

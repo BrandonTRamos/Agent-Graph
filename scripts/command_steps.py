@@ -79,7 +79,7 @@ def exercise_commands(app, home):
     app.click("Loop repeat")
     app.expect("Pass 1 · Routed back", "Pass 2 · Ended", "Pass ended without routing back")
     app.click("Pass 1 · Routed back")
-    app.expect("Repeat build · 1/2", "Pass routed back for another")
+    app.expect("Repeat build · 2/2 · Pass 1", "Pass routed back for another")
     card = f"//*[@data-card='{step['id']}']/button[contains(@class, 'cv-body')]"
     app.click_xpath(card)
     app.expect(step["id"], "stdout", "verified", "[Redacted]", "Exit code 0")

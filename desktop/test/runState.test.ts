@@ -75,8 +75,10 @@ test("the Loop tag counts passes and highlights the return a pass took", () => {
   assert.equal(latest.loops.fix.looped, false);
   assert.equal(latest.loops.fix.paused, false);
 
+  // An earlier pass shown: the passes run, then which one is shown.
   const first = view(run, events, { fix: 1 });
-  assert.equal(first.loops.fix.text, "Fix · 1/5");
+  assert.equal(first.loops.fix.text, "Fix · 2/5 · Pass 1");
+  assert.equal(first.loops.fix.pinned, true);
   assert.equal(first.loops.fix.looped, true);
   assert.deepEqual(first.taken, ["review>fix:return"]);
   const back = first.picture.edges.find((e) => e.id === first.taken[0])!;
@@ -354,5 +356,49 @@ test("a Watch frame without a snapshot draws its Steps in order", () => {
   assert.equal(v.cards.a.note, "2s");
   assert.equal(status(v, "b"), "running");
   assert.equal(status(v, "c"), "waiting");
-  assert.deepEqual(v.hot, ["a>b"]);
+  // The order is drawn, not recorded: no route claims the Run took it.
+  // A Run always starts at its first Step.
+  assert.deepEqual(v.hot, []);
+  assert.deepEqual(v.done, [":start>a"]);
+});
+
+test("the latest pass is shown however many passes ran", () => {
+  const r = splitVerdict(story);
+  const at = (n: number, id: string) => ["fix", n, id];
+  for (const id of ["implement", "tests", "review"]) {
+    r.finish(at(2, id), "succeeded");
+    r.route(at(2, id), id === "review" ? "fix" : id === "implement" ? "tests" : "review");
+    if (id !== "review") r.start(...at(2, id === "implement" ? "tests" : "review"));
+  }
+  r.endPass("fix", 2, true);
+  r.start(...at(3, "implement"));
+  const v = view(r.run, r.events);
+  assert.equal(v.loops.fix.pass, 3);
+  assert.equal(v.loops.fix.text, "Fix · 3/5");
+  assert.equal(status(v, "implement"), "running");
+  assert.equal(status(v, "tests"), "waiting");
+  assert.deepEqual(v.taken, []);
+  // Pass 2 routed back; its return lights when it is shown.
+  const second = view(r.run, r.events, { fix: 2 });
+  assert.equal(status(second, "tests"), "succeeded");
+  assert.deepEqual(second.taken, ["review>fix:return"]);
+  assert.equal(second.loops.fix.text, "Fix · 3/5 · Pass 2");
+});
+
+test("a decision keeps its received count beside the verdict", () => {
+  const r = reviewRunning(story);
+  const at = ["fix", 1, "review"];
+  for (const i of [0, 1])
+    r.reviewer(at, i, "reviewerFinished", {
+      report: { verdict: "approve", rationale: "Fine", findings: [] },
+    });
+  r.decide(at, "approve", "Both approve.");
+  r.finish(at, "succeeded", { approved: true });
+  const v = view(r.run, r.events);
+  assert.equal(v.cards.review.verdict, "approve");
+  assert.equal(v.cards.review.note, "Approved · 2 of 2");
+  // Where both do not fit, the verdict stays.
+  const split = splitVerdict(story);
+  const s = view(split.run, split.events, { fix: 1 });
+  assert.equal(s.cards.review.note, "Changes requested");
 });

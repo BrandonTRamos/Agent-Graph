@@ -1,0 +1,517 @@
+{
+ "run": {
+  "id": 184,
+  "title": "Prevent duplicate exports",
+  "project": "Relay",
+  "workflow": "Issue to PR",
+  "coordinator": "linux-01",
+  "startedAt": 1797500520000,
+  "finishedAt": null,
+  "remainingEffects": null,
+  "status": "running",
+  "snapshot": {
+   "definition": {
+    "$schema": "../../workflow.schema.json",
+    "version": 1,
+    "name": "Issue to PR",
+    "description": "The editor mockup's story as a runnable Workflow. Claude implements the selected issue, npm test runs, Codex and Claude review the same commit and both must approve. Requested changes take another pass, up to five. An approved commit opens a pull request.",
+    "inputs": {
+     "type": "object",
+     "properties": {
+      "repository": {
+       "type": "string",
+       "pattern": "^[A-Za-z0-9_-]+/[A-Za-z0-9_-][A-Za-z0-9_.-]*$"
+      },
+      "issue": {
+       "type": "integer",
+       "minimum": 1
+      },
+      "base": {
+       "type": "string",
+       "pattern": "^[0-9a-f]{40}$"
+      },
+      "branch": {
+       "type": "string",
+       "pattern": "^agent-graph/[a-zA-Z0-9_-]+$"
+      }
+     },
+     "required": [
+      "repository",
+      "issue",
+      "base",
+      "branch"
+     ],
+     "additionalProperties": false
+    },
+    "triggers": [
+     {
+      "id": "issueSelected",
+      "kind": "manual",
+      "inputs": {
+       "repository": "{{ event.repository }}",
+       "issue": "{{ event.issue }}",
+       "base": "{{ event.base }}",
+       "branch": "{{ event.branch }}"
+      }
+     }
+    ],
+    "steps": [
+     {
+      "id": "fix",
+      "name": "Fix",
+      "metadata": {
+       "summary": "Repeat implementation, tests and review until both reviewers approve, at most five times."
+      },
+      "loop": {
+       "maxIterations": 5,
+       "onLimit": "pause",
+       "steps": [
+        {
+         "id": "implement",
+         "name": "token=FAKE_VALUE",
+         "metadata": {
+          "visibility": "restricted",
+          "summary": "HIDDEN_SUMMARY"
+         },
+         "profile": "developer",
+         "prompt": "Implement issue {{ inputs.issue }} in the run worktree. Commit a new revision and return its full commit ID as head.\nPrevious review: {{ loop.previous.review.outputs.rationale ?? \"Not run\" }}\n{{ loop.previous.review.outputs.findings ?? [] }}",
+         "outputs": {
+          "type": "object",
+          "properties": {
+           "head": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{40}$"
+           }
+          },
+          "required": [
+           "head"
+          ],
+          "additionalProperties": false
+         },
+         "next": [
+          {
+           "to": "tests"
+          }
+         ],
+         "command": {
+          "argv": [
+           "echo",
+           "password=FAKE_VALUE"
+          ],
+          "visibility": "restricted"
+         }
+        },
+        {
+         "id": "tests",
+         "name": "Run tests",
+         "metadata": {
+          "summary": "Run the project's tests on the new commit."
+         },
+         "profile": "developer",
+         "command": {
+          "argv": [
+           "npm",
+           "test"
+          ]
+         },
+         "outputs": {
+          "type": "object",
+          "properties": {
+           "stdout": {
+            "type": "string"
+           },
+           "stderr": {
+            "type": "string"
+           },
+           "exitCode": {
+            "type": "integer"
+           },
+           "durationMs": {
+            "type": "integer"
+           },
+           "timedOut": {
+            "type": "boolean"
+           }
+          },
+          "required": [
+           "stdout",
+           "stderr",
+           "exitCode",
+           "durationMs",
+           "timedOut"
+          ],
+          "additionalProperties": false
+         },
+         "next": [
+          {
+           "to": "review"
+          }
+         ]
+        },
+        {
+         "id": "review",
+         "name": "Evaluate reviews",
+         "metadata": {
+          "summary": "Codex and Claude review the same commit independently. Both must approve."
+         },
+         "profile": "readOnly",
+         "review": {
+          "repository": "{{ inputs.repository }}",
+          "base": "{{ inputs.base }}",
+          "head": "{{ steps.implement.outputs.head }}",
+          "strategy": "unanimous",
+          "reviewers": [
+           {
+            "id": "codex",
+            "area": "Review the diff for issue {{ inputs.issue }}. Check that export jobs are isolated per user. Return a verdict and findings.",
+            "provider": "codex",
+            "model": "gpt-5",
+            "effort": "high"
+           },
+           {
+            "id": "claude",
+            "area": "Inspect the same commit for duplicate jobs under concurrent requests. Return a verdict and findings.",
+            "provider": "claude",
+            "model": "claude-sonnet-4-5",
+            "effort": "high"
+           }
+          ]
+         },
+         "outputs": {
+          "type": "object",
+          "properties": {
+           "repository": {
+            "type": "string",
+            "pattern": "\\S"
+           },
+           "base": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{40}$"
+           },
+           "reviewedHead": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{40}$"
+           },
+           "verdict": {
+            "type": "string",
+            "enum": [
+             "approve",
+             "requestChanges"
+            ]
+           },
+           "approved": {
+            "type": "boolean"
+           },
+           "findings": {
+            "type": "array"
+           },
+           "reports": {
+            "type": "array"
+           },
+           "rationale": {
+            "type": "string",
+            "pattern": "\\S"
+           }
+          },
+          "required": [
+           "repository",
+           "base",
+           "reviewedHead",
+           "verdict",
+           "approved",
+           "findings",
+           "reports",
+           "rationale"
+          ],
+          "additionalProperties": false
+         },
+         "next": [
+          {
+           "to": "open",
+           "when": {
+            "ref": "steps.review.outputs.approved",
+            "equals": true
+           },
+           "metadata": {
+            "label": "Approved"
+           }
+          },
+          {
+           "to": "fix"
+          }
+         ]
+        },
+        {
+         "id": "open",
+         "name": "Open pull request",
+         "metadata": {
+          "summary": "Push the approved commit and open a pull request against main."
+         },
+         "profile": "maintainer",
+         "github": {
+          "action": "publish",
+          "repository": "{{ inputs.repository }}",
+          "pull": 0,
+          "previousHead": "",
+          "issue": "{{ inputs.issue }}",
+          "title": "Fix the selected issue",
+          "target": "main",
+          "base": "{{ inputs.base }}",
+          "branch": "{{ inputs.branch }}",
+          "head": "{{ steps.review.outputs.reviewedHead }}",
+          "reviewedHead": "{{ steps.review.outputs.reviewedHead }}"
+         },
+         "outputs": {
+          "type": "object",
+          "properties": {
+           "pull": {
+            "type": "integer"
+           },
+           "url": {
+            "type": "string"
+           }
+          },
+          "required": [
+           "pull",
+           "url"
+          ]
+         }
+        }
+       ]
+      }
+     }
+    ]
+   }
+  },
+  "steps": [
+   {
+    "id": "fix",
+    "host": "linux-01",
+    "attempts": [
+     {
+      "number": 1,
+      "status": "running",
+      "startedAt": 1797500520000,
+      "finishedAt": null,
+      "output": null
+     }
+    ],
+    "iterations": [
+     {
+      "id": 184,
+      "coordinator": "linux-01",
+      "startedAt": 1797500520000,
+      "finishedAt": null,
+      "remainingEffects": null,
+      "status": "running",
+      "steps": [
+       {
+        "id": "implement",
+        "host": "linux-01",
+        "attempts": [
+         {
+          "number": 1,
+          "status": "succeeded",
+          "startedAt": 1797500520000,
+          "finishedAt": 1797500576000,
+          "output": null,
+          "outputs": {
+           "head": "e862f10"
+          }
+         }
+        ]
+       },
+       {
+        "id": "tests",
+        "host": "linux-01",
+        "attempts": [
+         {
+          "number": 1,
+          "status": "succeeded",
+          "startedAt": 1797500576000,
+          "finishedAt": 1797500584000,
+          "output": null,
+          "outputs": {
+           "exitCode": 0,
+           "stdout": "12 passed"
+          }
+         }
+        ]
+       },
+       {
+        "id": "review",
+        "host": "linux-01",
+        "attempts": [
+         {
+          "number": 1,
+          "status": "running",
+          "startedAt": 1797500584000,
+          "finishedAt": null,
+          "output": null
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   }
+  ]
+ },
+ "events": [
+  {
+   "seq": 1,
+   "at": 1797500520000,
+   "runId": 184,
+   "stepId": "fix",
+   "attempt": 1,
+   "kind": "stepStarted",
+   "callPath": [
+    {
+     "file": "workflow-editor.workflow.json",
+     "stepId": "implement",
+     "iteration": 1,
+     "attempt": 1
+    }
+   ]
+  },
+  {
+   "seq": 2,
+   "at": 1797500576000,
+   "runId": 184,
+   "stepId": "fix",
+   "attempt": 1,
+   "kind": "stepSucceeded",
+   "callPath": [
+    {
+     "file": "workflow-editor.workflow.json",
+     "stepId": "implement",
+     "iteration": 1,
+     "attempt": 1
+    }
+   ]
+  },
+  {
+   "seq": 3,
+   "at": 1797500576000,
+   "runId": 184,
+   "stepId": "fix",
+   "attempt": 1,
+   "kind": "stepStarted",
+   "callPath": [
+    {
+     "file": "workflow-editor.workflow.json",
+     "stepId": "tests",
+     "iteration": 1,
+     "attempt": 1
+    }
+   ]
+  },
+  {
+   "seq": 4,
+   "at": 1797500584000,
+   "runId": 184,
+   "stepId": "fix",
+   "attempt": 1,
+   "kind": "stepSucceeded",
+   "callPath": [
+    {
+     "file": "workflow-editor.workflow.json",
+     "stepId": "tests",
+     "iteration": 1,
+     "attempt": 1
+    }
+   ]
+  },
+  {
+   "seq": 5,
+   "at": 1797500584000,
+   "runId": 184,
+   "stepId": "fix",
+   "attempt": 1,
+   "kind": "stepStarted",
+   "callPath": [
+    {
+     "file": "workflow-editor.workflow.json",
+     "stepId": "review",
+     "iteration": 1,
+     "attempt": 1
+    }
+   ]
+  },
+  {
+   "seq": 6,
+   "at": 1797500584000,
+   "runId": 184,
+   "stepId": "fix",
+   "attempt": 1,
+   "kind": "reviewStarted",
+   "callPath": [
+    {
+     "file": "workflow-editor.workflow.json",
+     "stepId": "review",
+     "iteration": 1,
+     "attempt": 1
+    }
+   ],
+   "data": {
+    "repository": "relay/exports",
+    "strategy": "unanimous",
+    "base": "c4b2621000000000000000000000000000000000",
+    "head": "e862f10000000000000000000000000000000000",
+    "diff": "src/export.ts\n- return createJob(key);\n+ return jobs.insertOrGet({ key });",
+    "reviewers": [
+     {
+      "id": "codex",
+      "area": "Data isolation",
+      "provider": "codex",
+      "model": "gpt-5",
+      "effort": "high"
+     },
+     {
+      "id": "claude",
+      "area": "Concurrency",
+      "provider": "claude",
+      "model": "claude-sonnet-4-5",
+      "effort": "high"
+     }
+    ]
+   }
+  },
+  {
+   "seq": 7,
+   "at": 1797500585000,
+   "runId": 184,
+   "stepId": "fix",
+   "attempt": 1,
+   "kind": "reviewerStarted",
+   "callPath": [
+    {
+     "file": "workflow-editor.workflow.json",
+     "stepId": "review",
+     "iteration": 1,
+     "attempt": 1
+    }
+   ],
+   "reviewerIndex": 0,
+   "data": {}
+  },
+  {
+   "seq": 8,
+   "at": 1797500585000,
+   "runId": 184,
+   "stepId": "fix",
+   "attempt": 1,
+   "kind": "reviewerStarted",
+   "callPath": [
+    {
+     "file": "workflow-editor.workflow.json",
+     "stepId": "review",
+     "iteration": 1,
+     "attempt": 1
+    }
+   ],
+   "reviewerIndex": 1,
+   "data": {}
+  }
+ ]
+}

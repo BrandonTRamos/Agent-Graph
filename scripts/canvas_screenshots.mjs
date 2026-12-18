@@ -49,9 +49,9 @@ const shots = [
   // Recorded Runs of the editor mockup's story, at verdict.png's viewport.
   // focus is the seq of the event the inspector opens on; at stops Replay.
   ["run-review-running.png", "run=review-running&select=review", 960, 724],
-  ["run-split-verdict.png", "run=split-verdict&focus=13", 960, 724],
-  ["run-looped-back.png", "run=split-verdict&focus=16", 960, 724],
-  ["run-replay.png", "run=split-verdict&at=11", 960, 724],
+  ["run-split-verdict.png", "run=split-verdict&focus=15", 960, 724],
+  ["run-looped-back.png", "run=split-verdict&focus=18", 960, 724],
+  ["run-replay.png", "run=split-verdict&at=13", 960, 724],
 ];
 if (args.includes("--all"))
   for (const file of readdirSync(join(repo, "examples")))
