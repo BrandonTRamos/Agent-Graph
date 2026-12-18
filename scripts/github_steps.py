@@ -11,14 +11,9 @@ def exercise_github(app, home):
         app.call(field + "/clear", {})
         app.call(field + "/value", {"text": value})
 
-    app.click("Dashboard")
-    app.click("Open Workflow")
-    app.click("Change Workflow")
-    app.call(app.element("//dialog//option[@value='project']") + "/click", {})
+    app.click("Workflows")
     source = {"project": str(home / "example"), "file": "delivery.workflow.json"}
-    fill("project", source["project"])
-    fill("file", source["file"])
-    app.click("New Workflow")
+    app.new_workflow(source["file"], source["project"])
     app.click("GitHub")
     app.expect("GitHub operation", "Repository")
     fill("githubRepository", "test/demo")

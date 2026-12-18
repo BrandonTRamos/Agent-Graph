@@ -2,22 +2,24 @@
 
 For independent review of a Git commit, use [Multi-Agent Review](reviews.md).
 
-For a registered checkout, choose **Open Workflow** and select a file under **Saved project workflows**. To try the sample, copy the [example](../examples/review.workflow.json) to one of these locations.
+The **Workflows** library lists Global files and files from [registered projects](workspaces.md). To try the sample, copy [review.workflow.json](../examples/review.workflow.json) to one of these locations.
 
 | Scope | Directory |
 | --- | --- |
 | Global | `$XDG_CONFIG_HOME/agent-graph/workflows` or `~/.config/agent-graph/workflows` by default |
 | Project | `.agent-graph/workflows` inside the repository |
 
-Choose **Open Workflow**, select the scope, enter the absolute repository directory for Project, and enter `review.workflow.json`. Select **Load Workflow**, fill in the issue number and approval, and select **Start Workflow**. On first launch inspect the execution changes, enter a reason and choose **Approve**. The review waits two seconds. True selects `ready`, false selects `fix`. This example uses local data and performs no delivery actions.
+Choose **Workflows** in the sidebar and select **Refresh** if you just copied the file. Find `review.workflow.json` under the correct scope and choose **Run**. Fill in the issue number and approval, then select **Start Workflow**. On first launch inspect the execution changes, enter a reason and choose **Approve**. The review waits two seconds. True selects `ready`, false selects `fix`. This example uses local data and performs no delivery actions.
 
-For a [registered repository](workspaces.md), use the same checkout root in the Project form. Each Run captures the current Workflow files, including uncommitted edits, and creates a private Workspace from the checked-out local branch tip. Retry keeps both the snapshot and the Workspace. Use the Projects panel for the Wait sample or the Open Workflow dialog for a Project Workflow to choose a checkout and retention. Global Workflows and unregistered directories still support data and wait Steps without a Workspace. Managed Workspaces cannot serve as Project directories.
+To load a file manually, choose **Workflows** → **New Workflow**, even if the library is empty. Choose from **Saved project workflows** or select Global or Project, enter the filename and choose **Load Workflow**. For Project, enter the absolute repository directory, which can be an unregistered checkout. If you already have a Workflow open in the input form, **Change Workflow** returns to the file picker.
+
+For a registered repository, use the same checkout root in the Project form. Each Run captures the current Workflow files, including uncommitted edits, and creates a private Workspace from the checked-out local branch tip. Retry keeps both the snapshot and the Workspace. Choose a checkout and retention under **Workspace options** in the Project Workflow input form or in **Projects** for the Wait sample. Global Workflows and unregistered directories still support data and wait Steps without a Workspace. Managed Workspaces cannot serve as Project directories.
 
 See [Triggers and overlap policies](triggers.md) to schedule Runs, map events and inspect queued requests.
 
 ## Visual editor
 
-1. Choose **Open Workflow**, select Global or Project and enter a filename ending in `.workflow.json`. Choose **New Workflow** for an empty canvas, or **Load Workflow** and **Edit Workflow** to change a file.
+1. In **Workflows**, choose **Edit** on an existing Workflow or **New Workflow** for an empty canvas. For a new file, select Global or Project, enter the repository directory for Project and a filename ending in `.workflow.json`, then choose **Create Workflow**. For a manually loaded file, choose **Edit Workflow** in the input form.
 2. Select **Workflow**, the start pill or the background to name the Workflow and declare typed inputs. Select a card, then choose a Step kind in the library, or under **Add step** on the canvas in a narrow window, or drag it onto a card. The new Step goes after that card on its default route, inside the Loop when the card is in one. Deselect first to add an independent Step. A new Loop starts with one Data Step in its body. A new Review starts with two reviewers. Its decision rule sets how many run: two, or three for an adjudicated rule, where the third adjudicates. Changing the rule adds or removes the third.
 3. In **Setup**, set a name, optional delay and either inline Markdown or a path to an existing Markdown file. Type `{{` or use **Insert variable** to see typed suggestions. In **Outputs**, declare result fields. In **Inputs**, map those fields to literals or references. Use JSON for non-string literals.
 4. Drag from a bottom port to a top port or click the two ports in sequence. A connection adds a default route, so it starts only from a Step without one. It reaches another Step at the same level, or the first Step of a Loop at that level, and only when that Step does not already lead back and every Step still runs after each Step it reads from. While you connect, only those cards stay bright. Select a connection or open **Routes** to edit the destination, condition, label, fallback and priority. Removing a Step sends every route into it on to where it went, keeping each route's order and condition. The editor refuses a removal that would leave another Step unreachable or reading a Step that is gone, and removing the last Step of a Loop removes the Loop. The service checks every path, including references that might be missing at a join.
@@ -67,7 +69,7 @@ Use the [local WebSocket](linux.md#public-local-protocol). A Global source is `{
 
 ## Trust and agent grants
 
-In **Open Workflow**, load a Workflow and expand **Trust and grants**. The service stores settings in private local state keyed by the canonical project directory (or Global scope) and filename. A new source starts with **Approve on change** and no grants. Replacing a definition at the same path is an edit. Use **Reimport Workflow** when bringing a different Workflow to an existing path. Confirming resets trust, remembered authorizations and grants. Creating a new file through the service at a vacated path also resets access. Existing Runs keep their frozen content. New grants cannot access Runs from a prior import.
+In **Workflows**, choose **Access** on the Workflow card. You can also expand **Trust and grants** in the input form after choosing **Run**. The service stores settings in private local state keyed by the canonical project directory (or Global scope) and filename. A new source starts with **Approve on change** and no grants. Replacing a definition at the same path is an edit. Use **Reimport Workflow** when bringing a different Workflow to an existing path. Confirming resets trust, remembered authorizations and grants. Creating a new file through the service at a vacated path also resets access. Existing Runs keep their frozen content. New grants cannot access Runs from a prior import.
 
 - **Approve on change** compares execution with the last approved revision. The diff includes referenced Prompt and script contents. Names, description, canvas position, layout and presentation metadata are ignored. Inputs are shown for each Run.
 - **Approve every run** asks even when execution is unchanged.
@@ -209,7 +211,7 @@ A file that still names another Workflow in a Step or Parallel path is rejected 
 
 Register the Agent-Graph checkout and configure a [GitHub Maintainer grant](github.md) for that exact path and `BrandonTRamos/Agent-Graph` without a release configuration. The [Developer SDK](commands.md) needs Node 22.24.0, npm, large build support and an offline cache at `/sdk/agent-graph-npm/_cacache`. To refresh it, run `npm --prefix desktop ci --ignore-scripts --no-audit --no-fund --cache="$PWD/target/desktop-cache"` with an empty cache and copy only the public registry cache directory `target/desktop-cache/_cacache` into the SDK's `agent-graph-npm` directory. Never export a personal cache.
 
-Fast-forward local main before each run. Open **Agent Graph · Implement feature** (`implement-feature.workflow.json`), select an isolated Workspace from main and enter the feature and acceptance criteria. Review the execution before approving. The workflow uses the private branch and commit. Publication stops if GitHub main has moved.
+Fast-forward local main before each run. In **Workflows**, choose **Run** on **Agent Graph · Implement feature** (`implement-feature.workflow.json`), select an isolated Workspace from main and enter the feature and acceptance criteria. Review the execution before approving. The workflow uses the private branch and commit. Publication stops if GitHub main has moved.
 
 **Check branch** publishes only from a branch of the generated form, `agent-graph/run-` followed by 16 letters or digits. A Step cannot see the Workspace mode, so this is the evidence of an isolated Run: an existing local branch given such a name and selected as the Workspace branch would also pass. Always start the delivery with an isolated Workspace.
 

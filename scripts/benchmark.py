@@ -199,12 +199,16 @@ def benchmark(home):
         for i in range(5):
             start = time.monotonic()
             app.launch()
-            app.expect("Connected", "Dashboard", "Open Workflow")
-            eventually(lambda: app.evaluate("return !!document.querySelector('header button.btn:enabled')"))
+            app.expect("Connected", "Dashboard", "Workflows")
+            app.click("Workflows")
+            eventually(lambda: app.evaluate("""
+                return !!document.querySelector('.library-tools button.primary:enabled');
+            """))
             launches.append(time.monotonic()-start)
             if i < 4:
                 app.close()
         print("launch seconds", launches, flush=True)
+        app.click("Dashboard")
         usage = idle(driver, service)
         print("client", usage, flush=True)
         app.close()

@@ -28,15 +28,102 @@ def start_wait(app, seconds):
     app.click("Start Run")
 
 
-def check_library(app):
+def check_headers(app):
+    for view in ("Inbox", "Runs", "Projects", "Workflows", "Dashboard"):
+        app.click(view)
+        assert app.evaluate("""
+            const header = document.querySelector('main > header:not([hidden])');
+            return header?.querySelector('h1')?.innerText === arguments[0] &&
+                !!header.querySelector('select[aria-label=Project]:enabled') &&
+                !header.querySelector('.lucide-folder-open') &&
+                ![...document.querySelectorAll('button')].some(b =>
+                    b.getAttribute('aria-label') === 'Open Workflow' || b.textContent.includes('Open Workflow'));
+        """, view), f"Unexpected {view} header"
+
+
+def check_empty_library(app, home):
+    # Neither granting creation nor loading an unregistered file needs a card.
+    app.click("Workflows")
+    app.expect("Create a global workflow")
+    app.workflow_source("uncreated.workflow.json")
+    app.click("Manage access")
+    app.click("Trust and grants")
+    app.expect("No agent grants")
+    app.click("Close")
+
+    project = home / "unregistered"
+    folder = project / ".agent-graph/workflows"
+    folder.mkdir(parents=True)
+    sample = Path("examples/review.workflow.json")
+    (folder / sample.name).write_bytes(sample.read_bytes())
+    app.workflow_source(sample.name, project)
+    assert app.evaluate("return document.querySelectorAll('dialog[open] > form').length === 1")
+    app.click("Load Workflow")
+    app.expect("Review decision", "Issue number", "Edit Workflow", "Start Workflow")
+    assert "Create Workflow" not in app.text()
+    app.click("Change Workflow")
+    app.expect("Load Workflow", "Manage access")
+    app.click("Close")
+
+
+def check_library(app, home):
     # The composition exercise saved a global Workflow with an inline Loop.
-    app.click("Dashboard")
     app.click("Workflows")
     app.expect("Workflows", "Global · repeat.workflow.json")
     assert "Run directly" not in app.text()
     app.click("example")
     app.expect("Global · repeat.workflow.json", "example · review.workflow.json")
+    app.workflow_action("example", "review.workflow.json", "Access")
+    app.expect("Workflow access", "Current trust · Approve on change")
+    app.click("Close")
+    app.workflow_action("Global", "repeat.workflow.json", "Edit")
+    app.expect("Canvas", "Test run")
+    assert app.evaluate("return document.querySelector('dialog[open] h1').textContent === 'Repeat'")
+    app.click("Close editor")
+    assert not app.evaluate("return !!document.querySelector('dialog[open]')")
+    app.workflow_action("Global", "repeat.workflow.json")
+    app.click("Change Workflow")
+    app.expect("Saved project workflows")
+    saved = app.element("//dialog[@open]//option[normalize-space(.)='example · review.workflow.json']")
+    app.call(saved + "/click", {})
+    app.expect("Issue number", "Approved", "Start Workflow")
+    app.click("Close")
+
+    # A Run from a stale card must offer the current files in the picker.
+    original = home / "example/.agent-graph/workflows/review.workflow.json"
+    moved = original.rename(original.with_name("moved.workflow.json"))
+    try:
+        app.workflow_action("example", original.name)
+        app.expect("Missing Workflow", "Saved project workflows")
+        assert app.evaluate("""
+            const names = [...document.querySelectorAll('dialog[open] option')].map(o => o.text);
+            return names.includes('example · moved.workflow.json') &&
+                !names.includes('example · review.workflow.json');
+        """)
+        app.click("Close")
+    finally:
+        moved.rename(original)
     app.click("All projects")
+
+
+def check_project_picker(app, home):
+    # The header selection supplies the default even with no matching cards.
+    selector = "//header/select[@aria-label='Project']"
+    app.call(app.element(selector + "/option[.='example']") + "/click", {})
+    search = app.element("//input[@aria-label='Filter workflows']")
+    app.call(search + "/value", {"text": "no-such-workflow"})
+    app.expect("No workflows match this filter.")
+    app.click("New Workflow")
+    app.expect("Repository directory", "Create Workflow", "Load Workflow", "Manage access")
+    assert app.evaluate("""
+        const form = document.querySelector('dialog[open] form');
+        return form.elements.project.value === arguments[0] && form.elements.file.value === '';
+    """, str(home / "example"))
+    app.click("Close")
+    app.call(app.element(selector + "/option[@value='']") + "/click", {})
+    app.click("Dashboard")
+    app.click("Workflows")
+    app.expect("Global · repeat.workflow.json")
 
 
 def smoke(home):
@@ -69,6 +156,8 @@ def smoke(home):
             app = Desktop(port, binaries / "agent-graph")
             app.launch()
             app.expect("Connected", "Dashboard")
+            check_headers(app)
+            check_empty_library(app, home)
             start_wait(app, 3)
             app.expect("Run #1", "Running", "Coordinator", "Host", "Attempt 1")
             app.close()
@@ -104,17 +193,17 @@ def smoke(home):
             app.click("Dashboard")
             check_projects(app, home)
             check_approvals(app, home)
-            app.click("Dashboard")
             exercise_editor(app, home)
             exercise_composition(app, home)
-            check_library(app)
+            check_library(app, home)
+            check_project_picker(app, home)
             exercise_commands(app, home)
             exercise_github(app, home)
             exercise_typescript(app, home)
             check_mcp(app, home)
             app.close()
             app.launch()
-            app.expect("Connected", "Open Workflow")
+            app.expect("Connected", "Workflows")
             exercise_triggers(app)
             disconnected_implementation(app, home)
             app.close()

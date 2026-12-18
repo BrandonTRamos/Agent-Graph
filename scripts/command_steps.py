@@ -11,14 +11,8 @@ def exercise_commands(app, home):
         app.call(field + "/clear", {})
         app.call(field + "/value", {"text": text})
 
-    app.click("Dashboard")
-    app.click("Open Workflow")
-    app.click("Change Workflow")
-    app.call(app.element("//dialog//option[@value='project']") + "/click", {})
     repo = home / "example"
-    fill("project", str(repo))
-    fill("file", "commands.workflow.json")
-    app.click("New Workflow")
+    app.new_workflow("commands.workflow.json", repo)
     app.click("Command")
     app.expect("Execution Profile", "Working directory", "Timeout", "ENVIRONMENT")
     app.call(app.element("//select[@name='commandProfile']/option[@value='developer']") + "/click", {})
@@ -63,11 +57,8 @@ def exercise_commands(app, home):
     loop = {"id": "repeat", "name": "Repeat build", "loop": {"maxIterations": 2, "steps": [body]}}
     parent = {"name": "Repeated build", "version": 1, "inputs": empty, "steps": [loop]}
     (folder / "repeat.workflow.json").write_text(json.dumps(parent))
-    app.click("Dashboard")
-    app.click("Open Workflow")
-    app.click("Change Workflow")
-    fill("file", "repeat.workflow.json")
-    app.click("Load Workflow")
+    app.click("Workflows")
+    app.workflow_action("example", "repeat.workflow.json")
     app.expect("Repeated build")
     app.click("Start Workflow")
     app.expect("Review execution")
@@ -97,11 +88,8 @@ def exercise_commands(app, home):
     recovery = {"version": 1, "name": "Correction", "inputs": empty,
                 "steps": [review, {"id": "stop", "result": {}, "outputs": empty}]}
     (folder / "correction.workflow.json").write_text(json.dumps(recovery))
-    app.click("Dashboard")
-    app.click("Open Workflow")
-    app.click("Change Workflow")
-    fill("file", "correction.workflow.json")
-    app.click("Load Workflow")
+    app.click("Workflows")
+    app.workflow_action("example", "correction.workflow.json")
     app.expect("Correction")
     app.click("Trust and grants")
     app.expect("No agent grants")
@@ -184,11 +172,8 @@ def disconnected_implementation(app, home):
         app.call(field + "/clear", {})
         app.call(field + "/value", {"text": value})
 
-    app.click("Open Workflow")
-    app.call(app.element("//dialog//option[@value='project']") + "/click", {})
-    fill("project", str(repo))
-    fill("file", file)
-    app.click("Load Workflow")
+    app.click("Refresh")
+    app.workflow_action("example", file)
     app.click("Trust and grants")
     app.expect("No agent grants")
     fill("agentLabel", "Observer")
