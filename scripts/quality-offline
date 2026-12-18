@@ -8,7 +8,7 @@ export LD_LIBRARY_PATH=/sdk/lib
 export PKG_CONFIG_LIBDIR=/sdk/pkgconfig
 export CARGO_HOME=/tmp/cargo CARGO_TARGET_DIR=/workspace/target/quality
 export CARGO_BUILD_JOBS=8 CARGO_INCREMENTAL=0
-test "$PWD" = /workspace && test "$HOME" = /tmp && test -d /sdk || {
+test "$(pwd -P)" = /workspace && test "$HOME" = /tmp && test -d /sdk || {
   echo 'SETUP Run from the Workspace root with the Developer SDK.'
   exit 78
 }
