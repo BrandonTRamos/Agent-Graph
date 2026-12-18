@@ -95,7 +95,7 @@ def commit():
 
 
 async def verdicts():
-    # Bound this exercise to one test in a new clone. The full inventory is
+    # Bound this exercise to two groups in a new clone. The full inventory is
     # never rewritten in the source checkout or in a delivery Workspace.
     cases = repo / 'desktop/test'
     cases.rename(root / 'original-cases')
@@ -122,6 +122,8 @@ async def verdicts():
         assert 'START desktop' in result['stdout']
         assert ('NOT RUN delivery' in result['stdout']) == (code != 0)
         assert ('PASS delivery 1/1' in result['stdout']) == (code == 0)
+        if code == 78:
+            assert "Stopped desktop skipped" in result["stdout"]
         if code == 42:
             assert 'assertion=desktop/test/repair.test.mjs#fault' in result['stdout']
         assert ('REPAIR desktop' in result['stdout']) == (code == 42)
@@ -210,7 +212,8 @@ time.sleep(120)'
     head = commit()
 
     async def worker():
-        run = await start(['agent-graph-offline-tests', 'probe'], dict(AG_HEAD=head))
+        # Exercise cancellation through the same stream supervisor as delivery.
+        run = await start(['agent-graph-offline-tests'], {**env, 'AG_HEAD': head})
         return run, await active(run)
 
     first, second = await asyncio.gather(worker(), worker())

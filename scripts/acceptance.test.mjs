@@ -29,11 +29,15 @@ const scenarios = {
     "decisions/fault/service-route",
   ],
   A03: [
+    "github#implement::candidate_evidence_gates_review_and_repeats_through_ci",
+    "repair#a_test_that_changes_head_cannot_release_a_candidate_for_review_or_delivery",
+    "delivery/scripts/delivery.test.mjs#Run tests requires the isolated Command before either reviewer",
     "repair#duplicate_exports_require_a_passing_rebuild_and_two_new_approvals",
     "sdk/service/test/github#implement::offline_repair_reviews_and_publishes_only_the_checked_fix",
     "sdk/service/test/github#implement::offline_unverifiable_candidate_stops_without_review_or_publication",
   ],
   A04: [
+    "github#implement::delivery_takes_another_pass_after_ci_fails_then_merges_the_reviewed_commit",
     "github#delivery::issue_to_pr_retests_and_reviews_a_ci_fix_then_verifies_only_the_merge",
     "github#first_publication_observes_a_matching_pull_another_actor_opened",
     "github#publishes_exact_private_commit_and_recovers_one_pull_after_lost_reply",
@@ -51,12 +55,15 @@ const scenarios = {
     "decisions/fault/service-stale",
   ],
   A06: [
+    "github#implement::delivery_pauses_after_four_failed_passes_and_publishes_only_approved_commits",
+    "desktop/desktop/test/presentation.test.ts#the delivery Workflow is one column and one return rail",
     visual("edit"),
     "composition#inline_loop_repeats_by_route_and_fallback_then_later_steps_read_the_final_pass",
     "composition#inline_loop_limit_pauses_for_extension_fails_or_takes_its_fallback",
     "composition#a_body_result_uses_its_typed_fallback_when_the_pass_skips_the_step",
   ],
   A07: [
+    "commands#boundaries::a_valid_mcp_override_cannot_supply_merge_authority",
     visual("gate"),
     "approvals#approval_tracks_execution_across_file_edits_and_uses_only_the_reviewed_snapshot",
     "composition#a_body_gate_asks_on_every_pass_under_one_execution_review",
@@ -65,6 +72,9 @@ const scenarios = {
     "projects#legacy_session_expiry_requires_unique_ownership_and_an_old_enough_directory",
   ],
   A08: [
+    "commands#boundaries::concurrent_projects_keep_distinct_sdks_git_and_cancelled_work",
+    "commands#boundaries::only_verified_outputs_are_disposable_after_merge",
+    "decisions/fault/boundary-classification",
     "approvals#independent_grants_scope_reads_controls_and_decisions_to_a_workflow",
     "mcp#combined_grants_cannot_remove_skip_or_satisfy_human_decisions",
     "commands#developer_compiles_tests_and_commits_privately_with_no_network_or_delivery_secrets",
@@ -82,6 +92,8 @@ const scenarios = {
     "decisions/fault/service-duplicate",
   ],
   A10: [
+    "stress/stress/v1/fixed",
+    "stress/stress/v1/generated",
     "agents#writers::restart_retains_interrupted_writer_and_retries_only_unfinished_work",
     "runs#parallel::cap_and_join_survive_restarts_and_reverse_completion",
     "runs#parallel::each_item_waits_for_its_exact_milestone",
@@ -91,6 +103,10 @@ const scenarios = {
     "github#repository_trigger_obeys_every_policy_while_a_matching_run_awaits_approval",
   ],
   A12: [
+    "commands#boundaries::split_secrets_stay_out_of_watch_repair_and_mcp_history",
+    "desktop/desktop/test/evidence.test.ts#Replay drops withdrawn history while retaining public siblings and masking nested evidence",
+    "decisions/fault/boundary-visibility",
+    "benchmark/scripts/smoke.sh --benchmark#startup+idle+pan+zoom+input+redraw+cycles+replay",
     visual("large"),
     visual("failure"),
     visual("replay"),
@@ -98,6 +114,7 @@ const scenarios = {
     installedJourney,
   ],
   A13: [
+    "desktop/desktop/test/effects.test.ts#notifications withdraw revoked Attempts and mask nested requests before display and native delivery",
     "github#a_rate_limited_write_waits_for_reset_and_renews_the_gate",
     "github#github_read_pauses_for_sign_in_then_observes_server_reset",
     "recovery#offline_linux_notifications_use_saved_preferences_and_fixed_text",

@@ -211,13 +211,13 @@ A file that still names another Workflow in a Step or Parallel path is rejected 
 
 ## Implement an Agent Graph feature
 
-Register the Agent-Graph checkout and configure a [GitHub Maintainer grant](github.md) for that exact path and `BrandonTRamos/Agent-Graph` without a release configuration. Stage and test the [offline quality SDK](quality.md#offline-developer-sdk) before enabling delivery. The Host needs the GCC and SDK bundles and large build support. Missing components stop delivery. Follow the setup diagnostic and fix the Host before starting another Run.
+Register the Agent-Graph checkout and configure a [GitHub Maintainer grant](github.md) for that exact path and `BrandonTRamos/Agent-Graph` without a release configuration. Stage and test the [offline quality SDK](quality.md#offline-developer-sdk) and bind the [offline test image](offline-tests.md#command-contract-for-integration) to this exact registered Project before enabling delivery. The Host needs the GCC and SDK bundles and large build support. Missing components stop delivery. Follow the setup diagnostic and fix the Host before starting another Run.
 
 Fast-forward local main before each run. In **Workflows**, choose **Run** on **Agent Graph · Implement feature** (`implement-feature.workflow.json`), select an isolated Workspace from main and enter the feature and acceptance criteria. Review the execution before approving. The workflow uses the private branch and commit. Publication stops if GitHub main has moved.
 
 **Check branch** publishes only from a branch of the generated form, `agent-graph/run-` followed by 16 letters or digits. A Step cannot see the Workspace mode, so this is the evidence of an isolated Run: an existing local branch given such a name and selected as the Workspace branch would also pass. Always start the delivery with an isolated Workspace.
 
-Astra must commit a new descendant on each pass. **Check quality** runs `scripts/quality-offline` in the Developer profile. **Build app** reuses the locked install to bundle the frontend. **Run tests** executes the delivery guards and the desktop regression suite. Each Command checks the reported HEAD and clean tree before and after work, including on failure. Opus and Neon then review the tested commit independently.
+Astra must commit a new descendant on each pass. **Check quality** runs `scripts/quality-offline` in the Developer profile. **Build app** reuses the locked install to bundle the frontend. **Run tests** runs the reserved Developer Command on a fresh copy of that commit. It requires all 14 groups, including isolated service and security checks, generated cases, stress, installed desktop journeys, visual comparisons and the exclusive benchmark. The Attempt records progress, counts, duration and the reason for stopping. Each Command checks the reported HEAD and clean tree before and after work, including on failure. Opus and Neon then review the tested commit independently.
 
 See [candidate test evidence](feature-tests.md) for the frozen test inventory, local reproduction and the Command result contract.
 

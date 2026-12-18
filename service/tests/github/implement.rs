@@ -346,6 +346,9 @@ test "$code" = 0 || exit 78
     )
     .await;
     assert!(saved["revision"].is_string(), "{saved}");
+    assert_eq!(saved["definition"], def);
+    let loaded = request(&f.state, json!({"op":"loadWorkflow","source":source})).await;
+    assert_eq!(loaded, saved, "saved Workflow changed on reload");
     request(
         &f.state,
         json!({"op":"setTrust","source":source,"trust":"trusted"}),
@@ -353,7 +356,7 @@ test "$code" = 0 || exit 78
     .await;
     let started = request(
         &f.state,
-        json!({"op":"startWorkflow","source":source,"inputs":{"feature":format!("Plan: {plan}")}}),
+        json!({"op":"startWorkflow","source":source,"revision":saved["revision"],"inputs":{"feature":format!("Plan: {plan}")}}),
     )
     .await;
     assert_eq!(started["run"]["status"], "running", "{started}");
@@ -666,9 +669,9 @@ async fn offline_unverifiable_candidate_stops_without_review_or_publication() {
 // The isolated environment never inherits the outer exercise selector.
 #[tokio::test]
 async fn candidate_evidence_gates_review_and_repeats_through_ci() {
+    let groups = inventory();
     match std::env::var("AGENT_GRAPH_DELIVERY_EXERCISE").as_deref() {
         Ok("matrix") => {
-            let groups = inventory();
             for batch in groups.chunks(4) {
                 let mut moves = batch.to_vec();
                 moves.resize(4, "delivery");
@@ -702,11 +705,10 @@ async fn candidate_evidence_gates_review_and_repeats_through_ci() {
 }
 
 fn inventory() -> Vec<&'static str> {
-    let def: Value = serde_json::from_str(include_str!(
+    let mut def: Value = serde_json::from_str(include_str!(
         "../../../.agent-graph/workflows/implement-feature.workflow.json"
     ))
     .unwrap();
-    let mut def = def;
     let names = body(&mut def, "test")["command"]["environment"]["AG_TEST_GROUPS"]
         .as_str()
         .unwrap();
@@ -727,6 +729,18 @@ fn assert_blocked(d: &Delivery, pass: usize, name: &str) {
         assert_eq!(result["exitCode"], 42, "{name} {output}");
         assert!(output.contains(&format!("REPAIR {name} ")));
         assert!(output.contains("Verified "));
+        if pass + 1 < d.passes().len() {
+            let feedback = d.attempt(pass + 1, "pr")["outputs"]["feedback"]
+                .as_str()
+                .unwrap();
+            assert!(feedback.starts_with(&format!("REPAIR {name} ")));
+            assert!(feedback.contains("node scripts/"));
+            assert!(
+                feedback.len() <= 4096
+                    && !feedback.contains("Pixels-v1")
+                    && !feedback.contains("PASS ")
+            );
+        }
     } else {
         assert_eq!(result["exitCode"], 78, "{name}");
         assert!(!output.contains("Verified ") && !output.contains("REPAIR "));
@@ -805,6 +819,7 @@ async fn corrected(checks: Checks) {
         if pass >= 2 {
             assert_eq!(s.pushes[pass - 2], head.as_str().unwrap());
             assert_eq!(d.attempt(pass, "publish")["outputs"]["head"], *head);
+            assert_eq!(d.attempt(pass, "ci")["outputs"]["head"], *head);
         }
     }
 }

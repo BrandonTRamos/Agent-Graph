@@ -132,6 +132,7 @@ test("an unexpected skip is incomplete even when Node exits zero", (t) => {
   const result = run();
   assert.equal(result.status, 78, result.output);
   assert.equal(result.report.groups[0].skipped.length, 1);
+  assert.match(result.output, /SETUP desktop .*skipped/);
   assert.equal(result.report.groups[0].executed.length, 0);
 });
 
@@ -678,4 +679,14 @@ test("a verified failure stops the campaign, records the untouched suffix and ca
   const next = run(env, ["--isolated"]);
   assert.equal(next.status, 0, next.output);
   assert.match(next.output, /^PASS delivery 1\/1/m);
+});
+
+test("a repeated minimum identity cannot stand in for two reviewed assertions", (t) => {
+  const { write, commit, run } = project(t);
+  const inventory = JSON.stringify({ desktop: Array(2).fill("desktop/test/sample.test.mjs#sum") });
+  write("scripts/test-inventory.json", inventory);
+  commit();
+  const result = run({ AG_TEST_INVENTORY: createHash("sha256").update(inventory).digest("hex") });
+  assert.equal(result.status, 78, result.output);
+  assert.match(result.output, /inventory/);
 });

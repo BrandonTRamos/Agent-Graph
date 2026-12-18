@@ -1,7 +1,13 @@
 #!/usr/bin/env node
 import { execute } from "./feature-tests/process.mjs";
 import { createHash, randomUUID } from "node:crypto";
-import { closeSync, mkdtempSync, rmSync, readFileSync, writeFileSync } from "node:fs";
+import {
+  closeSync,
+  mkdtempSync,
+  rmSync,
+  readFileSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { verify } from "./feature-tests/contract.mjs";
@@ -76,7 +82,9 @@ async function check(name, minimum) {
       !ids.length ||
       new Set(ids).size !== ids.length ||
       shards.some((s) => !s.ids.length) ||
-      !minimum?.length ||
+      !Array.isArray(minimum) ||
+      !minimum.length ||
+      new Set(minimum).size !== minimum.length ||
       minimum.some((id) => !all.some((s) => s.ids.includes(id)))
     ) {
       result.reason = "inventory";
@@ -91,7 +99,8 @@ async function check(name, minimum) {
       if (shard.measurements) result.measurements = shard.measurements;
       if (shard.visual) result.visual = shard.visual;
       if (shard.interaction) result.interaction = shard.interaction;
-      if (shard.coverage) Object.assign(result.coverage ??= {}, shard.coverage);
+      if (shard.coverage)
+        Object.assign((result.coverage ??= {}), shard.coverage);
       for (const [id, status] of rows) {
         if (!["passed", "failed", "ignored", "skipped"].includes(status))
           throw Error();
@@ -108,14 +117,26 @@ async function check(name, minimum) {
       )
         throw Error();
     }
-    if (result.skipped.length || result.ignored.length) throw Error();
+    if (result.skipped.length || result.ignored.length) {
+      result.reason = result.skipped.length ? "skipped" : "unexpected ignore";
+      throw Error();
+    }
     result.status = result.failed.length ? "FAIL" : "PASS";
   } catch (error) {
-    if (name === "visual" && ["missing","font","blank","scale","renderer"].includes(error.visualSetup))
+    if (
+      name === "visual" &&
+      ["missing", "font", "blank", "scale", "renderer"].includes(
+        error.visualSetup,
+      )
+    )
       result.reason = "visual setup=" + error.visualSetup;
-    if (name === "benchmark" && ["lock", "renderer", "contention"].includes(error.benchmarkSetup))
+    if (
+      name === "benchmark" &&
+      ["lock", "renderer", "contention"].includes(error.benchmarkSetup)
+    )
       result.reason = "benchmark setup=" + error.benchmarkSetup;
-    if (error.incomplete) result.reason = "incomplete interaction=" + error.incomplete;
+    if (error.incomplete)
+      result.reason = "incomplete interaction=" + error.incomplete;
     if (error.ignoreMismatch) {
       result.reason = error.ignored ? "unexpected ignore" : "missing ignore";
       if (error.ignored) result.ignored.push(digest(error.ignoreMismatch));
@@ -126,7 +147,20 @@ async function check(name, minimum) {
   } finally {
     rmSync(scratch, { recursive: true, force: true });
     result.durationMs = Math.ceil(performance.now() - start);
-    if (isolated) console.log("Finished", name, result.passed.length + "/" + result.expected.length, result.durationMs + "ms");
+    if (isolated) {
+      console.log(
+        "Finished",
+        name,
+        result.passed.length + "/" + result.expected.length,
+        result.durationMs + "ms",
+      );
+      if (result.status === "SETUP")
+        console.log(
+          "Stopped",
+          name,
+          result.reason ?? (result.signal ? "interrupted" : "incomplete"),
+        );
+    }
   }
 }
 
@@ -204,31 +238,46 @@ try {
   let release = isolated && env.AG_BUILD_RELEASE === "1";
   for (let index = 0; index < required.length;) {
     const name = required[index];
-    if (release && ["canvas", "installed", "visual", "benchmark"].includes(name)) {
+    if (
+      release &&
+      ["canvas", "installed", "visual", "benchmark"].includes(name)
+    ) {
       console.log("START release");
       const start = performance.now();
-      const built = await execute(["sh", "scripts/offline/run.sh", "release"], undefined, 1200000, tmpdir());
+      const built = await execute(
+        ["sh", "scripts/offline/run.sh", "release"],
+        undefined,
+        1200000,
+        tmpdir(),
+      );
       if (built.status !== 0 || built.reason || checkout() !== before) {
         report.reason = "Offline build failed";
         throw Error();
       }
-      console.log("Finished release 1/1", Math.ceil(performance.now() - start) + "ms");
+      console.log(
+        "Finished release 1/1",
+        Math.ceil(performance.now() - start) + "ms",
+      );
       release = false;
     }
     if (isolated && name === "benchmark" && env.AG_BENCHMARK_SHARED === "1")
       closeSync(9);
-    const batch = name === "desktop" && required[index + 1] === "python"
-      ? ["desktop", "python"] : [name];
+    const batch =
+      name === "desktop" && required[index + 1] === "python"
+        ? ["desktop", "python"]
+        : [name];
     index += batch.length;
     report.unexecuted = required.slice(index);
     if (isolated) for (const group of batch) console.log("START", group);
-    const results = await Promise.allSettled(batch.map(group => check(group, inventory[group])));
+    const results = await Promise.allSettled(
+      batch.map((group) => check(group, inventory[group])),
+    );
     if (checkout() !== before) {
       report.reason = "checkout";
       throw Error();
     }
-    if (results.some(r => r.status !== "fulfilled")) throw Error();
-    if (report.groups.some(g => g.status === "FAIL")) break;
+    if (results.some((r) => r.status !== "fulfilled")) throw Error();
+    if (report.groups.some((g) => g.status === "FAIL")) break;
   }
   const campaigns = report.groups.find((g) => g.name === "fuzz")?.campaigns;
   plan = { context: report.context, nonce, expected, campaigns, required };
@@ -272,7 +321,7 @@ for (const group of report.groups) {
     problem ? "replay=" + problem.slice(0, 16) : "",
   );
   if (group.name === "benchmark" && process.exitCode !== 78) {
-    const {summary} = await import("./feature-tests/benchmark.mjs");
+    const { summary } = await import("./feature-tests/benchmark.mjs");
     console.log(summary(group.measurements));
   }
   if (group.campaigns) {
@@ -296,8 +345,8 @@ for (const group of report.groups) {
       continue;
     }
     if (group.name === "visual") {
-      const {artifactLine} = await import("./visual/artifacts.mjs");
-      const frame = group.visual.find(f => f.crop);
+      const { artifactLine } = await import("./visual/artifacts.mjs");
+      const frame = group.visual.find((f) => f.crop);
       console.log("Visual", frame.name, frame.changed, frame.errors.join(","));
       console.log(artifactLine(frame));
     }

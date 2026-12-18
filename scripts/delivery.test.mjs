@@ -163,16 +163,17 @@ test("a candidate that is not checked out, is dirty or is not new stops the Run"
     writeFileSync(join(dir, "c"), "changed");
     assert.equal(candidate(c, a), 2);
     git(dir, "checkout", "-q", "--", "c");
-    for (const id of ["build"]) {
-      const run = (work) => guard(id, dir, { AG_HEAD: c }, work);
-      assert.equal(run(":"), 0);
-      assert.equal(run("false"), 1);
-      assert.equal(run("(exit 143)"), 143);
-      assert.equal(run("echo dirt > left && false"), 2);
-      rmSync(join(dir, "left"));
-      assert.equal(run("git reset -q --hard HEAD^"), 2);
-      git(dir, "reset", "-q", "--hard", c);
-    }
+    const run = (work) => guard("build", dir, { AG_HEAD: c }, work);
+    assert.equal(run(":"), 0);
+    assert.equal(run("false"), 1);
+    assert.equal(run("(exit 143)"), 143);
+    assert.equal(run("echo dirt > left && false"), 2);
+    rmSync(join(dir, "left"));
+    assert.equal(run("git reset -q --hard HEAD^"), 2);
+    assert.equal(run(":"), 2);
+    git(dir, "reset", "-q", "--hard", c);
+    writeFileSync(join(dir, "left"), "behind");
+    assert.equal(run(":"), 2);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

@@ -46,6 +46,9 @@ with open("/tmp/summary", "xb") as log, subprocess.Popen(
         elif re.fullmatch(rb"Finished [a-z]+ [0-9]+/[0-9]+ [0-9]+ms\n", line):
             if line.split()[1].decode() in started + ["release"]:
                 print(line.decode().strip(), flush=True)
+        elif re.fullmatch(rb"Stopped [a-z]+ (incomplete|inventory|skipped|unexpected ignore|missing ignore|timeout|interrupted|output limit|tool unavailable|benchmark setup=(lock|renderer|contention)|visual setup=(missing|font|blank|scale|renderer))\n", line):
+            if line.split()[1].decode() in started:
+                print(line.decode().strip(), flush=True)
         elif re.fullmatch(rb"SETUP (checkout|inventory|incomplete evidence|invalid results|Offline build failed)\n", line):
             print(line.decode().strip(), flush=True)
     code = worker.wait()
@@ -88,13 +91,17 @@ const context = {...JSON.parse(env.AG_TEST_CONTEXT), head: env.AG_HEAD};
 deepStrictEqual(report.groups.map(g => g.name), names.slice(0, report.groups.length));
 deepStrictEqual(report.unexecuted, names.slice(report.groups.length));
 if (process.argv[2] === "0") deepStrictEqual(report.unexecuted, []);
-const plan = JSON.parse(read(path + ".plan"));
+const rawPlan = read(path + ".plan");
+const plan = JSON.parse(rawPlan);
+ok(JSON.stringify(plan) === rawPlan);
+deepStrictEqual(report.context, context);
 deepStrictEqual(plan.context, context);
 deepStrictEqual(plan.required, names);
 deepStrictEqual(Object.keys(plan.expected).sort(), report.groups.map(g => g.name).sort());
 for (const g of report.groups) {
   ok(/^[a-z][a-z0-9_-]{0,63}$/.test(g.name));
   const identity = id => digest(g.name === "fuzz" ? id + "@" + context.head : id);
+  ok(Array.isArray(minimum[g.name]) && new Set(minimum[g.name]).size === minimum[g.name].length);
   ok(minimum[g.name].length && minimum[g.name].every(id => plan.expected[g.name].includes(identity(id))));
 }
 const code = Number(process.argv[2]);

@@ -49,6 +49,7 @@
     "scripts/feature-tests.test.mjs#a loss on one module cannot be offset by a gain on another",
     "scripts/feature-tests.test.mjs#a missing required group, a malformed file or an unverified exit cannot certify a run",
     "scripts/feature-tests.test.mjs#a real failed assertion requests repair with a replay ID and no captured values",
+    "scripts/feature-tests.test.mjs#a repeated minimum identity cannot stand in for two reviewed assertions",
     "scripts/feature-tests.test.mjs#a verified failure stops the campaign, records the untouched suffix and cannot authorize a pass",
     "scripts/feature-tests.test.mjs#a zero exit without results or interruption never advances",
     "scripts/feature-tests.test.mjs#an overlong discovery stream is bounded and never promoted to evidence",
