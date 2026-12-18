@@ -6,6 +6,11 @@ import time
 from urllib import request, error
 
 
+# WebDriver special key values.
+TAB, ENTER, ESCAPE, SHIFT, CTRL = "\ue004", "\ue007", "\ue00c", "\ue008", "\ue009"
+ALT, UP, RIGHT, DOWN = "\ue00a", "\ue013", "\ue014", "\ue015"
+
+
 def eventually(check, seconds=10):
     deadline = time.monotonic() + seconds
     while time.monotonic() < deadline:

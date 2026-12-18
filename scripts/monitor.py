@@ -2,6 +2,7 @@
 import asyncio
 import json
 from replay import exercise_replay
+from desktop_driver import ALT, DOWN, ESCAPE, RIGHT
 
 from websockets import unix_serve
 
@@ -162,18 +163,17 @@ async def monitor(app, socket_path):
         app.expect("Skipped", "steps.Check.outputs.passed", "false", "→ Repair")
         app.click("Publish")
         app.expect("Check selected Repair", "Skipped", "No activity recorded")
-        app.evaluate("""window.dispatchEvent(new KeyboardEvent("keydown", {key:"ArrowDown", altKey:true}))""")
+        app.key(ALT, DOWN)
         app.expect("Host · linux-01")
         assert app.evaluate("return document.querySelector('aside h1').textContent") == "Repair"
         divider = "const divider=document.querySelector('[role=separator]');"
         # Until resized, the stylesheet splits the view; a resize is kept.
         assert app.evaluate(divider + "return divider.getAttribute('aria-valuenow')") is None
-        app.evaluate(divider + """
-            divider.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowRight',bubbles:true}))
-        """)
+        app.click_xpath("//*[@role='separator']")
+        app.key(RIGHT)
         resized = app.evaluate(divider + "return divider.getAttribute('aria-valuenow')")
         assert resized and 30 <= int(resized) <= 65, resized
-        app.evaluate("window.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape'}))")
+        app.key(ESCAPE)
         app.expect("Dashboard")
         app.click("Route tests")
         assert app.evaluate(divider + "return divider.getAttribute('aria-valuenow')") == resized

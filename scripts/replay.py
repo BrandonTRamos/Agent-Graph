@@ -1,6 +1,7 @@
 """Installed Replay on a public Watch stream. All events share one clock tick."""
 import asyncio
 import json
+from desktop_driver import CTRL, UP
 
 
 async def exercise_replay(app, ws, runs, connect):
@@ -132,25 +133,22 @@ async def exercise_replay(app, ws, runs, connect):
 
 
 async def layout(app, runs, connect, graph, position):
-    def shortcut(key):
-        app.evaluate("""window.dispatchEvent(new KeyboardEvent('keydown',
-            {key:arguments[0],ctrlKey:true,cancelable:true}))""", key)
-
-    shortcut("b")
+    app.key(CTRL, "b")
     assert not app.evaluate("return !!document.querySelector('nav')?.offsetWidth"), "Sidebar stays open"
     app.click("Light theme")
     app.click("Run tab 188")
     app.click("Codex")
     assert app.evaluate(graph) == position, "Run tab lost viewport"
-    shortcut("j")
+    app.key(CTRL, "j")
     app.click("Diagnostics")
     app.expect("Future failure")
     app.click("Terminal")
     app.expect("tests/export.test.ts:42")
     divider = "const bar=document.querySelector('[aria-label=\"Panel height\"]');"
     height = app.evaluate(divider + "return bar.getAttribute('aria-valuenow')")
-    app.evaluate(divider + "bar.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowUp',bubbles:true}))")
-    shortcut("i")
+    app.click_xpath("//*[@aria-label='Panel height']")
+    app.key(UP)
+    app.key(CTRL, "i")
     assert not app.evaluate("return !!document.querySelector('aside')?.offsetWidth")
     await asyncio.to_thread(app.close)
     await asyncio.to_thread(app.launch)
@@ -163,13 +161,13 @@ async def layout(app, runs, connect, graph, position):
     app.expect("Terminal", "Diagnostics")
     assert int(app.evaluate(divider + "return bar.getAttribute('aria-valuenow')")) > int(height)
     assert not app.evaluate("return !!document.querySelector('aside')?.offsetWidth")
-    shortcut("i")
+    app.key(CTRL, "i")
     app.expect("Host · linux-01")
-    shortcut("j")
+    app.key(CTRL, "j")
     app.click("Charcoal theme")
     print("Journey layout", flush=True)
     app.click("Dashboard")
-    shortcut("b")
+    app.key(CTRL, "b")
 
     await notifications(app, ws, runs)
     return ws

@@ -2,10 +2,8 @@
 import json
 from pathlib import Path
 
-from desktop_driver import eventually
+from desktop_driver import CTRL, ENTER, ESCAPE, SHIFT, TAB, eventually
 from mcp_smoke import call
-
-TAB, ENTER, ESCAPE, SHIFT, CTRL = "\ue004", "\ue007", "\ue00c", "\ue008", "\ue009"
 
 
 def focused(app, name):
