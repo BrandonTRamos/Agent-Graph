@@ -235,6 +235,18 @@ function replay([v, length, n, d]) {
       story.route([id], steps[i + 1].id, "known-" + id);
   }
   prefixes(story.run, story.events);
+  // Restricted events and events for a Step outside this Snapshot must
+  // not change the replayed Run, even at a shared timestamp.
+  const event = story.events.at(-1);
+  const hidden = [
+    { ...event, seq: event.seq + 1, kind: "failed", visibility: "restricted" },
+    { ...event, seq: event.seq + 2, kind: "cancelled", stepId: "absent" },
+  ];
+  property(
+    atEvent(story.run, [...story.events, ...hidden]),
+    atEvent(story.run, story.events),
+    "unrelated events",
+  );
 }
 
 function provider(binary, [v, length, n, d]) {
@@ -323,7 +335,7 @@ const required = {
     "route order",
     "reference",
   ],
-  replay: replayProperties,
+  replay: [...replayProperties, "unrelated events"],
   provider: ["provider JSON", "provider result"],
   input: validation,
 };

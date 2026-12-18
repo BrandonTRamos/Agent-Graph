@@ -468,6 +468,7 @@
     "service/test/triggers#workflow_events_select_success_or_failure_and_map_typed_inputs"
   ],
   "fuzz": [
+    "fuzz/v1/graph/fixed-0-0-0-0",
     "fuzz/v1/graph/fixed-0-4-16-2",
     "fuzz/v1/graph/fixed-1-0-0-0",
     "fuzz/v1/graph/fixed-2-12-4096-6",
@@ -490,6 +491,7 @@
     "fuzz/v1/graph/generated-7",
     "fuzz/v1/graph/generated-8",
     "fuzz/v1/graph/generated-9",
+    "fuzz/v1/input/fixed-0-0-0-0",
     "fuzz/v1/input/fixed-0-5-8-2",
     "fuzz/v1/input/fixed-1-0-0-0",
     "fuzz/v1/input/fixed-10-6-8-3",

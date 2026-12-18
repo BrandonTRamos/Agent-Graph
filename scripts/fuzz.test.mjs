@@ -25,7 +25,7 @@ function fixture(t) {
       ],
       { cwd: dir, encoding: "utf8" },
     );
-  assert.equal(run().stdout, "22\n");
+  assert.equal(run().stdout, "23\n");
   return { dir, run };
 }
 test("an empty fuzz corpus cannot qualify", (t) => {
