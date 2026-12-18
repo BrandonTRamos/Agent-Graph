@@ -46,9 +46,59 @@ def verify(path, expected):
             sys.exit('Archive checksum mismatch')
 
 
-def stage(root, sdk, llvm, driver):
+def mesa_sources(inputs, dest):
+    # Copy before verification. Only these private, verified copies enter the build.
+    dest.mkdir()
+    for line in Path(__file__).with_name('mesa-inputs.lock').read_text().splitlines():
+        digest, name, *_ = line.split()
+        source = inputs / name
+        if source.is_symlink() or not source.is_file():
+            sys.exit(f'Expected regular Mesa input: {name}')
+        data = source.read_bytes()
+        if hashlib.sha256(data).hexdigest() != digest:
+            sys.exit(f'Mesa checksum mismatch: {name}')
+        (dest / name).write_bytes(data)
+
+
+def build_mesa(inputs):
+    here = Path(__file__).resolve().parent
+    with tempfile.TemporaryDirectory() as temp:
+        sources, runtime = Path(temp, 'inputs'), Path(temp, 'runtime')
+        mesa_sources(inputs, sources)
+        runtime.mkdir()
+        subprocess.run([
+            '/usr/bin/bwrap', '--unshare-all', '--die-with-parent', '--new-session',
+            '--ro-bind', '/usr', '/usr', '--symlink', 'usr/bin', '/bin',
+            '--symlink', 'usr/lib', '/lib', '--symlink', 'usr/lib64', '/lib64',
+            '--ro-bind', '/etc/alternatives', '/etc/alternatives',
+            '--proc', '/proc', '--dev', '/dev', '--tmpfs', '/tmp',
+            '--ro-bind', sources, '/inputs', '--bind', runtime, '/runtime',
+            '--ro-bind', here / 'build-mesa.sh', '/build-mesa.sh',
+            '--dir', '/tmp/mesa', '--chdir', '/tmp/mesa',
+            '--clearenv', '--setenv', 'PATH', '/usr/bin:/bin', '--setenv', 'LANG', 'C.UTF-8',
+            '/bin/bash', '/build-mesa.sh',
+        ], check=True, stdout=sys.stderr)
+        pins = [line.split() for line in (here / 'mesa-runtime.sha256').read_text().splitlines()]
+        if set(runtime.iterdir()) != {runtime / Path(name).name for _, name in pins}:
+            sys.exit('Unexpected Mesa build outputs')
+        libraries = {}
+        for digest, name in pins:
+            source = runtime / Path(name).name
+            if source.is_symlink() or not source.is_file():
+                sys.exit(f'Expected regular Mesa output: {name}')
+            data = source.read_bytes()
+            if hashlib.sha256(data).hexdigest() != digest:
+                sys.exit(f'Mesa output mismatch: {name}')
+            libraries[name] = data
+        return libraries
+
+
+def stage(root, sdk, llvm, driver, inputs):
+    if root.exists() or root.is_symlink():
+        sys.exit('Image already exists')
     verify(llvm, LLVM)
     verify(driver, DRIVER)
+    libraries = build_mesa(inputs)
     root.mkdir(mode=0o700)
     for folder in ['dev', 'proc', 'input', 'tmp', 'sdk', 'etc/fonts', 'usr/bin', 'usr/lib', 'usr/lib64']:
         (root / folder).mkdir(parents=True)
@@ -138,11 +188,18 @@ def stage(root, sdk, llvm, driver):
                 dest.write_bytes(archive.extractfile(item).read())
                 dest.chmod(0o755)
     subprocess.run(['glib-compile-schemas', root / 'usr/share/glib-2.0/schemas'], check=True)
+    # Distribution DRI paths may share an inode. Never truncate one in place.
+    for name, data in libraries.items():
+        dest = root / name
+        dest.unlink(missing_ok=True)
+        with dest.open('xb') as stream:
+            stream.write(data)
+        dest.chmod(0o644)
     print(receipt(root, sdk))
 
 
 if __name__ == '__main__':
-    if len(sys.argv) != 5:
-        sys.exit('Usage: stage.py NEW_IMAGE QUALITY_SDK LLVM_TOOLS.tar.xz WEBKIT_DRIVER.deb')
+    if len(sys.argv) != 6:
+        sys.exit('Usage: stage.py NEW_IMAGE QUALITY_SDK LLVM_TOOLS.tar.xz WEBKIT_DRIVER.deb MESA_INPUTS')
     os.umask(0o077)
     stage(*map(Path, sys.argv[1:]))
