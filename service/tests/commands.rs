@@ -11,11 +11,14 @@ struct Fixture {
 }
 impl Fixture {
     async fn new() -> Self {
+        Self::with_tools("gcc,make,python3,sed").await
+    }
+    async fn with_tools(tools: &str) -> Self {
         let state = TempDir::new().unwrap();
         let service = launch_configured(&state, None, true, |cmd| {
             cmd.env_clear()
                 .env("PATH", "/usr/bin:/bin")
-                .env("AGENT_GRAPH_DEVELOPER_TOOLS", "gcc,make,python3,sed")
+                .env("AGENT_GRAPH_DEVELOPER_TOOLS", tools)
                 .env("GH_TOKEN", "synthetic-delivery-token")
                 .env("AWS_SECRET_ACCESS_KEY", "synthetic-deploy-credential")
                 .env("SSH_AUTH_SOCK", "/run/user/synthetic");
@@ -881,4 +884,82 @@ async fn only_opted_in_sdk_builds_have_room_for_parallel_module_reads() {
             "{tools} {large} {profile}"
         );
     }
+}
+
+#[tokio::test]
+async fn sandbox_verifies_large_npm_trees_and_sweeps_only_after_merge() {
+    let f = Fixture::with_tools("sdk").await;
+    let sdk = f.state.path().join("agent-graph/developer-sdk");
+    let mut command = step("git commit --allow-empty -m tested");
+    command["profile"] = json!("developer");
+    // A tracked lock and an offline SDK export, with no network or npm.
+    assert!(std::process::Command::new("python3")
+        .arg(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/workspace_artifacts.py"))
+        .arg(&sdk)
+        .current_dir(f.repo.path())
+        .status().unwrap().success());
+    f.run(json!([command])).await;
+    let run = f.done().await;
+    assert_eq!(run["status"], "succeeded", "{run}");
+    let ws = Path::new(run["workspace"]["path"].as_str().unwrap());
+    // Workspaces start with only committed files. Reproduce npm ci output.
+    for dir in ["desktop/node_modules", "target"] {
+        assert!(std::process::Command::new("cp").arg("-R")
+            .arg(f.repo.path().join(dir)).arg(ws.join(dir)).status().unwrap().success());
+    }
+    let original = git(ws, &["status", "--porcelain", "--ignored", "-uall", "--ignore-submodules=none"]);
+    assert!(original.len() > 256 * 1024);
+    let inspect = json!({"op":"inspectWorkspace","id":run["id"]});
+    let info = request(&f.state, inspect.clone()).await;
+    assert_eq!(info["generated"], true, "{info}");
+    assert!(info["blocked"].as_str().unwrap().contains("unmerged"));
+    git(f.repo.path(), &["fetch", ws.to_str().unwrap(), "HEAD"]);
+    git(f.repo.path(), &["merge", "--ff-only", "FETCH_HEAD"]);
+    let notes = ws.join("desktop/node_modules/fixture/notes");
+    fs::write(&notes, "keep").unwrap();
+    let blocked = request(&f.state, json!({"op":"cleanWorkspace","id":run["id"]})).await;
+    assert!(blocked["error"].as_str().unwrap().contains("Ignored"), "{blocked}");
+    assert_eq!(fs::read_to_string(&notes).unwrap(), "keep");
+    fs::remove_file(notes).unwrap();
+    let info = request(&f.state, inspect).await;
+    assert!(info["blocked"].is_null() && info["dirty"] == false, "{info}");
+    drop(f.service);
+    let _restart = launch_configured(&f.state, None, true, |cmd| {
+        cmd.env("AGENT_GRAPH_DEVELOPER_TOOLS", "sdk");
+    });
+    let mut watch = connect(&f.state, json!({"op":"watch","after":0})).await;
+    loop {
+        let frame = receive(&mut watch).await;
+        if frame["runs"][0]["workspace"]["cleaned"] == true {
+            break;
+        }
+    }
+    assert!(!ws.exists());
+    assert!(f.repo.path().join("desktop/node_modules/fixture").exists());
+}
+
+#[cfg(debug_assertions)]
+#[tokio::test]
+async fn failed_run_keeps_ignored_work_even_after_retention_expires() {
+    let f = Fixture::new().await;
+    fs::write(f.repo.path().join(".gitignore"), "node_modules/\n").unwrap();
+    git(f.repo.path(), &["add", ".gitignore"]);
+    git(f.repo.path(), &["commit", "-m", "ignore dependencies"]);
+    let mut command = step("mkdir node_modules; echo keep > node_modules/draft; exit 1");
+    command["profile"] = json!("developer");
+    f.run(json!([command])).await;
+    let run = f.done().await;
+    assert_eq!(run["status"], "failed", "{run}");
+    let id = &run["id"];
+    let inspect = json!({"op":"inspectWorkspace","id":id});
+    let info = request(&f.state, inspect.clone()).await;
+    let due = run["finishedAt"].as_i64().unwrap() + 7 * 86_400_000;
+    assert_eq!(info["retainUntil"], due, "{info}");
+    drop(f.service);
+    let _restart = launch_at(&f.state, Some(due + 1));
+    let blocked = request(&f.state, inspect).await;
+    assert!(blocked["blocked"].as_str().unwrap().contains("Ignored"), "{blocked}");
+    assert!(request(&f.state, json!({"op":"cleanWorkspace","id":id})).await["error"].is_string());
+    let ws = Path::new(run["workspace"]["path"].as_str().unwrap());
+    assert_eq!(fs::read_to_string(ws.join("src/node_modules/draft")).unwrap(), "keep\n");
 }

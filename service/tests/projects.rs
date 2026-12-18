@@ -233,6 +233,7 @@ async fn cleanup_requires_proof_of_ownership_clean_files_and_merged_history() {
     let result = action(&state, run, "cleanWorkspace").await;
     assert_eq!(result["run"]["workspace"]["cleaned"], true, "{result}");
     assert!(!work.exists());
+    assert_eq!(action(&state, run, "cleanWorkspace").await, result);
     assert!(action(&state, run, "retry").await["error"].is_string());
     assert_eq!(
         fs::read_to_string(repo.path().join("file")).unwrap(),
@@ -756,4 +757,45 @@ async fn catalog_reports_fifos_and_oversize_files_without_blocking() {
     assert!(entries[0].get("error").is_none());
     assert_eq!(entries[1]["error"], "Expected a regular workflow file");
     assert_eq!(entries[2]["error"], "Workflow exceeds 1 MiB");
+}
+
+#[test]
+fn offline_artifact_proofs_reject_modified_and_unrelated_files() {
+    assert!(std::process::Command::new("python3")
+        .arg(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/workspace_artifacts.py"))
+        .status().unwrap().success());
+}
+
+#[tokio::test]
+async fn inspect_large_indexes_and_ignored_trees_without_losing_blockers() {
+    let state = TempDir::new().unwrap();
+    let _service = launch(&state);
+    let repo = repo();
+    fs::write(repo.path().join(".gitignore"), "node_modules/\n.env\n").unwrap();
+    for i in 0..3000 {
+        fs::write(repo.path().join(format!("large-index-file-with-long-name-{i:05}.ts")), "").unwrap();
+    }
+    git(repo.path(), &["add", "."]);
+    git(repo.path(), &["commit", "-m", "large"]);
+    let p = register(&state, &repo).await;
+    let run = &request(&state, start(&p)).await["run"];
+    let work = path(&run["workspace"]);
+    assert!(git(work, &["ls-files", "-v", "--stage"]).len() > 256 * 1024);
+    let modules = work.join("node_modules");
+    fs::create_dir(&modules).unwrap();
+    for i in 0..5804 {
+        fs::write(modules.join(format!("unverified-dependency-module-{i:05}.ts")), "draft").unwrap();
+    }
+    assert!(git(work, &["status", "--porcelain", "--ignored", "-uall", "--ignore-submodules=none"]).len() > 256 * 1024);
+    assert_eq!(action(&state, run, "inspectWorkspace").await["blocked"], "Run still active");
+    action(&state, run, "cancel").await;
+    let inspection = action(&state, run, "inspectWorkspace").await;
+    assert_eq!(inspection["dirty"], true, "{inspection}");
+    assert!(inspection["blocked"].as_str().unwrap().contains("Ignored"));
+    assert!(action(&state, run, "cleanWorkspace").await["error"].is_string());
+    assert_eq!(fs::read_dir(&modules).unwrap().count(), 5804);
+    fs::remove_dir_all(modules).unwrap();
+    let done = action(&state, run, "cleanWorkspace").await;
+    assert_eq!(done["run"]["workspace"]["cleaned"], true, "{done}");
+    assert!(!work.exists());
 }

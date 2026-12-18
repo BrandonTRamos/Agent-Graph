@@ -171,6 +171,47 @@ pub(crate) fn inspect_git(ws: &Workspace, args: &[&str]) -> Result<String> {
         .to_owned())
 }
 
+// Reduce unbounded status, index and fsck output inside the namespace.
+pub(crate) fn inspect_tree(ws: &Workspace, finished: bool) -> Result<String> {
+    let phase = if finished { "finished" } else { "active" };
+    let script = include_str!("../workspace/check.sh");
+    if !ws.sandbox_git {
+        let tmp = tempfile::tempdir()?;
+        let out = crate::projects::host_command(&ws.path, "/usr/bin/sh")
+            .args(["-ec", script, "check", phase])
+            .arg(tmp.path())
+            .output()?;
+        ensure!(out.status.success() && out.stderr.is_empty(), "Cannot verify Git state");
+        return Ok(String::from_utf8(out.stdout)?.trim().to_owned());
+    }
+    let out = run(
+        ws,
+        &json!("readOnly"),
+        &json!({"argv":["sh", "-ec", script, "check", phase, "/tmp"],
+            "timeoutSeconds":60, "environment":git_env()}),
+        None,
+        |_| Ok(()),
+    )?;
+    ensure!(
+        out["exitCode"] == 0 && out["stderr"] == "",
+        "Cannot verify Workspace files, index or Git objects"
+    );
+    Ok(out["stdout"].as_str().unwrap().trim().to_owned())
+}
+
+pub(crate) fn verify_artifacts(ws: &Workspace, evidence: &Value) -> Result<()> {
+    let config = json!({
+        "argv":["python3", "-I", "-S", "-B", "-c", include_str!("../workspace/artifacts.py"),
+            evidence.to_string()],
+        "timeoutSeconds":45, "environment":git_env()
+    });
+    let guard = sandbox::verify_artifacts(ws, &config)?;
+    let out = supervise(guard, &config, |_| Ok(()))?;
+    ensure!(out["exitCode"] == 0 && out["stdout"] == "verified\n" && out["stderr"] == "",
+        "Ignored files differ from verified build outputs");
+    Ok(())
+}
+
 // Only a binary pack crosses this boundary. Git sees no authorization,
 // remote, Host repository, or writable mount. Never interpret pack bytes as
 // commands or use the Workspace's Git configuration in the network client.

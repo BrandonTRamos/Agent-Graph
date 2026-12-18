@@ -647,3 +647,58 @@ impl Run {
 }
 
 const CALLS: &str = "calls another Workflow, which Agent Graph no longer runs. Inspect this Run or start a new one.";
+
+impl Run {
+    // The offline delivery command predates cleanup manifests. Match its
+    // actual frozen program and Host execution records, never a Step name,
+    // workflow result or a string in a tool transcript. Older passes can
+    // leave npm logs, but only the build of this head can attest Vite output.
+    pub(crate) fn build_evidence(&self, head: &str) -> Value {
+        fn collect(run: &Run, snapshot: &Snapshot, head: &str, evidence: &mut Value) {
+            const OFFLINE_BUILD: &str =
+                "572044c33564f4026e270f2af8c60cd932010362fe7b577e5c8baa38907985dd";
+            for (index, step) in run.steps.iter().enumerate() {
+                if let Some(body) = snapshot.children.get(&step.id) {
+                    for child in &step.iterations {
+                        collect(child, body, head, evidence);
+                    }
+                }
+                let command = &snapshot.definition["steps"][index]["command"];
+                let argv = &command["argv"];
+                if argv[0] != "sh" || argv[1] != "-ec"
+                    || argv.as_array().is_none_or(|args| args.len() != 3)
+                    || command.get("cwd").is_some()
+                    || argv[2].as_str().is_none_or(|s| crate::digest(s.as_bytes()) != OFFLINE_BUILD)
+                {
+                    continue;
+                }
+                for a in &step.attempts {
+                    let (Some(end), Some(out), Some(resources)) =
+                        (a.finished_at, &a.outputs, &a.resources)
+                    else {
+                        continue;
+                    };
+                    if a.intervention.is_some()
+                        || a.profile.as_ref().is_none_or(|p| p != "developer")
+                        || a.external.as_ref().is_none_or(|op| op.kind != external::Kind::Command)
+                    {
+                        continue;
+                    }
+                    let window = json!([a.started_at, end]);
+                    evidence["windows"].as_array_mut().unwrap().push(window.clone());
+                    if a.status == Status::Succeeded && out["exitCode"] == 0
+                        && resources["environment"]["AG_HEAD"] == head
+                    {
+                        evidence["build"] = window;
+                        evidence["report"] = out["stdout"].clone();
+                    }
+                }
+            }
+        }
+        let mut evidence = json!({"windows":[]});
+        if let Some(snapshot) = &self.snapshot {
+            collect(self, snapshot, head, &mut evidence);
+        }
+        evidence
+    }
+}

@@ -7,14 +7,7 @@ use std::{
 };
 
 pub(super) fn git(path: &Path, args: &[&str]) -> Result<String> {
-    let output = Command::new("/usr/bin/git")
-        .current_dir(path)
-        .env_clear()
-        .env("PATH", "/usr/bin:/bin")
-        .env("GIT_CONFIG_NOSYSTEM", "1")
-        .env("GIT_CONFIG_GLOBAL", "/dev/null")
-        .env("GIT_ALLOW_PROTOCOL", "file")
-        .env("GIT_NO_REPLACE_OBJECTS", "1")
+    let output = host_command(path, "/usr/bin/git")
         .args([
             "--no-optional-locks",
             "-c",
@@ -35,8 +28,23 @@ pub(super) fn git(path: &Path, args: &[&str]) -> Result<String> {
         .to_owned())
 }
 
+pub(super) fn host_command(path: &Path, binary: &str) -> Command {
+    let mut cmd = Command::new(binary);
+    cmd.current_dir(path)
+        .env_clear()
+        .env("PATH", "/usr/bin:/bin")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_ALLOW_PROTOCOL", "file")
+        .env("GIT_NO_REPLACE_OBJECTS", "1");
+    cmd
+}
+
 pub(super) fn inspect(path: &Path) -> Result<Value> {
-    inspect_using(path, |args| git(path, args))
+    let mut details = inspect_using(path, |args| git(path, args))?;
+    let dirty = !git(path, &["status", "--porcelain", "--ignore-submodules=all"])?.is_empty();
+    details["dirty"] = json!(dirty);
+    Ok(details)
 }
 
 pub(super) fn inspect_using(
@@ -51,9 +59,8 @@ pub(super) fn inspect_using(
         .context("Git checkout needs an initial commit")?;
     let branches = run_git(&["for-each-ref", "--format=%(refname:strip=2)", "refs/heads/"])?;
     let branch = run_git(&["symbolic-ref", "--short", "HEAD"]).ok();
-    let dirty = !run_git(&["status", "--porcelain", "--ignore-submodules=all"])?.is_empty();
     Ok(
-        json!({"path":path,"branch":branch,"head":head,"dirty":dirty,"branches":branches.lines().collect::<Vec<_>>()}),
+        json!({"path":path,"branch":branch,"head":head,"branches":branches.lines().collect::<Vec<_>>()}),
     )
 }
 

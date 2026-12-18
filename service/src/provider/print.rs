@@ -310,7 +310,7 @@ impl Provider for Cli {
         let mut ready = json!({});
         let auth = self.discover(&mut ready, &|| host.check())?;
         validate_selection(&ready, config)?;
-        let (key, history) = history(resume)?;
+        let (key, history) = history(host, resume)?;
         let mut id = resume
             .map(|r| {
                 r["id"]
@@ -343,7 +343,7 @@ impl Provider for Cli {
             }
             let child = self.command(&args, auth.as_ref(), Some(&history))?;
             let mut session = json!({
-                "actions":["interrupt"],"history":key,"turn":history_key()?,
+                "actions":["interrupt"],"history":key,"turn":crate::random_uuid()?,
                 "provider":config["provider"],"model":config["model"],
                 "effort":config["effort"],"version":ready["version"]
             });
@@ -429,7 +429,7 @@ const AGY_ARGS: &[&str] = &[
     r#"{"allowNonWorkspaceAccess":false,"permissions":{"deny":["read_file(*)","write_file(*)","command(*)","read_url(*)","execute_url(*)","download_url(*)","mcp(*)"]}}"#,
 ];
 
-fn valid_uuid(id: &str) -> bool {
+pub(crate) fn valid_uuid(id: &str) -> bool {
     id.len() == 36
         && id.bytes().enumerate().all(|(i, c)| {
             if matches!(i, 8 | 13 | 18 | 23) {

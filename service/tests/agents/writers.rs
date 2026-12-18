@@ -509,3 +509,25 @@ async fn parallel_agents_preserve_completed_sibling_when_an_agent_is_interrupted
     started.sort();
     assert_eq!(started, ["finish", "hold", "third"]);
 }
+
+#[tokio::test]
+async fn ignored_edit_in_integrated_writer_blocks_parallel_cleanup() {
+    let f = Fixture::new(false).await;
+    fs::write(f.repo.path().join(".gitignore"), "node_modules/\n").unwrap();
+    git(f.repo.path(), &["add", ".gitignore"]);
+    git(f.repo.path(), &["commit", "-m", "ignore dependencies"]);
+    let write = "echo ok > {{ branch.id }}; git add .; git commit -m {{ branch.id }}";
+    f.run(json!([batch(write, write, "true"), after("true")])).await;
+    let run = settled(&f).await;
+    assert_eq!(run["status"], "succeeded", "{run}");
+    let batch = &run["steps"][0]["parallel"];
+    let writer = path(&batch["branches"][1]["workspace"]);
+    fs::create_dir(writer.join("node_modules")).unwrap();
+    let draft = writer.join("node_modules/draft");
+    fs::write(&draft, "keep").unwrap();
+    let blocked = request(&f.state, json!({"op":"cleanWorkspace","id":run["id"]})).await;
+    assert!(blocked["error"].as_str().unwrap().contains("Parallel"), "{blocked}");
+    assert!(path(&batch["branches"][0]["workspace"]).is_dir());
+    assert!(path(&batch["integration"]["workspace"]).is_dir());
+    assert_eq!(fs::read_to_string(draft).unwrap(), "keep");
+}

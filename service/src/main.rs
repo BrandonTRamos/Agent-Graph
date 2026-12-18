@@ -245,6 +245,12 @@ async fn main() -> Result<()> {
     }
 }
 
+pub(crate) fn random_uuid() -> Result<String> {
+    Ok(fs::read_to_string("/proc/sys/kernel/random/uuid")?
+        .trim()
+        .to_owned())
+}
+
 pub(crate) fn digest(data: &[u8]) -> String {
     use sha2::{Digest, Sha256};
     Sha256::digest(data)

@@ -939,3 +939,29 @@ async fn configured_turn_budget_stops_before_the_next_provider_turn() {
         );
     }
 }
+
+#[tokio::test]
+async fn cleanup_retires_only_owned_transcripts_and_keeps_session_evidence() {
+    let f = Fixture::new(false).await;
+    f.run(json!([agent("edit", "shell: git commit --allow-empty -m tested")])).await;
+    let run = f.done().await;
+    assert_eq!(run["status"], "succeeded", "{run}");
+    let ws = Path::new(run["workspace"]["path"].as_str().unwrap());
+    let session = &run["steps"][0]["attempts"][0]["session"];
+    let root = f.state.path().join("agent-graph/sessions");
+    let history = root.join(session["history"].as_str().unwrap());
+    fs::write(history.join("transcript"), "turn").unwrap();
+    let unrelated = root.join("930eae6c-739e-4b64-9e46-44e10ff8a436");
+    fs::create_dir(&unrelated).unwrap();
+    let clean = json!({"op":"cleanWorkspace","id":run["id"]});
+    assert!(request(&f.state, clean.clone()).await["error"].is_string());
+    assert!(history.is_dir());
+    git(f.repo.path(), &["fetch", ws.to_str().unwrap(), "HEAD"]);
+    git(f.repo.path(), &["merge", "--ff-only", "FETCH_HEAD"]);
+    let reply = request(&f.state, clean).await;
+    assert_eq!(reply["run"]["workspace"]["cleaned"], true, "{reply}");
+    assert!(!history.exists() && unrelated.is_dir());
+    let frame = receive(&mut f.watch().await).await;
+    assert_eq!(frame["runs"][0]["steps"][0]["attempts"][0]["session"], *session);
+    assert!(frame["events"].as_array().unwrap().iter().any(|e| e["kind"] == "agentResult"));
+}

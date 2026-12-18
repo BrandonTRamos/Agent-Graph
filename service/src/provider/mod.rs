@@ -6,6 +6,7 @@ mod process;
 use crate::run::external::Failure;
 use anyhow::{Context, Result, bail, ensure};
 use print::Cli;
+pub(crate) use print::valid_uuid;
 use process::Peer;
 use serde_json::{Value, json};
 use std::{
@@ -179,6 +180,7 @@ fn budget(config: &Value) -> (Instant, u64) {
     )
 }
 pub trait Host {
+    fn register_history(&self, key: &str, meta: fs::Metadata) -> Result<()>;
     fn check(&self) -> Result<()>;
     fn input(&self) -> Result<Option<Value>>;
     fn event(&self, kind: &str, data: Value) -> Result<()>;
@@ -208,24 +210,23 @@ pub fn execute(
     Ok(result)
 }
 
-fn history_key() -> Result<String> {
-    Ok(fs::read_to_string("/proc/sys/kernel/random/uuid")?
-        .trim()
-        .to_owned())
-}
-
-fn history(resume: Option<&Value>) -> Result<(String, std::path::PathBuf)> {
+fn history(host: &dyn Host, resume: Option<&Value>) -> Result<(String, std::path::PathBuf)> {
     let key = if let Some(previous) = resume {
         previous["history"]
             .as_str()
             .context("Session history unavailable")?
             .to_owned()
     } else {
-        history_key()?
+        crate::random_uuid()?
     };
-    let history = agent_graph_api::state_dir()?.join("sessions").join(&key);
+    ensure!(valid_uuid(&key), "Invalid session history key");
+    let root = agent_graph_api::state_dir()?.canonicalize()?.join("sessions");
+    fs::create_dir_all(&root)?;
+    ensure!(root.canonicalize()? == root, "Session directory replaced");
+    let history = root.join(&key);
     if resume.is_none() {
-        fs::create_dir_all(&history)?;
+        fs::create_dir(&history)?;
+        host.register_history(&key, history.symlink_metadata()?)?;
     }
     ensure!(
         history.is_dir() && history.canonicalize()? == history,

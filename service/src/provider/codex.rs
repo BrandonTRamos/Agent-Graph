@@ -9,7 +9,7 @@ impl Codex {
         resume: Option<&Value>,
     ) -> Result<Value> {
         let config = &step["agent"];
-        let (key, history) = history(resume)?;
+        let (key, history) = history(host, resume)?;
         let mut peer = Peer::launch(self.scripted(), Some(&history))?;
         let mut ready = json!({});
         peer.discover(&mut ready, || host.check())?;

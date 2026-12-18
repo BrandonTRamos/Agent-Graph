@@ -156,6 +156,22 @@ pub(super) fn spawn_with_pack(
     config: &Value,
     pack: Option<&File>,
 ) -> Result<super::Guard> {
+    spawn_command(ws, profile, config, pack, false)
+}
+
+// Only this fixed verifier can request the extra read-only mounts. Never
+// derive an internal inspection capability from a Workflow command field.
+pub(super) fn verify_artifacts(ws: &Workspace, config: &Value) -> Result<super::Guard> {
+    spawn_command(ws, &Value::from("readOnly"), config, None, true)
+}
+
+fn spawn_command(
+    ws: &Workspace,
+    profile: &Value,
+    config: &Value,
+    pack: Option<&File>,
+    verifier: bool,
+) -> Result<super::Guard> {
     let workspace = ws.open_for_step(profile == "readOnly")?;
     let info = super::teardown::record()?;
     let cwd = Path::new(config["cwd"].as_str().unwrap_or("."));
@@ -210,6 +226,15 @@ pub(super) fn spawn_with_pack(
             .iter()
             .map(|v| v.as_str().unwrap())
             .collect();
+        if verifier {
+            selected.push("python3");
+            ensure!(
+                super::ensure_enforceable(&Value::from("developer"))?["tools"]
+                    .as_array()
+                    .is_some_and(|tools| tools.iter().any(|tool| tool == "sdk")),
+                "Offline SDK unavailable"
+            );
+        }
         if profile.is_object() {
             ensure!(
                 selected.contains(&config["argv"][0].as_str().unwrap()),
@@ -265,7 +290,7 @@ pub(super) fn spawn_with_pack(
         cmd.args(["--symlink", "usr/bin", "/bin"]);
         // A dedicated Host export only. Never execute SDK binaries (even
         // through the loader) outside the sandbox or mount the parent state.
-        let sdk = if developer && selected.contains(&"sdk") {
+        let sdk = if verifier || developer && selected.contains(&"sdk") {
             use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
             selected.retain(|name| *name != "sdk");
             let dir = File::options()
@@ -312,7 +337,7 @@ pub(super) fn spawn_with_pack(
         } else {
             None
         };
-        if developer && selected.contains(&"python3") {
+        if selected.contains(&"python3") {
             let python = Path::new("/usr/bin/python3").canonicalize()?;
             let version = python
                 .file_name()

@@ -339,8 +339,11 @@ impl Service {
                 ],
             )
             .ok();
-            let artifacts =
-                execution::inspect_git(ws, &["status", "--porcelain", "--ignored", "-uall"]).ok();
+            // Keep file-level evidence when it fits. Large dependency trees
+            // can still yield a directory summary. Neither authorizes cleanup.
+            let artifacts = execution::inspect_git(ws, &["status", "--porcelain", "--ignored", "-uall"])
+                .or_else(|_| execution::inspect_git(ws, &["status", "--porcelain", "--ignored", "-unormal"]))
+                .ok();
             let mut store = self.store.lock().unwrap();
             let mut latest = store.load_run(id)?;
             if latest.work_pending() {

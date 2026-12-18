@@ -17,6 +17,8 @@ impl Store {
         db.execute_batch("
             CREATE TABLE IF NOT EXISTS grants(source TEXT NOT NULL, label TEXT NOT NULL, digest TEXT UNIQUE NOT NULL, grant_json TEXT NOT NULL, PRIMARY KEY(source,label));
             CREATE TABLE IF NOT EXISTS authority(source TEXT PRIMARY KEY, policy TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS workspace_cleanup(original TEXT PRIMARY KEY, parked TEXT UNIQUE NOT NULL,
+                device INTEGER NOT NULL, inode INTEGER NOT NULL, committed INTEGER NOT NULL DEFAULT 0);
             CREATE TABLE IF NOT EXISTS projects(id INTEGER PRIMARY KEY, path TEXT UNIQUE NOT NULL);
             CREATE TABLE IF NOT EXISTS runs (id INTEGER PRIMARY KEY, state TEXT NOT NULL, due INTEGER);
             CREATE INDEX IF NOT EXISTS scheduled ON runs(due) WHERE due IS NOT NULL;
@@ -31,6 +33,23 @@ impl Store {
             CREATE INDEX IF NOT EXISTS run_activity ON events(json_extract(event,'$.runId'),seq);
             CREATE INDEX IF NOT EXISTS alert_runs ON runs(id) WHERE json_type(state,'$.snapshot.definition.notifications') IS NOT NULL AND json_extract(state,'$.status')='running';
         ")?;
+        // Import only service-originated conversation allocations on upgrade.
+        // Ambiguous keys and arbitrary history fields in outputs are ineligible.
+        let registered: bool = db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='session_dirs')",
+            [], |r| r.get(0),
+        )?;
+        if !registered {
+            db.execute_batch("BEGIN;
+                CREATE TABLE session_dirs(history TEXT PRIMARY KEY, run INTEGER NOT NULL, device INTEGER, inode INTEGER);
+                INSERT INTO session_dirs(history,run)
+                SELECT json_extract(event,'$.data.history'),min(json_extract(event,'$.runId'))
+                FROM events WHERE json_extract(event,'$.kind')='sessionStarted'
+                  AND json_type(event,'$.data.history')='text'
+                GROUP BY json_extract(event,'$.data.history')
+                HAVING count(DISTINCT json_extract(event,'$.runId'))=1;
+                COMMIT;")?;
+        }
         Ok(Self(db))
     }
 

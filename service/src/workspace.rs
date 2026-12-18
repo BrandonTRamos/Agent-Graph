@@ -1,3 +1,4 @@
+mod cleanup;
 use crate::{
     Operation, Run, Service,
     projects::{git, inspect},
@@ -217,7 +218,10 @@ impl Workspace {
                 meta.canonicalize()? == meta
                     && meta.is_dir()
                     && !meta.join("config").is_symlink()
-                    && !meta.join("commondir").try_exists()?,
+                    && !meta.join("commondir").try_exists()?
+                    && !meta.join("info/grafts").try_exists()?
+                    && !meta.join("objects/info/alternates").try_exists()?
+                    && !meta.join("shallow").try_exists()?,
                 "Private Git directory changed"
             );
             // Do not run status with arbitrary writer-supplied filters or includes.
@@ -261,18 +265,6 @@ impl Workspace {
             .try_exists()?)
     }
 
-    pub(crate) fn dirty(&self) -> Result<bool> {
-        Ok(!self
-            .git(&[
-                "status",
-                "--porcelain",
-                "--ignored",
-                "-uall",
-                "--ignore-submodules=none",
-            ])?
-            .is_empty())
-    }
-
     fn merged(&self, head: &str, parent: Option<&Workspace>, run: &Run) -> bool {
         if let Some(parent) = parent {
             parent
@@ -298,55 +290,75 @@ impl Workspace {
         }
     }
 
-    fn inspect(&self, run: &Run, parent: Option<&Workspace>) -> Result<Value> {
+    fn inspect(&self, run: &Run, parent: Option<&Workspace>, installs: &[[i64; 2]]) -> Result<Value> {
         self.verify()?;
-        let mut result = if self.sandbox_git {
-            let mut details =
-                crate::projects::inspect_using(std::path::Path::new("/workspace"), |args| {
-                    self.git(args)
-                })?;
-            details["path"] = json!(self.path);
-            details
+        let root = if self.sandbox_git {
+            std::path::Path::new("/workspace")
         } else {
-            inspect(&self.path)?
+            &self.path
         };
-        if self.mode != WorkspaceMode::Current {
-            result["dirty"] = json!(self.dirty()?);
+        let mut result = crate::projects::inspect_using(root, |args| self.git(args))?;
+        result["path"] = json!(self.path);
+        if self.mode == WorkspaceMode::Current {
+            result["dirty"] = json!(!self.git(&["status", "--porcelain", "--ignore-submodules=all"])?.is_empty());
+            result["blocked"] = json!("Pre-existing checkout");
+            result["retainUntil"] = Value::Null;
+            return Ok(result);
         }
-        let blocked = if self.mode == WorkspaceMode::Current {
-            Some("Pre-existing checkout")
-        } else if run.finished_at.is_none() {
+        let head = result["head"].as_str().context("Missing commit")?;
+        let tree = crate::execution::inspect_tree(self, run.finished_at.is_some())?;
+        let generated = tree == "ignored"
+            && self.sandbox_git
+            && self.mode == WorkspaceMode::Isolated
+            && !self.recovered
+            && parent.is_none_or(|p| !p.recovered && p.mode == WorkspaceMode::Isolated)
+            && run.status == Status::Succeeded
+            && {
+                // A parent's command output cannot attest files in a child.
+                let mut evidence = if parent.is_none() {
+                    run.build_evidence(head)
+                } else {
+                    json!({"windows":[]})
+                };
+                evidence["installs"] = json!(installs);
+                crate::execution::verify_artifacts(self, &evidence).is_ok()
+            };
+        let dirty = matches!(tree.as_str(), "changes" | "index") || tree == "ignored" && !generated;
+        let blocked = if run.finished_at.is_none() {
             Some("Run still active")
-        } else if result["dirty"] == true {
-            Some("Uncommitted changes")
         } else if self.git_busy()? {
             Some("Git operation in progress")
+        } else if tree == "changes" {
+            Some("Uncommitted changes")
+        } else if tree == "index" {
+            Some("Hidden index changes or submodules")
+        } else if tree == "unreachable" {
+            Some("Unreachable work remains in Git")
+        } else if tree == "ignored" && !generated {
+            Some("Ignored files could not be verified as generated build outputs")
+        } else if tree != "clean" && !generated {
+            Some("Unknown Git inspection result")
         } else if result["branch"] != self.branch
             || self.git(&["for-each-ref", "--format=%(refname)"])?
                 != format!("refs/heads/{}", self.branch)
             || self.path.join(".git/worktrees").try_exists()?
         {
             Some("Branch changed, extra refs or linked worktrees")
-        } else if self
-            .git(&["ls-files", "-v", "--stage"])?
-            .lines()
-            .any(|l| !l.starts_with("H ") || l.starts_with("H 160000"))
+        } else if self.git(&["rev-parse", "--verify", "HEAD^{commit}"])? != head
+            || self.git(&["symbolic-ref", "--short", "HEAD"])? != self.branch
         {
-            Some("Hidden index changes or submodules")
-        } else if !self.merged(
-            result["head"].as_str().context("Missing commit")?,
-            parent,
-            run,
-        ) {
+            Some("Workspace changed. Inspect again.")
+        } else if parent.is_some()
+            && self.git(&["merge-base", "--is-ancestor", &self.base, head]).is_err()
+        {
+            Some("Parallel history no longer contains its base")
+        } else if !self.merged(head, parent, run) {
             Some("Commit unmerged or target unavailable")
-        } else if !self
-            .git(&["fsck", "--no-progress", "--no-reflogs", "--unreachable"])?
-            .is_empty()
-        {
-            Some("Unreachable work remains in Git")
         } else {
             None
         };
+        result["dirty"] = json!(dirty);
+        result["generated"] = json!(generated);
         result["blocked"] = json!(blocked);
         result["retainUntil"] = json!(self.retain_until(run));
         Ok(result)
@@ -357,6 +369,8 @@ impl Service {
     pub fn sweep_workspaces(&self) -> Result<()> {
         let ids = {
             let store = self.store.lock().unwrap();
+            cleanup::reconcile(store.db())?;
+            cleanup::sessions(store.db())?;
             let mut query=store.db().prepare("SELECT id FROM runs WHERE json_extract(state,'$.workspace.mode')='isolated'
                 AND json_extract(state,'$.workspace.cleaned')=0 AND json_extract(state,'$.workspace.recovered')=0
                 AND json_extract(state,'$.status') IN ('cancelled','failed','succeeded') ORDER BY id")?;
@@ -385,7 +399,7 @@ impl Service {
         parent.verify()?;
         for child in children {
             let info = child
-                .inspect(run, Some(parent))
+                .inspect(run, Some(parent), &[])
                 .context("Parallel Workspace requires inspection")?;
             ensure!(
                 info["blocked"].is_null(),
@@ -397,39 +411,52 @@ impl Service {
         let mut latest = store.load_run(run.id)?;
         ensure!(
             latest.finished_at == run.finished_at
-                && !store.has_work(run.id)?
+                && latest.status == run.status && !store.has_work(run.id)?
                 && latest
                     .workspace
                     .as_ref()
                     .is_some_and(|w| !w.cleaned && w.recovered == parent.recovered),
             "Run active or changed"
         );
-        let mut removed = vec![];
-        for child in latest.parallel_workspaces() {
-            let head = child.clean_head()?;
-            ensure!(
-                child.merged(&head, Some(parent), run),
-                "Parallel commit unmerged"
-            );
-            fs::remove_dir_all(&child.path)?;
+        ensure!(parent.mode != WorkspaceMode::Current, "Pre-existing checkout");
+        let mut paths = vec![];
+        let current = latest.parallel_workspaces();
+        ensure!(current.len() == children.len(), "Parallel Workspaces changed");
+        for (child, previous) in current.into_iter().zip(children) {
+            ensure!(child.path == previous.path && child.inode == previous.inode,
+                "Parallel Workspace replaced");
+            parent.verify()?;
+            let parked = cleanup::stage(store.db(), child)?;
+            let info = parked.inspect(run, Some(parent), &[])?;
+            ensure!(info["blocked"].is_null(), "Parallel Workspace changed");
+            paths.push(child.path.clone());
             child.cleaned = true;
-            removed.push(crate::run::Effect::Retained(child.path.clone()));
         }
         if let Some(effects) = &mut latest.remaining_effects {
-            effects.retain(|line| !removed.contains(line));
+            effects.retain(|effect| {
+                !matches!(effect, crate::run::Effect::Retained(path) if paths.contains(path))
+            });
         }
-        let tx = store.transaction()?;
-        Store::save(
-            &tx,
-            &latest,
-            vec![latest.event("parallelWorkspacesCleaned", crate::now())],
-        )?;
-        tx.commit()?;
+        cleanup::save(&mut store, &latest, "parallelWorkspacesCleaned", &paths)?;
+        cleanup::reconcile(store.db())?;
         self.changes.send_replace(());
         Ok(())
     }
 
     fn apply_workspace_action(&self, id: i64, op: Operation, automatic: bool) -> Result<Value> {
+        let clean = matches!(op, Operation::CleanWorkspace { .. });
+        let result = self.workspace_operation(id, op, automatic);
+        if clean {
+            let store = self.store.lock().unwrap();
+            cleanup::reconcile(store.db())?;
+            if result.is_ok() {
+                cleanup::sessions(store.db())?;
+            }
+        }
+        result
+    }
+
+    fn workspace_operation(&self, id: i64, op: Operation, automatic: bool) -> Result<Value> {
         let mut run = self.store.lock().unwrap().load_run(id)?;
         let children: Vec<_> = run
             .parallel_workspaces()
@@ -437,25 +464,36 @@ impl Service {
             .map(|w| w.clone())
             .collect();
         let ws = run.workspace.as_ref().context("Run has no Workspace")?;
+        if ws.cleaned && matches!(op, Operation::CleanWorkspace { .. }) {
+            return Ok(json!({"run":run}));
+        }
         if automatic {
             ensure!(
-                !ws.recovered
+                ws.mode == WorkspaceMode::Isolated && !ws.recovered
                     && (run.status == Status::Succeeded
                         || ws.retain_until(&run).is_some_and(|due| due <= crate::now())),
                 "Retention still active"
             );
         }
         let recover = matches!(op, Operation::RecoverWorkspace { .. });
+        let installs = if !recover && ws.sandbox_git && run.status == Status::Succeeded {
+            cleanup::install_windows(self.store.lock().unwrap().db(), id)?
+        } else {
+            Vec::new()
+        };
         let inspected_head = if !recover {
             if !children.is_empty() && matches!(op, Operation::CleanWorkspace { .. }) {
                 self.clean_parallel(&run, ws, &children)?;
             }
-            let mut info = ws.inspect(&run, None)?;
+            let mut info = ws.inspect(&run, None, &installs)?;
+            if info["blocked"].is_null() && self.store.lock().unwrap().has_work(id)? {
+                info["blocked"] = json!("Worker still active");
+            }
             if !children.is_empty() && matches!(op, Operation::InspectWorkspace { .. }) {
                 info["parallel"] = json!(children);
                 if info["blocked"].is_null()
                     && children.iter().any(|w| {
-                        w.inspect(&run, Some(ws))
+                        w.inspect(&run, Some(ws), &[])
                             .map_or(true, |v| !v["blocked"].is_null())
                     })
                 {
@@ -479,12 +517,13 @@ impl Service {
         } else {
             String::new()
         };
-        // Git inspection runs outside the scheduler lock. Recheck ownership and
-        // lifecycle under lock so a retry or recovery cannot race removal.
+        // The initial inspection runs outside the scheduler lock. Recheck the
+        // lifecycle and the parked checkout under lock to exclude retry/recovery.
         let mut store = self.store.lock().unwrap();
         let mut latest = store.load_run(id)?;
         ensure!(
-            latest.finished_at.is_some() && latest.finished_at == run.finished_at,
+            latest.finished_at.is_some() && latest.finished_at == run.finished_at
+                && latest.status == run.status && (recover || !store.has_work(id)?),
             "Run active or changed"
         );
         let current = latest.workspace.as_mut().context("Run has no Workspace")?;
@@ -493,24 +532,21 @@ impl Service {
             "Pre-existing checkout"
         );
         ensure!(
-            !current.cleaned && current.recovered == ws.recovered,
+            !current.cleaned && current.recovered == ws.recovered
+                && current.path == ws.path && current.inode == ws.inode,
             "Workspace changed"
         );
+        let mut paths = Vec::new();
         let kind = if recover {
             ensure!(!current.recovered, "Already recovered");
             current.recovered = true;
             "workspaceRecovered"
         } else {
-            current.verify()?;
-            // A large history check can take time. Reject changes made during it.
-            ensure!(
-                !current.git_busy()?
-                    && current.git(&["rev-parse", "HEAD"])? == inspected_head
-                    && current.git(&["symbolic-ref", "--short", "HEAD"])? == current.branch
-                    && !current.dirty()?,
-                "Workspace changed. Inspect again."
-            );
-            fs::remove_dir_all(&current.path).context("Could not remove the Workspace")?;
+            let parked = cleanup::stage(store.db(), current)?;
+            let info = parked.inspect(&run, None, &installs)?;
+            ensure!(info["blocked"].is_null() && info["head"] == inspected_head,
+                "Workspace changed. Inspect again.");
+            paths.push(current.path.clone());
             current.cleaned = true;
             if let Some(effects) = &mut latest.remaining_effects {
                 effects.retain(|effect| {
@@ -519,9 +555,7 @@ impl Service {
             }
             "workspaceCleaned"
         };
-        let tx = store.transaction()?;
-        Store::save(&tx, &latest, vec![latest.event(kind, crate::now())])?;
-        tx.commit()?;
+        cleanup::save(&mut store, &latest, kind, &paths)?;
         Ok(json!({"run":latest}))
     }
 }

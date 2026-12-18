@@ -16,7 +16,29 @@ Select a Run and choose **Inspect** to refresh its branch, commit, file status a
 
 The service checks eligible copies at startup and every minute. Failed and cancelled isolated Runs default to seven days of retention from completion. Set the number of days before launch. Zero allows inspection at the next sweep. A successful Run requires a new commit for automatic removal. Manual cleanup can remove an eligible copy earlier.
 
-Cleanup requires the local target branch to contain the Workspace head or a matching GitHub merge verified by the broker. Dirty files (including ignored files), additional refs, unreferenced objects, submodules, unexpected metadata or in-progress Git operations can also block cleanup. Inspect and recover the copy if needed. The service never forces a discard.
+## What cleanup verifies
+
+The local target branch must contain the Workspace head, or the GitHub broker must have verified a merge for that exact reviewed head and target. Each Parallel writer and integration copy must have its commits in the parent branch. The service can retire those copies while the parent awaits its own merge. Recovery on the parent protects the group from automatic cleanup.
+
+**Inspect** reports whether manual cleanup is safe now. A null `blocked` means the copy passed inspection. Automatic cleanup also applies the mode, recovery, retention and new-commit rules above. Active workers, uncommitted edits, untracked files, hidden index entries, submodules, unexpected refs, Git operations in progress and unreachable objects can all prevent removal. The service reduces Git status, index and object checks to short results inside the inspection environment. A large dependency tree does not need to fit in the command output limit. Errors during inspection prevent removal.
+
+### Ignored files and offline builds
+
+Ignored files block cleanup by default. Only successful, unrecovered isolated copies with sandboxed Git inspection can qualify for the following exceptions. Inspection uses an isolated, read-only Python 3 verifier with the [offline Developer SDK](commands.md). It never runs the project's install or build scripts.
+
+- For `node_modules/` or `desktop/node_modules/`, the npm installation lock must match entries in the tracked lockfile. Installed files must match the SHA-512 verified package archives in the Host SDK's `agent-graph-npm` export. The verifier checks executable links and the esbuild platform binary as well.
+- For `target/npm-cache/`, cached files must match the SDK export. npm debug logs must match the offline install arguments and timestamps of recorded builds or matching agent tool calls. The empty update marker also needs a matching execution interval.
+- For `desktop/dist/`, the file list and sizes must agree with the Vite report of the recognized offline build for that head. File change times must fall within that build. A parent build cannot authorize these outputs in a Parallel copy.
+
+`generated` is true when the ignored files passed verification. Unknown layouts, added files, changes to package contents, unrelated ignored files such as `.env`, missing evidence or an unavailable SDK keep the copy. This includes files elsewhere in `target/`. Failed and cancelled Runs retain the strict ignored-file check even after their retention period expires. **Recover Workspace** before manually editing or saving anything you need. Manual cleanup applies the same file and merge checks.
+
+### Recovery and disk usage
+
+The service rechecks ownership, Run state and Git before removal. It records a pending rename in SQLite and moves each candidate to a unique private name for the final inspection. The cleanup event and removal decision commit together. A sweep restores an uncommitted rename without overwriting a replacement. After commit it can finish an interrupted deletion using the recorded device and inode, even when part of `.git` is already gone. Repeating **Clean up** on a cleaned Run returns the existing Run.
+
+After successful cleanup, the service also removes that Run's private provider transcripts unless the Workspace was recovered. New conversations have a recorded owner and directory identity. On upgrade, the service only adopts unambiguous conversation keys recorded in `sessionStarted` events and skips replaced or newer directories. It never sweeps unknown directories by age or filename. Retained, failed, cancelled and recovered Runs keep their transcripts. Ordinary command scratch space is temporary, and disposable review and validation copies are released when their guards close.
+
+SQLite keeps the Run snapshot, Attempts, execution logs, review reports, session identifiers, events and GitHub references for inspection and replay. The registered checkout and shared read-only SDK remain in place. To measure reclamation, compare the Run's Workspace and its recorded session directories before and after the normal sweep or **Clean up**. The history database will still occupy space.
 
 ## Local service requests
 
