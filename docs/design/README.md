@@ -2,7 +2,7 @@
 
 Follow **Issue to PR** from the dashboard to the editor and into run **#184**. The screenshots show simulated data from three standalone HTML mockups. Open the linked files locally to explore them. Changes stay in the current page until reload.
 
-[Dashboard](#dashboard) · [Workflow editor](#workflow-editor) · [Step inspector](#step-inspector) · [Narrow screens](#narrow-screens) · [Screen inventory](#screen-inventory)
+[Dashboard](#dashboard) · [Workflow editor](#workflow-editor) · [Real canvas](#the-real-canvas-beside-the-mockup) · [Step inspector](#step-inspector) · [Narrow screens](#narrow-screens) · [Screen inventory](#screen-inventory)
 
 ## Dashboard
 
@@ -15,6 +15,29 @@ The [dashboard mockup](dashboard.html) puts pending decisions above running work
 In the [editor mockup](workflow-editor.html), passing tests start Codex and Claude Code in parallel. Select a step to edit its provider, model, prompt, or permissions. The dashed return path sends requested changes back to implementation. Select **Fix · 5×** to inspect the [loop limit](../adr/0006-declarative-workflow-graphs.md#loop-limits).
 
 ![Workflow editor with a step library, two parallel review branches, a fix loop, and the Codex settings panel](screenshots/workflow-editor-wide.png)
+
+### The real canvas beside the mockup
+
+The [fixture](workflow-editor.workflow.json) encodes the mockup's story as a real Workflow that passes `--check-workflow`. The screenshots below come from the desktop editor's own canvas code, rendered from that file in a browser with the service replaced by a stub. They are not drawn by hand. The left column is the mockup, the right column is the editor, with the Codex reviewer selected in both.
+
+| Mockup | Editor |
+| --- | --- |
+| ![Mockup editor with the Codex review selected](screenshots/workflow-editor.png) | ![Editor canvas rendered from the fixture at 712 pixels wide with the Codex reviewer selected](screenshots/workflow-editor-canvas-narrow.png) |
+| ![Wide mockup editor with the step library](screenshots/workflow-editor-wide.png) | ![Editor canvas rendered from the fixture at 1120 pixels wide with the step library and reviewer inspector](screenshots/workflow-editor-canvas.png) |
+
+The editor deliberately leaves out the mockup's drag grips, **Drag to arrange** hint and arrange button, because cards are laid out automatically and do not move. The library has no **Human approval** or **Subworkflow** kind, because the Workflow format has neither. The editor screenshots are at 1x; the mockup screenshots are at 2x.
+
+Other Workflows drawn by the same canvas:
+
+| Delivery Workflow | Issue to PR example |
+| --- | --- |
+| ![The repository's delivery Workflow in one column with a single Fix · 4× return path](screenshots/canvas-implement-feature-full.png) | ![The issue-to-pr example with its Fix loop](screenshots/canvas-issue-to-pr.png) |
+
+![The parallel example: a For each card above stacked cards for the Steps that run once per ticket](screenshots/canvas-parallel.png)
+
+![The delivery Workflow as it opens in the editor, at 100% and aligned to the top](screenshots/canvas-implement-feature.png)
+
+To regenerate these screenshots, install Firefox and run `node scripts/canvas_screenshots.mjs` from the repository root. Add `--all` for every example. `node scripts/canvas_interactions.mjs` drives selection, adding, connecting, deleting, undo, redo, validation and save in the same preview page. `node --test desktop/test/*.test.ts` checks that cards never overlap, lines never cross a card, only conditional forward routes carry labels and every title fits. To browse any Workflow in the preview, run `npm --prefix desktop exec vite -- --open /preview.html`.
 
 ## Step inspector
 
