@@ -3,11 +3,11 @@ use crate::workspace::Workspace;
 use anyhow::{Context, Result, ensure};
 use serde_json::Value;
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
     fs::File,
     io::{self, Seek, Write},
     os::{fd::AsRawFd, unix::process::CommandExt},
-    path::{Component, Path},
+    path::{Component, Path, PathBuf},
     process::Command,
 };
 
@@ -165,6 +165,37 @@ pub(super) fn verify_artifacts(ws: &Workspace, config: &Value, sdk: bool) -> Res
     spawn_command(ws, &Value::from("readOnly"), config, None, Some(sdk))
 }
 
+// Use the registered checkout, never the temporary Workspace or a Step's environment.
+// Keep exports as direct children of private Host state so O_NOFOLLOW protects
+// the entire configurable part of the path, including during artifact inspection.
+fn sdk_directory(source: &Path) -> Result<PathBuf> {
+    let root = crate::state_dir()?;
+    let Some(setting) = std::env::var_os("AGENT_GRAPH_PROJECT_SDKS") else {
+        return Ok(root.join("developer-sdk"));
+    };
+    let invalid =
+        "Invalid AGENT_GRAPH_PROJECT_SDKS. Map absolute project roots to simple SDK names.";
+    let projects: BTreeMap<PathBuf, String> =
+        serde_json::from_str(setting.to_str().context(invalid)?).context(invalid)?;
+    for (project, name) in &projects {
+        ensure!(
+            project.is_absolute()
+                && !project
+                    .components()
+                    .any(|part| part == Component::ParentDir)
+                && (1..=64).contains(&name.len())
+                && name
+                    .bytes()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_')),
+            "{invalid}"
+        );
+    }
+    Ok(match projects.get(source) {
+        Some(name) => root.join(format!("developer-sdk-{name}")),
+        None => root.join("developer-sdk"),
+    })
+}
+
 fn spawn_command(
     ws: &Workspace,
     profile: &Value,
@@ -302,8 +333,8 @@ fn spawn_command(
             let dir = File::options()
                 .read(true)
                 .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW)
-                .open(crate::state_dir()?.join("developer-sdk"))
-                .context("Missing Host Developer SDK")?;
+                .open(sdk_directory(&ws.source)?)
+                .context("Cannot open Host Developer SDK. Check the project mapping and export.")?;
             let meta = dir.metadata()?;
             ensure!(
                 meta.uid() == unsafe { libc::geteuid() } && meta.mode() & 0o077 == 0,
@@ -501,7 +532,7 @@ pub(super) fn script(
     inputs: &Value,
 ) -> Result<(std::process::Child, io::PipeReader)> {
     let runtime = std::env::var_os("AGENT_GRAPH_NODE")
-        .map(std::path::PathBuf::from)
+        .map(PathBuf::from)
         .unwrap_or(std::env::current_exe()?.with_file_name("agent-graph-node"));
     ensure!(
         runtime.is_absolute() && runtime.is_file(),

@@ -80,9 +80,29 @@ For this repository's offline quality checks, follow [Stage and verify the Agent
 
 For Rust and npm on x86-64 Ubuntu, run `scripts/stage-offline-sdk.sh` as the service user with the rustup GNU toolchain and standalone Node 22.24.0 distribution (including npm) on PATH. The script creates a new private `$XDG_STATE_HOME/agent-graph/developer-sdk` (default `~/.local/state/agent-graph/developer-sdk`). It copies compiler binaries, Rust libraries, Node and npm. It refuses to overwrite an existing directory. Stop the user unit and move the old export aside before refreshing it.
 
-Create `~/.config/agent-graph/developer.env` with `AGENT_GRAPH_DEVELOPER_TOOLS=gcc,sdk` and restart the user unit. Include make or other bundles as needed. The SDK is a **public export to every Developer Step** on this Host. The owner may instead stage a dedicated mode 0700 directory with other offline tools in `bin` and supporting files. Never put secrets, account configuration, cache directories, home directories or other mounts there. Tools must work with the exposed libraries or carry their own runtimes. Only the dedicated directory is mounted read-only at `/sdk`. Its bin directory follows the system tools on PATH. A missing, symlinked or nonprivate directory blocks execution.
+Create `~/.config/agent-graph/developer.env` with `AGENT_GRAPH_DEVELOPER_TOOLS=gcc,sdk` and restart the user unit. Include make or other bundles as needed. Every Developer Step can read its project’s entire SDK. The owner may instead stage a dedicated mode 0700 directory with other offline tools in `bin` and supporting files. Never put secrets, account configuration, cache directories, home directories or other mounts there. Tools must work with the exposed libraries or carry their own runtimes. Only the dedicated directory is mounted read-only at `/sdk`. Its bin directory follows the system tools on PATH. A missing, symlinked or nonprivate directory blocks execution.
 
 Use path dependencies or vendor crates and their Cargo source configuration in the repository before starting a Run. Use offline npm packages or vendored local modules for npm scripts. Cargo and npm default to offline mode. Network access remains blocked by the kernel. This bundle allows anonymous Unix sequenced-packet and stream pairs for Cargo and Node child setup while blocking socket creation for external endpoints, bind and connect. It retains the same process limits and private scratch space. Large builds and projects needing additional native libraries may require a tailored export. This does not provision the dependencies for rebuilding Agent Graph itself.
 
 
-For Node builds that reserve large virtual address ranges, set `AGENT_GRAPH_SDK_LARGE_BUILDS=1` in the same Host environment file. For Developer commands with the SDK mounted, this raises the per-process address-space limit from 2 GiB to 16 GiB and the open file limit from 256 to 4,096. Bundlers such as Rollup can then read many modules concurrently. Other profiles keep the existing limits. Restart the service after changing these settings. All Developer Steps on the Host share this export, so stage only public dependencies and tools.
+For Node builds that reserve large virtual address ranges, set `AGENT_GRAPH_SDK_LARGE_BUILDS=1` in the same Host environment file. For Developer commands with the SDK mounted, this raises the per-process address-space limit from 2 GiB to 16 GiB and the open file limit from 256 to 4,096. Bundlers such as Rollup can then read many modules concurrently. Other profiles keep the existing limits. Restart the service after changing these settings.
+
+### Select an SDK per project
+
+The Host can give registered projects different toolchains and offline dependencies. Keep the `sdk` bundle enabled and omit the separate `node` bundle so the system Node binary does not take precedence. In `~/.config/agent-graph/developer.env`, add one line with the canonical checkout paths shown by the project registry. The single quotes preserve the JSON in systemd’s environment file.
+
+```ini
+AGENT_GRAPH_PROJECT_SDKS='{"/home/alex/Agent-Graph":"agent-graph","/home/alex/Podcasts":"podcasts"}'
+```
+
+Under `$XDG_STATE_HOME/agent-graph` (default `~/.local/state/agent-graph`), stage each verified export as a separate directory owned by the service user with mode 0700.
+
+| Registered project | Directory mounted at `/sdk` |
+| --- | --- |
+| `/home/alex/Agent-Graph` | `developer-sdk-agent-graph` |
+| `/home/alex/Podcasts` | `developer-sdk-podcasts` |
+| Any unmapped project, or no mapping configured | `developer-sdk` |
+
+Names accept 1–64 ASCII letters, digits, hyphens or underscores. The service uses the registered source for isolated Workspaces, current checkouts and retained output verification. A branch, Workflow or Step environment cannot select another export. A malformed map blocks SDK mounts. A missing, symlinked or nonprivate selected directory fails without falling back to another SDK.
+
+Drain active Runs before changing mappings. Keep the previous directories and settings, restart the user service and verify each project with a Developer Command such as `node --version`. To roll back, restore the previous mapping and restart. Retained Workspace inspection uses the current mapping, so keep the matching export available for older Runs.

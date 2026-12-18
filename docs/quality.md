@@ -145,7 +145,7 @@ sdk=$state/agent-graph/developer-sdk
 
 Staging verifies the Node 22.24.0 distribution, uses its bundled npm and copies the selected Rust toolchain components. It downloads development packages without installing them. Only pkg-config metadata, archiver tools and their required loader libraries supplement the existing GCC bundle. This supports Clippy's native probes. Building and linking the installed desktop still requires the normal Linux development environment.
 
-The preparer checks both public registries and lockfile integrity fields. It uses a fresh home, locked Cargo vendoring and an npm install with lifecycle scripts disabled. Only the new public npm `_cacache` and vendored crates enter the export. Every Developer Step can read the entire export. Never add account settings, credentials, grants, logs or personal caches.
+The preparer checks both public registries and lockfile integrity fields. It uses a fresh home, locked Cargo vendoring and an npm install with lifecycle scripts disabled. Only the new public npm `_cacache` and vendored crates enter the export. Every Developer Step assigned to this export can read it in full. Never add account settings, credentials, grants, logs or personal caches.
 
 Verify in the same shell. These opt-in tests run the real debug service with a new state and configuration directory per case. They copy the staged SDK and fetch the checkout's committed HEAD into disposable projects. They never launch providers or contact an installed service.
 
@@ -172,7 +172,9 @@ Keep the Step's filtered stdout, exit code, timeout flag and duration together. 
 
 Keep the input receipt and file hashes alongside the validated export. To reproduce a previous selection, run `scripts/stage-quality-sdk "$private/rebuilt" "$state/inputs.sha256"` with the same Host toolchain and checkout. This requests the recorded APT versions and compares the package, Node archive and lockfile hashes. The npm cache index can contain different timestamps. If versions are unavailable or locks have changed, review the new inputs, stage in another absent directory without the receipt and repeat verification.
 
-For an owner-scheduled cutover, drain Runs, stop the user service and keep its previous environment settings. Copy only the verified SDK to a new private sibling of the installed `developer-sdk`, verify its hashes again and check ownership and mode 0700. Rename the old export aside, rename the new directory into place, then restart with the verified Host settings. Never overlay a working export or use a symlink. To roll back, stop the service, move the candidate aside, restore the previous directory and environment, then restart. Keep old exports available for [retained Workspace inspection](workspaces.md#ignored-files-and-offline-builds).
+For a Host serving multiple projects, [assign the verified export to this project](commands.md#select-an-sdk-per-project) and leave the default SDK in place. Use a fresh named directory on refresh and keep the previous mapping for rollback.
+
+To replace the default export, drain Runs, stop the user service and keep its previous environment settings. Copy only the verified SDK to a new private sibling of the installed `developer-sdk`, verify its hashes again and check ownership and mode 0700. Rename the old export aside, rename the new directory into place, then restart with the verified Host settings. Never overlay a working export or use a symlink. To roll back, stop the service, move the candidate aside, restore the previous directory and environment, then restart. Keep old exports available for [retained Workspace inspection](workspaces.md#ignored-files-and-offline-builds).
 
 ### Host verification, 2026-12-18
 
