@@ -22,6 +22,7 @@ import {
   type Edge,
   words as spoken,
   type Picture,
+  waits,
 } from "./presentation.ts";
 
 export type Status =
@@ -438,9 +439,6 @@ type Batch = NonNullable<Step["parallel"]> & {
   partial?: boolean;
 };
 
-const spaced = (text: string) =>
-  text.replace(/([a-z0-9])([A-Z])/g, "$1 $2").toLowerCase();
-
 // A Step its Run has not reached: waiting, or skipped once the Run ended.
 const unreached = (scope: Run) => statusOf(scope, undefined);
 
@@ -451,19 +449,13 @@ export function pathWait(
   run: Run,
 ): string | undefined {
   const first = branch.waitingFor[0];
-  if (first)
-    return (
-      "Waiting for " +
-      redact(first.branchId) +
-      " · " +
-      spaced(redact(first.milestone))
-    );
+  if (first) return redact(waits.milestone(first.branchId, first.milestone));
   if (branch.status === "ready")
-    return run.status === "running"
-      ? batch.concurrency
-        ? "Waiting for capacity"
-        : "Waiting to start"
-      : "Ready when the Run resumes";
+    return run.status !== "running"
+      ? waits.paused
+      : batch.concurrency
+        ? waits.capacity
+        : waits.start;
 }
 
 function pathCard(card: Card, scope: Run, run: Run, owner?: Step): CardRun {

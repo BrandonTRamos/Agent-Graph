@@ -56,6 +56,19 @@ export interface Card extends Box {
   inner?: string;
 }
 
+// Why a Parallel path waits, as its card says in a Run. Path cards are
+// laid out wide enough for every reason they may show.
+export const waits = {
+  milestone: (path: string, milestone: string) =>
+    "Waiting for " +
+    path +
+    " · " +
+    milestone.replace(/([a-z0-9])([A-Z])/g, "$1 $2").toLowerCase(),
+  capacity: "Waiting for capacity",
+  start: "Waiting to start",
+  paused: "Waiting · Run paused",
+};
+
 export interface Label extends Box {
   text: string;
   tone: "good" | "plain";
@@ -164,10 +177,10 @@ export function tagWidth(text: string) {
   return Math.ceil(textWidth(text, TAG_SIZE) + 14 + 16 + 2);
 }
 
-function neededWidth(card: Card) {
+function neededWidth(card: Card, reserve: string[] = []) {
   const text = Math.max(
     textWidth(card.title, TITLE_SIZE, true),
-    textWidth(card.subtitle, SUBTITLE_SIZE),
+    ...[card.subtitle, ...reserve].map((t) => textWidth(t, SUBTITLE_SIZE)),
   );
   if (card.role === "start") return Math.ceil(text + 24 + 16 + 7 + 2);
   return Math.ceil(text + chrome(card) + 4);
@@ -851,6 +864,8 @@ function build(definition: Definition, widths: Widths, wide: Set<string>) {
     fields: Partial<Card> &
       Pick<Card, "id" | "step" | "role" | "icon" | "title">,
     crowded: boolean,
+    // Text a Run may show in place of the subtitle.
+    reserve: string[] = [],
   ) => {
     const made: Card = {
       subtitle: "",
@@ -868,7 +883,7 @@ function build(definition: Definition, widths: Widths, wide: Set<string>) {
     // No card shows a credential, in the editor or a Run.
     made.title = redact(made.title);
     made.subtitle = redact(made.subtitle);
-    const need = neededWidth(made);
+    const need = neededWidth(made, reserve.map(redact));
     if (crowded) sibling = Math.max(sibling, need);
     else single = Math.max(single, need);
     made.clipped = need > made.width;
@@ -988,8 +1003,13 @@ function build(definition: Definition, widths: Widths, wide: Set<string>) {
     if (step.parallel) {
       const parallel = step.parallel as {
         collection?: string;
+        concurrency?: number;
         steps?: Step[];
-        branches?: { id: string; steps?: Step[] }[];
+        branches?: {
+          id: string;
+          steps?: Step[];
+          dependsOn?: { branchId: string; milestone: string }[];
+        }[];
       };
       const header = make(
         {
@@ -1006,15 +1026,32 @@ function build(definition: Definition, widths: Widths, wide: Set<string>) {
         ? [{ id: "item", steps: parallel.steps ?? [] }]
         : (parallel.branches ?? []);
       const n = columns.length;
+      // A path's next Step may wait for a slot or for the Run to resume;
+      // its first may wait for another path's milestone.
+      const reasons = [
+        parallel.concurrency ? waits.capacity : waits.start,
+        waits.paused,
+      ];
       const lanes = columns.map((column) =>
-        (column.steps ?? []).map((inner) =>
-          make(
+        (column.steps ?? []).map((inner, j) => {
+          const name = inner.name || inner.id;
+          const after =
+            !j && "dependsOn" in column && Array.isArray(column.dependsOn)
+              ? column.dependsOn.map((d) =>
+                  waits.milestone(d.branchId, d.milestone),
+                )
+              : [];
+          return make(
             {
               ...shared,
               id: step.id + ":" + column.id + ":" + inner.id,
               role: "path",
               icon: iconOf(inner),
-              title: inner.name || inner.id,
+              // Side by side, each path's first card names its path.
+              title:
+                !j && n > 1 && !parallel.collection
+                  ? column.id + " · " + name
+                  : name,
               subtitle: subtitleOf(inner),
               stacked: !!parallel.collection,
               branch: column.id,
@@ -1022,8 +1059,9 @@ function build(definition: Definition, widths: Widths, wide: Set<string>) {
               approval: !!inner.approval,
             },
             crowded || n > 1,
-          ),
-        ),
+            parallel.collection ? [] : [...reasons, ...after],
+          );
+        }),
       );
       const gap = n > 1 ? FORK_GAP : ROW_GAP;
       const exits: Card[] = [];

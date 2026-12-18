@@ -246,7 +246,15 @@ function readsCleanly(definition: Definition, people: boolean) {
         : card.role === "reviewer" || card.role === "start"
           ? undefined
           : step;
-    const title = named ? named.name || named.id : card.title;
+    const name = named ? named.name || named.id : card.title;
+    // Side by side, a path's first card names its path.
+    const title =
+      card.role === "path" &&
+      !parallel?.collection &&
+      (parallel?.branches?.length ?? 0) > 1 &&
+      column?.[0] === inner
+        ? card.branch + " · " + name
+        : name;
     const space = textSpace(card);
     const fits =
       textWidth(title, TITLE_SIZE, true) <= space &&

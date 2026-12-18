@@ -6,7 +6,12 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
-import { present } from "../src/canvas/presentation.ts";
+import {
+  present,
+  SUBTITLE_SIZE,
+  textSpace,
+  textWidth,
+} from "../src/canvas/presentation.ts";
 import {
   overlay,
   runDefinition,
@@ -207,6 +212,27 @@ test("paths say what they wait for, and their first lines light", () => {
     early.cards["batch:queued:produce"].note,
     "Waiting for capacity",
   );
+  // Each path is named, and every reason fits on its card.
+  const v = view(run, events);
+  const card = (id: string) => v.picture.cards.find((c) => c.id === id)!;
+  assert.deepEqual(
+    ["base", "child", "other", "queued"].map(
+      (p) => card(`batch:${p}:produce`).title,
+    ),
+    [
+      "base · Produce",
+      "child · Produce",
+      "other · Produce",
+      "queued · Produce",
+    ],
+  );
+  for (const state of [v, early])
+    for (const [id, c] of Object.entries(state.cards))
+      if (card(id)?.role === "path")
+        assert.ok(
+          textWidth(c.note, SUBTITLE_SIZE) <= textSpace(card(id)),
+          `${id} "${c.note}" is cut`,
+        );
 });
 
 test("an exhausted retry is not shown as scheduled", () => {
