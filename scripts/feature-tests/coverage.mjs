@@ -1,5 +1,11 @@
 import assert from "node:assert/strict";
-import { mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import {
+  realpathSync,
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+  writeFileSync,
+} from "node:fs";
 import { join, relative } from "node:path";
 import ts from "../../desktop/node_modules/typescript/lib/typescript.js";
 import { git, nodeSuite } from "./suites.mjs";
@@ -91,7 +97,6 @@ export function instrument(file, source, sites) {
   return result + source.slice(start);
 }
 
-
 const tracked = () => git("ls-files", "-z").split("\0").filter(Boolean);
 
 export async function desktop(cwd, check) {
@@ -99,6 +104,7 @@ export async function desktop(cwd, check) {
   const files = tracked();
   for (const file of files.filter((f) => /^desktop\/src\/.*\.tsx?$/.test(f))) {
     const path = join(cwd, file);
+    assert.equal(realpathSync(path), path);
     writeFileSync(path, instrument(file, readFileSync(path, "utf8"), sites));
   }
   const dir = join(cwd, "hits");
@@ -237,24 +243,4 @@ export function rust(cwd, check) {
       f !== "service/src/workflow/decisions.rs",
   );
   return productionLines(cwd, files, lcov(bins), lcov(units));
-}
-
-export function meetsBaseline(before, result) {
-  assert.ok(Object.keys(before).length);
-  for (const [file, row] of Object.entries(before)) {
-    assert.ok([2, 4].includes(row.length));
-    for (const counts of [row, result[file]]) {
-      assert.equal(counts.length, row.length);
-      assert.ok(counts.every((n) => Number.isSafeInteger(n) && n >= 0));
-      assert.ok(
-        counts[0] <= counts[1] &&
-          (counts.length === 2 || counts[2] <= counts[3]),
-      );
-    }
-  }
-  return Object.entries(before).every(
-    ([file, row]) =>
-      result[file][0] >= row[0] &&
-      (row.length === 2 || result[file][2] >= row[2]),
-  );
 }

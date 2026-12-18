@@ -2,7 +2,7 @@
 // this invocation's scratch directory can be reused across Rust faults.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import {
   mkdtempSync,
   realpathSync,
@@ -172,14 +172,6 @@ export function decisionSuites() {
         assert.equal(result.id, id);
         assert.ok(["passed", "failed"].includes(result.status));
         if (!Object.hasOwn(probes, key)) {
-          const { meetsBaseline } = await import("./coverage.mjs");
-          const baseline = JSON.parse(
-            readFileSync(join(import.meta.dirname, "coverage.json")),
-          )[key];
-          assert.equal(
-            meetsBaseline(baseline, result.measurements),
-            result.status === "passed",
-          );
           this.coverage = result.measurements;
         }
         return [[id, result.status]];
@@ -298,7 +290,7 @@ if (import.meta.main) {
       const baseline = JSON.parse(
         readFileSync(join(import.meta.dirname, "coverage.json")),
       )[key];
-      passed = coverage.meetsBaseline(baseline, measurements);
+      passed = meetsBaseline(baseline, measurements);
     }
     console.log(
       JSON.stringify({
@@ -311,4 +303,43 @@ if (import.meta.main) {
   } catch {
     process.exitCode = 78;
   }
+}
+
+export function meetsBaseline(before, result) {
+  assert.ok(Object.keys(before).length);
+  for (const [file, row] of Object.entries(before)) {
+    assert.ok([2, 4].includes(row.length));
+    for (const counts of [row, result[file]]) {
+      assert.equal(counts.length, row.length);
+      assert.ok(counts.every((n) => Number.isSafeInteger(n) && n >= 0));
+      assert.ok(
+        counts[0] <= counts[1] &&
+          (counts.length === 2 || counts[2] <= counts[3]),
+      );
+    }
+  }
+  return Object.entries(before).every(
+    ([file, row]) =>
+      result[file][0] >= row[0] &&
+      (row.length === 2 || result[file][2] >= row[2]),
+  );
+}
+
+// Recompute coverage verdicts from the saved report, including a focused
+// replay that selected just one language. An absent table is inconclusive.
+export function verifiedCoverage(group) {
+  const baseline = JSON.parse(
+    readFileSync(join(import.meta.dirname, "coverage.json")),
+  );
+  for (const key of ["desktop", "rust"]) {
+    const id = createHash("sha256")
+      .update("coverage/" + key)
+      .digest("hex");
+    if (
+      group.expected.includes(id) &&
+      meetsBaseline(baseline[key], group.coverage) !== group.passed.includes(id)
+    )
+      return false;
+  }
+  return true;
 }

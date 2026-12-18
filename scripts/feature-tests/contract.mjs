@@ -1,4 +1,5 @@
 import { isDeepStrictEqual as equal } from "node:util";
+import { verifiedCoverage } from "./decisions.mjs";
 import { groups } from "./suites.mjs";
 function same(ids, expected) {
   return Array.isArray(ids) && equal([...ids].sort(), [...expected].sort());
@@ -57,6 +58,7 @@ export function verify({ context, nonce, expected }, bytes) {
         g.signal !== null
       )
         return 78;
+      if (g.name === "decisions" && !verifiedCoverage(g)) return 78;
       if (g.failed.length) {
         if (g.status !== "FAIL" || ![1, 101].includes(g.exit)) return 78;
         code = 42;

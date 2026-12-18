@@ -489,7 +489,7 @@ test("Rust totals exclude test-only lines and retain unexecuted production lines
 });
 
 test("a loss on one module cannot be offset by a gain on another", async () => {
-  const { meetsBaseline } = await import("./feature-tests/coverage.mjs");
+  const { meetsBaseline } = await import("./feature-tests/decisions.mjs");
   const before = { a: [1, 2, 2, 2], b: [1, 2, 0, 2] };
   assert.ok(meetsBaseline(before, before));
   assert.equal(
@@ -502,4 +502,33 @@ test("a loss on one module cannot be offset by a gain on another", async () => {
   );
   assert.throws(() => meetsBaseline(before, { b: [2, 2, 2, 2] }));
   assert.throws(() => meetsBaseline(before, {}));
+});
+
+test("the saved decision report must include measurements supporting its verdict", async (t) => {
+  const { commit, run } = project(t);
+  commit();
+  const { report } = run();
+  const { verify } = await import("./feature-tests/contract.mjs");
+  const id = createHash("sha256").update("coverage/desktop").digest("hex");
+  const group = report.groups[0];
+  group.name = "decisions";
+  group.expected = group.executed = group.passed = [id];
+  const plan = {
+    context: report.context,
+    nonce: report.nonce,
+    expected: { decisions: [id] },
+  };
+  const status = () => verify(plan, JSON.stringify(report));
+  assert.equal(status(), 78);
+  group.coverage = JSON.parse(
+    readFileSync("scripts/feature-tests/coverage.json"),
+  ).desktop;
+  assert.equal(status(), 0);
+  group.coverage["desktop/src/evidence.ts"][2] = 0;
+  assert.equal(status(), 78);
+  group.status = "FAIL";
+  group.passed = [];
+  group.failed = [id];
+  group.exit = 1;
+  assert.equal(status(), 42);
 });
