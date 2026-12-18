@@ -1,6 +1,8 @@
 #!/usr/bin/python3 -I
 """Public Command acceptance on a trusted checkout with disposable service state."""
 import asyncio
+import hashlib
+from contextlib import asynccontextmanager, suppress
 import json
 import fcntl
 import os
@@ -13,8 +15,19 @@ import uuid
 import websockets
 
 
+@asynccontextmanager
+async def connection():
+    ws = await websockets.unix_connect(str(state / 'control.sock'), max_size=8 << 20)
+    try:
+        yield ws
+    finally:
+        # The service closes a single-operation connection immediately after its reply.
+        with suppress(websockets.exceptions.ConnectionClosed):
+            await ws.close()
+
+
 async def request(data):
-    async with websockets.unix_connect(str(state / 'control.sock'), max_size=8 << 20) as ws:
+    async with connection() as ws:
         await ws.send(json.dumps(data))
         return json.loads(await asyncio.wait_for(ws.recv(), 10))
 
@@ -37,7 +50,7 @@ async def start(argv, env=None):
 
 
 async def finished(run_id):
-    async with websockets.unix_connect(str(state / 'control.sock'), max_size=8 << 20) as ws:
+    async with connection() as ws:
         await ws.send(json.dumps(dict(op='watch', after=0)))
         async for frame in ws:
             for run in json.loads(frame)['runs']:
@@ -52,7 +65,7 @@ async def finished(run_id):
 
 
 async def active(run_id):
-    async with websockets.unix_connect(str(state / 'control.sock'), max_size=8 << 20) as ws:
+    async with connection() as ws:
         await ws.send(json.dumps(dict(op='watch', after=0)))
         async for frame in ws:
             for run in json.loads(frame)['runs']:
@@ -77,7 +90,7 @@ async def lifecycle():
     global service
     # A hostile fixture must not be able to reach its source, state, sibling
     # SDK, or Host machine. Bind identical endpoints in two concurrent Runs.
-    (repo / 'scripts/offline/run.sh').write_text(f"""
+    fixture = f"""
 set -eu
 test ! -e {root}/private
 test ! -e {repo}/.git
@@ -93,25 +106,29 @@ marker = open("/input/README.md")
 fcntl.flock(marker, fcntl.LOCK_EX)
 print("ready", flush=True)
 time.sleep(120)'
-""")
-    subprocess.run(['git', '-C', repo, '-c', 'user.name=Test', '-c', 'user.email=test@example.org',
-                    'commit', '-qam', 'Lifecycle fixture'], check=True)
-    head = subprocess.check_output(['git', '-C', repo, 'rev-parse', 'HEAD'], text=True).strip()
+"""
+    runner = repo / 'scripts/offline/run.sh'
 
-    # Even a zero exit cannot pass the suite Command without a bound report.
-    benign = repo / 'scripts/offline/run.sh'
-    fixture = benign.read_text()
-    benign.write_text('exit 0\n')
     def commit():
         subprocess.run(['git', '-C', repo, '-c', 'user.name=Test', '-c', 'user.email=test@example.org',
                         'commit', '-qam', 'Evidence fixture'], check=True)
         return subprocess.check_output(['git', '-C', repo, 'rev-parse', 'HEAD'], text=True).strip()
 
+    # Even a zero exit cannot pass without a report. Follow with a real
+    # bounded inventory through the same Command and evidence check.
+    runner.write_text('exit 0\n')
     env = dict(AG_HEAD=commit(), AG_TEST_CONTEXT='service-v1', AG_TEST_GROUPS='desktop',
                AG_TEST_INVENTORY='a' * 64)
     result = await finished(await start(['agent-graph-offline-tests'], env))
     assert result['exitCode'] == 78 and 'SETUP' in result['stdout']
-    benign.write_text(fixture)
+    runner.write_text('exec node scripts/feature-tests.mjs --isolated\n')
+    inventory = repo / 'scripts/test-inventory.json'
+    inventory.write_text(json.dumps(dict(python=json.loads(inventory.read_bytes())['python'])))
+    env.update(AG_HEAD=commit(), AG_TEST_GROUPS='python',
+               AG_TEST_INVENTORY=hashlib.sha256(inventory.read_bytes()).hexdigest())
+    result = await finished(await start(['agent-graph-offline-tests'], env))
+    assert result['exitCode'] == 0 and 'PASS python ' in result['stdout'] and 'Verified ' in result['stdout']
+    runner.write_text(fixture)
     head = commit()
 
     async def worker():

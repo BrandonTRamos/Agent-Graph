@@ -15,6 +15,7 @@ const expected = {};
 const env = process.env;
 const [mode, target, filter, ...extra] = process.argv.slice(2);
 const local = mode === "--local";
+const isolated = mode === "--isolated" && !target && !filter && !extra.length;
 const listing = mode === "--list";
 const listed = {};
 const file = join(tmpdir(), "feature-" + report.nonce + ".json");
@@ -163,7 +164,7 @@ try {
     console.log(file);
     process.exit(0);
   }
-  if (mode && (!local || !target || extra.length)) throw Error();
+  if (mode && !isolated && (!local || !target || extra.length)) throw Error();
   report.context = local
     ? { local: true, head: git("rev-parse", "HEAD").trim() }
     : binding();
@@ -201,6 +202,13 @@ try {
 process.exitCode = 78;
 let proof;
 try {
+  // Give the fixed Linux launcher the discovery plan separately. A report
+  // cannot supply the expected set for its own second verification.
+  if (isolated && plan)
+    writeFileSync(file + ".plan", JSON.stringify(plan), {
+      mode: 0o600,
+      flag: "wx",
+    });
   const bytes = JSON.stringify(report);
   if (bytes.length > 4 << 20) throw Error();
   writeFileSync(file, bytes, { mode: 0o600, flag: "wx" });

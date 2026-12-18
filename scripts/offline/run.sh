@@ -33,4 +33,4 @@ if test "${AG_ISOLATION_PROBE-}" = 1; then
   echo "PASS nested Developer denial"
   exec sh scripts/smoke.sh --isolation
 fi
-exec node scripts/feature-tests.mjs
+exec node scripts/feature-tests.mjs --isolated
