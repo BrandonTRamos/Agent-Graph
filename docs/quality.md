@@ -142,3 +142,23 @@ Keep the Step's filtered stdout, exit code, timeout flag and duration together. 
 Keep the input receipt and file hashes alongside the validated export. To reproduce a previous selection, run `scripts/stage-quality-sdk "$private/rebuilt" "$state/inputs.sha256"` with the same Host toolchain and checkout. This requests the recorded APT versions and compares the package, Node archive and lockfile hashes. The npm cache index can contain different timestamps. If versions are unavailable or locks have changed, review the new inputs, stage in another absent directory without the receipt and repeat verification.
 
 For an owner-scheduled cutover, drain Runs, stop the user service and keep its previous environment settings. Copy only the verified SDK to a new private sibling of the installed `developer-sdk`, verify its hashes again and check ownership and mode 0700. Rename the old export aside, rename the new directory into place, then restart with the verified Host settings. Never overlay a working export or use a symlink. To roll back, stop the service, move the candidate aside, restore the previous directory and environment, then restart. Keep old exports available for [retained Workspace inspection](workspaces.md#ignored-files-and-offline-builds).
+
+### Host verification, 2026-12-18
+
+Tested `6dfca32` on Pop!_OS 24.04 x86-64, Linux 7.2.15-76070215-generic, bubblewrap 0.11.0, GCC 13.3.0, binutils 2.42 and pkgconf 1.8.1. The export used Node 22.24.0, npm 10.9.9, Rust and Cargo 1.100.1, rustfmt 1.11.0 and Clippy 0.1.100. Native metadata included GTK 3.24.41, GLib 2.80.0, WebKitGTK and JavaScriptCore 2.52.6 and Soup 3.4.4.
+
+The 1.7 GiB SDK contained 485 vendored crates and a 35 MiB public npm cache. Restaging from the receipt reproduced both lockfile digests, the Node archive and 66 development package digests. All exported file hashes outside the npm cache request index matched. Both exports passed the four opt-in tests. Reusing an existing state root was refused.
+
+These are individual Command durations with concurrent builds on the Host. They include the offline install when reached and exclude SDK copying and service fingerprinting. Cold starts had no installed modules or Cargo artifacts. Warm reused the same Workspace with fresh scratch and a new install.
+
+| Developer Command | Seconds | Exit | Summary lines |
+| --- | ---: | ---: | ---: |
+| Clean, cold | 115.233 | 0 | 9 |
+| Clean, warm | 15.069 | 0 | 9 |
+| Aliased desktop import, cold | 14.882 | 1 | 7 |
+| Rust test violation, cold | 107.687 | 101 | 10 |
+| Missing clippy-driver | 0.243 | 78 | 1 |
+
+Local and Developer summaries matched after excluding only the fixture commit ID and temporary report path. The clean checkout passed 43 TypeScript, 51 ESLint, 66 Prettier and 73 rustfmt files plus 21 Clippy targets. The desktop fixture reported `desktop/src/Alias.ts:1:1 no-restricted-imports` and directed callers to `invokeOperation` or `useService`. The Rust fixture reported `local-api/tests/fixture.rs:4:5 clippy::bool_assert_comparison` and recommended `assert!`. Removing the violations restored a local pass.
+
+Removing `bin/clippy-driver` in ten additional isolated copies produced ten first-attempt setup stops in 83–192 ms. Each named the missing tool and requested SDK restaging before installation or compilation. Every case rejected SDK writes and TCP socket creation, hid the Host home and synthetic token, and preserved HEAD, clean Git status and an unrelated ignored draft. The service fingerprinted both declared outputs on success and blocked cleanup with the draft present. No case timed out. The installed service and SDK remained unchanged.
