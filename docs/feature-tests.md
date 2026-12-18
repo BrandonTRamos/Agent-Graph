@@ -101,7 +101,7 @@ These are separate local observations with populated caches. The SDK, installed 
 
 ## Critical decisions (#92)
 
-The [decision tests](decision-tests.md) add seven desktop cases, two API cases, six service binary cases and five delivery guard cases to the #90 baseline. The separate `decisions` group runs 19 isolated fault pairs and two coverage checks with a shared 1,200 second limit. It requires the offline Rust toolchain with matching LLVM tools, desktop dependencies, native build prerequisites and the scripted review environment. See the linked instructions for exact replay commands, supported instrumentation, branch inventory and measurements.
+The [decision tests](decision-tests.md) add seven desktop cases, two API cases, six service binary cases and five delivery guard cases to the #90 baseline. The separate `decisions` group runs 21 isolated fault pairs and two coverage checks with a shared 1,200 second limit. It requires the offline Rust toolchain with matching LLVM tools, desktop dependencies, native build prerequisites and the scripted review environment. See the linked instructions for exact replay commands, supported instrumentation, branch inventory and measurements.
 
 ## Bounded Workflow fuzzing (#95)
 
@@ -125,3 +125,22 @@ The Rust bridge runs in a fresh temporary home and Project with in-memory storag
 At `10b6964`, the local Linux mutation exercise took 134.16 seconds, including a fresh offline build. Removing the inserted Step's default route failed reachability (`graph 0-4-16-2`). Accepting a string reference for an integer field failed validation (`input 0-5-8-2`). Each reduced to `0-0-0-0` within its target, returned 42 and replayed with exit 1. Both corrected replays and target campaigns passed. Empty corpus, zero generated cases and a timed-out worker each returned 78. The permanent corpus includes both original cases and both reductions.
 
 On the same revision, 97/97 cases passed in 132.424 seconds with a fresh private Cargo target and 6.929 seconds on repeat. Both used four build jobs and populated offline dependency caches under concurrent local load. The two reduced examples bring the reviewed count to 99. The six delivery guard tests and single service bridge registration are additional to the original #90 baseline.
+
+## Permissions, redaction and Workspace isolation (#94)
+
+The reviewed minimum adds four service cases, two desktop cases, one delivery case and two [decision probes](decision-tests.md). All run through the existing adapters. In the [disposable offline environment](offline-tests.md), reproduce the relevant shards from a clean checkout with a bundled desktop and configured offline tools.
+
+```sh
+node scripts/feature-tests.mjs --local service 'test/approvals#'
+node scripts/feature-tests.mjs --local service 'test/mcp#'
+node scripts/feature-tests.mjs --local service 'test/commands#'
+node scripts/feature-tests.mjs --local desktop
+node scripts/feature-tests.mjs --local delivery feature-tests.test.mjs
+node scripts/feature-tests.mjs --local decisions fault/boundary-
+```
+
+- **A07 and A08** use the approvals and MCP cases for Observe, Operate, Override, revocation, all three Trust Levels, revision changes, gates and Full access. The new MCP case lets Operate pause a Run, denies its override, then accepts the same override from a supervisor. The forged merge reaches the result after restart. Cleanup still refuses the unmerged commit.
+- **A08 and A10** use two registered Projects on one service. A writer stays active while the other Project builds and reads a socket probe. Developer and Read-only descendants must read their own files, receive kernel denials for IPv4, IPv6 and Unix sockets, and lack Host credentials and access to the other Project. Only the writer may use its selected SDK and write private metadata. The existing kernel-denial case checks that loss of enforcement blocks launch. Cancellation and failure preserve drafts. Local fast-forward and the existing broker simulator cover successful merges.
+- **A12 and A13** follow a synthetic credential longer than one pipe read, a multiline credential on stderr and ordinary diagnostics through Watch, repair data, restart and MCP. Desktop tests apply changed visibility to Replay, a notification list, its accessible labels and a toast. Mocked native IPC receives only the Run and category. The installed smoke suite separately exercises the private notification daemon. A temporary failing test puts synthetic data in its name, logs and nested assertion values. The delivery case requires a hashed replay command, scans the report and summary, then requires a clean pass without repair.
+
+The two fault pairs alter private copies only. One ignores changed Attempt visibility. One misreports an ignored draft as generated after a merge. The latter checks the refused deletion and both retained files before asserting the classification. Each pair requires the named assertion failure and a corrected pass. Neither uses real credentials, a remote merge or a model. These are focused regressions for known marker formats and authorization transitions. They cannot prove arbitrary text is free of secrets.

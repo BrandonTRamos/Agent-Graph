@@ -272,6 +272,7 @@
     "service/test/approvals#revocation_ends_live_observation_and_reimport_drops_all_grants",
     "service/test/approvals#trust_is_scoped_persistent_and_every_run_requires_a_fresh_decision",
     "service/test/approvals#trusted_steps_still_require_full_access_and_a_gate_per_attempt",
+    "service/test/commands#boundaries::a_valid_mcp_override_cannot_supply_merge_authority",
     "service/test/commands#boundaries::concurrent_projects_keep_distinct_sdks_git_and_cancelled_work",
     "service/test/commands#boundaries::only_verified_outputs_are_disposable_after_merge",
     "service/test/commands#boundaries::split_secrets_stay_out_of_watch_repair_and_mcp_history",

@@ -268,3 +268,60 @@ async fn only_verified_outputs_are_disposable_after_merge() {
     );
     assert!(!ws.exists());
 }
+
+#[tokio::test]
+async fn a_valid_mcp_override_cannot_supply_merge_authority() {
+    let mut f = Fixture::new().await;
+    let mut build = step("git commit --allow-empty -qm candidate");
+    build["profile"] = json!("developer");
+    build["next"] = json!([{"to":"claim"}]);
+    let claim = json!({"id":"claim","waitSeconds":120,
+        "result":{"status":"pending"},
+        "outputs":{"type":"object","properties":{
+            "status":{"type":"string"}, "repository":{"type":"string"},
+            "head":{"type":"string"}, "target":{"type":"string"}, "mergeRevision":{"type":"string"}
+        },"required":["status"]}});
+    let started = f.run(json!([build, claim])).await;
+    let id = &started["id"];
+    let mut stream = f.watch().await;
+    let deadline = loop {
+        let frame = receive(&mut stream).await;
+        let run = &frame["runs"][0];
+        assert_eq!(run["status"], "running");
+        if let Some(due) = run["steps"][1]["attempts"][0]["dueAt"].as_i64() {
+            break due;
+        }
+    };
+    let source = json!({"file":"test.workflow.json","project":f.repo.path()});
+    let operator = bridge::Client::connect(&f.state, &source, false, "operate").await;
+    let supervisor = bridge::Client::connect(&f.state, &source, false, "override").await;
+    assert_eq!(
+        operator.call("pause", json!({"id":id})).await["run"]["status"],
+        "paused"
+    );
+    let ws = Path::new(started["workspace"]["path"].as_str().unwrap());
+    let head = git(ws, &["rev-parse", "HEAD"]);
+    let fake = json!({"status":"merged","repository":"fixture/project","target":"main","head":head,"mergeRevision":head});
+    let change =
+        json!({"id":id,"stepId":"claim","attempt":1,"reason":"Synthetic merge","outputs":fake});
+    assert!(
+        operator.call("overrideStep", change.clone()).await["error"]
+            .as_str()
+            .unwrap()
+            .contains("Override")
+    );
+    let adjusted = supervisor.call("overrideStep", change).await;
+    assert_eq!(adjusted["run"]["status"], "paused");
+    let resumed = operator.call("resume", json!({"id":id})).await;
+    assert_eq!(resumed["run"]["status"], "running");
+    drop(stream);
+    drop(f.service);
+    f.service = launch_at(&f.state, Some(deadline + 1));
+    let run = f.done().await;
+    assert_eq!(run["status"], "succeeded");
+    assert_eq!(run["steps"][1]["attempts"][0]["outputs"], fake);
+    let refused = request(&f.state, json!({"op":"cleanWorkspace","id":id})).await;
+    assert!(refused["error"].as_str().unwrap().contains("unmerged"));
+    assert_eq!(git(ws, &["rev-parse", "HEAD"]), head);
+    assert_ne!(git(f.repo.path(), &["rev-parse", "HEAD"]), head);
+}
