@@ -7,7 +7,7 @@ const id = (kind) => "stress/v1/" + kind;
 const replay = (kind) => "node scripts/feature-tests.mjs --local stress " + kind;
 const integer = (value, min) => Number.isSafeInteger(value) && value >= min;
 
-function trace(seed, index) {
+export function trace(seed, index) {
   const order = ["queue", "approve", "edit", "parallel"];
   const rank = (op) => digest(seed + "/" + index + "/" + op);
   const generated = seed !== "fixed";

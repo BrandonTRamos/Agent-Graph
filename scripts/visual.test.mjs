@@ -17,30 +17,7 @@ const ids = names.map((name) =>
 );
 const context = { head: "a".repeat(40) },
   nonce = "sample";
-function cleanFrame(name, index) {
-  return {
-    name,
-    changed: 0,
-    errors: [],
-    checks: [
-      "theme",
-      "cards",
-      "edges",
-      "overlap",
-      "connections",
-      "labels",
-      "controls",
-      ...[
-        ["rail"],
-        ["description"],
-        ["approval", "focus"],
-        ["reviewers"],
-        ["failure"],
-        ["replay"],
-      ][index],
-    ],
-  };
-}
+import { cleanFrame } from "./offline/samples.mjs";
 function verdict(visual, failedName) {
   const failed = ids[names.indexOf(failedName)];
   const group = {

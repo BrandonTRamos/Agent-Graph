@@ -63,6 +63,10 @@ for line in sys.stdin:
                 action={"action":"workspace_shell","text":"git rev-parse HEAD"}
             else:
                 edit="echo "+str(attempt)+" > pass; git add pass; "
+                if move=="delivery":
+                    edit+="mkdir -p scripts; echo 'import test from \"node:test\";import assert from \"node:assert/strict\";test(\"candidate\",()=>assert.equal(2+2,5))' > scripts/candidate.test.mjs; git add scripts/candidate.test.mjs; "
+                elif move=="reject":
+                    edit+="if test -f scripts/candidate.test.mjs; then echo 'import test from \"node:test\";import assert from \"node:assert/strict\";test(\"candidate\",()=>assert.equal(2+2,4))' > scripts/candidate.test.mjs; git add scripts/candidate.test.mjs; fi; "
                 if move in ("bad", "fixed"):
                     # Check the real uncommitted edit before staging it. The later
                     # Workflow Command must still be able to certify its outputs.
