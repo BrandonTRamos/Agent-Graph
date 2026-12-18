@@ -212,15 +212,21 @@ export function leadsTo(list: Step[], from: string, to: string) {
 // Remove a Step. Every route into it continues to where it went: its
 // default route, or the one place all its routes go. Each route keeps its
 // order, condition and label; none is merged with another to the same
-// place. The removed Step's other routes and its fallbacks go with it,
-// unless a Step reachable now would become unreachable: then the Step
-// stays and the reason comes back as a string. Removing the last Step of
-// a Loop body removes the Loop.
-export function removeStep(steps: Step[], id: string): Step[] | string {
+// place. The removed Step's other routes and its fallbacks go with it.
+// The Step stays, and the reason comes back as a string, when another
+// Step or the Workflow result reads it or a Step reachable now would
+// become unreachable. Removing the last Step of a Loop body removes the
+// Loop.
+export function removeStep(
+  steps: Step[],
+  id: string,
+  context: { result?: unknown; files?: Record<string, string> } = {},
+): Step[] | string {
   const place = placeOf(steps, id);
   if (!place) return steps;
   const loop = place.loops.at(-1);
-  if (loop && place.siblings.length === 1) return removeStep(steps, loop.id);
+  if (loop && place.siblings.length === 1)
+    return removeStep(steps, loop.id, context);
   const list = place.siblings;
   const removed = list.find((s) => s.id === id)!;
   const routes = removed.next ?? [];
@@ -267,6 +273,21 @@ export function removeStep(steps: Step[], id: string): Step[] | string {
   }
   const before = reachable(list);
   const after = reachable(rest);
+  // Nothing else may read the Step, or a Step in its Loop body.
+  const gone = new Set(allSteps([removed]));
+  const lost = [...gone].map((s) => s.id);
+  const files = context.files ?? {};
+  const reader = allSteps(steps).find(
+    (s) =>
+      !gone.has(s) && readsAny(textOf({ ...s, loop: undefined }, files), lost),
+  );
+  if (reader || readsAny(textOf(context.result ?? {}, files), lost))
+    return (
+      (reader ? reader.name || reader.id : "The Workflow result") +
+      " reads " +
+      (removed.name || removed.id) +
+      ". Change that first."
+    );
   const stranded = rest.find((s) => before.has(s.id) && !after.has(s.id));
   if (stranded)
     return (

@@ -335,7 +335,10 @@ export default function WorkflowEditor({
       return select(parallel!.id);
     }
     if (!step) return;
-    const steps = removeStep(draft.steps, step.id);
+    const steps = removeStep(draft.steps, step.id, {
+      result: draft.result,
+      files: saved?.files,
+    });
     if (typeof steps === "string") return setError(steps);
     edit({ ...draft, steps });
     select("");

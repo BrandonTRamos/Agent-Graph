@@ -64,19 +64,38 @@ test("removing a Step never strands another", () => {
   const removed = removeStep(plain, "Join") as Step[];
   assert.deepEqual(removed[1].next, [{ to: "End" }]);
   assert.deepEqual(removed[2].next, [{ to: "End" }]);
-  // The Review decides where its body goes: removing it would strand Open
-  // pull request.
-  assert.match(
-    String(removeStep(mockup().steps, "review")),
-    /leave Open pull request unreachable/,
+});
+
+test("removing a Step never leaves a reference to it", () => {
+  // The Review reads the commit Implement fix made.
+  assert.equal(
+    removeStep(mockup().steps, "implement"),
+    "Evaluate reviews reads Implement fix. Change that first.",
+  );
+  // So does the Workflow result.
+  const steps = [data("A", [{ to: "B" }]), data("B", [])];
+  assert.equal(
+    removeStep(steps, "B", { result: { b: "{{ steps.B.outputs.b }}" } }),
+    "The Workflow result reads B. Change that first.",
+  );
+  // A Prompt file counts too.
+  const prompted = [{ ...data("A", [{ to: "B" }]) }, data("B", [])];
+  prompted[1].promptFile = "b.md";
+  assert.equal(
+    removeStep(prompted, "A", { files: { "b.md": "{{ steps.A.outputs.a }}" } }),
+    "B reads A. Change that first.",
   );
 });
 
 test("removing the first Step puts the Step it led to first", () => {
-  const removed = removeStep(mockup().steps, "implement") as Step[];
+  const steps = [
+    data("A", [{ to: "C" }]),
+    data("B", []),
+    data("C", [{ to: "B" }]),
+  ];
   assert.deepEqual(
-    removed[0].loop!.steps.map((s) => s.id),
-    ["tests", "review", "open"],
+    (removeStep(steps, "A") as Step[]).map((s) => s.id),
+    ["C", "B"],
   );
 });
 
