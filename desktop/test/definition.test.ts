@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
-import { findStep, removeStep } from "../src/editor/definition.ts";
+import { connect, findStep, removeStep } from "../src/editor/definition.ts";
 import type { Definition, Route, Step } from "../src/editor/definition.ts";
 
 const repo = join(import.meta.dirname, "../..");
@@ -101,4 +101,72 @@ test("a fallback to a removed Step follows it onward", () => {
   ];
   const removed = removeStep(steps, "Rescue") as Step[];
   assert.deepEqual(removed[0].recovery, { timeout: { fallback: "Report" } });
+});
+
+test("connect adds a default route only where the engine accepts one", () => {
+  const steps = [
+    data("Choose", [{ to: "Fix", when: ok }]),
+    data("Fix", [{ to: "End" }]),
+    data("End", []),
+  ];
+  const linked = connect(steps, "Choose", "End") as Step[];
+  assert.deepEqual(linked[0].next, [{ to: "Fix", when: ok }, { to: "End" }]);
+  // A second default route would not be last.
+  assert.equal(
+    connect(steps, "Fix", "Choose"),
+    "Fix already has a default route.",
+  );
+  // A route back to an earlier Step is a cycle.
+  assert.equal(
+    connect(linked, "End", "Choose"),
+    "Choose already leads back to End.",
+  );
+  assert.equal(connect(steps, "Choose", "Fix"), "Choose already goes to Fix.");
+  // The mockup's implement Step already continues to tests.
+  const draft = mockup();
+  assert.equal(
+    connect(draft.steps, "implement", "open"),
+    "Implement fix already has a default route.",
+  );
+});
+
+test("connect never skips a Step that another reads", () => {
+  const reads = data("End", []);
+  reads.result = { text: "{{ steps.Fix.outputs.text }}" };
+  const steps = [
+    data("Choose", [{ to: "Fix", when: ok }]),
+    data("Fix", [{ to: "End" }]),
+    reads,
+  ];
+  assert.equal(
+    connect(steps, "Choose", "End"),
+    "Connecting Choose to End would let End run without Fix, which it reads.",
+  );
+  // The next pass of a Loop reads what the previous pass produced.
+  const body = [
+    data("Check", [{ to: "Fix", when: ok }]),
+    data("Fix", [{ to: "Back" }]),
+    data("Back", [{ to: "Again" }]),
+  ];
+  body[0].prompt = "{{ loop.previous.Fix.outputs.text }}";
+  assert.equal(
+    connect([{ id: "Again", loop: { steps: body } }], "Check", "Back"),
+    "Connecting Check to Back would let the next pass run without Fix, which it reads.",
+  );
+});
+
+test("connect enters a Loop through its first Step", () => {
+  const loop: Step = {
+    id: "Again",
+    name: "Again",
+    loop: { steps: [data("Try", [{ to: "Again", when: ok }])] },
+  };
+  const steps = [data("Begin", []), loop];
+  const linked = connect(steps, "Begin", "Try") as Step[];
+  assert.deepEqual(linked[0].next, [{ to: "Again" }]);
+  // A body Step reaches only its siblings.
+  assert.equal(
+    connect(steps, "Try", "Begin"),
+    "Connect to another Step at the same level.",
+  );
 });

@@ -205,14 +205,25 @@ try {
   await click(label("Remove Step"));
   assert.deepEqual(await draft(), original);
 
-  // Connect two cards with the ports.
-  await click(label("Connect from implement"));
-  await click(label("Connect to open"));
-  assert.deepEqual(steps(await draft()).implement.next, [
-    { to: "tests" },
-    { to: "open" },
-  ]);
-  await click(label("Undo"));
+  // A connection starts only from a Step without a default route:
+  // implement already continues to tests.
+  assert.equal(
+    await run(
+      `return document.querySelector(arguments[0]).disabled`,
+      label("Connect from implement"),
+    ),
+    true,
+  );
+
+  // Clicking a route selects its Step's routes; it never pans or clears.
+  await click('[data-edge="implement>tests"] .cv-hit');
+  assert.match(await inspector(), /Agent Step.*Routes/s);
+  assert.equal(
+    await run(
+      `return document.querySelector('[data-card="implement"]').getAttribute("aria-current")`,
+    ),
+    "true",
+  );
 
   // Drag a Step from the library onto a card.
   const dropped = await run(`
@@ -269,6 +280,32 @@ try {
   const expected = structuredClone(original);
   expected.steps[0].loop.steps[3].name = "Open PR";
   assert.deepEqual(saved, expected);
+
+  // Connect draws a default route to a legal target only.
+  await client.send("WebDriver:Navigate", {
+    url: preview.url("file=connect"),
+  });
+  await click(label("Connect from Choose"));
+  const targets = await run(
+    `return [...document.querySelectorAll('[data-link="to"]')].map((c) => c.dataset.card)`,
+  );
+  assert.deepEqual(
+    targets,
+    ["End"],
+    "Fix is already a route, Choose is the source",
+  );
+  // An illegal drop explains itself and changes nothing.
+  await click(label("Connect to Fix"));
+  assert.match(
+    await run(`return document.querySelector(".ed-foot").textContent`),
+    /Choose already goes to Fix/,
+  );
+  await click(label("Connect from Choose"));
+  await click(label("Connect to End"));
+  assert.deepEqual(steps(await draft()).Choose.next, [
+    { to: "Fix", when: { ref: "inputs.ok", equals: true } },
+    { to: "End" },
+  ]);
   console.log("Canvas interactions passed");
 } finally {
   await client?.send("WebDriver:DeleteSession").catch(() => {});

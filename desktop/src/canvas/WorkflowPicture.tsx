@@ -31,6 +31,9 @@ interface Props {
   onSelectEdge?: (edge: Edge) => void;
   onClear?: () => void;
   onConnect?: (from: Card, to: Card) => void;
+  // Which cards a connection may start from, and which it may reach.
+  canStart?: (card: Card) => boolean;
+  canLink?: (from: Card, to: Card) => boolean;
   // A Step dragged from the library, dropped after a card or on empty space.
   onDropStep?: (kind: string, after?: Card) => void;
   children?: ReactNode;
@@ -86,6 +89,8 @@ export function WorkflowPicture({
   onSelectEdge,
   onClear,
   onConnect,
+  canStart = () => true,
+  canLink = () => true,
   onDropStep,
   children,
 }: Props) {
@@ -179,8 +184,8 @@ export function WorkflowPicture({
     if (e.button !== 0 || !viewRef.current) return;
     const target = e.target as HTMLElement;
     const port = target.closest<HTMLElement>("[data-out]");
-    if (port && editable) {
-      const from = picture.cards.find((c) => c.id === port.dataset.out)!;
+    const from = picture.cards.find((c) => c.id === port?.dataset.out);
+    if (from && editable && canStart(from)) {
       setWire({ from, held: true, to: toWorld(e.clientX, e.clientY) });
       gesture.current = {
         x: e.clientX,
@@ -193,7 +198,13 @@ export function WorkflowPicture({
       e.preventDefault();
       return;
     }
-    if (target.closest("button,[data-card],.cv-tools,a,input,select,textarea"))
+    // Cards, edges, labels and tools take their own clicks; only empty
+    // space pans or clears the selection.
+    if (
+      target.closest(
+        "button,[data-card],.cv-tools,.cv-hit,.cv-label,a,input,select,textarea",
+      )
+    )
       return;
     gesture.current = {
       x: e.clientX,
@@ -366,6 +377,16 @@ export function WorkflowPicture({
               state={states?.[card.id]}
               editable={editable}
               linking={!!wire}
+              start={editable && canStart(card)}
+              link={
+                !wire
+                  ? undefined
+                  : wire.from.id === card.id
+                    ? "from"
+                    : canLink(wire.from, card)
+                      ? "to"
+                      : undefined
+              }
               onSelect={() => {
                 if (wire && !wire.held) return finishWire(card);
                 onSelectCard?.(card);
@@ -419,6 +440,8 @@ function CardView({
   state,
   editable,
   linking,
+  start: startable,
+  link,
   onSelect,
 }: {
   card: Card;
@@ -426,6 +449,8 @@ function CardView({
   state?: string;
   editable: boolean;
   linking: boolean;
+  start: boolean;
+  link?: "from" | "to";
   onSelect: () => void;
 }) {
   const start = card.role === "start";
@@ -436,6 +461,7 @@ function CardView({
       data-role={card.role}
       data-icon={card.icon}
       data-state={state}
+      data-link={link}
       aria-current={selected}
       style={{
         left: card.x,
@@ -476,8 +502,8 @@ function CardView({
       )}
       <button
         className="cv-port out"
-        tabIndex={editable ? 0 : -1}
-        disabled={!editable}
+        tabIndex={startable ? 0 : -1}
+        disabled={!startable}
         data-out={card.id}
         aria-label={"Connect from " + card.id}
       />

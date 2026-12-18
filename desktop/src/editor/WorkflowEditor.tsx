@@ -24,6 +24,7 @@ import { KindSymbol, libraryIcons } from "./symbols";
 import { ReviewerInspector, newReviewer } from "./Reviewer";
 import {
   allSteps,
+  connect as connectSteps,
   findStep,
   insertAfter,
   removeStep,
@@ -102,17 +103,38 @@ export default function WorkflowEditor({
   const reviewers = Array.isArray(step?.review?.reviewers)
     ? (step.review.reviewers as unknown[])
     : undefined;
+  // A route leaves a Step from the card its routes are drawn from, and
+  // enters a Step at a card nothing inside the Step leads to.
+  const inner = useMemo(() => {
+    const stepOf = new Map(picture.cards.map((c) => [c.id, c.step]));
+    const outs = new Set<string>();
+    const ins = new Set<string>();
+    for (const e of picture.edges)
+      if (stepOf.get(e.from) === stepOf.get(e.to)) {
+        outs.add(e.from);
+        ins.add(e.to);
+      }
+    return { outs, ins };
+  }, [picture]);
+  function canStart(card: Card) {
+    const source = findStep(draft.steps, card.step);
+    return (
+      card.role !== "start" &&
+      !inner.outs.has(card.id) &&
+      !!source &&
+      !(source.next ?? []).some((r) => !r.when)
+    );
+  }
+  function link(from: Card, to: Card) {
+    if (!canStart(from) || to.role === "start" || inner.ins.has(to.id))
+      return "Connect to the top of a Step at the same level.";
+    return connectSteps(draft.steps, from.step, to.step, saved?.files);
+  }
   function connect(from: Card, to: Card) {
-    const source = findStep(draft.steps, from.step);
-    if (!source || !to.step || from.step === to.step) return;
-    edit({
-      ...draft,
-      steps: replaceStep(draft.steps, source.id, {
-        ...source,
-        next: [...(source.next ?? []), { to: to.step }],
-      }),
-    });
-    select(source.id, true);
+    const steps = link(from, to);
+    if (typeof steps === "string") return setError(steps);
+    edit({ ...draft, steps });
+    select(from.step, true);
   }
   const [valid, setValid] = useState(!!initial);
   const [error, setError] = useState("");
@@ -439,9 +461,14 @@ export default function WorkflowEditor({
                 select(card.role === "reviewer" ? card.id : card.step)
               }
               onSelectTag={(loop) => select(loop)}
-              onSelectEdge={(edge) => edge.step && select(edge.step, true)}
+              onSelectEdge={(edge) =>
+                // A Loop's limit fallback is set up on the Loop itself.
+                edge.step && select(edge.step, edge.kind !== "limit")
+              }
               onClear={() => select("")}
               onConnect={connect}
+              canStart={canStart}
+              canLink={(from, to) => typeof link(from, to) !== "string"}
               onDropStep={(kind, after) =>
                 add(kind, after ? after.step : undefined)
               }

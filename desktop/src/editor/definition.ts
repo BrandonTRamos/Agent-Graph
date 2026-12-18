@@ -273,6 +273,120 @@ export function removeStep(steps: Step[], id: string): Step[] | string {
   return mapLists(steps, (l) => (l === list ? rest : l));
 }
 
+// Dominators: for each Step of a list, the Steps every path from the first
+// Step passes through to reach it, itself included. "" stands for the next
+// pass of a Loop body, reached from every Step that routes back to the Loop.
+// (The end of a list needs no entry: a connection starts from a Step that
+// can already end the list, so every new path to the end passes it.)
+function dominators(list: Step[]): Map<string, Set<string>> {
+  const live = reachable(list);
+  const byId = new Set(list.map((s) => s.id));
+  const nodes = [...list.filter((s) => live.has(s.id)).map((s) => s.id), ""];
+  const preds = new Map(nodes.map((id) => [id, [] as string[]]));
+  for (const s of list)
+    if (live.has(s.id)) {
+      for (const to of places(s)) if (live.has(to)) preds.get(to)!.push(s.id);
+      if (places(s).some((to) => !byId.has(to))) preds.get("")!.push(s.id);
+    }
+  const dom = new Map(
+    nodes.map((id) => [id, new Set(id === nodes[0] ? [id] : nodes)]),
+  );
+  for (let changed = true; changed;) {
+    changed = false;
+    for (const id of nodes.slice(1)) {
+      const [first, ...others] = preds.get(id)!.map((p) => dom.get(p)!);
+      const next = new Set(id ? [id] : []);
+      for (const x of first ?? [])
+        if (others.every((d) => d.has(x))) next.add(x);
+      if (next.size !== dom.get(id)!.size) {
+        dom.set(id, next);
+        changed = true;
+      }
+    }
+  }
+  return dom;
+}
+
+// Everything a Step reads: its JSON, with nested Steps, and prompt files.
+function textOf(step: unknown, files: Record<string, string>) {
+  const json = JSON.stringify(step) ?? "";
+  const prompts = [...json.matchAll(/"promptFile":"([^"]+)"/g)];
+  return json + prompts.map((m) => files[m[1]] ?? "").join("\n");
+}
+
+// The first of `ids` a text reads, as a field reference or a resumed
+// session. `previous` limits it to the previous pass of a Loop.
+function readsAny(text: string, ids: string[], previous = false) {
+  return ids.find((id) => {
+    const name = id.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const reference = previous ? "previous" : "(steps|previous)";
+    return new RegExp(
+      `${reference}\\.${name}(?![\\w-])|"resume":"${name}"`,
+    ).test(text);
+  });
+}
+
+// Connect draws a default route from one Step to another. It is allowed
+// from a Step without a default route, to another Step of the same list or
+// to the first Step of a Loop in that list (the route then enters the
+// Loop), when the target does not already lead back to it, and when every
+// Step still runs after each Step it reads from. Anything else returns the
+// reason as a string.
+export function connect(
+  steps: Step[],
+  fromId: string,
+  toId: string,
+  files: Record<string, string> = {},
+): Step[] | string {
+  const place = placeOf(steps, fromId);
+  const from = findStep(steps, fromId);
+  if (!place || !from) return "Pick a Step to connect from.";
+  const list = place.siblings;
+  const name = (s: Step) => s.name || s.id;
+  if ((from.next ?? []).some((r) => !r.when))
+    return name(from) + " already has a default route.";
+  // A Loop is entered through its first body Step.
+  const entries = (s: Step): string[] =>
+    s.loop?.steps[0] ? [s.id, ...entries(s.loop.steps[0])] : [s.id];
+  const target = list.find((s) => entries(s).includes(toId));
+  if (!target || target === from)
+    return "Connect to another Step at the same level.";
+  if ((from.next ?? []).some((r) => r.to === target.id))
+    return name(from) + " already goes to " + name(target) + ".";
+  const ahead = reachable([target, ...list.filter((s) => s !== target)]);
+  if (ahead.has(from.id))
+    return name(target) + " already leads back to " + name(from) + ".";
+  const linked = { ...from, next: [...(from.next ?? []), { to: target.id }] };
+  const rest = list.map((s) => (s === from ? linked : s));
+  // A new way in can skip a Step another Step reads from.
+  const before = dominators(list);
+  const after = dominators(rest);
+  for (const [id, was] of before) {
+    const lost = [...was]
+      .filter((x) => !after.get(id)?.has(x))
+      .flatMap((x) => allSteps([list.find((s) => s.id === x)!]))
+      .map((s) => s.id);
+    if (!lost.length) continue;
+    const reader = list.find((s) => s.id === id);
+    const missing = reader
+      ? readsAny(textOf(reader, files), lost)
+      : readsAny(textOf(list, files), lost, true);
+    if (missing)
+      return (
+        "Connecting " +
+        name(from) +
+        " to " +
+        name(target) +
+        " would let " +
+        (reader ? name(reader) : "the next pass") +
+        " run without " +
+        name(findStep(steps, missing)!) +
+        ", which it reads."
+      );
+  }
+  return mapLists(steps, (l) => (l === list ? rest : l));
+}
+
 export function editMetadata(
   original: Step["metadata"],
   key: string,

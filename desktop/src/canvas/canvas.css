@@ -267,11 +267,15 @@
 }
 .cv-stage .cv-port:hover:enabled::after,
 .cv-card[aria-current="true"] .cv-port:not(.side)::after,
-.linking .cv-port.in::after {
+.linking [data-link="to"] .cv-port.in::after {
   border-color: var(--cv-violet);
   background: #7459c6;
 }
-.linking .cv-port.in:hover::after {
+/* While connecting, only the cards a route may reach stay bright. */
+.linking .cv-card:not([data-link]) {
+  opacity: 0.45;
+}
+.linking [data-link="to"] .cv-port.in:hover::after {
   box-shadow: 0 0 0 5px #ae96ff33;
   background: var(--cv-violet);
 }
