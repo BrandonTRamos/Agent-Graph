@@ -100,9 +100,11 @@ export const groups = {
   sdk: 3600,
   canvas: 300,
   installed: 900,
+  visual: 180,
   benchmark: 300,
 };
 export async function discover(group, command, head) {
+  if (group === "visual") return (await import("./visual.mjs")).visualSuite();
   if (group === "stress")
     return (await import("./stress.mjs")).stressSuites(head);
   if (group === "decisions")

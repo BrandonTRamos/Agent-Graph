@@ -8,6 +8,7 @@ export HOME="$sandbox" XDG_RUNTIME_DIR="$sandbox" XDG_DATA_HOME="$sandbox/.local
 export XDG_STATE_HOME="$sandbox/.local/state" XDG_CONFIG_HOME="$sandbox/.config" XDG_CACHE_HOME="$sandbox/.cache"
 export GDK_BACKEND=x11 GIO_USE_VFS=local GSETTINGS_BACKEND=memory
 unset WAYLAND_DISPLAY XDG_CURRENT_DESKTOP DESKTOP_SESSION DBUS_SESSION_BUS_ADDRESS
+case "${1-}" in --visual|--visual-proposals) export TZ=UTC LANG=C.UTF-8 LC_ALL=C.UTF-8 GDK_SCALE=1 GDK_DPI_SCALE=1 ;; esac
 display="-screen 0 1280x1024x24"
 if [ "${1-}" = "--benchmark" ]; then
   exec 8</usr/bin/Xvfb

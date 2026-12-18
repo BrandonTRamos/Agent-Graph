@@ -83,6 +83,12 @@ for (const g of report.groups) {
   } else if (g.failed.length) {
     const id = g.failed[0].slice(0,16);
     const detail = [];
+    if (g.name === "visual") {
+      const {artifactLine} = await import("./scripts/visual/artifacts.mjs");
+      const frame = g.visual.find(f => f.crop);
+      detail.push("view=" + frame.name, "pixels=" + frame.changed, "checks=" + frame.errors.join(","));
+      console.log(artifactLine(frame));
+    }
     if (g.interaction !== undefined) {
       ok(["installed", "canvas"].includes(g.name) && /^[a-z]{1,24}$/.test(g.interaction));
       detail.push("interaction=" + g.interaction);

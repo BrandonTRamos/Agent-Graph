@@ -8,18 +8,46 @@ Use a trusted committed revision on x86-64 Ubuntu 24.04 or compatible Linux, a s
 
 1. Build and verify the [project quality SDK](quality.md#offline-developer-sdk) from the reviewed lockfiles. Keep the original SDK and its receipts private. Use Rust 1.100.1 GNU (including its checksum-pinned rustdoc for discovery and doctests) and Node 22.24.0. Never copy a personal Cargo or npm cache.
 2. Separately obtain the public [Rust llvm-tools-preview archive](https://static.rust-lang.org/dist/2026-11-27/llvm-tools-1.100.1-x86_64-unknown-linux-gnu.tar.xz) and Ubuntu noble `webkit2gtk-driver_2.52.6-0ubuntu0.24.04.2_amd64.deb`. The [stager](../scripts/offline/stage.py) pins their SHA-256 from the matching Rust channel manifest and Ubuntu package index. No downloads occur during staging or execution.
-3. In a private directory outside all checkouts, choose a fresh absolute image path. Stage from the installed, trusted distribution. Review the selected distribution inputs and resulting digest on the first build. Use the same digest on every Run. Deliberate changes to any component require a newly reviewed pin.
+3. Prepare the [pinned Mesa sources and build tools](#software-renderer) in a separate private directory.
+4. In a private directory outside all checkouts, choose a fresh absolute image path. Stage from the installed, trusted distribution. Review the selected distribution inputs and resulting digest on the first build. Use the same digest on every Run. Deliberate changes to any component require a newly reviewed pin.
 
 ```sh
 umask 077
 image="$private/linux-v1"
-pin=$(python3 -IB scripts/offline/stage.py "$image" "$sdk" "$llvm_archive" "$driver_deb") || exit 1
+pin=$(python3 -IB scripts/offline/stage.py "$image" "$sdk" "$llvm_archive" "$driver_deb" "$mesa_inputs") || exit 1
 printf '%s\n' "$pin"
 cargo build --locked --offline -p agent-graph-service
 python3 -I scripts/offline/acceptance.py "${CARGO_TARGET_DIR:-target}/debug/agent-graph-service" "$sdk" "$image" "$pin"
 ```
 
-Only package-owned public distribution files selected by the stager and checked against the installed package database are copied. The dpkg checksums detect local drift. The trust root is the reviewed distribution and SDK, plus the independent SHA-256 pin of the full image and SDK trees. Staging synthesizes user records, fonts configuration and machine identity. It never exports Host /etc, home, /run, /tmp, a package database, devices or a system bus. Do not add extra mounts or secrets under either tree. Keep both trees private, static and owned by the service user. The Host owner and kernel are trusted.
+For installed distribution files, the stager selects only package-owned inputs and checks them against the installed package database. The separately pinned rustdoc, coverage tools, WebDriver and Mesa runtime also enter the combined receipt. The dpkg checksums detect local drift. The trust root is the reviewed distribution and SDK, plus the independent SHA-256 pin of the full image and SDK trees. Staging synthesizes user records, fonts configuration and machine identity. It never exports Host /etc, home, /run, /tmp, a package database, devices or a system bus. Do not add extra mounts or secrets under either tree. Keep both trees private, static and owned by the service user. The Host owner and kernel are trusted.
+
+## Software renderer
+
+The entire disposable X11 image uses an upstream Mesa 26.1.6 softpipe build. EGL and GLX previously loaded a distribution Gallium library linked to LLVM even with software rendering selected. This image uses GLVND, EGL, DRI GLX and GBM with only softpipe, LLVM disabled and no Vulkan drivers. It leaves the distribution's other DRI paths, LLVM libraries, Rust coverage tools and project SDK intact. It makes no production graphics changes. It does not qualify GPU or Wayland behavior.
+
+Prepare inputs **before** staging, on a connected machine with the trusted checkout. The [input lock](../scripts/offline/mesa-inputs.lock) gives each SHA-256, local name and original public URL. Sources are the [Mesa release checksum](https://docs.mesa3d.org/relnotes/26.1.6.html), [Meson 1.8.5 wheel](https://pypi.org/project/meson/1.8.5/) and 72 Ubuntu Noble and Pop package index entries. Preserve verified copies if a package rotates off the mirror. Never substitute the latest version.
+
+```sh
+set -eu
+umask 077
+mkdir "$mesa_inputs"
+while read -r digest name url; do
+    curl --fail --location --proto '=https' --output "$mesa_inputs/$name" "$url"
+    printf '%s  %s\n' "$digest" "$name" | (cd "$mesa_inputs" && sha256sum --check -)
+done < scripts/offline/mesa-inputs.lock
+```
+
+Stage once as an unprivileged maintainer from trusted code, outside the candidate checkout. Use a matching Noble amd64 builder with GCC and G++ 13.3.0-6ubuntu2~24.04.2, GNU ld 2.42, Python 3.12.3, pkgconf 1.8.1, dpkg-deb and the matching system headers and development libraries. The [build recipe](../scripts/offline/build-mesa.sh) runs with 12 Ninja jobs in private scratch under bubblewrap. It sees the builder's read-only /usr and tool alternatives, a fresh /proc, synthetic devices, verified inputs and an empty output directory. The network is isolated. No package is installed on the Host. Milestones and build diagnostics go to stderr. Only a successful combined receipt goes to stdout.
+
+The builder distribution remains a trust input. A compiler or library change can change the output. Staging accepts only the five regular files in the [runtime lock](../scripts/offline/mesa-runtime.sha256) with the reviewed hashes. Replacement uses new inodes because distribution DRI drivers share hard links. Use an absent target directory. Discard a partial result on failure. A mismatch requires review of the builder, public inputs, output bytes, dependency closure and new combined receipt. Never take a runtime overlay from a candidate. Repeat visual comparisons, installed and preview journeys, offline acceptance and performance qualification on any replacement.
+
+To test staging against an existing reviewed image and the same SDK, use the following in place of stage.py. It rejects a corrupt source and a pre-existing destination, stages a fresh image, checks sibling driver preservation and verifies the old and new receipts. Keep the previous image, SDK and input archives read-only.
+
+```sh
+pin=$(python3 -IB scripts/offline/qualify-mesa.py "$sdk" "$llvm_archive" "$driver_deb" \
+    "$mesa_inputs" "$previous_image" "$previous_pin" "$image") || exit 1
+```
 
 ## Public acceptance
 
@@ -44,6 +72,8 @@ A transient user scope caps each invocation at eight CPUs, 32 GiB resident memor
 
 The suite runner's `--isolated` mode saves the discovery plan separately. Before teardown the embedded launcher checks the inventory, clean checkout, digest, context, plan and report and emits bounded summaries. Require exit 0 plus verified evidence for advancement. Exit 42 carries REPAIR lines for confirmed failures. Setup failures, missing prerequisites, signals, timeouts, absent reports and other exits stop. The candidate still controls its own tests and can falsify evidence. Review those sources. Neither the pin nor the report is an attestation of test quality.
 
+For the visual retention exercise, run the acceptance command above with `PROBE_ONLY=visual` and `CARGO_TARGET_DIR` pointing at the private release builds. The fixture commits those four binaries to its disposable local clone, shifts the return rail and requires exit 42. It reconnects after teardown and reconstructs the expected, actual and difference crops from the saved Attempt. See [Visual comparisons](visual-tests.md).
+
 ## Local acceptance evidence
 
 Measured on a shared x86-64 Linux Host with disposable state. Timings include other jobs competing for resources and are observations, not performance thresholds.
@@ -59,3 +89,15 @@ Measured on a shared x86-64 Linux Host with disposable state. Timings include ot
 | `63293ca` | Evidence checks | 22/22 contract tests passed inside the staged filesystem after including rustdoc. Bounded service fixture on this base returned 42, 78 and 0 respectively in 14.434, 13.861 and 14.245 s. The failing assertion emitted only a replay command. |
 
 These probes do not certify the entire suite inventory, establish benchmark compliance or substitute for the final simulated delivery exercise.
+
+## Softpipe staging and requalification
+
+At `70dee55`, offline staging on the Noble-compatible builder above took 94.210 seconds with no installed package changes. The full provisioning exercise took 112.227 seconds including refusal and receipt checks. It rejected a corrupt archive, a symlink to the genuine source and an existing destination before staging. The original distribution image and quality SDK retained their combined pin `d486a8662555ff80c7e5c86512108a4522e63fb7457af8533fdeda3bf741a6a2`. The new combined receipt was `e2a67c5faee55ab77698063cc9442c7a82fcf82938d0ebc276d8083f4bc4550c`. These are observations for this distribution and SDK. Review the receipt on your own Host.
+
+All five new files matched the independent diagnostic build. All 52 other paths sharing the original swrast inode retained their bytes. Comparing all 13,240 paths to the diagnostic image found identical file contents, symlink targets and file modes. Only four directories differed. The diagnostic copy widened usr, usr/lib, usr/lib/x86_64-linux-gnu and its dri directory to 0775. Staging kept the original private 0700 modes. The receipts therefore differ. The diagnostic receipt cannot authorize the staged image.
+
+Inside the new image, the dynamic loader's `--list` resolved all five libraries without LLVM. A Rust instrumented executable produced a profile that llvm-profdata merged and llvm-cov reported with the sample line covered. In separate offline namespaces with the existing optimized builds, Firefox passed four checkpoints in 15.362 seconds and installed WebKitGTK passed 17 in 49.038 seconds. The public service lifecycle exercise took 45.069 seconds. The no-op stopped with 78, 12/12 Python tests passed with verified evidence, concurrent endpoints, cancellation, restart and draft retention passed, and the missing Clippy driver stopped with 78.
+
+The [replacement image exercise](visual-tests.md#compare-a-replacement-linux-image) used `80f9712`, its unchanged inventory and references, and the same prebuilt release and SDK as the original comparison. All ten independent clean trials passed 6/6 with zero changed pixels in 4.533–4.790 seconds of suite time each. All ten product faults returned 42 with the original changed-pixel counts, including both DOM-only faults. Wrong scale, missing reference, missing font and blank capture each returned 78. In the reserved Command, shifted-rail fixture `0cf95d8` returned 42 with 1,139 changed pixels in 19.036 seconds. A new Watch connection recovered the saved comparison after teardown. Corrected fixture `8bbc483` passed 6/6 in 15.517 seconds. The full exercise took 355.483 seconds including the shared lock queue. No references or thresholds changed.
+
+These checks cover provisioning and focused regressions. The benchmark, cold candidate build and full delivery Workflow require separate qualification.

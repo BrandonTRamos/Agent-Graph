@@ -412,6 +412,9 @@ test("the frozen Run tests Command pins every reviewed group and inventory diges
 test("a missing required group, a malformed file or an unverified exit cannot certify a run", async (t) => {
   const { commit, run } = project(t);
   commit();
+  const visual = run({}, ["--local", "visual"]);
+  assert.equal(visual.status, 78);
+  assert.match(visual.output, /visual setup=missing/);
   const missing = run({ AG_TEST_GROUPS: "desktop,python" });
   assert.equal(missing.status, 78, missing.output);
   assert.match(missing.output, /SETUP.*inventory/);
