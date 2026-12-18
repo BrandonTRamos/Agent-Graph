@@ -314,4 +314,7 @@ footer {
   --quiet: #9499ac;
   --line: #2d2f3a;
   color: var(--ink);
+  background:
+    radial-gradient(#2b2d3899 0.85px, transparent 0.95px) center/16px 16px,
+    var(--bg);
 }

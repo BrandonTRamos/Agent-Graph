@@ -286,14 +286,14 @@ footer,
   border-top: 1px solid var(--line);
   font-size: 11px;
 }
-/* The Run view: graph, divider, inspector. Columns follow
-   docs/design/step-inspector.html, with the graph column kept wide enough
-   to read; a window too narrow for both stacks the inspector under the
-   graph, as in the mockup's narrow layout. */
+/* The Run view: graph, divider, inspector. Wide, the columns follow
+   docs/design/step-inspector.html. Narrower, the graph keeps the width it
+   needs to read, and below the mockup's narrow breakpoint the inspector
+   stacks under the graph. */
 .split {
   display: grid;
   grid-template-rows: minmax(0, 1fr);
-  grid-template-columns: minmax(390px, 1fr) 1px minmax(0, 56%);
+  grid-template-columns: minmax(390px, 1fr) 1px minmax(260px, 40%);
   background: var(--nav);
   min-height: 0;
   flex: 1;
@@ -303,7 +303,7 @@ footer,
     grid-template-columns: 1fr 1px minmax(460px, 46%);
   }
 }
-@media (min-width: 800px) {
+@media (min-width: 651px) {
   .split.sized {
     grid-template-columns: clamp(250px, var(--graph), 100% - 310px) 1px minmax(
         0,
@@ -311,11 +311,11 @@ footer,
       );
   }
 }
-@media (max-width: 799px) {
+@media (max-width: 650px) {
   .split,
   .split.sized {
     grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: minmax(0, 3fr) minmax(0, 2fr);
+    grid-template-rows: minmax(0, 1fr) minmax(0, 1fr);
   }
   .split > .divider {
     display: none;
@@ -323,6 +323,10 @@ footer,
   .split > .canvas {
     border-right: 0;
     border-bottom: 1px solid var(--line);
+  }
+  /* The inspector scrolls as one page rather than squeezing its header. */
+  .split .inspectors > aside {
+    min-height: max-content;
   }
 }
 .canvas {

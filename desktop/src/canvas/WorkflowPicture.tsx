@@ -88,6 +88,8 @@ export function WorkflowPicture({
     [drawn, run?.loops],
   );
   const stage = useRef<HTMLDivElement>(null);
+  // The viewport was not saved: open on the selection.
+  const fresh = useRef(false);
   const [view, setView] = useState<View>();
   const [width, setWidth] = useState(0);
   const viewRef = useRef(view);
@@ -112,10 +114,9 @@ export function WorkflowPicture({
     const measure = () => {
       setWidth(el.clientWidth);
       if (viewRef.current || !el.clientWidth || !el.clientHeight) return;
-      setView(
-        savedView(viewKey) ??
-          initialView(picture, el.clientWidth, el.clientHeight),
-      );
+      const saved = savedView(viewKey);
+      fresh.current = !saved;
+      setView(saved ?? initialView(picture, el.clientWidth, el.clientHeight));
     };
     measure();
     const observer = new ResizeObserver(measure);
@@ -170,11 +171,16 @@ export function WorkflowPicture({
   const pressed = useRef(false);
   const shown = useRef(selected);
   useEffect(() => {
-    // The first selection opens on the saved or initial viewport.
+    // A saved viewport opens as the reader left it; a fresh one brings the
+    // selection into view.
+    if (fresh.current && view) {
+      fresh.current = false;
+      reveal(selected);
+    }
     if (shown.current === selected) return;
     shown.current = selected;
     reveal(selected);
-  }, [selected, reveal]);
+  }, [selected, reveal, view]);
 
   // Save the viewport once it settles, and on leaving before it has.
   const unsaved = useRef(false);
