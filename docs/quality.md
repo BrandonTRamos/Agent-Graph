@@ -162,3 +162,51 @@ These are individual Command durations with concurrent builds on the Host. They 
 Local and Developer summaries matched after excluding only the fixture commit ID and temporary report path. The clean checkout passed 43 TypeScript, 51 ESLint, 66 Prettier and 73 rustfmt files plus 21 Clippy targets. The desktop fixture reported `desktop/src/Alias.ts:1:1 no-restricted-imports` and directed callers to `invokeOperation` or `useService`. The Rust fixture reported `local-api/tests/fixture.rs:4:5 clippy::bool_assert_comparison` and recommended `assert!`. Removing the violations restored a local pass.
 
 Removing `bin/clippy-driver` in ten additional isolated copies produced ten first-attempt setup stops in 83–192 ms. Each named the missing tool and requested SDK restaging before installation or compilation. Every case rejected SDK writes and TCP socket creation, hid the Host home and synthetic token, and preserved HEAD, clean Git status and an unrelated ignored draft. The service fingerprinted both declared outputs on success and blocked cleanup with the draft present. No case timed out. The installed service and SDK remained unchanged.
+
+## Delivery verification
+
+**Check quality** runs the same offline command before bundling, delivery tests and Review. It requires the reported SHA to be the clean HEAD and a new descendant of the previous candidate (or the starting commit on pass one). All three Commands check HEAD and status again after their work, including on failure.
+
+The Workflow checks the private evidence before the sandbox disappears. A pass needs exit zero, the clean candidate SHA, all five results in order, positive file or target counts and a complete summary matching the saved report. A repair needs a complete prefix, the failing check with its original exit status, a finding and remedy, and the matching pass count. Only then does the wrapper return 42 to route the short summary to Astra. This is a Workflow routing code. The shared command still returns the tool's own status. Setup and incomplete results stop the Run. Check the reported prerequisite, restage if necessary and start from a clean checkout. A changed commit or dirty tree also stops the Run, even when a tool failed.
+
+The Run retains the short report. Its scratch path expires at Command teardown. Review changes to the checks, the report contract and the Workflow together. The checks execute candidate code and cannot independently attest to their own integrity.
+
+### Reproduce without live providers or publication
+
+Use a trusted clean commit and the verified SDK above. Keep the dedicated test target directory stable throughout the run. Build once before taking measurements. The tests start the debug service with disposable configuration, use scripted providers, a local bare repository and a loopback GitHub simulator. The opt-in tests copy the SDK and fetch local HEAD into each Project. No installed state or real grant is required.
+
+```sh
+set -eu
+export AGENT_GRAPH_QUALITY_SDK="$sdk"
+export CARGO_TARGET_DIR="$private/delivery-build"
+node --test scripts/delivery.test.mjs
+node --test --test-name-pattern delivery-quality scripts/quality.test.mjs
+cargo test --offline --locked --test github implement::
+cargo test --offline --locked --test github -- --ignored --exact \
+  implement::offline_repair_reviews_and_publishes_only_the_checked_fix --nocapture
+for i in $(seq 10); do
+  cargo test --offline --locked --test github -- --ignored --exact \
+    implement::offline_unverifiable_candidate_stops_without_review_or_publication \
+    --nocapture >"$private/delivery-$i.log" 2>&1
+  grep -q 'test result: ok. 1 passed;' "$private/delivery-$i.log"
+done
+```
+
+Require five quick tests, one repair test and all ten stop tests, without retries. Each stop test runs four fresh Projects. The repair test commits both variants from `service/tests/fixtures/delivery-quality.json`. Agent Graph Linux runs that pair through its existing `node --test scripts/quality.test.mjs` step against a disposable copy of the proposed revision. Compare the rule, location, remedy, check counts and statuses. Expect different fixture commit IDs and temporary paths. Hosted checks and the simulator publish no artifacts or releases.
+
+### Workflow measurements on 2026-12-18
+
+Tested `bad3c2f` with the hash-verified SDK from the Host verification above. The bad commit `6238226` reported `desktop/src/Alias.ts:1:1 no-restricted-imports` and recommended the shared client. The next implementation prompt included the seven-line report. The bad pass had zero reviewer calls and no writes. The corrected commit `15ffc67` passed all five checks, bundled in 5.760 seconds and passed the delivery tests in 1.653 seconds. Both scripted reviewers approved that exact SHA. The simulator recorded one push, one PR and one merge, all for the correction. Workspace inspection and cleanup passed. Total elapsed time was 283.56 seconds, including setup and fingerprint checks.
+
+The local fixture pair took 34.55 seconds. A shallow clone with Actions variables took 39.15 seconds. After omitting the fixture SHA and scratch path, both reports matched the Developer results. The bad example passed TypeScript on 44 files and failed ESLint on 52 files with one finding and exit 1. The correction passed TypeScript on 44 files, ESLint on 52, Prettier on 67, rustfmt on 73 and Clippy on 21 targets. This compares local execution environments. Use the actual Agent Graph Linux run for hosted evidence.
+
+| Developer case | Runs | Command seconds (median, range for repeats) | Wrapper exit | Diagnostic lines |
+| --- | ---: | ---: | ---: | ---: |
+| Alias violation | 1 | 19.689 | 42 | 7 |
+| Correction, cold Rust build | 1 | 156.321 | 0 | 9 |
+| SDK missing clippy-driver | 10 | 0.102 (0.072–0.435) | 78 | 1 |
+| SIGTERM during ESLint | 10 | 19.427 (18.466–22.121) | 78 | 1 plus shell termination notice |
+| Untracked file created during ESLint | 10 | 25.536 (23.775–26.698) | 2 | 1 |
+| HEAD moved during ESLint | 10 | 25.953 (19.703–28.643) | 2 | 1 |
+
+An earlier development test stopped after the dirty case. Rebuilding the running test executable concurrently removed the path needed to stage its desktop peer (`service/tests/common/mod.rs`, hard link failed with ENOENT). The changed-HEAD case never started in that test. For the recorded series, the test executable was built once and held at a fixed path. Five independent test processes ran at a time with concurrent builds. All 40 isolated cases stopped on their first pass without review, publication, timeout or retry. The interrupted Command reported the original status 143. The missing-tool Command requested SDK restaging.
