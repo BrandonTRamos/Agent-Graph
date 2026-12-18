@@ -1,8 +1,8 @@
 # TypeScript and Deployment Steps
 
-Select **TypeScript** in the editor. Enter a `.ts` file relative to the Workflow, choose **Read-only** and set a timeout. Under **Inputs**, add fields and map literals, Workflow inputs or earlier outputs. Declare the return fields under **Outputs**. Choose **Routes** to connect a validated value to the next Step. Save to preview the source. Validation and editing never run the module.
+Select **TypeScript** in the editor. Under **Source**, keep **In this Workflow** to write the module in the Step's `script`, or choose **TypeScript file** and enter a `.ts` file relative to the Workflow in `scriptFile`. A Step has one or the other; switching removes the other property. Choose **Read-only** and set a timeout. Under **Inputs**, add fields and map literals, Workflow inputs or earlier outputs. Declare the return fields under **Outputs**. Choose **Routes** to connect a validated value to the next Step. Save to preview a file's source. Validation and editing never run the module.
 
-For example, save this as `double.ts` next to a Workflow.
+For example, this module doubles a count.
 
 ```ts
 export default function double({ count }: { count: number }) {
@@ -10,7 +10,7 @@ export default function double({ count }: { count: number }) {
 }
 ```
 
-The following complete Workflow reaches `publish` only for an answer of 42.
+The following complete Workflow holds it in `script` and reaches `publish` only for an answer of 42. To keep the module in `double.ts` next to the Workflow instead, replace `script` with `"scriptFile": "double.ts"`.
 
 ```json
 {
@@ -25,7 +25,7 @@ The following complete Workflow reaches `publish` only for an answer of 42.
     {
       "id": "calculate",
       "profile": "readOnly",
-      "scriptFile": "double.ts",
+      "script": "export default function double({ count }: { count: number }) {\n  return { answer: count * 2 }\n}\n",
       "typescript": {
         "inputSchema": {
           "type": "object",
@@ -49,7 +49,7 @@ The following complete Workflow reaches `publish` only for an answer of 42.
 
 Use a single module with erasable TypeScript syntax, Node built-ins and a default function. Async functions work. The runtime strips types. JSON Schema validates mapped inputs and returned data. Reserve stdout for the automatic JSON result. Script diagnostics, malformed data and remote messages are withheld. Activity shows failures, timeout and route decisions. Inspect **Data** for resolved inputs and results and **Details** for the captured script, mapping and restrictions. Treat all Workflow files and data as public to authorized readers. Never include credentials.
 
-The Host runs the frozen source in bubblewrap with private namespaces, an empty inherited environment, read-only inputs, no checkout, no Host home and no network. The seccomp policy permits runtime threads and denies subprocess creation. The [Linux installer](linux.md) stages Node 22.24.0 as `agent-graph-node` beside the service. For development, the Host can set `AGENT_GRAPH_NODE` to that trusted executable's absolute path. A missing or incompatible runtime fails the Attempt. The service uses the [Command limits](commands.md#host-support) and checks for cancellation. A retry uses the original Run Snapshot. Editing a script changes the next Run's execution revision, including for a nested call.
+The Host runs the frozen source in bubblewrap with private namespaces, an empty inherited environment, read-only inputs, no checkout, no Host home and no network. The seccomp policy permits runtime threads and denies subprocess creation. The [Linux installer](linux.md) stages Node 22.24.0 as `agent-graph-node` beside the service. For development, the Host can set `AGENT_GRAPH_NODE` to that trusted executable's absolute path. A missing or incompatible runtime fails the Attempt. The service uses the [Command limits](commands.md#host-support) and checks for cancellation. A retry uses the original Run Snapshot. Editing a script, inline or in its file, changes the next Run's execution revision.
 
 ## Deploy through a Host adapter
 

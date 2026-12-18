@@ -1,6 +1,6 @@
 # Keep each workflow in one file
 
-A workflow is one file. It never calls another workflow. Work that repeats lives in a [loop](0006-declarative-workflow-graphs.md) whose steps sit inside the loop step, and work that fans out lives in [parallel paths](0017-dynamic-parallelism.md) of data, wait and agent steps. A TypeScript step can hold its source in the file as well. This supersedes [ADR 0010](0010-reusable-subworkflows.md).
+A workflow is one file. It never calls another workflow. Work that repeats lives in a [loop](0006-declarative-workflow-graphs.md) whose steps sit inside the loop step, and work that fans out lives in [parallel paths](0017-dynamic-parallelism.md) of data, wait and agent steps. A TypeScript step can hold its source in the file as well. This supersedes ADR 0010, which let one workflow call another.
 
 Calling other files made a workflow hard to read. The delivery was split across a root file, a pass file and four scripts, and following one pass meant opening all of them. Each call also needed its own input and output contract, cycle checks, trust review at every pass and a per-call snapshot. Keeping the whole graph in one file lets a reader, a reviewer and the approval diff see every step at once.
 
@@ -15,4 +15,5 @@ Steps in the loop see everything before the loop, earlier steps of the same pass
 - Sharing a review or delivery process means copying its steps. Reuse is by example, not by reference.
 - Parallel paths can no longer run commands, GitHub steps or reviews through a call. A process that needs them runs them before or after the parallel step.
 - One approval covers the whole file. A gate or full access request inside a loop still asks on every pass that reaches it.
-- A file that still calls another workflow fails validation and names the step to inline. Runs stored before this change still open for inspection. Continuing one that calls another workflow fails the run with a clear message.
+- A file that still calls another workflow fails validation and names the step to inline. A file that calls none keeps its execution revision, so its approval carries over.
+- When the service loads its state, it fails each unfinished run that calls another workflow, drops that run's queued work and keeps its events and evidence for inspection. Start a new run instead.
