@@ -82,7 +82,7 @@ export function ReviewRound({
               ? verdict(result)
               : running
                 ? running + " running"
-                : "Waiting"}
+                : "Pending"}
         </span>
       </div>
       <small title={round.base + " → " + round.head}>

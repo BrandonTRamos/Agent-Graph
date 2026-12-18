@@ -118,10 +118,12 @@ export function ParallelBranches({
                     : redact(branch.workspace.path)}
                 </small>
               )}
+              {branch.milestones.length > 0 && (
+                <small>
+                  Reached · {branch.milestones.map(redact).join(", ")}
+                </small>
+              )}
             </summary>
-            {branch.milestones.length > 0 && (
-              <p>Reached · {branch.milestones.map(redact).join(", ")}</p>
-            )}
             {branch.steps
               .filter((s) => !restricted(s))
               .map((step) => (

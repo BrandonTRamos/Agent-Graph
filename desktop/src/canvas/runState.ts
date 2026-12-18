@@ -245,7 +245,10 @@ function timing(status: Status, attempt?: Attempt) {
 
 // The facts the editor shows, then the state. When both do not fit, the
 // facts stay: the status mark already tells a plain state. A state the mark
-// cannot tell, such as a count or what a path waits for, wins instead.
+// cannot tell, such as a count or what a path waits for, wins instead, and
+// so does a state that stopped the Step.
+const stopped = (status: Status) =>
+  ["failed", "skipped", "cancelled", "paused"].includes(status);
 function line(card: Card, facts: string, state: string, telling = false) {
   const both = facts ? facts + " · " + state : state;
   if (textWidth(both, SUBTITLE_SIZE) <= textSpace(card)) return both;
@@ -423,7 +426,9 @@ export function overlay(
               verdict: row.report.verdict,
             }
           : row?.error
-            ? { status: "failed", note: words.failed }
+            ? round!.recovery
+              ? { status: "waiting", note: "Retry scheduled" }
+              : { status: "failed", note: words.failed }
             : row && !round!.finished && status === "running"
               ? row.timeline.length
                 ? { status: "running", note: words.running }
@@ -458,7 +463,7 @@ export function overlay(
       }
       cards[card.id] = {
         status: waits,
-        note: line(card, facts, timing(waits, attempt)),
+        note: line(card, facts, timing(waits, attempt), stopped(waits)),
       };
       continue;
     }
@@ -489,8 +494,9 @@ export function overlay(
       status === "running" &&
       !card.loops.length &&
       (run.loopPause?.stepId === card.step ||
-        (!restricted(run.authorization?.pending as Visibility) &&
-          run.authorization?.pending?.stepId === card.step));
+        (!!run.authorization?.pending &&
+          !restricted(run.authorization.pending) &&
+          run.authorization.pending.stepId === card.step));
     cards[card.id] = held
       ? {
           status: "paused",
@@ -503,7 +509,10 @@ export function overlay(
             true,
           ),
         }
-      : { status, note: line(card, facts, timing(status, attempt)) };
+      : {
+          status,
+          note: line(card, facts, timing(status, attempt), stopped(status)),
+        };
   }
 
   // Loops: the shown pass, its count and whether it routed back.

@@ -114,7 +114,7 @@ async def monitor(app, socket_path):
                                       status="running", reason="Checking fix"))
         missed = event(44, "Codex", "Recheck export", runId=185, iteration=2)
         await ws.send(json.dumps(dict(cursor=44, runs=runs, events=[history[-1], missed])))
-        await asyncio.to_thread(app.expect, "Connected", "Checking fix", "Inspect file 41")
+        await asyncio.to_thread(app.expect, "Connected", "Inspect file 41")
         assert app.evaluate(pane + "return list.scrollTop") == 75
         assert "Recheck export" not in app.text()
         app.click("Resume following")
@@ -123,7 +123,7 @@ async def monitor(app, socket_path):
         app.click("Iteration 1 · Attempt 2")
         assert app.text().count("Retry started") == 1
         app.click("Iteration 2 · Attempt 1")
-        app.expect("Recheck export")
+        app.expect("Recheck export", "Checking fix")
         assert "Inspect file 41" not in app.text()
         codex["attempts"][-1].update(
             workspace="/work/relay", branch="fix/482", profile="Read-only",
@@ -158,7 +158,6 @@ async def monitor(app, socket_path):
         await ws.send(json.dumps(dict(cursor=47, runs=runs, events=[route])))
         app.click("Dashboard")
         app.click("Route tests")
-        app.click("All steps (3)")
         app.expect("Skipped", "steps.Check.outputs.passed", "false", "→ Repair")
         app.click("Publish")
         app.expect("Check selected Repair", "Skipped", "No activity recorded")

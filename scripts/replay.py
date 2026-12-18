@@ -39,11 +39,11 @@ async def exercise_replay(app, ws, runs, connect):
     await ws.send(json.dumps(dict(cursor=56, runs=runs, events=events)))
     await asyncio.to_thread(app.expect, "Duplicate export regression")
     app.click("Duplicate export regression")
-    app.expect("Run #188", "Future work")
+    app.expect("Run #188")
     assert "Parallel review" in app.text(), app.text()
     app.expect("Data isolation", "Concurrency", "Unanimous", "0 / 2 verdicts", "e862f10")
     app.click("Open Codex")
-    app.expect("Tracing export key")
+    app.expect("Tracing export key", "Future work")
     assert app.evaluate("return !!document.querySelector('[aria-label=\"Split inspector\"]')"), "Missing split"
     app.click("Split inspector")
     app.expect("Tracing export key", "Checking concurrent requests")
@@ -55,9 +55,9 @@ async def exercise_replay(app, ws, runs, connect):
     assert app.evaluate("return !!document.querySelector('button[aria-label=Replay]')"), "Missing Replay"
     app.click("Replay")
     app.expect("8 / 8", "Checking concurrent requests")
-    graph = "return document.querySelector('.react-flow__viewport').style.transform"
+    graph = "return document.querySelector('.cv-world').style.transform"
     original = app.evaluate(graph)
-    app.click("Zoom Out")
+    app.click("Zoom out")
     position = app.evaluate(graph)
     assert position != original, "No zoom change"
 
@@ -114,7 +114,6 @@ async def exercise_replay(app, ws, runs, connect):
     record(4, "branchFailed", branchId="isolation", branchStepId="scan", branchAttempt=1,
            error="Future failure")
     await ws.send(json.dumps(dict(cursor=266, runs=runs, events=events[210:])))
-    await asyncio.to_thread(app.click, "All steps (5)")
     await asyncio.to_thread(app.click, "Evaluate reviews")
     await asyncio.to_thread(app.expect, "Future failure")
     app.click("Replay")
@@ -242,7 +241,6 @@ async def notifications(app, ws, runs):
                    kind="deploymentUnknown", operation={"id": "attempt-7"}, reason="Status unavailable")
     verified = unknown | dict(seq=278, kind="deploymentVerified", reason="Deployment complete")
     await ws.send(json.dumps(dict(cursor=278, runs=runs, events=[unknown, verified])))
-    await asyncio.to_thread(app.click, "All steps (5)")
     await asyncio.to_thread(app.click, "Evaluate reviews")
     await asyncio.to_thread(app.expect, "Deployment verified")
     app.click("Replay")

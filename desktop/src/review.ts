@@ -102,7 +102,7 @@ export function progress(
   finished: boolean,
 ) {
   if (row.report) return verdict(row.report);
-  if (row.error) return "Failed";
   if (finished) return "No verdict";
-  return row.timeline.length ? "Running" : "Waiting";
+  // A reviewer whose report failed waits for its retry.
+  return row.timeline.length && !row.error ? "Running" : "Pending";
 }

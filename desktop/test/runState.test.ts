@@ -297,6 +297,10 @@ test("Runs stored before inline Loops still open", () => {
   const limit = view(runs.get(3)!, events(3));
   assert.equal(limit.cards.repeat.status, "paused");
   assert.equal(limit.cards.repeat.note, "Paused at limit");
+  // Paused with nothing on record to wait for, as Replay rebuilds it: the
+  // card keeps its own state.
+  const bare = view({ ...runs.get(3)!, loopPause: undefined }, events(3));
+  assert.equal(bare.cards.repeat.status, "running");
   // A called Workflow names its file and is not a Loop.
   const call = view(runs.get(7)!, events(7));
   assert.match(call.cards.call.note, /^Calls write/);
