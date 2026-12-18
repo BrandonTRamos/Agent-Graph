@@ -412,6 +412,8 @@ export function WorkspacePanel({
   connected: boolean;
 }) {
   const ws = run.workspace;
+  const hasWorkspace = !!ws;
+  const cleaned = ws?.cleaned;
   const [expanded, setExpanded] = useState(false);
   const [info, setInfo] = useState<Inspection>();
   const [error, setError] = useState("");
@@ -419,7 +421,7 @@ export function WorkspacePanel({
   const [busy, setBusy] = useState(false);
   const [refresh, reload] = useState(0);
   useEffect(() => {
-    if (!expanded || !connected || !ws) return;
+    if (!expanded || !connected || !hasWorkspace) return;
     let active = true;
     setInfo(undefined);
     setConfirm(false);
@@ -427,7 +429,7 @@ export function WorkspacePanel({
       .then((data) => {
         if (active) {
           setInfo(data);
-          if (ws.cleaned) setError("");
+          if (cleaned) setError("");
         }
       })
       .catch((e) => {
@@ -440,7 +442,8 @@ export function WorkspacePanel({
     expanded,
     run.id,
     run.status,
-    ws?.cleaned,
+    hasWorkspace,
+    cleaned,
     ws?.recovered,
     connected,
     refresh,

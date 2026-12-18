@@ -165,6 +165,8 @@ function Scope({
         .filter((c) => c.role !== "start")
         .sort((p, q) => p.y - q.y || p.x - q.x),
     };
+    // The Run Snapshot is frozen for this keyed Run. Rebuilding on each
+    // Watch frame would invalidate all memoized cards and repeat layout.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [shape]);
   const loops = useMemo(
@@ -182,8 +184,7 @@ function Scope({
   const [picked, pick] = useState<{ seq: number; passes: Chosen }>();
   const passes = useMemo(
     () => shownPasses(livePasses, cursor, picked),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [livePasses, cursor?.seq, picked],
+    [livePasses, cursor, picked],
   );
   const view = useMemo(
     () => overlay(picture, definition, root, events, passes, synthetic),
@@ -225,12 +226,9 @@ function Scope({
     } else if (destination?.step && last.destination !== destination)
       select(destination.step);
   }
-  const notify = useRef(onSelection);
-  useLayoutEffect(() => {
-    notify.current = onSelection;
-  }, [onSelection]);
   const stepOf = (key: string) => cards.get(key)?.step ?? key;
-  useEffect(() => notify.current(stepOf(selected)), [selected]);
+  const notify = useEffectEvent((id: string) => onSelection(stepOf(id)));
+  useEffect(() => notify(selected), [selected]);
 
   const move = useEffectEvent((event: KeyboardEvent) => {
     if (
@@ -665,12 +663,13 @@ function Panel({
       : undefined,
   );
   const [following, follow] = useState(!focus);
+  const focusSeq = focus?.seq;
   useLayoutEffect(() => {
-    if (focus)
+    if (focusSeq != null)
       timeline.current
-        ?.querySelector('[data-seq="' + focus.seq + '"]')
+        ?.querySelector('[data-seq="' + focusSeq + '"]')
         ?.scrollIntoView({ block: "nearest" });
-  }, [focus?.seq]);
+  }, [focusSeq]);
   // An inline Loop's passes belong to its body cards. Its own events are
   // the ones between passes.
   const inline = !!def?.loop?.steps;

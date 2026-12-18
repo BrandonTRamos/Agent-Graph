@@ -138,8 +138,12 @@ export function Notifications({
   const [nativeError, failed] = useState(false);
   const previous = useRef<Set<string>>(undefined);
   const alerts = useMemo(() => collect(runs, events), [runs, events]);
-  const visible = alerts.filter(
-    (a) => !(rules[keyOf(a.run)] ?? defaults).muted.includes(a.category),
+  const visible = useMemo(
+    () =>
+      alerts.filter(
+        (a) => !(rules[keyOf(a.run)] ?? defaults).muted.includes(a.category),
+      ),
+    [alerts, rules],
   );
   const activated = useEffectEvent((id: string) => {
     const destination = visible.find((a) => a.id === id);
@@ -170,7 +174,7 @@ export function Notifications({
         })
         .catch(() => failed(true));
     }
-  }, [alerts, replaying]);
+  }, [alerts, replaying, rules, runs.length, visible]);
   useEffect(() => {
     if (!banner) return;
     const timer = window.setTimeout(() => show(undefined), 7000);
