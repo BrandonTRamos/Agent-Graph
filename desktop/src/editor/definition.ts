@@ -177,44 +177,100 @@ export function insertAfter(steps: Step[], after: string, step: Step): Step[] {
   });
 }
 
-// Remove a Step and every fallback and Loop fallback to it. Routes into it
-// continue to its default route, so removing a Step keeps the path whole.
-export function removeStep(steps: Step[], id: string): Step[] {
-  const removed = findStep(steps, id);
-  const onward = removed?.next?.find((r) => !r.when)?.to;
-  return mapLists(steps, (list) =>
-    list
-      .filter((s) => s.id !== id)
-      .map((s) => {
-        const next = { ...s };
-        if (s.next)
-          next.next = s.next.flatMap((edge) =>
-            edge.to !== id
-              ? [edge]
-              : onward &&
-                  onward !== s.id &&
-                  !s.next!.some((r) => r.to === onward)
-                ? [{ ...edge, to: onward }]
-                : [],
-          );
-        if (s.recovery) {
-          next.recovery = { ...s.recovery };
-          for (const [category, rule] of Object.entries(s.recovery)) {
-            if (rule.fallback !== id) continue;
-            const { fallback, ...rest } = rule;
-            if (Object.keys(rest).length) next.recovery[category] = rest;
-            else delete next.recovery[category];
-          }
-          if (!Object.keys(next.recovery).length) delete next.recovery;
+// Every place a Step can go: its routes, a Loop's limit fallback and its
+// recovery fallbacks.
+function places(step: Step): string[] {
+  return [
+    ...(step.next ?? []).map((r) => r.to),
+    ...(step.loop?.fallback ? [step.loop.fallback] : []),
+    ...Object.values(step.recovery ?? {}).flatMap((r) =>
+      r.fallback ? [r.fallback] : [],
+    ),
+  ];
+}
+
+// Steps of a list reachable from its first Step.
+function reachable(list: Step[]): Set<string> {
+  const byId = new Map(list.map((s) => [s.id, s]));
+  const seen = new Set<string>();
+  const visit = (id: string) => {
+    const step = byId.get(id);
+    if (!step || seen.has(id)) return;
+    seen.add(id);
+    places(step).forEach(visit);
+  };
+  if (list[0]) visit(list[0].id);
+  return seen;
+}
+
+// Remove a Step. Every route into it continues to where it went: its
+// default route, or the one place all its routes go. Each route keeps its
+// order, condition and label; none is merged with another to the same
+// place. The removed Step's other routes and its fallbacks go with it,
+// unless a Step reachable now would become unreachable: then the Step
+// stays and the reason comes back as a string. Removing the last Step of
+// a Loop body removes the Loop.
+export function removeStep(steps: Step[], id: string): Step[] | string {
+  const place = placeOf(steps, id);
+  if (!place) return steps;
+  const loop = place.loops.at(-1);
+  if (loop && place.siblings.length === 1) return removeStep(steps, loop.id);
+  const list = place.siblings;
+  const removed = list.find((s) => s.id === id)!;
+  const routes = removed.next ?? [];
+  const destinations = new Set(routes.map((r) => r.to));
+  const onward =
+    routes.find((r) => !r.when)?.to ??
+    (destinations.size === 1 ? routes[0].to : undefined);
+  const siblings = new Set(list.map((s) => s.id));
+  const reconnect = (s: Step): Step => {
+    const next = { ...s };
+    const to = onward !== s.id ? onward : undefined;
+    if (s.next)
+      next.next = s.next.flatMap((route) =>
+        route.to !== id ? [route] : to ? [{ ...route, to }] : [],
+      );
+    if (s.recovery) {
+      next.recovery = {};
+      for (const [category, rule] of Object.entries(s.recovery)) {
+        if (rule.fallback !== id) next.recovery[category] = rule;
+        else if (to) next.recovery[category] = { ...rule, fallback: to };
+        else {
+          const { fallback, ...rest } = rule;
+          if (Object.keys(rest).length) next.recovery[category] = rest;
         }
-        if (s.loop?.fallback === id) {
-          next.loop = { ...s.loop };
-          delete next.loop.fallback;
-          if (next.loop.onLimit === "fallback") next.loop.onLimit = "pause";
-        }
-        return next;
-      }),
-  );
+      }
+      if (!Object.keys(next.recovery).length) delete next.recovery;
+    }
+    if (s.loop?.fallback === id) {
+      next.loop = { ...s.loop };
+      // A limit fallback names a sibling, never the enclosing Loop.
+      if (to && siblings.has(to)) next.loop.fallback = to;
+      else {
+        delete next.loop.fallback;
+        if (next.loop.onLimit === "fallback") next.loop.onLimit = "pause";
+      }
+    }
+    return next;
+  };
+  let rest = list.filter((s) => s !== removed).map(reconnect);
+  // The first Step starts the list: the Step it led to takes its place.
+  if (list[0] === removed && onward) {
+    const first = rest.find((s) => s.id === onward);
+    if (first) rest = [first, ...rest.filter((s) => s !== first)];
+  }
+  const before = reachable(list);
+  const after = reachable(rest);
+  const stranded = rest.find((s) => before.has(s.id) && !after.has(s.id));
+  if (stranded)
+    return (
+      "Removing " +
+      (removed.name || removed.id) +
+      " would leave " +
+      (stranded.name || stranded.id) +
+      " unreachable. Remove or reconnect its route there first."
+    );
+  return mapLists(steps, (l) => (l === list ? rest : l));
 }
 
 export function editMetadata(

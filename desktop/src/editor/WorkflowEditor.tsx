@@ -261,7 +261,9 @@ export default function WorkflowEditor({
       return;
     }
     if (!step) return;
-    edit({ ...draft, steps: removeStep(draft.steps, step.id) });
+    const steps = removeStep(draft.steps, step.id);
+    if (typeof steps === "string") return setError(steps);
+    edit({ ...draft, steps });
     select("");
   }
   async function request(action: "save" | "reload" | "validate" | "run") {
