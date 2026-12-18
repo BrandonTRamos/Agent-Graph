@@ -74,7 +74,9 @@ class Desktop:
                 if (target.matches(':disabled')) return null;
                 if (target.matches('.review-card, .approval button')) {
                     target.scrollIntoView({block: 'center', inline: 'nearest'});
-                } else if (!target.closest('.react-flow')) return true;
+                } else if (!target.closest('.cv-stage')) return true;
+                // The canvas pans a focused card or Loop tag into view.
+                else if (document.activeElement !== target) target.focus();
                 const rect = target.getBoundingClientRect();
                 const x = rect.x + rect.width / 2, y = rect.y + rect.height / 2;
                 return target.contains(document.elementFromPoint(x, y)) ? [x, y] : null;

@@ -1,15 +1,15 @@
-import { HumanData } from "./HumanData";
-import {
-  canInspect,
-  definition,
-  hidden,
-  loopLimit,
-  stepSummary,
-  stepTitle,
-} from "./stepMeta";
+import { HumanData, humanize } from "./HumanData";
 import { useState } from "react";
-import { Status, latest, reason, stateOf } from "./presentation";
-import { evidence, restricted, redact } from "./evidence";
+import { Status, reason } from "./presentation";
+import { evidence, hidden, restricted, redact } from "./evidence";
+import {
+  latest,
+  statusOf,
+  words,
+  type LoopRun,
+  type Status as State,
+} from "./canvas/runState";
+import type { Step as StepDef } from "./editor/definition";
 import type { Step, Activity, Run, Extension } from "./service";
 
 export function LoopPause({
@@ -74,7 +74,77 @@ export function LoopPause({
   );
 }
 
-function childSummary(run: Run, step: Step) {
+const outcomes: Record<string, string> = {
+  repeat: "Routed back",
+  exit: "Ended",
+  pause: "Routed back · Paused at limit",
+  fallback: "Routed back · Took the fallback",
+  fail: "Routed back · Failed at limit",
+};
+
+// A pass in words: how the Loop decided after it, or else how its own Run
+// stands, so a pass that failed or was cancelled never reads as running.
+function passState(state: State | undefined, outcome?: string) {
+  if (outcome) return outcomes[outcome] ?? humanize(outcome);
+  if (state === "succeeded") return "Ended";
+  return state ? words[state] : "Running";
+}
+
+// The pass picker of an inline Loop. The body cards on the canvas draw the
+// chosen pass; each pass tells how it ended. Latest follows each new pass.
+export function Passes({
+  loop,
+  events,
+  choose,
+  replay,
+}: {
+  loop: LoopRun;
+  events: Activity[];
+  choose: (pass?: number) => void;
+  replay: boolean;
+}) {
+  if (!loop.passes) return <p>No pass yet · Limit {loop.limit}</p>;
+  const ended = (pass: number) =>
+    events.filter((e) => e.iteration === pass).at(-1);
+  const shown = ended(loop.pass);
+  return (
+    <section className="passes" aria-label="Passes">
+      <p>
+        {loop.passes} of {loop.limit} passes run ·{" "}
+        {Math.max(0, loop.limit - loop.passes)} left
+      </p>
+      <div className="row">
+        <button
+          className="btn"
+          aria-pressed={!loop.pinned}
+          title="Show each new pass as it starts"
+          onClick={() => choose(undefined)}
+        >
+          Latest
+        </button>
+        {Array.from({ length: loop.passes }, (_, i) => i + 1).map((pass) => (
+          <button
+            key={pass}
+            className="btn"
+            aria-pressed={loop.pinned && pass === loop.pass}
+            onClick={() => choose(pass)}
+          >
+            Pass {pass} ·{" "}
+            {passState(loop.states[pass - 1], ended(pass)?.outcome)}
+          </button>
+        ))}
+      </div>
+      {shown?.reason && <p>{redact(shown.reason)}</p>}
+      {loop.paused && !replay && (
+        <p role="status">
+          Paused at the limit. Extend the Loop above to run another pass.
+        </p>
+      )}
+    </section>
+  );
+}
+
+function summary(run: Run, step: Step) {
   const attempt = latest(step);
   if (!attempt)
     return step.attempts.length
@@ -92,23 +162,19 @@ function childSummary(run: Run, step: Step) {
       if (typeof safe[key] === "string") return safe[key].slice(0, 140);
     }
   }
-  return stepSummary(
-    definition(run, step),
-    step,
-    run.snapshot?.children?.[step.id],
-  );
+  return humanize(attempt.status);
 }
 
+// Runs stored before Loop bodies were inline repeated another file, which
+// has no cards. Their passes read as a list.
 export function Iterations({
   step,
+  def,
   events,
-  snapshot,
-  onOpenGraph,
 }: {
   step: Step;
+  def?: StepDef;
   events: Activity[];
-  snapshot?: Run["snapshot"];
-  onOpenGraph: (stepId: string, iteration: number) => void;
 }) {
   const [selected, choose] = useState<number>();
   const calls = step.iterations ?? [];
@@ -118,11 +184,6 @@ export function Iterations({
     .at(-1);
   const iteration = selected ?? latestVisible ?? 1;
   const child = calls[iteration - 1];
-  const raw = snapshot?.definition.steps?.find((s) => s.id === step.id);
-  const def = hidden(raw) ? undefined : raw;
-  const inner =
-    (child && !restricted(child) && child.snapshot) ||
-    snapshot?.children?.[step.id];
   const decision = events.find(
     (e) =>
       !restricted(e) &&
@@ -131,24 +192,13 @@ export function Iterations({
       e.kind === "loopEvaluated" &&
       e.iteration === iteration,
   );
-  const limit = decision?.limit ?? loopLimit(def, step);
-  const remaining = decision?.remaining ?? Math.max(0, limit - iteration);
-  const visibleChild =
-    child && !restricted(child)
-      ? { ...child, snapshot: hidden(inner) ? undefined : inner }
-      : undefined;
+  const limit =
+    decision?.limit ?? step.limit ?? def?.loop?.maxIterations ?? calls.length;
+  const visible = child && !restricted(child) ? child : undefined;
   return (
     <>
-      <h3>{redact("Iterations")}</h3>
-      {def?.loop && !hidden(def.loop) && (
-        <p>
-          {child
-            ? `Iteration ${iteration} of ${limit} · ${remaining} remaining`
-            : `Limit ${limit}`}
-          {" · "}
-          {redact(def.loop.onLimit ?? "pause")}
-        </p>
-      )}
+      <h3>Iterations</h3>
+      <p>{visible ? `Iteration ${iteration} of ${limit}` : `Limit ${limit}`}</p>
       <div className="row iteration-picker">
         {calls.map((c, i) =>
           restricted(c) ? null : (
@@ -163,60 +213,28 @@ export function Iterations({
           ),
         )}
       </div>
-      {visibleChild ? (
+      {visible ? (
         <div key={iteration}>
-          <div className="row">
-            <Status value={visibleChild.status} />
-            {canInspect(child, inner) && (
-              <button
-                className="open-inner"
-                onClick={() => onOpenGraph(step.id, iteration)}
-              >
-                Inspect in graph →
-              </button>
-            )}
-          </div>
+          <Status value={visible.status} />
           {decision?.reason && <p>{redact(decision.reason)}</p>}
           {decision?.value !== undefined && (
             <HumanData label="Condition value" value={decision.value} />
           )}
           <div className="iteration-steps">
-            {visibleChild.steps
+            {visible.steps
               .filter((s) => !restricted(s))
               .map((s) => (
                 <div key={s.id}>
                   <div className="row">
-                    <b className="copy">
-                      {stepTitle(definition(visibleChild, s), s)}
-                    </b>
-                    <Status value={stateOf(visibleChild, s)} />
+                    <b className="copy">{humanize(s.name ?? s.id)}</b>
+                    <Status value={statusOf(visible, s)} />
                   </div>
-                  <p>{childSummary(visibleChild, s)}</p>
-                  {s.attempts
-                    .filter((a) => !restricted(a))
-                    .map((a) => (
-                      <details key={a.number}>
-                        <summary>
-                          Attempt {a.number} · {a.status}
-                        </summary>
-                        <HumanData
-                          value={a.outputs ?? a.output ?? a.error ?? a.reason}
-                        />
-                      </details>
-                    ))}
+                  <p>{summary(visible, s)}</p>
                 </div>
               ))}
           </div>
-          {/* An inline Loop pass shares the Run's scope and returns nothing. */}
-          {!def?.loop?.steps && (
-            <>
-              <HumanData label="Inputs" value={visibleChild.inputs} />
-              <HumanData
-                label="Returned outputs"
-                value={visibleChild.outputs}
-              />
-            </>
-          )}
+          <HumanData label="Inputs" value={visible.inputs} />
+          <HumanData label="Returned outputs" value={visible.outputs} />
         </div>
       ) : (
         <p>{calls.length ? "Restricted" : "No iterations yet"}</p>

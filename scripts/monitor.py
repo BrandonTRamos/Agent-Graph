@@ -114,7 +114,7 @@ async def monitor(app, socket_path):
                                       status="running", reason="Checking fix"))
         missed = event(44, "Codex", "Recheck export", runId=185, iteration=2)
         await ws.send(json.dumps(dict(cursor=44, runs=runs, events=[history[-1], missed])))
-        await asyncio.to_thread(app.expect, "Connected", "Checking fix", "Inspect file 41")
+        await asyncio.to_thread(app.expect, "Connected", "Inspect file 41")
         assert app.evaluate(pane + "return list.scrollTop") == 75
         assert "Recheck export" not in app.text()
         app.click("Resume following")
@@ -123,7 +123,7 @@ async def monitor(app, socket_path):
         app.click("Iteration 1 · Attempt 2")
         assert app.text().count("Retry started") == 1
         app.click("Iteration 2 · Attempt 1")
-        app.expect("Recheck export")
+        app.expect("Recheck export", "Checking fix")
         assert "Inspect file 41" not in app.text()
         codex["attempts"][-1].update(
             workspace="/work/relay", branch="fix/482", profile="Read-only",
@@ -158,7 +158,6 @@ async def monitor(app, socket_path):
         await ws.send(json.dumps(dict(cursor=47, runs=runs, events=[route])))
         app.click("Dashboard")
         app.click("Route tests")
-        app.click("All steps (3)")
         app.expect("Skipped", "steps.Check.outputs.passed", "false", "→ Repair")
         app.click("Publish")
         app.expect("Check selected Repair", "Skipped", "No activity recorded")
@@ -166,13 +165,17 @@ async def monitor(app, socket_path):
         app.expect("Host · linux-01")
         assert app.evaluate("return document.querySelector('aside h1').textContent") == "Repair"
         divider = "const divider=document.querySelector('[role=separator]');"
+        # Until resized, the stylesheet splits the view; a resize is kept.
+        assert app.evaluate(divider + "return divider.getAttribute('aria-valuenow')") is None
         app.evaluate(divider + """
             divider.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowRight',bubbles:true}))
         """)
+        resized = app.evaluate(divider + "return divider.getAttribute('aria-valuenow')")
+        assert resized and 30 <= int(resized) <= 65, resized
         app.evaluate("window.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape'}))")
         app.expect("Dashboard")
         app.click("Route tests")
-        assert app.evaluate(divider + "return divider.getAttribute('aria-valuenow')") == "46"
+        assert app.evaluate(divider + "return divider.getAttribute('aria-valuenow')") == resized
         app.click("Dashboard")
         batch = step("Delivery", "running")
         batch["parallel"] = dict(concurrency=1, branches=[
@@ -184,7 +187,13 @@ async def monitor(app, socket_path):
             dict(id=secret, visibility="restricted")])
         batch["parallel"]["branches"][0]["workspace"] = dict(branch="agent-graph/writer-1", path="/private/one")
         batch["parallel"]["integration"] = dict(status="merging", workspace=dict(branch="agent-graph/join", path="/private/join"))
-        runs.append(run(187, "Relay", "Parallel delivery", "running", [batch]))
+        parallel = run(187, "Relay", "Parallel delivery", "running", [batch])
+        # The Workflow the Run froze, so the picture draws one card per path.
+        lane = [dict(id="verify", name="verify", waitSeconds=1)]
+        parallel["snapshot"] = dict(definition=dict(name="Parallel delivery", steps=[
+            dict(id="Delivery", parallel=dict(concurrency=1, branches=[
+                dict(id=path, steps=lane) for path in ("base", "child", "other")]))]))
+        runs.append(parallel)
         reached = event(48, "Delivery", "Milestone reached", runId=187, branchId="base",
                         branchStepId="merge", branchAttempt=1, milestone="pullRequestMerged")
         await ws.send(json.dumps(dict(cursor=48, runs=runs, events=[reached])))

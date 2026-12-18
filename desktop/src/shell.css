@@ -140,7 +140,6 @@ footer {
 }
 .light
   :is(
-    .step,
     .ed-card,
     .expanded,
     .ed-tools,
@@ -151,7 +150,6 @@ footer {
     .editor .ed-inspector select,
     .editor .ed-inspector textarea,
     pre,
-    .ed-stage .react-flow__controls,
     input,
     select,
     .btn:not(.primary)
@@ -160,7 +158,7 @@ footer {
   background: var(--surface);
   border-color: var(--line);
 }
-.light :is(.step, .ed-card)[aria-current="true"],
+.light .ed-card[aria-current="true"],
 .light nav button[aria-current="true"],
 .light .btn[aria-pressed="true"],
 .light .ed-switch button[aria-pressed="true"],
@@ -305,18 +303,18 @@ footer {
     border-left: 0;
   }
 }
-.canvas .react-flow__attribution {
-  color: var(--sub);
-  background: transparent;
-}
-.canvas .react-flow__controls-button {
-  background: var(--surface);
-  color: var(--sub);
-  border-color: var(--line);
-}
-.parallel:nth-child(odd) .step b {
-  color: var(--violet);
-}
-.parallel:nth-child(even) .step b {
-  color: var(--orange);
+/* The Run graph is drawn on the dark canvas in both themes. In the light
+   theme its whole column turns dark, edge to edge, so the canvas reads as
+   one deliberate pane rather than a dark box inset in a light one. */
+.light .run-canvas {
+  color-scheme: dark;
+  --bg: #121318;
+  --ink: #eeeff6;
+  --sub: #aaaebf;
+  --quiet: #9499ac;
+  --line: #2d2f3a;
+  color: var(--ink);
+  background:
+    radial-gradient(#2b2d3899 0.85px, transparent 0.95px) center/16px 16px,
+    var(--bg);
 }

@@ -1,0 +1,443 @@
+{
+ "run": {
+  "coordinator": "pop-os",
+  "finishedAt": null,
+  "id": 1,
+  "remainingEffects": null,
+  "seconds": 0,
+  "snapshot": {
+   "definition": {
+    "inputs": {
+     "properties": {},
+     "type": "object"
+    },
+    "name": "Batch",
+    "steps": [
+     {
+      "id": "batch",
+      "next": [
+       {
+        "to": "collect"
+       }
+      ],
+      "outputs": {
+       "properties": {
+        "results": {
+         "items": {
+          "properties": {
+           "id": {
+            "type": "string"
+           },
+           "outputs": {
+            "type": "object"
+           }
+          },
+          "required": [
+           "id",
+           "outputs"
+          ],
+          "type": "object"
+         },
+         "type": "array"
+        }
+       },
+       "required": [
+        "results"
+       ],
+       "type": "object"
+      },
+      "parallel": {
+       "branches": [
+        {
+         "id": "base",
+         "steps": [
+          {
+           "id": "produce",
+           "milestone": "pullRequestMerged",
+           "outputs": {
+            "properties": {
+             "value": {
+              "type": "integer"
+             }
+            },
+            "required": [
+             "value"
+            ],
+            "type": "object"
+           },
+           "result": {
+            "value": 10
+           },
+           "waitSeconds": 1
+          },
+          {
+           "id": "verify",
+           "milestone": "deploymentVerified",
+           "outputs": {
+            "properties": {
+             "value": {
+              "minimum": 2,
+              "type": "integer"
+             }
+            },
+            "required": [
+             "value"
+            ],
+            "type": "object"
+           },
+           "result": {
+            "value": "{{ branch.attempt }}"
+           },
+           "waitSeconds": 1
+          }
+         ]
+        },
+        {
+         "dependsOn": [
+          {
+           "branchId": "base",
+           "milestone": "deploymentVerified"
+          }
+         ],
+         "id": "child",
+         "steps": [
+          {
+           "id": "produce",
+           "outputs": {
+            "properties": {
+             "value": {
+              "type": "integer"
+             }
+            },
+            "required": [
+             "value"
+            ],
+            "type": "object"
+           },
+           "result": {
+            "value": 20
+           },
+           "waitSeconds": 1
+          }
+         ]
+        },
+        {
+         "id": "other",
+         "steps": [
+          {
+           "id": "produce",
+           "outputs": {
+            "properties": {
+             "value": {
+              "type": "integer"
+             }
+            },
+            "required": [
+             "value"
+            ],
+            "type": "object"
+           },
+           "result": {
+            "value": 30
+           },
+           "waitSeconds": 3
+          }
+         ]
+        },
+        {
+         "id": "queued",
+         "steps": [
+          {
+           "id": "produce",
+           "outputs": {
+            "properties": {
+             "value": {
+              "type": "integer"
+             }
+            },
+            "required": [
+             "value"
+            ],
+            "type": "object"
+           },
+           "result": {
+            "value": 40
+           },
+           "waitSeconds": 1
+          }
+         ]
+        }
+       ],
+       "concurrency": 2
+      }
+     },
+     {
+      "id": "collect",
+      "outputs": {
+       "properties": {
+        "results": {
+         "items": {
+          "properties": {
+           "id": {
+            "type": "string"
+           },
+           "outputs": {
+            "type": "object"
+           }
+          },
+          "required": [
+           "id",
+           "outputs"
+          ],
+          "type": "object"
+         },
+         "type": "array"
+        }
+       },
+       "required": [
+        "results"
+       ],
+       "type": "object"
+      },
+      "result": {
+       "results": "{{ steps.batch.outputs.results }}"
+      }
+     }
+    ],
+    "version": 1
+   },
+   "inputs": {},
+   "source": {
+    "file": "batch.workflow.json",
+    "project": null
+   }
+  },
+  "startedAt": 0,
+  "status": "running",
+  "steps": [
+   {
+    "attempts": [
+     {
+      "finishedAt": null,
+      "number": 1,
+      "output": null,
+      "startedAt": 0,
+      "status": "running"
+     }
+    ],
+    "host": "pop-os",
+    "id": "batch",
+    "parallel": {
+     "branches": [
+      {
+       "current": 1,
+       "id": "base",
+       "milestones": [
+        "pullRequestMerged"
+       ],
+       "status": "failed",
+       "steps": [
+        {
+         "attempts": [
+          {
+           "dueAt": 1000,
+           "finishedAt": 1000,
+           "number": 1,
+           "output": null,
+           "outputs": {
+            "value": 10
+           },
+           "startedAt": 0,
+           "status": "succeeded"
+          }
+         ],
+         "host": "pop-os",
+         "id": "produce"
+        },
+        {
+         "attempts": [
+          {
+           "dueAt": 2000,
+           "error": "/value: 1 is less than the minimum of 2",
+           "finishedAt": 2000,
+           "number": 1,
+           "output": null,
+           "startedAt": 1000,
+           "status": "failed"
+          }
+         ],
+         "host": "pop-os",
+         "id": "verify"
+        }
+       ],
+       "waitingFor": []
+      },
+      {
+       "current": 0,
+       "id": "child",
+       "milestones": [],
+       "status": "blocked",
+       "steps": [
+        {
+         "attempts": [],
+         "host": "pop-os",
+         "id": "produce"
+        }
+       ],
+       "waitingFor": [
+        {
+         "branchId": "base",
+         "milestone": "deploymentVerified"
+        }
+       ]
+      },
+      {
+       "current": 0,
+       "id": "other",
+       "milestones": [],
+       "status": "running",
+       "steps": [
+        {
+         "attempts": [
+          {
+           "dueAt": 3000,
+           "finishedAt": null,
+           "number": 1,
+           "output": null,
+           "startedAt": 0,
+           "status": "running"
+          }
+         ],
+         "host": "pop-os",
+         "id": "produce"
+        }
+       ],
+       "waitingFor": []
+      },
+      {
+       "current": 0,
+       "id": "queued",
+       "milestones": [],
+       "status": "running",
+       "steps": [
+        {
+         "attempts": [
+          {
+           "dueAt": 3000,
+           "finishedAt": null,
+           "number": 1,
+           "output": null,
+           "startedAt": 2000,
+           "status": "running"
+          }
+         ],
+         "host": "pop-os",
+         "id": "produce"
+        }
+       ],
+       "waitingFor": []
+      }
+     ],
+     "concurrency": 2,
+     "dispatch": false,
+     "failurePolicy": "continueIndependent"
+    }
+   },
+   {
+    "attempts": [],
+    "host": "pop-os",
+    "id": "collect"
+   }
+  ]
+ },
+ "events": [
+  {
+   "actor": "local user",
+   "at": 0,
+   "attempt": 1,
+   "kind": "started",
+   "runId": 1,
+   "seq": 1,
+   "stepId": "batch"
+  },
+  {
+   "at": 0,
+   "attempt": 1,
+   "branchAttempt": 1,
+   "branchId": "base",
+   "branchStepId": "produce",
+   "kind": "branchStepStarted",
+   "runId": 1,
+   "seq": 2,
+   "stepId": "batch"
+  },
+  {
+   "at": 0,
+   "attempt": 1,
+   "branchAttempt": 1,
+   "branchId": "other",
+   "branchStepId": "produce",
+   "kind": "branchStepStarted",
+   "runId": 1,
+   "seq": 3,
+   "stepId": "batch"
+  },
+  {
+   "at": 1000,
+   "attempt": 1,
+   "branchAttempt": 1,
+   "branchId": "base",
+   "branchStepId": "produce",
+   "kind": "branchStepSucceeded",
+   "runId": 1,
+   "seq": 4,
+   "stepId": "batch"
+  },
+  {
+   "at": 1000,
+   "attempt": 1,
+   "branchAttempt": 1,
+   "branchId": "base",
+   "branchStepId": "produce",
+   "kind": "milestoneReached",
+   "milestone": "pullRequestMerged",
+   "runId": 1,
+   "seq": 5,
+   "stepId": "batch"
+  },
+  {
+   "at": 1000,
+   "attempt": 1,
+   "branchAttempt": 1,
+   "branchId": "base",
+   "branchStepId": "verify",
+   "kind": "branchStepStarted",
+   "runId": 1,
+   "seq": 6,
+   "stepId": "batch"
+  },
+  {
+   "at": 2000,
+   "attempt": 1,
+   "branchAttempt": 1,
+   "branchId": "base",
+   "branchStepId": "verify",
+   "error": "/value: 1 is less than the minimum of 2",
+   "kind": "branchFailed",
+   "runId": 1,
+   "seq": 7,
+   "stepId": "batch"
+  },
+  {
+   "at": 2000,
+   "attempt": 1,
+   "branchAttempt": 1,
+   "branchId": "queued",
+   "branchStepId": "produce",
+   "kind": "branchStepStarted",
+   "runId": 1,
+   "seq": 8,
+   "stepId": "batch"
+  }
+ ]
+}

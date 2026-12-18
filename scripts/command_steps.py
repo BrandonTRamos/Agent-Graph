@@ -73,17 +73,25 @@ def exercise_commands(app, home):
     app.expect("Review execution")
     app.call(app.element("//input[@name='decisionReason']") + "/value", {"text": "Approve build"})
     app.click("Approve")
-    app.expect("Succeeded", "Iteration 2 · Pass ended without routing back")
+    app.expect("Succeeded", "Repeat build · 2/2")
     assert "planted-canary" not in app.text()
-    app.click("Iterations")
-    app.click("Iteration 1")
-    app.expect("Pass routed back for another", "verified", "[Redacted]")
-    app.click("Iteration 2")
-    app.click("Inspect in graph →")
-    app.expect("Pass 2 · Succeeded", step["id"], "Exit code 0", "verified", "diagnostic")
+    # The Loop tag picks the pass its body cards show.
+    app.click("Loop repeat")
+    app.expect("Pass 1 · Routed back", "Pass 2 · Ended", "Pass ended without routing back")
+    app.click("Pass 1 · Routed back")
+    app.expect("Repeat build · 2/2 · Pass 1", "Pass routed back for another")
+    card = f"//*[@data-card='{step['id']}']/button[contains(@class, 'cv-body')]"
+    app.click_xpath(card)
+    app.expect(step["id"], "stdout", "verified", "[Redacted]", "Exit code 0")
+    app.click("Loop repeat")
+    app.click("Pass 2 · Ended")
+    app.click_xpath(card)
+    app.expect("Repeat build · 2/2", step["id"], "Exit code 0", "verified", "diagnostic")
     assert "planted-canary" not in app.text()
 
-    # Inspect a completed recovery through both installed clients.
+    # Inspect a completed recovery through both installed clients. The result
+    # lacks the required log, so the output is invalid.
+    outputs = {"type": "object", "properties": {"log": {"type": "string"}}, "required": ["log"]}
     review = {"id": "review", "prompt": "Review", "result": {}, "outputs": outputs,
               "recovery": {"invalidOutput": {"maxRetries": 1, "delaySeconds": 1, "fallback": "stop"}}}
     recovery = {"version": 1, "name": "Correction", "inputs": empty,

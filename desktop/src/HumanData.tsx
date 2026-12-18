@@ -1,6 +1,14 @@
 import { useState } from "react";
-import { evidence, redact } from "./evidence";
-import { hidden, humanize } from "./stepMeta";
+import { evidence, hidden, redact } from "./evidence";
+
+export function humanize(value: string) {
+  const words = redact(value)
+    .trim()
+    .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
+    .replace(/[_-]+/g, " ")
+    .toLowerCase();
+  return words.charAt(0).toUpperCase() + words.slice(1);
+}
 
 const tones = new Map([
   ["passed", "positive"],

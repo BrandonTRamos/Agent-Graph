@@ -53,38 +53,49 @@ def idle(driver, service):
     return {k: sum(row[k] for row in rows[:-1]) for k in ["Pss", "Rss", "cpu"]}
 
 
-# Count actual viewport changes at rendering opportunities. Exercise the pane
-# handlers, not a CSS animation or an idle requestAnimationFrame counter.
+# Count actual viewport changes at rendering opportunities. Exercise the
+# canvas's own pointer and wheel handlers, not a CSS animation or an idle
+# requestAnimationFrame counter. A plain wheel pans; Ctrl and the wheel zoom.
 MOTION = """
 const mode = arguments[0], done = arguments[1];
-const pane = document.querySelector('.react-flow__pane');
-const viewport = document.querySelector('.react-flow__viewport');
-const rect = pane.getBoundingClientRect();
+const stage = document.querySelector('.cv-stage');
+const world = document.querySelector('.cv-world');
+const rect = stage.getBoundingClientRect();
+// Empty space beside the graph, where a press pans.
 const options = { view: window, bubbles: true, cancelable: true,
-    clientX: rect.x + rect.width/2, clientY: rect.y + rect.height/2 };
-let previous = viewport.style.transform, frames = 0, changes = 0;
+    pointerId: 1, pointerType: 'mouse', isPrimary: true,
+    clientX: rect.x + 12, clientY: rect.y + rect.height/2 };
+let previous = world.style.transform, frames = 0, changes = 0;
 let start = performance.now();
 if (mode === 'pan')
-    pane.dispatchEvent(new MouseEvent('mousedown', {...options, buttons:1}));
+    stage.dispatchEvent(new PointerEvent('pointerdown', {...options, button:0, buttons:1}));
 function update() {
     const elapsed = performance.now() - start;
-    if (viewport.style.transform !== previous) changes++;
-    previous = viewport.style.transform;
+    if (world.style.transform !== previous) changes++;
+    previous = world.style.transform;
     if (elapsed >= 5000) {
-        if (mode === 'pan') window.dispatchEvent(new MouseEvent('mouseup',options));
+        if (mode === 'pan') stage.dispatchEvent(new PointerEvent('pointerup', options));
         done({mode, elapsed, frames, changes, fps: changes * 1000/elapsed});
         return;
     }
     frames++;
     if (mode === 'pan')
-        window.dispatchEvent(new MouseEvent('mousemove', {...options, buttons:1,
-            clientX: options.clientX + Math.abs((frames * 4) % 400 - 200) - 100}));
+        stage.dispatchEvent(new PointerEvent('pointermove', {...options, buttons:1,
+            clientX: options.clientX + Math.abs((frames * 4) % 400 - 200)}));
     else
-        pane.dispatchEvent(new WheelEvent('wheel', {...options,
-            deltaY: Math.floor(elapsed/500)%2 ? 8 : -8}));
+        stage.dispatchEvent(new WheelEvent('wheel', {...options, ctrlKey: true,
+            clientX: rect.x + rect.width/2, deltaY: Math.floor(elapsed/500)%2 ? 8 : -8}));
     requestAnimationFrame(update);
 }
 update();
+"""
+
+# Card redraws while the 20 streams keep arriving and nothing on the cards
+# changes: each new event batch must not redraw an unchanged card.
+REDRAWS = """
+const done = arguments[0];
+const before = globalThis.agentGraphRenders.cards;
+setTimeout(() => done(globalThis.agentGraphRenders.cards - before), 3000);
 """
 
 LATENCY = """
@@ -141,7 +152,7 @@ async def stress(app, path):
         await asyncio.to_thread(app.click, "Stream load")
         await asyncio.to_thread(app.expect, "500 complete", "Update 0/", "Agent 0")
         await asyncio.to_thread(eventually, lambda: app.evaluate(
-            "return !!document.querySelector('.react-flow__node .step') && !!document.querySelector('.react-flow__edge-path')"))
+            "return !!document.querySelector('[data-card] .cv-body') && !!document.querySelector('.cv-route')"))
         print("viewport", app.evaluate("return [innerWidth,innerHeight,devicePixelRatio]"), flush=True)
         results = []
         for script, args in [(MOTION, ["pan"]), (MOTION, ["zoom"]), (LATENCY, [])]:
@@ -153,6 +164,12 @@ async def stress(app, path):
             assert end-before >= 10
             await asyncio.to_thread(app.expect, f"Update 0/{end-1}")
             results.append(result)
+        before = len(batches)
+        redraws = await asyncio.to_thread(app.call, app.session + "/execute/async",
+                                          {"script": REDRAWS, "args": []})
+        streamed = len(batches) - before
+        print("redraws", dict(cards=redraws, batches=streamed), flush=True)
+        assert streamed >= 5 and redraws == 0, "Unchanged cards were redrawn"
         await asyncio.to_thread(app.click, "Replay")
         assert app.evaluate("""
             return Number(document.querySelector('[aria-label="Replay to event"]').max)+1

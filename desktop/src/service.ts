@@ -188,6 +188,8 @@ export interface Activity extends Visibility {
   specialty?: string;
   verdict?: string;
   decision?: string;
+  // The Loop a loopExtended event extends: its Step and former limit.
+  loop?: { id: string; limit: number; stepId: string };
   timedOut?: boolean;
   outputs?: unknown;
   outcome?: string;

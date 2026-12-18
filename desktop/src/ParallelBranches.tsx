@@ -31,6 +31,9 @@ export interface Batch extends Visibility {
   };
   concurrency: number;
   branches: Branch[];
+  // Replay could not learn every path from the definition and the Run's
+  // inputs: its counts have no total.
+  partial?: boolean;
 }
 
 export function capacity(batch: Batch) {
@@ -62,9 +65,12 @@ function action(branch: Branch, status: Run["status"]) {
 export function ParallelBranches({
   batch,
   status,
+  open,
 }: {
   batch: Batch;
   status: Run["status"];
+  // A path card on the canvas opens its branch.
+  open?: string;
 }) {
   const join = batch.integration;
   return (
@@ -102,7 +108,7 @@ export function ParallelBranches({
       {batch.branches
         .filter((b) => !restricted(b))
         .map((branch) => (
-          <details key={branch.id}>
+          <details key={branch.id} open={branch.id === open || undefined}>
             <summary>
               <Status value={branch.status} />
               <b>{redact(branch.id)}</b>
@@ -115,10 +121,12 @@ export function ParallelBranches({
                     : redact(branch.workspace.path)}
                 </small>
               )}
+              {branch.milestones.length > 0 && (
+                <small>
+                  Reached · {branch.milestones.map(redact).join(", ")}
+                </small>
+              )}
             </summary>
-            {branch.milestones.length > 0 && (
-              <p>Reached · {branch.milestones.map(redact).join(", ")}</p>
-            )}
             {branch.steps
               .filter((s) => !restricted(s))
               .map((step) => (

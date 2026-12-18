@@ -1,43 +1,45 @@
 import { invoke } from "@tauri-apps/api/core";
-import { ReviewRound, reviews } from "./ReviewRound";
+import { ReviewRound } from "./ReviewRound";
+import { reviews } from "./review";
 import { SessionControls } from "./Session";
 import { Columns2, X } from "lucide-react";
 import { sessions, Reviews } from "./Reviews";
-import { Iterations } from "./Iterations";
-import React, { useState, useEffect, useLayoutEffect, useRef } from "react";
-import {
-  Time,
-  Recovery,
-  Status,
-  workflowOf,
-  stateOf,
-  latest,
-  reason,
-} from "./presentation";
-import { RunGraph, skipReason, pauseReason } from "./RunGraph";
-import { redact, restricted } from "./evidence";
+import { Iterations, Passes } from "./Iterations";
+import { ParallelBranches } from "./ParallelBranches";
+import React, {
+  useState,
+  useEffect,
+  useEffectEvent,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+} from "react";
+import { Time, Recovery, Status, reason } from "./presentation";
+import { hidden, redact, restricted } from "./evidence";
 import type { Run, Activity, Step, Attempt } from "./service";
-
 import { labels } from "./activity";
-import { HumanData as Field } from "./HumanData";
+import { HumanData as Field, humanize } from "./HumanData";
+import { allSteps, type Step as StepDef } from "./editor/definition";
+import { WorkflowPicture } from "./canvas/WorkflowPicture";
 import {
-  definition,
-  eventStack,
-  hidden,
-  humanize,
-  latestPass,
-  loopLimit,
-  metadataSummary,
-  providerName,
-  resolveScope,
-  reviewBranch,
-  scopeEvents,
-  stepKind,
-  stepSummary,
-  stepTitle,
-  type Drill,
-  type RichDefinition,
-} from "./stepMeta";
+  present,
+  routesOf,
+  subtitleOf,
+  type Card,
+} from "./canvas/presentation";
+import {
+  eventPlace,
+  latest,
+  locate,
+  overlay,
+  passEvents,
+  runDefinition,
+  shownPasses,
+  statusOf,
+  type LoopRun,
+  type Passes as Chosen,
+  type Place,
+} from "./canvas/runState";
 
 type InspectorProps = {
   run: Run;
@@ -46,13 +48,12 @@ type InspectorProps = {
   onSelection: (id: string) => void;
   cursor?: Activity;
 };
-type OpenGraph = (stepId: string, iteration: number) => void;
 
 export default function Inspector(props: InspectorProps) {
   if (restricted(props.run)) return <p className="empty">Restricted</p>;
   const run = props.run;
   return (
-    <Navigator
+    <Scope
       key={run.id}
       {...props}
       run={{
@@ -64,192 +65,325 @@ export default function Inspector(props: InspectorProps) {
   );
 }
 
-function Navigator({
+export function pauseReason(root: Run) {
+  if (root.authorization?.pending) return "Waiting for human approval.";
+  if (root.loopPause) return "Loop limit reached.";
+}
+
+// Why a Step has not run, from the routes into it in its own pass.
+function skipReason(
+  scope: Run,
+  step: Step,
+  events: Activity[],
+  root: Run,
+  siblings: StepDef[],
+) {
+  if (step.attempts.length) return "Restricted";
+  const upstream = siblings.filter(
+    (source) =>
+      scope.steps.some((s) => s.id === source.id && !restricted(s)) &&
+      routesOf(source).some((hop) => hop.to === step.id),
+  );
+  const route = events
+    .filter(
+      (e) =>
+        e.kind === "routed" &&
+        !e.callPath?.length &&
+        !e.branchId &&
+        !restricted(e) &&
+        upstream.some((source) => source.id === e.stepId),
+    )
+    .at(-1);
+  if (route && route.to !== step.id)
+    return redact(
+      `${route.stepId} selected ${route.to ?? "End"} instead of ${step.id}.`,
+    );
+  if (scope.status === "cancelled")
+    return "Run cancelled before this Step started.";
+  if (root.status === "paused")
+    return (
+      pauseReason(root) ?? "Paused. Resume to allow the next Step to start."
+    );
+  if (scope.status === "failed") return "Run failed before this Step started.";
+  if (scope.status === "succeeded")
+    return "Skipped. No active path reached this Step.";
+  if (root.seconds && step.id === "report")
+    return "Waiting for the timer to finish.";
+  return upstream.length
+    ? "Waiting for " + upstream.map((s) => s.name || s.id).join(", ")
+    : "Waiting to start";
+}
+
+// The card an event belongs to: a reviewer, a Parallel path or a Step. A
+// Loop's own events select its tag.
+function cardFor(
+  e: Activity,
+  cards: Map<string, Card>,
+  loops: Set<string>,
+): { key: string; passes: Chosen } {
+  const { step, passes } = eventPlace(e);
+  const reviewer = step + ":reviewer:" + e.reviewerIndex;
+  const branch = e.branchStepId
+    ? [
+        step + ":" + e.branchId + ":" + e.branchStepId,
+        step + ":item:" + e.branchStepId,
+      ]
+    : [];
+  const key =
+    (e.reviewerIndex != null && cards.has(reviewer) && reviewer) ||
+    branch.find((id) => cards.has(id)) ||
+    (cards.has(step) || loops.has(step) ? step : e.stepId);
+  // A Loop's own event about a pass shows that pass.
+  if (loops.has(key) && e.iteration != null)
+    return { key, passes: { ...passes, [key]: e.iteration } };
+  return { key, passes };
+}
+
+function Scope({
   run: root,
-  events: history,
+  events,
   destination,
   cursor,
   onSelection,
 }: InspectorProps) {
-  const focus = cursor ?? destination?.event;
-  const [drillStack, navigate] = useState<Drill[]>(() =>
-    focus ? eventStack(focus) : [],
+  // The picture depends only on the definition, so a new Watch frame or a
+  // Replay step redraws state, never the layout.
+  const shape = JSON.stringify(
+    root.snapshot?.definition ?? root.steps.map((s) => [s.id, s.name, s.next]),
   );
-  const [lastTarget, remember] = useState({ destination, seq: cursor?.seq });
-  const [returnTo, restore] = useState<string>();
-  if (
-    lastTarget.destination !== destination ||
-    lastTarget.seq !== cursor?.seq
-  ) {
+  const { definition, synthetic, picture, cards, defs, order } = useMemo(() => {
+    const { definition, synthetic } = runDefinition(root);
+    const picture = present(definition);
+    return {
+      definition,
+      synthetic,
+      picture,
+      cards: new Map(picture.cards.map((c) => [c.id, c])),
+      defs: new Map(allSteps(definition.steps).map((s) => [s.id, s])),
+      // Reading order, for Alt+↑ and Alt+↓.
+      order: picture.cards
+        .filter((c) => c.role !== "start")
+        .sort((p, q) => p.y - q.y || p.x - q.x),
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [shape]);
+  const loops = useMemo(
+    () => new Set(picture.tags.map((t) => t.loop)),
+    [picture],
+  );
+  const focus = cursor ?? destination?.event;
+  const initialFocus = focus && cardFor(focus, cards, loops);
+  // The passes a reader chose while watching Live. Replay never changes
+  // them: it derives its own from the event it stands on at every seek,
+  // and a pass picked in Replay lasts only until the next seek.
+  const [livePasses, choosePasses] = useState<Chosen>(() =>
+    !cursor && destination?.event ? (initialFocus?.passes ?? {}) : {},
+  );
+  const [picked, pick] = useState<{ seq: number; passes: Chosen }>();
+  const passes = useMemo(
+    () => shownPasses(livePasses, cursor, picked),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [livePasses, cursor?.seq, picked],
+  );
+  const view = useMemo(
+    () => overlay(picture, definition, root, events, passes, synthetic),
+    [picture, definition, root, events, passes, synthetic],
+  );
+  const firstCard = () => {
+    const pending = root.authorization?.pending?.stepId;
+    if (pending && (cards.has(pending) || loops.has(pending))) return pending;
+    for (const status of ["failed", "paused", "running"])
+      for (const card of order)
+        if (view.cards[card.id]?.status === status) return card.id;
+    return order[0]?.id ?? "";
+  };
+  const [selected, choose] = useState<string>(
+    () =>
+      initialFocus?.key ??
+      (destination?.step &&
+      (cards.has(destination.step) || loops.has(destination.step))
+        ? destination.step
+        : firstCard()),
+  );
+  const lanes = sessions(events);
+  const [combined, compare] = useState(
+    !focus && !destination?.step && lanes.length > 1,
+  );
+  const select = React.useCallback((id: string) => {
+    compare(false);
+    choose(id);
+  }, []);
+  // Replay and notifications move the selection to their event.
+  const [last, remember] = useState({ destination, seq: cursor?.seq });
+  if (last.destination !== destination || last.seq !== cursor?.seq) {
     remember({ destination, seq: cursor?.seq });
-    if (cursor || lastTarget.destination !== destination) {
-      navigate(focus ? eventStack(focus) : []);
-      restore(undefined);
-    }
+    const target = focus && cardFor(focus, cards, loops);
+    if (target && (cursor || last.destination !== destination)) {
+      select(target.key);
+      // A notification opens Live on its pass; Replay derives its own.
+      if (!cursor) choosePasses((chosen) => ({ ...chosen, ...target.passes }));
+    } else if (destination?.step && last.destination !== destination)
+      select(destination.step);
   }
-  const { run, levels } = resolveScope(root, drillStack);
-  const stack =
-    levels.length === drillStack.length
-      ? drillStack
-      : drillStack.slice(0, levels.length);
-  const events = scopeEvents(history, stack, run);
-  const rootStepId = stack[0]?.stepId;
   const notify = useRef(onSelection);
   useLayoutEffect(() => {
     notify.current = onSelection;
   }, [onSelection]);
-  const reportSelection = React.useCallback(
-    (id: string) => notify.current(rootStepId ?? id),
-    [rootStepId],
-  );
-  const activeFocus = focus && events.find((e) => e.seq === focus.seq);
-  const rootName = redact(
-    root.snapshot?.definition.name || root.title || workflowOf(root),
-  );
-  const trail = [
-    rootName,
-    ...levels.flatMap(({ step, def, iteration }) => [
-      stepTitle(def, step),
-      ...(def?.loop || (step.iterations?.length ?? 0) > 1
-        ? ["Pass " + iteration]
-        : []),
-    ]),
-  ].join(" › ");
-  const open = React.useCallback(
-    (stepId: string, iteration: number) => {
-      restore(undefined);
-      navigate([...stack, { stepId, iteration }]);
-    },
-    [stack],
-  );
-  function jump(depth: number) {
-    restore(stack[depth]?.stepId);
-    navigate(stack.slice(0, depth));
-  }
-  function pass(iteration: number) {
-    restore(undefined);
-    navigate([
-      ...stack.slice(0, -1),
-      { ...stack[stack.length - 1], iteration },
-    ]);
-  }
-  return (
-    <Scope
-      key={JSON.stringify(stack)}
-      {...{ root, run, events, levels, rootName, trail, jump, pass, open }}
-      initial={
-        returnTo ??
-        activeFocus?.stepId ??
-        (!levels.length ? destination?.step : undefined)
-      }
-      alert={cursor ? undefined : activeFocus}
-      cursor={cursor && activeFocus}
-      replay={!!cursor}
-      onSelection={reportSelection}
-    />
-  );
-}
+  const stepOf = (key: string) => cards.get(key)?.step ?? key;
+  useEffect(() => notify.current(stepOf(selected)), [selected]);
 
-function Scope({
-  root,
-  run,
-  events,
-  initial,
-  alert,
-  cursor,
-  onSelection,
-  levels,
-  rootName,
-  trail,
-  jump,
-  pass,
-  open,
-  replay,
-}: Omit<InspectorProps, "destination"> & {
-  root: Run;
-  initial?: string;
-  alert?: Activity;
-  levels: ReturnType<typeof resolveScope>["levels"];
-  rootName: string;
-  trail: string;
-  jump: (depth: number) => void;
-  pass: (iteration: number) => void;
-  open: OpenGraph;
-  replay: boolean;
-}) {
-  const lanes = sessions(events);
-  const splitKey =
-    "inspector-split-" +
-    run.id +
-    levels.map((l) => "/" + l.stepId + "/" + l.iteration).join("");
+  const move = useEffectEvent((event: KeyboardEvent) => {
+    if (
+      !event.altKey ||
+      !["ArrowUp", "ArrowDown"].includes(event.key) ||
+      document.querySelector("dialog[open]")
+    )
+      return;
+    event.preventDefault();
+    const index = order.findIndex((c) => c.id === selected);
+    const target =
+      order[index + (event.key === "ArrowUp" ? -1 : 1)] ??
+      (index < 0 ? order[0] : undefined);
+    if (target) select(target.id);
+  });
+  useEffect(() => {
+    window.addEventListener("keydown", move);
+    return () => window.removeEventListener("keydown", move);
+  }, []);
+
+  const splitKey = "inspector-split-" + root.id;
   const [pinned, pin] = useState(() => localStorage.getItem(splitKey));
-  const secondary = run.steps.find((s) => s.id === pinned);
   function split(id: string | null) {
     pin(id);
     if (id) {
       localStorage.setItem(splitKey, id);
-      const companion = lanes.find((l) => l.start.stepId !== id);
+      const companion = lanes.find((l) => l.start.stepId !== stepOf(id));
       if (companion) select(companion.start.stepId);
     } else localStorage.removeItem(splitKey);
   }
-  const [combined, compare] = useState(!initial && lanes.length > 1);
-  const [selected, chooseStep] = useState(
-    () =>
-      initial ??
-      run.authorization?.pending?.stepId ??
-      run.steps.find((s) => latest(s)?.status === "failed")?.id ??
-      run.steps.find((s) => ["running", "paused"].includes(stateOf(run, s)))
-        ?.id ??
-      run.steps.find((s) => stepKind(definition(run, s), s) !== "data")?.id ??
-      run.steps[0]?.id,
+  // The graph column's share, once the reader has resized it; until then
+  // the stylesheet splits the view as the mockup does.
+  const [width, setWidth] = useState(
+    () => Number(localStorage.getItem("run-graph-width")) || undefined,
   );
-  const select = React.useCallback((id: string) => {
-    compare(false);
-    chooseStep(id);
-  }, []);
-  const [lastCursor, remember] = useState(cursor?.seq);
-  if (cursor?.seq !== lastCursor) {
-    remember(cursor?.seq);
-    if (cursor) select(cursor.stepId);
+  const splitRef = React.useRef<HTMLDivElement>(null);
+  function resize(change: (current: number) => number) {
+    const canvas = splitRef.current?.firstElementChild;
+    const whole = splitRef.current?.clientWidth;
+    const current =
+      width ??
+      (canvas && whole ? Math.round((100 * canvas.clientWidth) / whole) : 44);
+    const next = Math.min(65, Math.max(30, change(current)));
+    localStorage.setItem("run-graph-width", String(next));
+    setWidth(next);
   }
-  const [target, setTarget] = useState(initial);
-  if (target !== initial) {
-    setTarget(initial);
-    if (initial) select(initial);
-  }
-  const step = run.steps.find((s) => s.id === selected) ?? run.steps[0];
-  if (step && step.id !== selected) select(step.id);
-  useEffect(() => onSelection(selected), [selected, onSelection]);
-  const [width, resize] = useState(
-    () => Number(localStorage.getItem("execution-width")) || 44,
+  const replay = !!cursor;
+  const selectCard = React.useCallback(
+    (card: Card) => select(card.id),
+    [select],
   );
-  useEffect(() => {
-    localStorage.setItem("execution-width", String(width));
-  }, [width]);
-  if (!step) return <p className="empty">Steps unavailable</p>;
+
+  // What the inspector shows for a card or a Loop tag.
+  function target(key: string) {
+    const card = cards.get(key);
+    const loop = !card && loops.has(key) ? key : undefined;
+    const id = card?.step ?? key;
+    const holder = picture.cards.find((c) => c.loops.includes(id));
+    const enclosing =
+      card?.loops ??
+      (holder ? holder.loops.slice(0, holder.loops.indexOf(id)) : []);
+    const place = locate(root, enclosing, id, passes);
+    const def = defs.get(id);
+    const siblings =
+      enclosing.length && defs.get(enclosing.at(-1)!)?.loop?.steps
+        ? defs.get(enclosing.at(-1)!)!.loop!.steps
+        : definition.steps;
+    return { key, card, loop, id, place, def, siblings };
+  }
+  const main = target(selected);
+  const secondary = pinned && pinned !== selected ? target(pinned) : undefined;
+  if (!main.card && !main.loop && order[0] && selected !== order[0].id)
+    select(order[0].id);
+  const panel = (t: ReturnType<typeof target>, extra: Partial<PanelProps>) => (
+    <Panel
+      key={JSON.stringify([t.key, t.place.path, cursor?.seq])}
+      root={root}
+      replay={replay}
+      scope={t.place.scope}
+      place={t.place}
+      step={
+        t.place.step ?? {
+          id: t.id,
+          host: root.coordinator,
+          attempts: [],
+        }
+      }
+      def={t.def}
+      siblings={t.siblings}
+      title={t.card?.title ?? t.def?.name ?? humanize(t.id)}
+      facts={
+        synthetic
+          ? undefined
+          : t.def?.loop
+            ? "Loop · up to " + (t.def.loop.maxIterations ?? 5) + " passes"
+            : t.def && subtitleOf(t.def)
+      }
+      events={passEvents(events, t.place.path)}
+      reviewer={t.card?.role === "reviewer" ? t.card.reviewer : undefined}
+      onReviewer={
+        t.def?.review && Array.isArray(t.def.review.reviewers)
+          ? (i) => select(i === undefined ? t.id : t.id + ":reviewer:" + i)
+          : undefined
+      }
+      branch={t.card?.branch}
+      loop={t.loop ? view.loops[t.loop] : undefined}
+      status={view.cards[t.key]?.status}
+      choosePass={(pass) => {
+        // No pass follows the latest.
+        const change = (chosen: Chosen) => {
+          const next = { ...chosen };
+          if (pass === undefined) delete next[t.id];
+          else next[t.id] = pass;
+          return next;
+        };
+        if (cursor)
+          pick((before) => ({
+            seq: cursor.seq,
+            passes: change(before?.seq === cursor.seq ? before.passes : {}),
+          }));
+        else choosePasses(change);
+      }}
+      focus={anchor(t.place.path, t.id)}
+      {...extra}
+    />
+  );
+  // The event Replay or a notification opened, addressed to the Step in
+  // its pass.
+  const anchor = (path: Place["path"], id: string) => {
+    const event = cursor ?? destination?.event;
+    const scoped = event && passEvents([event], path)[0];
+    return scoped?.stepId === id ? scoped : undefined;
+  };
   const pausedFor = pauseReason(root);
   return (
     <>
-      {run.decisions
-        ?.filter((d) => !restricted(d) && d.stepId === selected)
+      {root.decisions
+        ?.filter((d) => !restricted(d) && d.stepId === main.id)
         .map((d) => (
           <p key={redact(d.title)} className="notice">
             {redact(d.title)}
           </p>
         ))}
-      {!replay && levels.length > 0 && run.status === "paused" && pausedFor && (
-        <p className="notice">{pausedFor}</p>
-      )}
       {!replay &&
-        run.status === "paused" &&
+        root.status === "paused" &&
         !pausedFor &&
-        (run.snapshot || !!run.seconds) && (
+        (root.snapshot || !!root.seconds) && (
           <p className="notice">
             {events.at(-1)?.kind === "deploymentUnknown" ? (
               "Deployment outcome unknown. Resume to check status only."
             ) : (
               <>
-                {run.steps.some((s) =>
+                {root.steps.some((s) =>
                   s.parallel
                     ? !restricted(s.parallel) &&
                       s.parallel.branches.some(
@@ -262,27 +396,34 @@ function Scope({
             )}
           </p>
         )}
-      {run.remainingEffects && (
+      {root.remainingEffects && (
         <p className="notice">
-          {redact(run.remainingEffects.join(", ")) || "No remaining effects"}
+          {redact(root.remainingEffects.join(", ")) || "No remaining effects"}
         </p>
       )}
       <div
-        className="split"
-        style={{
-          gridTemplateColumns: `clamp(250px,${width}%,100% - 310px) 1px minmax(0,1fr)`,
-        }}
+        ref={splitRef}
+        className={width ? "split sized" : "split"}
+        style={width ? ({ "--graph": width + "%" } as React.CSSProperties) : {}}
       >
-        <RunGraph
-          root={root}
-          run={run}
-          events={events}
-          selected={selected}
-          select={select}
-          focus={cursor ?? alert}
-          {...{ levels, rootName, jump, pass }}
-          onDrillIn={open}
-        />
+        <div className="canvas run-canvas">
+          <div className="row execution-heading">
+            <h3 className="copy" title="Alt + ↑ or ↓ to switch Steps">
+              Execution
+            </h3>
+            <small>
+              {view.complete} / {view.total} complete
+            </small>
+          </div>
+          <WorkflowPicture
+            picture={picture}
+            run={view}
+            selected={selected}
+            viewKey={"run-viewport-" + root.id}
+            onSelectCard={selectCard}
+            onSelectTag={select}
+          />
+        </div>
         <div
           role="separator"
           tabIndex={0}
@@ -300,57 +441,29 @@ function Scope({
             if (!event.currentTarget.hasPointerCapture(event.pointerId)) return;
             const bounds =
               event.currentTarget.parentElement!.getBoundingClientRect();
-            resize(
-              Math.min(
-                65,
-                Math.max(
-                  30,
-                  Math.round((100 * (event.clientX - bounds.x)) / bounds.width),
-                ),
-              ),
+            resize(() =>
+              Math.round((100 * (event.clientX - bounds.x)) / bounds.width),
             );
           }}
           onKeyDown={(event) => {
-            if (event.key === "ArrowRight") resize(Math.min(65, width + 2));
-            if (event.key === "ArrowLeft") resize(Math.max(30, width - 2));
+            if (event.key === "ArrowRight") resize((w) => w + 2);
+            if (event.key === "ArrowLeft") resize((w) => w - 2);
           }}
         />
         <div className="inspectors">
           {combined && lanes.length > 1 ? (
             <Reviews lanes={lanes} select={select} />
           ) : (
-            <Panel
-              root={root}
-              replay={replay}
-              trail={trail}
-              open={open}
-              split={!secondary ? () => split(step.id) : undefined}
-              compare={
+            panel(main, {
+              split: !secondary ? () => split(main.key) : undefined,
+              compare:
                 lanes.length > 1 &&
-                lanes.some((l) => l.start.stepId === step.id)
+                lanes.some((l) => l.start.stepId === main.id)
                   ? () => compare(true)
-                  : undefined
-              }
-              key={JSON.stringify([step.id, cursor?.seq, alert?.seq])}
-              focus={cursor ?? (alert?.stepId === step.id ? alert : undefined)}
-              run={run}
-              step={step}
-              events={events}
-            />
+                  : undefined,
+            })
           )}
-          {secondary && (
-            <Panel
-              root={root}
-              replay={replay}
-              trail={trail}
-              open={open}
-              key={"pin-" + secondary.id}
-              step={secondary}
-              events={events}
-              run={run}
-              close={() => split(null)}
-            />
-          )}
+          {secondary && panel(secondary, { close: () => split(null) })}
         </div>
       </div>
     </>
@@ -422,7 +535,7 @@ const Event = React.memo(function Event({
       )}
       {e.kind === "loopEvaluated" && (
         <p>
-          Iteration {e.iteration} · {redact(e.reason ?? "")}
+          Pass {e.iteration} · {redact(e.reason ?? "")}
           {e.remaining != null && ` · ${e.remaining} remaining`}
         </p>
       )}
@@ -486,51 +599,60 @@ const Event = React.memo(function Event({
 
 const tabs = ["Activity", "Data", "Changes", "Details"];
 
-function identity(def: RichDefinition | undefined, step: Step) {
-  const kind = stepKind(def, step);
-  switch (kind) {
-    case "agent": {
-      const agent = def?.agent ?? latest(step)?.session;
-      return !hidden(agent) && agent?.provider
-        ? "Agent · " + providerName(agent.provider)
-        : "Agent";
-    }
-    case "github":
-      return stepSummary(def && { ...def, metadata: undefined }, step);
-    case "loop":
-      return `Loop · ${step.iterations?.length ?? 0} / ${loopLimit(def, step)} passes`;
-    case "typescript":
-      return "TypeScript";
-    default:
-      return humanize(kind);
-  }
+// A Review Round inside a Parallel path keeps its own events apart from
+// another path's: ReviewRound matches by Step, Attempt and call path only.
+const reviewBranch = (event: Activity) =>
+  event.branchId ? JSON.stringify([event.branchId, event.branchStepId]) : "";
+
+interface PanelProps {
+  root: Run;
+  // The Run or Loop pass that holds the Step.
+  scope: Run;
+  place: Place;
+  step: Step;
+  def?: StepDef;
+  siblings: StepDef[];
+  title: string;
+  facts?: string;
+  events: Activity[];
+  // A reviewer card shows that reviewer's session and evidence.
+  reviewer?: number;
+  onReviewer?: (index?: number) => void;
+  // A Parallel path card opens its branch.
+  branch?: string;
+  // A Loop tag shows the passes and picks the one the cards draw.
+  loop?: LoopRun;
+  // The selected card's own state, as the picture draws it.
+  status?: string;
+  choosePass: (pass?: number) => void;
+  focus?: Activity;
+  replay: boolean;
+  split?: () => void;
+  close?: () => void;
+  compare?: () => void;
 }
 
 function Panel({
   root,
-  trail,
-  open,
+  scope,
+  step,
+  def,
+  siblings,
+  title,
+  facts,
+  events,
+  reviewer,
+  onReviewer,
+  branch: path,
+  loop,
+  status,
+  choosePass,
+  focus,
   replay,
   compare,
   split,
   close,
-  run,
-  step,
-  events,
-  focus,
-}: {
-  root: Run;
-  run: Run;
-  step: Step;
-  trail: string;
-  open: OpenGraph;
-  split?: () => void;
-  close?: () => void;
-  focus?: Activity;
-  replay: boolean;
-  compare?: () => void;
-  events: Activity[];
-}) {
+}: PanelProps) {
   const [chosenTab, show] = useState<string>();
   const [selected, choose] = useState<string | undefined>(
     focus?.stepId === step.id
@@ -549,12 +671,16 @@ function Panel({
         ?.querySelector('[data-seq="' + focus.seq + '"]')
         ?.scrollIntoView({ block: "nearest" });
   }, [focus?.seq]);
+  // An inline Loop's passes belong to its body cards. Its own events are
+  // the ones between passes.
+  const inline = !!def?.loop?.steps;
   const attempts = step.attempts.filter((a) => !restricted(a));
   const attempt =
     attempts.find((a) => attemptId(a) === selected) ?? attempts.at(-1);
   const stream = events.filter(
     (e) =>
       e.stepId === step.id &&
+      !(inline && e.callPath?.length) &&
       (e.attempt === (attempt?.number ?? 1) ||
         (!selected &&
           e.attempt > step.attempts.length &&
@@ -580,23 +706,27 @@ function Panel({
         reviewBranch(start) === reviewBranch(focus) &&
         JSON.stringify(start.callPath) === JSON.stringify(focus.callPath),
     );
+  const batch = step.parallel && !restricted(step.parallel) && step.parallel;
+  const legacy = !inline && !def?.parallel && !!step.iterations;
+  const preferred =
+    hasReviews && (reviewFocus || reviewer !== undefined)
+      ? "Reviews"
+      : batch
+        ? "Branches"
+        : "Activity";
   const tab =
-    chosenTab === "Reviews" && !hasReviews
+    (chosenTab === "Reviews" && !hasReviews) ||
+    (chosenTab === "Branches" && !batch)
       ? "Activity"
-      : (chosenTab ?? (hasReviews && reviewFocus ? "Reviews" : "Activity"));
-  const script = definition(run, step);
-  const hasIterations = !script?.parallel && !!step.iterations;
+      : (chosenTab ?? preferred);
   const panelTabs = [
     ...(hasReviews ? ["Reviews"] : []),
+    ...(batch ? ["Branches"] : []),
     ...tabs,
-    ...(hasIterations ? ["Iterations"] : []),
+    ...(legacy ? ["Iterations"] : []),
   ];
-  const title = stepTitle(script, step);
-  const pass = script?.parallel
-    ? undefined
-    : latestPass(step, run.snapshot?.children?.[step.id]);
-  const kind = stepKind(script, step);
-  const summary = metadataSummary(script);
+  const summary = (def?.metadata as { summary?: unknown } | undefined)?.summary;
+  const description = typeof summary === "string" ? summary : undefined;
   const changes = stream.filter(
     (e) =>
       !restricted(e) &&
@@ -609,6 +739,9 @@ function Panel({
     if (tab === "Activity" && following && timeline.current)
       timeline.current.scrollTop = timeline.current.scrollHeight;
   }, [id, following, stream.length, tab]);
+  const loopEvents = inline
+    ? stream.filter((e) => e.kind === "loopEvaluated")
+    : [];
   return (
     <aside>
       <div className="identity">
@@ -619,7 +752,13 @@ function Panel({
         )}
         <div className="row">
           <h1 className="copy">{title}</h1>
-          <Status value={attempt?.status ?? stateOf(run, step)} />
+          <Status
+            value={
+              loop?.paused
+                ? "paused"
+                : (status ?? attempt?.status ?? statusOf(scope, step))
+            }
+          />
           {split && (
             <button
               title="Pin this Step and inspect another"
@@ -640,30 +779,34 @@ function Panel({
           )}
         </div>
         <div className="row">
-          <span className={"kind-badge kind-" + kind}>
-            {identity(script, step)}
-          </span>
+          {facts && <span className="kind-badge">{facts}</span>}
           <code className="step-id">{redact(step.id)}</code>
           <small>Host · {redact(step.host)}</small>
         </div>
-        {summary && <p>{summary}</p>}
-        {pass && (
-          <button className="open-inner" onClick={() => open(step.id, pass)}>
-            Inspect inner steps →
-          </button>
+        {description && <p>{redact(description)}</p>}
+        {loop && (
+          <Passes
+            loop={loop}
+            events={loopEvents}
+            choose={choosePass}
+            replay={replay}
+          />
         )}
-        <div className="row">
-          {attempts.map((a) => (
-            <button
-              key={attemptId(a)}
-              className="btn"
-              aria-pressed={a === attempt}
-              onClick={() => choose(attemptId(a))}
-            >
-              {a.iteration && <>Iteration {a.iteration} · </>}Attempt {a.number}
-            </button>
-          ))}
-        </div>
+        {!inline && (
+          <div className="row">
+            {attempts.map((a) => (
+              <button
+                key={attemptId(a)}
+                className="btn"
+                aria-pressed={a === attempt}
+                onClick={() => choose(attemptId(a))}
+              >
+                {a.iteration && <>Iteration {a.iteration} · </>}Attempt{" "}
+                {a.number}
+              </button>
+            ))}
+          </div>
+        )}
         {attempt && (
           <p>
             Started <Time at={attempt.startedAt} />{" "}
@@ -688,7 +831,7 @@ function Panel({
         <Recovery value={attempt?.recovery} />
         {reason(attempt) ??
           (step.reason && redact(step.reason)) ??
-          (!attempt && skipReason(run, step, events, root))}
+          (!attempt && skipReason(scope, step, events, root, siblings))}
       </div>
       <div className="tabs row">
         {panelTabs.map((name) => (
@@ -720,7 +863,7 @@ function Panel({
         ref={timeline}
       >
         {stream.map((e) => (
-          <Event key={e.seq} event={e} path={trail + " › " + title} />
+          <Event key={e.seq} event={e} path={title} />
         ))}
         {!replay &&
           attempt?.session &&
@@ -728,7 +871,7 @@ function Panel({
           attempt.status === "running" && (
             <SessionControls
               key={attempt.session.turn}
-              id={run.id}
+              id={root.id}
               session={attempt.session}
             />
           )}
@@ -759,7 +902,9 @@ function Panel({
           <ReviewRound
             key={JSON.stringify([id, branch])}
             stream={stream.filter((e) => reviewBranch(e) === branch)}
-            run={run}
+            run={root}
+            reviewer={reviewer}
+            onReviewer={onReviewer}
             live={
               !replay &&
               attempt === attempts.at(-1) &&
@@ -768,16 +913,18 @@ function Panel({
           />
         </>
       )}
-      {tab !== "Activity" && tab !== "Reviews" && (
+      {tab === "Branches" && batch && (
+        <ParallelBranches batch={batch} status={root.status} open={path} />
+      )}
+      {tab !== "Activity" && tab !== "Reviews" && tab !== "Branches" && (
         <div key={tab} className="content">
           {tab === "Iterations" && (
             <Iterations
               step={step}
+              def={def}
               events={events.filter(
                 (e) => e.stepId === step.id && !restricted(e),
               )}
-              snapshot={run.snapshot}
-              onOpenGraph={open}
             />
           )}
           {tab === "Data" && (
@@ -793,7 +940,7 @@ function Panel({
               />
               <Field
                 label="Run inputs"
-                value={run.inputs ?? run.snapshot?.inputs}
+                value={root.inputs ?? root.snapshot?.inputs}
               />
               <Field label="Prompt" value={attempt?.prompt} />
               <Field
@@ -840,37 +987,35 @@ function Panel({
               <Field label="Host" value={step.host} />
               <Field
                 label="Workspace"
-                value={attempt?.workspace ?? run.workspace?.path}
+                value={attempt?.workspace ?? root.workspace?.path}
               />
               <Field
                 label="Branch"
-                value={attempt?.branch ?? run.workspace?.branch}
+                value={attempt?.branch ?? root.workspace?.branch}
               />
               <Field label="Execution profile" value={attempt?.profile} />
               {attempt?.resources && (
                 <Field label="Allowed resources" value={attempt.resources} />
               )}
-              {script?.command && (
-                <Field label="Command" value={script.command} />
-              )}
-              {script?.typescript && (
+              {def?.command && <Field label="Command" value={def.command} />}
+              {def?.typescript && (
                 <>
                   <Field
                     label="Input mapping"
                     value={
-                      hidden(script.typescript)
-                        ? script.typescript
-                        : script.typescript?.inputs
+                      hidden(def.typescript)
+                        ? def.typescript
+                        : def.typescript?.inputs
                     }
                   />
                   {/* The source frozen for this Run: inline, or a captured file. */}
-                  {script.scriptFile ? (
+                  {def.scriptFile ? (
                     <Field
-                      label={script.scriptFile}
-                      value={run.snapshot?.files?.[script.scriptFile]}
+                      label={def.scriptFile}
+                      value={root.snapshot?.files?.[def.scriptFile]}
                     />
                   ) : (
-                    <Field label="Script" value={script.script} />
+                    <Field label="Script" value={def.script} />
                   )}
                 </>
               )}

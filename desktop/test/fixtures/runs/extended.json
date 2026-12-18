@@ -1,0 +1,370 @@
+{
+ "run": {
+  "coordinator": "pop-os",
+  "finishedAt": null,
+  "id": 1,
+  "loopPause": {
+   "id": "1-loop-2",
+   "limit": 2,
+   "stepId": "inner"
+  },
+  "remainingEffects": null,
+  "seconds": 0,
+  "snapshot": {
+   "definition": {
+    "inputs": {
+     "properties": {
+      "n": {
+       "type": "integer"
+      }
+     },
+     "required": [
+      "n"
+     ],
+     "type": "object"
+    },
+    "name": "Looped",
+    "steps": [
+     {
+      "id": "outer",
+      "loop": {
+       "maxIterations": 5,
+       "steps": [
+        {
+         "id": "inner",
+         "loop": {
+          "maxIterations": 1,
+          "steps": [
+           {
+            "id": "tick",
+            "next": [
+             {
+              "to": "inner"
+             }
+            ],
+            "outputs": {
+             "properties": {},
+             "type": "object"
+            },
+            "result": {}
+           }
+          ]
+         }
+        }
+       ]
+      }
+     }
+    ],
+    "version": 1
+   },
+   "inputs": {
+    "n": 7
+   },
+   "source": {
+    "file": "looped.workflow.json",
+    "project": null
+   }
+  },
+  "startedAt": 1797566220634,
+  "status": "paused",
+  "steps": [
+   {
+    "attempts": [
+     {
+      "finishedAt": null,
+      "number": 1,
+      "output": null,
+      "startedAt": 1797566220634,
+      "status": "running"
+     }
+    ],
+    "host": "pop-os",
+    "id": "outer",
+    "iterations": [
+     {
+      "coordinator": "pop-os",
+      "finishedAt": null,
+      "id": 1,
+      "remainingEffects": null,
+      "startedAt": 1797566220634,
+      "status": "paused",
+      "steps": [
+       {
+        "attempts": [
+         {
+          "finishedAt": null,
+          "number": 1,
+          "output": null,
+          "startedAt": 1797566220634,
+          "status": "running"
+         }
+        ],
+        "host": "pop-os",
+        "id": "inner",
+        "iterations": [
+         {
+          "coordinator": "pop-os",
+          "finishedAt": 1797566220634,
+          "id": 1,
+          "remainingEffects": null,
+          "repeat": true,
+          "startedAt": 1797566220634,
+          "status": "succeeded",
+          "steps": [
+           {
+            "attempts": [
+             {
+              "finishedAt": 1797566220634,
+              "number": 1,
+              "output": null,
+              "outputs": {},
+              "startedAt": 1797566220634,
+              "status": "succeeded"
+             }
+            ],
+            "host": "pop-os",
+            "id": "tick"
+           }
+          ]
+         },
+         {
+          "coordinator": "pop-os",
+          "finishedAt": 1797566220641,
+          "id": 1,
+          "remainingEffects": null,
+          "repeat": true,
+          "startedAt": 1797566220641,
+          "status": "succeeded",
+          "steps": [
+           {
+            "attempts": [
+             {
+              "finishedAt": 1797566220641,
+              "number": 1,
+              "output": null,
+              "outputs": {},
+              "startedAt": 1797566220641,
+              "status": "succeeded"
+             }
+            ],
+            "host": "pop-os",
+            "id": "tick"
+           }
+          ]
+         }
+        ],
+        "limit": 2
+       }
+      ]
+     }
+    ]
+   }
+  ]
+ },
+ "events": [
+  {
+   "actor": "local user",
+   "at": 1797566220634,
+   "attempt": 1,
+   "kind": "started",
+   "runId": 1,
+   "seq": 1,
+   "stepId": "outer"
+  },
+  {
+   "at": 1797566220634,
+   "attempt": 1,
+   "callPath": [
+    {
+     "attempt": 1,
+     "file": "looped.workflow.json",
+     "iteration": 1,
+     "stepId": "inner"
+    },
+    {
+     "attempt": 1,
+     "file": "looped.workflow.json",
+     "iteration": 1,
+     "stepId": "tick"
+    }
+   ],
+   "kind": "stepSucceeded",
+   "runId": 1,
+   "seq": 2,
+   "stepId": "outer"
+  },
+  {
+   "at": 1797566220634,
+   "attempt": 1,
+   "callPath": [
+    {
+     "attempt": 1,
+     "file": "looped.workflow.json",
+     "iteration": 1,
+     "stepId": "inner"
+    },
+    {
+     "attempt": 1,
+     "file": "looped.workflow.json",
+     "iteration": 1,
+     "stepId": "tick"
+    }
+   ],
+   "conditions": [],
+   "kind": "routed",
+   "runId": 1,
+   "seq": 3,
+   "stepId": "outer",
+   "to": "inner"
+  },
+  {
+   "at": 1797566220634,
+   "attempt": 1,
+   "callPath": [
+    {
+     "attempt": 1,
+     "file": "looped.workflow.json",
+     "iteration": 1,
+     "stepId": "inner"
+    },
+    {
+     "attempt": 1,
+     "file": "looped.workflow.json",
+     "iteration": 1,
+     "stepId": "tick"
+    }
+   ],
+   "kind": "callSucceeded",
+   "runId": 1,
+   "seq": 4,
+   "stepId": "outer"
+  },
+  {
+   "at": 1797566220634,
+   "attempt": 1,
+   "callPath": [
+    {
+     "attempt": 1,
+     "file": "looped.workflow.json",
+     "iteration": 1,
+     "stepId": "inner"
+    }
+   ],
+   "iteration": 1,
+   "kind": "loopEvaluated",
+   "limit": 1,
+   "outcome": "pause",
+   "reason": "Loop limit reached. Extend or cancel",
+   "remaining": 0,
+   "runId": 1,
+   "seq": 5,
+   "stepId": "outer"
+  },
+  {
+   "actor": "local user",
+   "at": 1797566220641,
+   "attempt": 1,
+   "decision": "1-loop-1",
+   "kind": "loopExtended",
+   "limit": 2,
+   "loop": {
+    "id": "1-loop-1",
+    "limit": 1,
+    "stepId": "inner"
+   },
+   "reason": "verify",
+   "runId": 1,
+   "seq": 6,
+   "stepId": "outer"
+  },
+  {
+   "at": 1797566220641,
+   "attempt": 1,
+   "callPath": [
+    {
+     "attempt": 1,
+     "file": "looped.workflow.json",
+     "iteration": 1,
+     "stepId": "inner"
+    },
+    {
+     "attempt": 1,
+     "file": "looped.workflow.json",
+     "iteration": 2,
+     "stepId": "tick"
+    }
+   ],
+   "kind": "stepSucceeded",
+   "runId": 1,
+   "seq": 7,
+   "stepId": "outer"
+  },
+  {
+   "at": 1797566220641,
+   "attempt": 1,
+   "callPath": [
+    {
+     "attempt": 1,
+     "file": "looped.workflow.json",
+     "iteration": 1,
+     "stepId": "inner"
+    },
+    {
+     "attempt": 1,
+     "file": "looped.workflow.json",
+     "iteration": 2,
+     "stepId": "tick"
+    }
+   ],
+   "conditions": [],
+   "kind": "routed",
+   "runId": 1,
+   "seq": 8,
+   "stepId": "outer",
+   "to": "inner"
+  },
+  {
+   "at": 1797566220641,
+   "attempt": 1,
+   "callPath": [
+    {
+     "attempt": 1,
+     "file": "looped.workflow.json",
+     "iteration": 1,
+     "stepId": "inner"
+    },
+    {
+     "attempt": 1,
+     "file": "looped.workflow.json",
+     "iteration": 2,
+     "stepId": "tick"
+    }
+   ],
+   "kind": "callSucceeded",
+   "runId": 1,
+   "seq": 9,
+   "stepId": "outer"
+  },
+  {
+   "at": 1797566220641,
+   "attempt": 1,
+   "callPath": [
+    {
+     "attempt": 1,
+     "file": "looped.workflow.json",
+     "iteration": 1,
+     "stepId": "inner"
+    }
+   ],
+   "iteration": 2,
+   "kind": "loopEvaluated",
+   "limit": 2,
+   "outcome": "pause",
+   "reason": "Loop limit reached. Extend or cancel",
+   "remaining": 0,
+   "runId": 1,
+   "seq": 10,
+   "stepId": "outer"
+  }
+ ]
+}

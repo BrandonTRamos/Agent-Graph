@@ -9,6 +9,10 @@ export function restricted(value: Visibility) {
   return value.sensitive || value.visibility === "restricted";
 }
 
+// A value the service marked as restricted or sensitive.
+export const hidden = (value: unknown) =>
+  !!value && typeof value === "object" && !!restricted(value as Visibility);
+
 export function redact(value: string) {
   return value
     .replace(

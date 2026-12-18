@@ -1,0 +1,542 @@
+{
+ "run": {
+  "coordinator": "pop-os",
+  "finishedAt": null,
+  "id": 1,
+  "remainingEffects": null,
+  "seconds": 0,
+  "snapshot": {
+   "definition": {
+    "$schema": "../workflow.schema.json",
+    "description": "Illustrate dependencies with local timers and data only.",
+    "inputs": {
+     "properties": {
+      "issues": {
+       "default": [
+        {
+         "id": "api",
+         "ticket": 10
+        },
+        {
+         "dependsOn": [
+          {
+           "branchId": "api",
+           "milestone": "deploymentVerified"
+          }
+         ],
+         "id": "ui",
+         "ticket": 11
+        },
+        {
+         "id": "docs",
+         "ticket": 12
+        }
+       ],
+       "items": {
+        "properties": {
+         "dependsOn": {
+          "items": {
+           "properties": {
+            "branchId": {
+             "type": "string"
+            },
+            "milestone": {
+             "type": "string"
+            }
+           },
+           "required": [
+            "branchId",
+            "milestone"
+           ],
+           "type": "object"
+          },
+          "type": "array"
+         },
+         "id": {
+          "type": "string"
+         },
+         "ticket": {
+          "type": "integer"
+         }
+        },
+        "required": [
+         "id",
+         "ticket"
+        ],
+        "type": "object"
+       },
+       "type": "array"
+      }
+     },
+     "required": [
+      "issues"
+     ],
+     "type": "object"
+    },
+    "name": "Parallel delivery simulation",
+    "steps": [
+     {
+      "id": "delivery",
+      "name": "Deliver tickets",
+      "outputs": {
+       "properties": {
+        "results": {
+         "items": {
+          "properties": {
+           "id": {
+            "type": "string"
+           },
+           "outputs": {
+            "properties": {
+             "verifiedTicket": {
+              "type": "integer"
+             }
+            },
+            "required": [
+             "verifiedTicket"
+            ],
+            "type": "object"
+           }
+          },
+          "required": [
+           "id",
+           "outputs"
+          ],
+          "type": "object"
+         },
+         "type": "array"
+        }
+       },
+       "required": [
+        "results"
+       ],
+       "type": "object"
+      },
+      "parallel": {
+       "collection": "{{ inputs.issues }}",
+       "concurrency": 2,
+       "steps": [
+        {
+         "id": "implement",
+         "milestone": "implementationCompleted",
+         "name": "Implement ticket",
+         "outputs": {
+          "properties": {
+           "ticket": {
+            "type": "integer"
+           }
+          },
+          "required": [
+           "ticket"
+          ],
+          "type": "object"
+         },
+         "result": {
+          "ticket": "{{ item.ticket }}"
+         },
+         "waitSeconds": 2
+        },
+        {
+         "id": "merge",
+         "milestone": "pullRequestMerged",
+         "name": "Merge ticket",
+         "outputs": {
+          "properties": {},
+          "type": "object"
+         },
+         "result": {},
+         "waitSeconds": 2
+        },
+        {
+         "id": "verify",
+         "milestone": "deploymentVerified",
+         "name": "Verify deployment",
+         "outputs": {
+          "properties": {
+           "verifiedTicket": {
+            "type": "integer"
+           }
+          },
+          "required": [
+           "verifiedTicket"
+          ],
+          "type": "object"
+         },
+         "result": {
+          "verifiedTicket": "{{ path.implement.outputs.ticket }}"
+         },
+         "waitSeconds": 4
+        }
+       ]
+      }
+     }
+    ],
+    "version": 1
+   },
+   "inputs": {
+    "issues": [
+     {
+      "id": "api",
+      "ticket": 10
+     },
+     {
+      "dependsOn": [
+       {
+        "branchId": "api",
+        "milestone": "deploymentVerified"
+       }
+      ],
+      "id": "ui",
+      "ticket": 11
+     },
+     {
+      "id": "docs",
+      "ticket": 12
+     }
+    ]
+   },
+   "source": {
+    "file": "batch.workflow.json",
+    "project": null
+   }
+  },
+  "startedAt": 0,
+  "status": "running",
+  "steps": [
+   {
+    "attempts": [
+     {
+      "finishedAt": null,
+      "number": 1,
+      "output": null,
+      "startedAt": 0,
+      "status": "running"
+     }
+    ],
+    "host": "pop-os",
+    "id": "delivery",
+    "parallel": {
+     "branches": [
+      {
+       "current": 2,
+       "id": "api",
+       "milestones": [
+        "implementationCompleted",
+        "pullRequestMerged"
+       ],
+       "status": "running",
+       "steps": [
+        {
+         "attempts": [
+          {
+           "dueAt": 2000,
+           "finishedAt": 2000,
+           "number": 1,
+           "output": null,
+           "outputs": {
+            "ticket": 10
+           },
+           "startedAt": 0,
+           "status": "succeeded"
+          }
+         ],
+         "host": "pop-os",
+         "id": "implement"
+        },
+        {
+         "attempts": [
+          {
+           "dueAt": 4000,
+           "finishedAt": 4000,
+           "number": 1,
+           "output": null,
+           "outputs": {},
+           "startedAt": 2000,
+           "status": "succeeded"
+          }
+         ],
+         "host": "pop-os",
+         "id": "merge"
+        },
+        {
+         "attempts": [
+          {
+           "dueAt": 8000,
+           "finishedAt": null,
+           "number": 1,
+           "output": null,
+           "startedAt": 4000,
+           "status": "running"
+          }
+         ],
+         "host": "pop-os",
+         "id": "verify"
+        }
+       ],
+       "waitingFor": []
+      },
+      {
+       "current": 0,
+       "id": "ui",
+       "milestones": [],
+       "status": "blocked",
+       "steps": [
+        {
+         "attempts": [],
+         "host": "pop-os",
+         "id": "implement"
+        },
+        {
+         "attempts": [],
+         "host": "pop-os",
+         "id": "merge"
+        },
+        {
+         "attempts": [],
+         "host": "pop-os",
+         "id": "verify"
+        }
+       ],
+       "waitingFor": [
+        {
+         "branchId": "api",
+         "milestone": "deploymentVerified"
+        }
+       ]
+      },
+      {
+       "current": 2,
+       "id": "docs",
+       "milestones": [
+        "implementationCompleted",
+        "pullRequestMerged"
+       ],
+       "status": "running",
+       "steps": [
+        {
+         "attempts": [
+          {
+           "dueAt": 2000,
+           "finishedAt": 2000,
+           "number": 1,
+           "output": null,
+           "outputs": {
+            "ticket": 12
+           },
+           "startedAt": 0,
+           "status": "succeeded"
+          }
+         ],
+         "host": "pop-os",
+         "id": "implement"
+        },
+        {
+         "attempts": [
+          {
+           "dueAt": 4000,
+           "finishedAt": 4000,
+           "number": 1,
+           "output": null,
+           "outputs": {},
+           "startedAt": 2000,
+           "status": "succeeded"
+          }
+         ],
+         "host": "pop-os",
+         "id": "merge"
+        },
+        {
+         "attempts": [
+          {
+           "dueAt": 8000,
+           "finishedAt": null,
+           "number": 1,
+           "output": null,
+           "startedAt": 4000,
+           "status": "running"
+          }
+         ],
+         "host": "pop-os",
+         "id": "verify"
+        }
+       ],
+       "waitingFor": []
+      }
+     ],
+     "concurrency": 2,
+     "dispatch": false,
+     "failurePolicy": "continueIndependent"
+    }
+   }
+  ]
+ },
+ "events": [
+  {
+   "actor": "local user",
+   "at": 0,
+   "attempt": 1,
+   "kind": "started",
+   "runId": 1,
+   "seq": 1,
+   "stepId": "delivery"
+  },
+  {
+   "at": 0,
+   "attempt": 1,
+   "branchAttempt": 1,
+   "branchId": "api",
+   "branchStepId": "implement",
+   "kind": "branchStepStarted",
+   "runId": 1,
+   "seq": 2,
+   "stepId": "delivery"
+  },
+  {
+   "at": 0,
+   "attempt": 1,
+   "branchAttempt": 1,
+   "branchId": "docs",
+   "branchStepId": "implement",
+   "kind": "branchStepStarted",
+   "runId": 1,
+   "seq": 3,
+   "stepId": "delivery"
+  },
+  {
+   "at": 2000,
+   "attempt": 1,
+   "branchAttempt": 1,
+   "branchId": "api",
+   "branchStepId": "implement",
+   "kind": "branchStepSucceeded",
+   "runId": 1,
+   "seq": 4,
+   "stepId": "delivery"
+  },
+  {
+   "at": 2000,
+   "attempt": 1,
+   "branchAttempt": 1,
+   "branchId": "api",
+   "branchStepId": "implement",
+   "kind": "milestoneReached",
+   "milestone": "implementationCompleted",
+   "runId": 1,
+   "seq": 5,
+   "stepId": "delivery"
+  },
+  {
+   "at": 2000,
+   "attempt": 1,
+   "branchAttempt": 1,
+   "branchId": "docs",
+   "branchStepId": "implement",
+   "kind": "branchStepSucceeded",
+   "runId": 1,
+   "seq": 6,
+   "stepId": "delivery"
+  },
+  {
+   "at": 2000,
+   "attempt": 1,
+   "branchAttempt": 1,
+   "branchId": "docs",
+   "branchStepId": "implement",
+   "kind": "milestoneReached",
+   "milestone": "implementationCompleted",
+   "runId": 1,
+   "seq": 7,
+   "stepId": "delivery"
+  },
+  {
+   "at": 2000,
+   "attempt": 1,
+   "branchAttempt": 1,
+   "branchId": "api",
+   "branchStepId": "merge",
+   "kind": "branchStepStarted",
+   "runId": 1,
+   "seq": 8,
+   "stepId": "delivery"
+  },
+  {
+   "at": 2000,
+   "attempt": 1,
+   "branchAttempt": 1,
+   "branchId": "docs",
+   "branchStepId": "merge",
+   "kind": "branchStepStarted",
+   "runId": 1,
+   "seq": 9,
+   "stepId": "delivery"
+  },
+  {
+   "at": 4000,
+   "attempt": 1,
+   "branchAttempt": 1,
+   "branchId": "api",
+   "branchStepId": "merge",
+   "kind": "branchStepSucceeded",
+   "runId": 1,
+   "seq": 10,
+   "stepId": "delivery"
+  },
+  {
+   "at": 4000,
+   "attempt": 1,
+   "branchAttempt": 1,
+   "branchId": "api",
+   "branchStepId": "merge",
+   "kind": "milestoneReached",
+   "milestone": "pullRequestMerged",
+   "runId": 1,
+   "seq": 11,
+   "stepId": "delivery"
+  },
+  {
+   "at": 4000,
+   "attempt": 1,
+   "branchAttempt": 1,
+   "branchId": "docs",
+   "branchStepId": "merge",
+   "kind": "branchStepSucceeded",
+   "runId": 1,
+   "seq": 12,
+   "stepId": "delivery"
+  },
+  {
+   "at": 4000,
+   "attempt": 1,
+   "branchAttempt": 1,
+   "branchId": "docs",
+   "branchStepId": "merge",
+   "kind": "milestoneReached",
+   "milestone": "pullRequestMerged",
+   "runId": 1,
+   "seq": 13,
+   "stepId": "delivery"
+  },
+  {
+   "at": 4000,
+   "attempt": 1,
+   "branchAttempt": 1,
+   "branchId": "api",
+   "branchStepId": "verify",
+   "kind": "branchStepStarted",
+   "runId": 1,
+   "seq": 14,
+   "stepId": "delivery"
+  },
+  {
+   "at": 4000,
+   "attempt": 1,
+   "branchAttempt": 1,
+   "branchId": "docs",
+   "branchStepId": "verify",
+   "kind": "branchStepStarted",
+   "runId": 1,
+   "seq": 15,
+   "stepId": "delivery"
+  }
+ ]
+}

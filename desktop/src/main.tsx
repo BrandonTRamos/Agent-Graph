@@ -26,7 +26,8 @@ import {
 } from "./presentation";
 import { Dashboard, attentionEntries, type View } from "./Dashboard";
 import "./style.css";
-import { atEvent, Modes, Scrubber } from "./Replay";
+import { Modes, Scrubber } from "./Replay";
+import { atEvent } from "./replayState";
 import { restricted, visibleActivity } from "./evidence";
 import "./shell.css";
 import { Bottom, Tools, useLayout, Resize } from "./Layout";

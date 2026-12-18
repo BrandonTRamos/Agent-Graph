@@ -77,10 +77,20 @@
   stroke: var(--cv-violet);
   stroke-dasharray: 4 4;
 }
+/* Run state, as in docs/design/step-inspector.html: lines between
+   finished cards turn green, the line into a running card flows, and the
+   return a looped pass took brightens. */
+.cv-route.done {
+  stroke: #4c7a6d;
+}
 .cv-route.hot {
-  stroke: var(--cv-mint);
+  stroke: var(--cv-violet);
   stroke-dasharray: 5 4;
   animation: cv-flow 650ms linear infinite;
+}
+.cv-route.taken {
+  stroke: var(--cv-amber);
+  stroke-width: 2;
 }
 @keyframes cv-flow {
   to {
@@ -203,19 +213,6 @@
     0 3px 18px #0003;
   background: linear-gradient(115deg, #2e2841, #201e2c);
 }
-.cv-card[data-state="succeeded"] .cv-body {
-  border-color: #519b85;
-}
-.cv-card[data-state="running"] .cv-body {
-  border-color: var(--cv-mint);
-  box-shadow: 0 0 0 3px #68ddbb26;
-}
-.cv-card[data-state="failed"] .cv-body {
-  border-color: #ff897e;
-}
-.cv-card[data-state="skipped"] .cv-body {
-  opacity: 0.55;
-}
 .cv-stage .cv-card[data-role="start"] .cv-body {
   border-radius: 23px;
   padding: 5px 12px;
@@ -334,7 +331,7 @@
   padding: 2px;
   cursor: default;
 }
-.cv-stage .cv-tools button {
+.cv-tools button {
   display: grid;
   place-items: center;
   border-radius: 5px;
@@ -342,11 +339,11 @@
   min-width: 29px;
   color: var(--cv-sub);
 }
-.cv-stage .cv-tools button:hover:enabled {
+.cv-tools button:hover:enabled {
   color: white;
   background: #323440;
 }
-.cv-stage .cv-tools button:disabled {
+.cv-tools button:disabled {
   opacity: 0.4;
   cursor: default;
 }
@@ -361,7 +358,8 @@
   margin: 0 3px;
 }
 /* Edge buttons for a graph wider than the canvas. */
-.cv-stage .cv-more {
+.cv-stage .cv-more,
+.cv-bar .cv-more {
   position: absolute;
   top: 50%;
   display: grid;
@@ -376,7 +374,7 @@
   box-shadow: 0 3px 9px #0004;
   cursor: pointer;
 }
-.cv-stage .cv-more:hover:enabled {
+.cv-more:hover:enabled {
   background: #323440;
 }
 .cv-more.left {
@@ -397,7 +395,138 @@
   bottom: 13px;
   left: 13px;
 }
-.cv-stage .cv-zoom .cv-percent {
+/* A Run's tools sit in a strip along the bottom of the canvas, and the
+   graph is drawn above it, so no tool ever covers a card. */
+.cv-clip {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+}
+.cv-bar {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 43px;
+  box-sizing: border-box;
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 8px;
+}
+.cv-bar .cv-percent {
+  min-width: 44px;
+  font-variant-numeric: tabular-nums;
+}
+.cv-bar button {
+  font: inherit;
+  padding: 0;
+  margin: 0;
+  background: transparent;
+  border: 0;
+  cursor: pointer;
+}
+.cv-bar .cv-tools {
+  position: static;
+}
+.cv-bar .cv-more {
+  position: static;
+  width: 29px;
+  height: 29px;
+  transform: none;
+  border: 0;
+  border-radius: 5px;
+  box-shadow: none;
+  background: transparent;
+  color: var(--cv-sub);
+}
+.cv-bar .cv-more:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+.cv-zoom .cv-percent {
   padding: 0 6px;
   font-size: 11px;
+}
+
+/* Run state on cards, as in docs/design/step-inspector.html. */
+.cv-run {
+  --cv-ok: #60dbb2;
+  --cv-fail: #ff977e;
+}
+.cv-run .cv-port:not(.side) {
+  display: none;
+}
+.cv-mark {
+  flex: none;
+  color: var(--cv-sub);
+}
+.cv-mark[data-mark="succeeded"] {
+  color: var(--cv-ok);
+}
+.cv-mark[data-mark="running"] {
+  color: var(--cv-violet);
+}
+.cv-mark[data-mark="failed"] {
+  color: var(--cv-fail);
+}
+.cv-mark[data-mark="paused"],
+.cv-mark[data-mark="returned"] {
+  color: var(--cv-amber);
+}
+.cv-stage .cv-card:is([data-state="waiting"], [data-state="skipped"]) .cv-body {
+  border-style: dashed;
+  background: #191a20;
+  box-shadow: none;
+}
+.cv-card:is([data-state="waiting"], [data-state="skipped"]) .cv-copy b {
+  color: var(--cv-sub);
+}
+.cv-card[data-state="skipped"] .cv-body {
+  opacity: 0.6;
+}
+.cv-stage .cv-card[data-state="failed"] .cv-body {
+  border-color: #8e4c45;
+}
+.cv-stage .cv-card[data-state="running"] .cv-body {
+  border-color: #6f5fb3;
+}
+/* A reviewer tells its verdict in words, in its provider's colors. */
+.cv-card[data-role="reviewer"] {
+  --cv-tone: var(--cv-violet);
+  --cv-shade: #242037;
+  --cv-stroke: #836bcf;
+}
+.cv-card[data-role="reviewer"][data-icon="claude"] {
+  --cv-tone: #ffaf80;
+  --cv-shade: #30231f;
+  --cv-stroke: #aa6847;
+}
+.cv-stage .cv-card[data-role="reviewer"][data-state="running"] .cv-body {
+  border-color: var(--cv-stroke);
+  background: var(--cv-shade);
+}
+.cv-card[data-role="reviewer"][data-state="running"] .cv-copy small {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.cv-card[data-role="reviewer"][data-state="running"] .cv-copy small::before {
+  content: "";
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--cv-tone);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--cv-tone) 14%, transparent);
+}
+.cv-card[data-verdict="approve"] .cv-copy small {
+  color: var(--cv-ok);
+}
+.cv-card[data-role="reviewer"][data-verdict="requestChanges"] .cv-copy small {
+  color: var(--cv-fail);
+}
+.cv-stage .cv-tag[data-paused] {
+  border-color: var(--cv-amber);
+  background: #3a2a1e;
 }

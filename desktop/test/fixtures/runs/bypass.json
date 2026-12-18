@@ -1,0 +1,186 @@
+{
+ "run": {
+  "coordinator": "pop-os",
+  "finishedAt": null,
+  "id": 1,
+  "remainingEffects": null,
+  "seconds": 0,
+  "snapshot": {
+   "definition": {
+    "inputs": {
+     "properties": {
+      "n": {
+       "type": "integer"
+      }
+     },
+     "required": [
+      "n"
+     ],
+     "type": "object"
+    },
+    "name": "Looped",
+    "steps": [
+     {
+      "id": "start",
+      "next": [
+       {
+        "to": "end",
+        "when": {
+         "equals": 9,
+         "ref": "inputs.n"
+        }
+       },
+       {
+        "to": "mid"
+       }
+      ],
+      "outputs": {
+       "properties": {},
+       "type": "object"
+      },
+      "result": {}
+     },
+     {
+      "id": "mid",
+      "next": [
+       {
+        "to": "end"
+       }
+      ],
+      "outputs": {
+       "properties": {},
+       "type": "object"
+      },
+      "result": {}
+     },
+     {
+      "id": "end",
+      "outputs": {
+       "properties": {},
+       "type": "object"
+      },
+      "result": {},
+      "waitSeconds": 10
+     }
+    ],
+    "version": 1
+   },
+   "inputs": {
+    "n": 7
+   },
+   "source": {
+    "file": "looped.workflow.json",
+    "project": null
+   }
+  },
+  "startedAt": 1797566220480,
+  "status": "running",
+  "steps": [
+   {
+    "attempts": [
+     {
+      "finishedAt": 1797566220480,
+      "number": 1,
+      "output": null,
+      "outputs": {},
+      "startedAt": 1797566220480,
+      "status": "succeeded"
+     }
+    ],
+    "host": "pop-os",
+    "id": "start"
+   },
+   {
+    "attempts": [
+     {
+      "finishedAt": 1797566220480,
+      "number": 1,
+      "output": null,
+      "outputs": {},
+      "startedAt": 1797566220480,
+      "status": "succeeded"
+     }
+    ],
+    "host": "pop-os",
+    "id": "mid"
+   },
+   {
+    "attempts": [
+     {
+      "finishedAt": null,
+      "number": 1,
+      "output": null,
+      "startedAt": 1797566220480,
+      "status": "running"
+     }
+    ],
+    "host": "pop-os",
+    "id": "end"
+   }
+  ]
+ },
+ "events": [
+  {
+   "actor": "local user",
+   "at": 1797566220480,
+   "attempt": 1,
+   "kind": "started",
+   "runId": 1,
+   "seq": 1,
+   "stepId": "start"
+  },
+  {
+   "at": 1797566220480,
+   "attempt": 1,
+   "kind": "stepSucceeded",
+   "runId": 1,
+   "seq": 2,
+   "stepId": "start"
+  },
+  {
+   "at": 1797566220480,
+   "attempt": 1,
+   "conditions": [
+    {
+     "matched": false,
+     "rule": {
+      "equals": 9,
+      "ref": "inputs.n"
+     },
+     "value": 7
+    }
+   ],
+   "kind": "routed",
+   "runId": 1,
+   "seq": 3,
+   "stepId": "start",
+   "to": "mid"
+  },
+  {
+   "at": 1797566220480,
+   "attempt": 1,
+   "kind": "stepSucceeded",
+   "runId": 1,
+   "seq": 4,
+   "stepId": "mid"
+  },
+  {
+   "at": 1797566220480,
+   "attempt": 1,
+   "conditions": [],
+   "kind": "routed",
+   "runId": 1,
+   "seq": 5,
+   "stepId": "mid",
+   "to": "end"
+  },
+  {
+   "at": 1797566220480,
+   "attempt": 1,
+   "kind": "stepStarted",
+   "runId": 1,
+   "seq": 6,
+   "stepId": "end"
+  }
+ ]
+}

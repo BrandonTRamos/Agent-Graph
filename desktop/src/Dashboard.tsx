@@ -9,8 +9,6 @@ import {
 } from "lucide-react";
 import {
   reason,
-  stateOf,
-  latest,
   projectOf,
   workflowOf,
   title,
@@ -18,6 +16,7 @@ import {
   Time,
 } from "./presentation";
 import { restricted } from "./evidence";
+import { latest, statusOf as stateOf } from "./canvas/runState";
 import type { Run, Step } from "./service";
 
 export type View = "Dashboard" | "Workflows" | "Inbox" | "Runs" | "Projects";
@@ -104,9 +103,15 @@ function List({
           const active = run.steps.filter(
             (step) => stateOf(run, step) === "running",
           );
-          const completed = run.steps.filter((step) =>
-            ["succeeded", "skipped"].includes(stateOf(run, step)),
-          ).length;
+          // Steps a successful Run passed by count as done; a failed Run's
+          // unreached Steps do not.
+          const completed = run.steps.filter((step) => {
+            const state = stateOf(run, step);
+            return (
+              state === "succeeded" ||
+              (state === "skipped" && run.status === "succeeded")
+            );
+          }).length;
           const name = decision?.title ?? title(run);
           const Icon = decision ? ShieldCheck : run.seconds ? Timer : Layers;
           return (

@@ -286,13 +286,48 @@ footer,
   border-top: 1px solid var(--line);
   font-size: 11px;
 }
+/* The Run view: graph, divider, inspector. Wide, the columns follow
+   docs/design/step-inspector.html. Narrower, the graph keeps the width it
+   needs to read, and below the mockup's narrow breakpoint the inspector
+   stacks under the graph. */
 .split {
   display: grid;
   grid-template-rows: minmax(0, 1fr);
-  grid-template-columns: minmax(260px, 1fr) minmax(0, 56%);
+  grid-template-columns: minmax(390px, 1fr) 1px minmax(260px, 40%);
   background: var(--nav);
   min-height: 0;
   flex: 1;
+}
+@media (min-width: 920px) {
+  .split {
+    grid-template-columns: 1fr 1px minmax(460px, 46%);
+  }
+}
+@media (min-width: 651px) {
+  .split.sized {
+    grid-template-columns: clamp(250px, var(--graph), 100% - 310px) 1px minmax(
+        0,
+        1fr
+      );
+  }
+}
+@media (max-width: 650px) {
+  .split,
+  .split.sized {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr) minmax(0, 1fr);
+  }
+  .split > .divider {
+    display: none;
+  }
+  .split > .canvas {
+    border-right: 0;
+    border-bottom: 1px solid var(--line);
+  }
+  /* The inspector scrolls as one page rather than squeezing its header. */
+  .split .inspectors > aside {
+    min-height: max-content;
+  }
 }
 .canvas {
   background:
@@ -302,22 +337,6 @@ footer,
   padding: 17px 13px;
   display: flex;
   flex-direction: column;
-}
-.step {
-  position: relative;
-  width: 100%;
-  margin: auto;
-  min-height: 54px;
-  border: 1px solid #363842;
-  border-radius: 10px;
-  padding: 7px 10px;
-  background: #1d1f26;
-  box-shadow: 0 4px 10px #07081136;
-}
-.step[aria-current="true"] {
-  border-color: #aa90ff;
-  box-shadow: 0 0 0 3px #9884f626;
-  background: #242135;
 }
 .identity,
 .next,
@@ -485,10 +504,6 @@ header select {
     display: none;
   }
 }
-.step small {
-  display: block;
-  font-size: 11px;
-}
 .tabs {
   padding-block: 0;
   gap: 16px;
@@ -517,44 +532,6 @@ article {
   text-transform: none;
   letter-spacing: normal;
   font-size: 12px;
-}
-.canvas .react-flow {
-  background: transparent;
-  flex: 1;
-}
-.canvas .react-flow__handle {
-  opacity: 0;
-}
-.canvas .react-flow__node-step {
-  pointer-events: all !important;
-}
-.step small,
-.step b {
-  display: block;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.parallel .step {
-  display: block;
-  padding: 10px;
-}
-.parallel .symbol {
-  display: none;
-}
-.parallel .step b {
-  color: var(--violet);
-}
-.parallel:nth-child(odd) .step b {
-  color: var(--orange);
-}
-.parallel .step small {
-  margin: 3px 0;
-}
-.step:has(.waiting),
-.step:has(.skipped) {
-  border-style: dashed;
-  color: var(--sub);
 }
 .divider {
   cursor: col-resize;
@@ -630,7 +607,4 @@ header .workflow select {
   header > select {
     max-width: 115px;
   }
-}
-.canvas .react-flow__viewport {
-  will-change: transform;
 }
