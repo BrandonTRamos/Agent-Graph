@@ -673,6 +673,83 @@ async fn publish_fix_requires_matching_open_pull_before_touching_its_branch() {
     );
 }
 
+// A publish takes pull and previousHead together. 0 and "" open a PR, written
+// in the file or resolved from references, and a PR number with its last
+// published commit updates that PR. The file is checked by the same rule
+// the Step applies when it runs.
+#[tokio::test]
+async fn publish_takes_pull_and_previous_head_together() {
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
+    let calls = Arc::new(AtomicUsize::new(0));
+    let count = calls.clone();
+    let f = Fixture::new(move |_, _| {
+        count.fetch_add(1, Ordering::SeqCst);
+        Some((403, json!({})))
+    })
+    .await;
+    let source = json!({"file":"github.workflow.json","project":f.repo.path()});
+    let check = |pull: Option<Value>, previous: Option<Value>| {
+        let mut publish = pull_step("publish", pull, previous);
+        publish["github"]["title"] = json!("Fix");
+        json!({"op":"validateWorkflow","source":source,"definition":{"version":1,"name":"Delivery",
+            "inputs":{"type":"object","properties":{}},"steps":[publish]}})
+    };
+    for (pull, previous, valid) in [
+        (Some(json!(0)), Some(json!("")), true),
+        (None, None, true),
+        (Some(json!(7)), Some(json!(MERGED)), true),
+        (Some(json!(7)), None, false),
+        (None, Some(json!(MERGED)), false),
+        (Some(json!(0)), Some(json!(MERGED)), false),
+        (Some(json!(7)), Some(json!("")), false),
+        (Some(json!(-1)), Some(json!("")), false),
+    ] {
+        let reply = request(&f.state, check(pull.clone(), previous.clone())).await;
+        assert_eq!(
+            reply["error"].is_null(),
+            valid,
+            "{pull:?} {previous:?}: {reply}"
+        );
+    }
+    // References that resolve to a PR number without its last commit stop the
+    // Step before it touches GitHub.
+    let record = json!({"type":"object","properties":{"pull":{"type":"integer"},
+        "head":{"type":"string"}},"required":["pull","head"]});
+    let carried =
+        json!({"id":"pr","result":{"pull":7,"head":""},"outputs":record,"next":[{"to":"deliver"}]});
+    let mut publish = pull_step(
+        "publish",
+        Some(json!("{{ steps.pr.outputs.pull }}")),
+        Some(json!("{{ steps.pr.outputs.head }}")),
+    );
+    publish["github"]["title"] = json!("Fix");
+    f.start(vec![carried, publish]).await;
+    let run = f.done().await;
+    assert_eq!(run["status"], "failed", "{run}");
+    let error = run["steps"][1]["attempts"][0]["error"].as_str().unwrap();
+    assert!(
+        error.contains("Expected full lowercase Git SHA for previousHead"),
+        "{error}"
+    );
+    assert_eq!(calls.load(Ordering::SeqCst), 0);
+}
+fn pull_step(action: &str, number: Option<Value>, previous: Option<Value>) -> Value {
+    let mut step = pull(action);
+    let github = step["github"].as_object_mut().unwrap();
+    github.remove("pull");
+    github.remove("previousHead");
+    if let Some(number) = number {
+        github.insert("pull".into(), number);
+    }
+    if let Some(head) = previous {
+        github.insert("previousHead".into(), head);
+    }
+    step
+}
+
 #[tokio::test]
 async fn github_read_pauses_for_sign_in_then_observes_server_reset() {
     let mut login = false;

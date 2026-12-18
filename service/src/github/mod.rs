@@ -130,12 +130,13 @@ pub(crate) fn gate(args: &Value, approval: &str) -> Option<String> {
     let head = args["head"].as_str().filter(|v| sha(v))?;
     let pull = args["pull"]
         .as_u64()
-        .filter(|n| *n > 0)
         .map(|n| format!("#{n}"))
         .unwrap_or_default();
     Some(format!("{repo}{pull} · {head} · {approval}"))
 }
 
+// The file is checked with references unresolved; a Step checks its resolved
+// inputs again with the same rules before it runs.
 pub fn validate(
     args: &Value,
     profile: &Value,
@@ -168,7 +169,18 @@ pub fn validate(
     for field in required {
         ensure!(args.get(field).is_some(), "Missing {field}")
     }
+    // publish takes pull and previousHead together: 0 and "" open a PR, and a
+    // PR number with its last published commit moves that PR forward.
+    if action == Publish {
+        ensure!(
+            args.get("pull").is_some() == args.get("previousHead").is_some(),
+            "Supply pull and previousHead together: a PR number and its last published commit to update it, or 0 and \"\" to open one"
+        );
+    }
     for (field, value) in args.as_object().context("Expected GitHub settings")? {
+        if opens_pull(args) && matches!(field.as_str(), "pull" | "previousHead") {
+            continue;
+        }
         if field == "waitForReview" {
             ensure!(action == InspectPull, "waitForReview requires inspectPull");
             continue;
@@ -419,23 +431,20 @@ pub fn execute(ws: &Workspace, args: &Value, profile: &Value, journal: Journal) 
     result
 }
 
-// A publish with pull 0 and an empty previousHead has no PR yet: it opens one.
-// One Step can then open the PR in the first pass and update it in later ones.
-fn first_publish(args: &Value) -> Option<Value> {
-    if args["action"] != "publish" || args["pull"] != 0 || args["previousHead"] != "" {
-        return None;
-    }
-    let mut args = args.clone();
-    let fields = args.as_object_mut()?;
-    fields.remove("pull");
-    fields.remove("previousHead");
-    Some(args)
+fn opens_pull(args: &Value) -> bool {
+    args["action"] == "publish" && args["pull"] == 0 && args["previousHead"] == ""
 }
 
 fn execute_inner(ws: &Workspace, args: &Value, profile: &Value, journal: Journal) -> Result<Value> {
-    let opening = first_publish(args);
-    let args = opening.as_ref().unwrap_or(args);
     validate(args, profile, |_, _| bail!("Invalid resolved GitHub input"))?;
+    // Publication opens a PR when it is given neither pull nor previousHead.
+    let mut args = args.clone();
+    if opens_pull(&args) {
+        let fields = args.as_object_mut().context("Expected GitHub settings")?;
+        fields.remove("pull");
+        fields.remove("previousHead");
+    }
+    let args = &args;
     let gh = Github::open(&ws.source, args, profile)?;
     let repo = &gh.grant.repository;
     let url = format!("https://github.com/{repo}");

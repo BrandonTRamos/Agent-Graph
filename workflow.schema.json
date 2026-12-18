@@ -197,7 +197,7 @@
         "repository": {"type":"string","pattern":"^([A-Za-z0-9_-]+/[A-Za-z0-9_-][A-Za-z0-9_.-]*|[{][{].+[}][}])$"},
         "waitForReview":{"type":"boolean"},
         "action": {"enum":["readiness","readIssue","createIssue","updateIssue","inspectPull","prepareRelease","verifyRelease","verifyDeployment","merge","publish","updatePull","requestReviews"]},
-        "issue": {"type":["integer","string"]}, "pull": {"type":["integer","string"]},
+        "issue": {"type":["integer","string"],"minimum":1}, "pull": {"type":["integer","string"],"minimum":0},
         "head":{"type":"string"}, "base":{"type":"string"}, "reviewedHead":{"type":"string"},
         "timeoutSeconds":{"type":"integer","minimum":1,"maximum":3600},
         "reviewers":{"type":"array","items":{"type":"string","pattern":"^[A-Za-z0-9-]+$"},"minItems":1,"maxItems":15,"uniqueItems":true},
