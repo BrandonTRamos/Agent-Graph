@@ -59,6 +59,15 @@ async fn gated_correction_survives_crash_and_preserves_completed_attempts() {
         gated["authorization"]["pending"]["id"],
         run["authorization"]["pending"]["id"]
     );
+    // A client reconnecting with the first decision cannot release the retry.
+    let stale = request(
+        &state,
+        json!({"op":"decide","id":run["id"],
+        "decision":run["authorization"]["pending"]["id"],"approve":true,"reason":"Old gate"}),
+    )
+    .await;
+    assert!(stale["error"].is_string(), "{stale}");
+    assert_eq!(frame(&state).await["runs"][0], *gated);
     let done = approve(&state, gated).await;
     assert_eq!(done["status"], "succeeded", "{done}");
     assert_eq!(done["snapshot"], run["snapshot"]);
