@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { chmodSync, cpSync, existsSync, readFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, mkdirSync, readFileSync, symlinkSync } from "node:fs";
 import { resolve } from "node:path";
 import test from "node:test";
 
@@ -79,6 +79,20 @@ PATH="\${PATH#*:}" exec cargo "$@"
       assert.match(result.output, /SETUP Clippy/);
       assert.doesNotMatch(result.report, /PASS Clippy|synthetic_private_value/);
     }
+  });
+
+  test("Clippy reports violations through a symlinked Cargo target", (t) => {
+    const { path, run, write } = project(t);
+    mkdirSync(path("target"));
+    symlinkSync(path("target"), path("linked"));
+    const env = { CARGO_TARGET_DIR: path("linked/cache") };
+    write("local-api/src/lib.rs", "pub fn check(ok: bool) {\n    assert_eq!(ok, true);\n}\n");
+    const result = run(env);
+    assert.equal(result.status, 101, result.output);
+    assert.match(result.report, /FAIL Clippy/);
+    assert.match(result.output, /local-api\/src\/lib.rs:2:5 clippy::bool_assert_comparison/);
+    write("local-api/src/lib.rs", "pub fn check(ok: bool) {\n    assert!(ok);\n}\n");
+    assert.equal(run(env).status, 0);
   });
 
   test("Rust syntax errors return a source location without exposing code", (t) => {

@@ -1,5 +1,5 @@
 import { execFileSync, spawnSync } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { constants } from "node:os";
 import { dirname, join, relative, resolve } from "node:path";
 
@@ -98,8 +98,9 @@ export function clippy() {
   }
   // Tauri writes gen/schemas and embeds dist. Give it a private source tree
   // and empty assets. The separate desktop build still bundles the real UI.
-  const target = resolve(process.env.CARGO_TARGET_DIR || "target/quality");
-  mkdirSync(target, { recursive: true });
+  const cache = resolve(process.env.CARGO_TARGET_DIR || "target/quality");
+  mkdirSync(cache, { recursive: true });
+  const target = realpathSync(cache);
   const cwd = mkdtempSync(join(target, "sources-"));
   try {
     for (const file of sources([
