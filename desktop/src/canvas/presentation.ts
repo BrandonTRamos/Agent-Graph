@@ -134,8 +134,13 @@ export function textWidth(text: string, size: number, bold = false) {
 }
 
 // The text column of a card: padding, icon, gap and border around it, and
-// room for the Run status mark, so Edit and Run draw the same widths.
-const CARD_CHROME = 12 * 2 + 31 + 10 + 2 + STATUS_CHROME;
+// room for the Run status mark, so Edit and Run draw the same widths. A
+// reviewer card tells its state in words, so it keeps no room for a mark.
+const CARD_CHROME = 12 * 2 + 31 + 10 + 2;
+const chrome = (card: Pick<Card, "approval" | "role">) =>
+  CARD_CHROME +
+  (card.role === "reviewer" ? 0 : STATUS_CHROME) +
+  (card.approval ? APPROVAL_CHROME : 0);
 const APPROVAL_CHROME = 22;
 export const TITLE_SIZE = 13;
 export const SUBTITLE_SIZE = 11;
@@ -144,7 +149,7 @@ const LABEL_SIZE = 10.5;
 
 export function textSpace(card: Pick<Card, "width" | "approval" | "role">) {
   if (card.role === "start") return card.width - 24 - 16 - 7 - 2;
-  return card.width - CARD_CHROME - (card.approval ? APPROVAL_CHROME : 0);
+  return card.width - chrome(card);
 }
 
 // A Loop tag: its icon, padding and border around the text.
@@ -158,9 +163,7 @@ function neededWidth(card: Card) {
     textWidth(card.subtitle, SUBTITLE_SIZE),
   );
   if (card.role === "start") return Math.ceil(text + 24 + 16 + 7 + 2);
-  return Math.ceil(
-    text + CARD_CHROME + (card.approval ? APPROVAL_CHROME : 0) + 4,
-  );
+  return Math.ceil(text + chrome(card) + 4);
 }
 
 // ---------------------------------------------------------------------------
