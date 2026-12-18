@@ -129,6 +129,38 @@ async fn inline_script_is_frozen_in_the_snapshot_and_edits_need_approval() {
     )
     .await;
     assert!(reply["error"].is_string(), "{reply}");
+    // A Step does one kind of work. A script beside other work is refused,
+    // never run as one and shown as the other.
+    let pull = json!({"action":"inspectPull","repository":"o/r","pull":1,"base":"b","branch":"c","target":"main","head":"h"});
+    let reviewers = json!([{"id":"a","area":"x","provider":"codex","model":"m","effort":"high"},
+        {"id":"b","area":"y","provider":"codex","model":"m","effort":"high"}]);
+    for (field, value) in [
+        ("command", json!({"argv":["true"]})),
+        ("github", pull),
+        ("result", json!({"n":1})),
+        (
+            "parallel",
+            json!({"concurrency":1,"branches":[{"id":"a","steps":[{"id":"b","result":{},"outputs":{"type":"object"}}]}]}),
+        ),
+        (
+            "review",
+            json!({"repository":"o/r","base":"b","head":"h","strategy":"specialized","reviewers":reviewers}),
+        ),
+        (
+            "agent",
+            json!({"provider":"codex","model":"m","effort":"high"}),
+        ),
+    ] {
+        let mut mixed = def.clone();
+        mixed["steps"][0][field] = value;
+        let reply = request(
+            &state,
+            json!({"op":"validateWorkflow","source":source(),"definition":mixed}),
+        )
+        .await;
+        let error = reply["error"].as_str().unwrap_or_default();
+        assert!(error.contains("one kind of work"), "{field} {reply}");
+    }
     save(&state, def.clone()).await;
     let run = start(&state).await;
     assert_eq!(run["snapshot"]["definition"]["steps"][0]["script"], doubled);

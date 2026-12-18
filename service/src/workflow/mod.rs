@@ -258,25 +258,29 @@ pub(crate) enum StepKind {
     Loop,
     Parallel,
 }
+// A Step does exactly one kind of work, named by one of these fields. The
+// schema states the same rule. A Wait is a result with waitSeconds.
+const KINDS: [(&str, StepKind); 8] = [
+    ("review", StepKind::Review),
+    ("agent", StepKind::Agent),
+    ("command", StepKind::Command),
+    ("github", StepKind::Github),
+    ("typescript", StepKind::Script),
+    ("loop", StepKind::Loop),
+    ("parallel", StepKind::Parallel),
+    ("result", StepKind::Data),
+];
 impl StepKind {
     pub(crate) fn of(def: &Value) -> Self {
-        for (field, kind) in [
-            ("review", Self::Review),
-            ("agent", Self::Agent),
-            ("command", Self::Command),
-            ("github", Self::Github),
-            ("typescript", Self::Script),
-            ("loop", Self::Loop),
-            // Runs stored before Workflows stopped calling other Workflows.
-            ("subworkflow", Self::Loop),
-            ("parallel", Self::Parallel),
-            ("waitSeconds", Self::Wait),
-        ] {
-            if def.get(field).is_some() {
-                return kind;
-            }
+        // Runs stored before Workflows stopped calling other Workflows.
+        if def.get("subworkflow").is_some() {
+            return Self::Loop;
         }
-        Self::Data
+        match KINDS.iter().find(|(field, _)| def.get(*field).is_some()) {
+            Some((_, kind)) if *kind != Self::Data => *kind,
+            _ if def.get("waitSeconds").is_some() => Self::Wait,
+            _ => Self::Data,
+        }
     }
     pub(crate) fn executable(self) -> bool {
         matches!(
@@ -363,6 +367,16 @@ fn check_shape(steps: &Value) -> Result<()> {
     }
     for step in all_steps(steps) {
         let id = step["id"].as_str().unwrap_or("?");
+        let kinds: Vec<_> = KINDS
+            .iter()
+            .map(|(field, _)| *field)
+            .filter(|field| step.get(field).is_some())
+            .collect();
+        ensure!(
+            kinds.len() <= 1,
+            "Step {id}: a Step does one kind of work. Keep one of {}.",
+            kinds.join(", ")
+        );
         ensure!(
             step["loop"].get("until").is_none(),
             "Step {id}.loop: a Loop has no until. Put its Steps in loop.steps and route back to {id} to request another pass."
@@ -728,5 +742,33 @@ mod tests {
         ] {
             assert!(!validator.is_valid(&workflow(extra.clone())), "{extra}");
         }
+    }
+
+    // The schema alone gives a Step exactly one kind of work, as the service does.
+    #[test]
+    fn the_schema_admits_one_kind_of_work_per_step() {
+        let validator = jsonschema::validator_for(&super::schema()).unwrap();
+        let record = json!({"type":"object","properties":{}});
+        let script = json!({"id":"s","profile":"readOnly","script":"export default () => ({})",
+            "typescript":{"inputSchema":record,"inputs":{}},"outputs":record});
+        let workflow = |step: &serde_json::Value| json!({"name":"Mixed","version":1,"inputs":record,"steps":[step]});
+        assert!(validator.is_valid(&workflow(&script)));
+        for (field, value) in [
+            ("command", json!({"argv":["true"]})),
+            ("github", json!({"action":"readiness","repository":"o/r"})),
+            ("result", json!({})),
+            (
+                "agent",
+                json!({"provider":"codex","model":"m","effort":"low"}),
+            ),
+        ] {
+            let mut mixed = script.clone();
+            mixed[field] = value;
+            assert!(!validator.is_valid(&workflow(&mixed)), "{field}");
+        }
+        let mut wait = json!({"id":"w","waitSeconds":5,"result":{},"outputs":record});
+        assert!(validator.is_valid(&workflow(&wait)));
+        wait.as_object_mut().unwrap().remove("result");
+        assert!(!validator.is_valid(&workflow(&wait)));
     }
 }

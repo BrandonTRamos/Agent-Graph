@@ -254,59 +254,41 @@
     "step": {
       "type": "object",
       "required": ["id"],
+      "$comment": "A Step does exactly one kind of work, named by one of these fields. A Wait is a result with waitSeconds.",
       "oneOf": [
-        { "required": ["loop"] },
-        { "required": ["review", "profile"], "properties": { "profile": { "const": "readOnly" } } },
-        { "required": ["agent", "profile"], "anyOf": [{"required":["prompt"]},{"required":["promptFile"]}],
-          "properties":{"profile":{"enum":["readOnly","developer"]}} },
-        { "required": ["typescript", "profile"], "if": { "properties": { "profile": { "const": "deployment" } } },
-          "then": { "properties": { "typescript": { "required": ["target"] } } },
-          "else": { "properties": { "profile": { "const": "readOnly" }, "typescript": { "not": { "required": ["target"] } } } },
-          "not": { "anyOf": [
-            { "required": ["result"] }, { "required": ["parallel"] },
-            { "required": ["waitSeconds"] }, { "required": ["command"] }, { "required": ["github"] }, { "required": ["prompt"] }, { "required": ["promptFile"] }
-          ] }
-        },
-        { "required": ["result"], "not": { "anyOf": [{ "required": ["typescript"] }, { "required": ["command"] }, { "required": ["github"] }, { "required": ["parallel"] }] } },
-        { "required": ["github", "profile"], "not": { "anyOf": [
-          { "required": ["command"] }, { "required": ["result"] }, { "required": ["parallel"] },
-          { "required": ["waitSeconds"] }, { "required": ["prompt"] }, { "required": ["promptFile"] }, { "required": ["scriptFile"] }
-        ] } },
-        { "required": ["command", "profile"], "not": { "anyOf": [
-          { "required": ["github"] }, { "required": ["result"] }, { "required": ["parallel"] },
-          { "required": ["waitSeconds"] }, { "required": ["prompt"] }, { "required": ["promptFile"] }, { "required": ["scriptFile"] }
-        ] } },
-        { "required": ["parallel"], "not": { "anyOf": [
-          { "required": ["result"] }, { "required": ["command"] }, { "required": ["github"] }, { "required": ["waitSeconds"] }, { "required": ["prompt"] },
-          { "required": ["promptFile"] }, { "required": ["scriptFile"] }
-        ] } }
+        { "required": ["loop"] }, { "required": ["review"] }, { "required": ["agent"] }, { "required": ["typescript"] },
+        { "required": ["github"] }, { "required": ["command"] }, { "required": ["parallel"] }, { "required": ["result"] }
       ],
+      "dependentRequired": {
+        "review": ["profile"], "agent": ["profile"], "typescript": ["profile"], "github": ["profile"], "command": ["profile"],
+        "script": ["typescript"], "scriptFile": ["typescript"], "waitSeconds": ["result"]
+      },
+      "not": { "required": ["prompt", "promptFile"] },
       "allOf": [{
         "if": { "required": ["loop"] },
         "then": { "propertyNames": { "enum": ["id", "name", "position", "metadata", "approval", "loop", "next"] } },
         "else": { "required": ["outputs"] }
       }, {
-        "if": { "required": ["script"] },
-        "then": { "required": ["typescript"] }
+        "if": { "anyOf": [{ "required": ["prompt"] }, { "required": ["promptFile"] }] },
+        "then": { "anyOf": [{ "required": ["agent"] }, { "required": ["result"] }] }
       }, {
-        "if": { "required": ["typescript"] },
-        "then": { "oneOf": [{ "required": ["script"] }, { "required": ["scriptFile"] }] }
+        "if": { "required": ["agent"] },
+        "then": {
+          "anyOf": [{ "required": ["prompt"] }, { "required": ["promptFile"] }],
+          "properties": { "profile": { "enum": ["readOnly", "developer"] } }
+        }
       }, {
         "if": { "required": ["review"] },
+        "then": { "properties": { "profile": { "const": "readOnly" } } }
+      }, {
+        "if": { "required": ["typescript"] },
         "then": {
-          "required": ["profile"],
-          "properties": { "profile": { "const": "readOnly" } },
-          "not": { "anyOf": [
-            {"required":["agent"]}, {"required":["command"]}, {"required":["github"]}, {"required":["typescript"]},
-            {"required":["parallel"]}, {"required":["result"]}, {"required":["waitSeconds"]},
-            {"required":["prompt"]}, {"required":["promptFile"]}, {"required":["scriptFile"]}
-          ] }
+          "oneOf": [{ "required": ["script"] }, { "required": ["scriptFile"] }],
+          "if": { "properties": { "profile": { "const": "deployment" } } },
+          "then": { "properties": { "typescript": { "required": ["target"] } } },
+          "else": { "properties": { "profile": { "const": "readOnly" }, "typescript": { "not": { "required": ["target"] } } } }
         }
       }],
-      "dependentRequired": { "typescript": ["profile"] },
-      "not": { "required": ["prompt", "promptFile"] },
-      "if": { "required": ["agent"] },
-      "then": { "not": { "anyOf": [{"required":["result"]},{"required":["command"]},{"required":["parallel"]},{"required":["scriptFile"]},{"required":["typescript"]},{"required":["github"]},{"required":["waitSeconds"]}] } },
       "additionalProperties": false,
       "properties": {
         "id": { "$ref": "#/$defs/id" },
