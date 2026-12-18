@@ -37,7 +37,7 @@ const commit = (dir, name) => {
 const work = {
   quality: "scripts/quality-offline",
   build: "npm --prefix desktop run bundle",
-  test: "node --test scripts/delivery.test.mjs",
+  test: "node --test scripts/delivery.test.mjs desktop/test/*.test.ts",
 };
 const guard = (id, dir, env, replacement = ":") => {
   const script = step(id).command.argv[2];
@@ -205,20 +205,21 @@ test("a later pass updates the same PR, even after a pass that stopped locally",
   assert.equal(loop.loop.steps[0].id, "pr");
   const head = "b".repeat(40);
   const first = { published: 0, publishedHead: "", kept: 0, keptHead: "" };
-  assert.deepEqual(pr(first), { pull: 0, head: "" });
+  assert.deepEqual(pr(first), { pull: 0, head: "", feedback: "" });
   const afterPublish = pr({ ...first, published: 7, publishedHead: head });
-  assert.deepEqual(afterPublish, { pull: 7, head });
+  assert.deepEqual(afterPublish, { pull: 7, head, feedback: "" });
   // The next pass failed its tests and never published.
   const afterLocalFailure = pr({
     ...first,
     kept: afterPublish.pull,
     keptHead: afterPublish.head,
   });
-  assert.deepEqual(afterLocalFailure, { pull: 7, head });
+  assert.deepEqual(afterLocalFailure, { pull: 7, head, feedback: "" });
   const later = "c".repeat(40);
   assert.deepEqual(pr({ published: 7, publishedHead: later, kept: 7, keptHead: head }), {
     pull: 7,
     head: later,
+    feedback: "",
   });
 });
 
@@ -253,7 +254,8 @@ test("offline quality gates the desktop bundle and both independent reviews", ()
   assert.equal(quality.command.environment.CARGO_TARGET_DIR, "/workspace/target/quality");
   assert.equal(quality.command.environment.AG_HEAD, "{{ steps.implement.outputs.head }}");
   assert.match(quality.command.argv[2], /scripts\/quality-offline/);
-  assert.match(step("implement").prompt, /loop.previous.quality.outputs.stdout/);
+  assert.equal(step("pr").typescript.inputs.qualityOut, '{{ loop.previous.quality.outputs.stdout ?? "" }}');
+  assert.equal(quality.command.environment.AGENT_GRAPH_QUALITY_BATCH, "1");
   assert.deepEqual(quality.next, [
     { to: "deliver", when: { ref: "steps.quality.outputs.exitCode", equals: 42 },
       metadata: { label: "Quality finding" } },
@@ -293,6 +295,10 @@ test("only complete evidence for the clean candidate can pass or request repair"
       });
     }
     assert.equal(verify(failed, 1).status, 42);
+    const batch = failed.replace("1 finding,", "8 findings,").replace(finding, Array(6).fill(finding).join("\n"));
+    assert.equal(verify(batch, 1).status, 42);
+    assert.equal(verify(batch.replace(finding + "\n", ""), 1).status, 78);
+    assert.equal(verify(batch.replace(finding, "no remedy"), 1).status, 78);
     assert.equal(verify(passed, 0).status, 0);
     for (const [report, code] of [
       [passed.replace(head, start), 0], [passed.replace("21 targets", "0 targets"), 0],
@@ -309,4 +315,33 @@ test("only complete evidence for the clean candidate can pass or request repair"
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("repairs receive only the failed Command and a bounded diagnostic excerpt", () => {
+  const success = {
+    published: 7, publishedHead: base, kept: 0, keptHead: "",
+    qualityCode: 0, qualityOut: "quality passed",
+    buildCode: 0, buildOut: "bundle succeeded", buildErr: "nonblocking warning",
+    testCode: 0, testOut: "ok\n".repeat(5000),
+  };
+  assert.equal(pr(success).feedback, "");
+  const quality = pr({ ...success, qualityCode: 42, qualityOut: "FAIL ESLint\nfix both files" });
+  assert.match(quality.feedback, /FAIL ESLint\nfix both files/);
+  assert.doesNotMatch(quality.feedback, /bundle succeeded|nonblocking warning/);
+  const build = pr({ ...success, buildCode: 1, buildErr: "broken import" });
+  assert.match(build.feedback, /broken import/);
+  assert.doesNotMatch(build.feedback, /quality passed/);
+  const { feedback } = pr({
+    ...success, testCode: 1,
+    testOut: success.testOut + "not ok 88 - return rail\nExpected 5\n" + success.testOut,
+    testErr: "loader failure\n" + "x".repeat(10000) + "last line",
+  });
+  assert.match(feedback, /not ok 88 - return rail\nExpected 5/);
+  assert.match(feedback, /loader failure/);
+  assert.match(feedback, /last line$/);
+  assert.doesNotMatch(feedback, /quality passed|bundle succeeded|nonblocking warning/);
+  assert.ok(feedback.length <= 4096);
+  assert.match(step("implement").prompt, /steps.pr.outputs.feedback/);
+  assert.doesNotMatch(step("implement").prompt, /loop.previous.(quality|build|test).outputs/);
+  assert.match(step("test").command.argv[2], /desktop\/test\/\*\.test\.ts/);
 });

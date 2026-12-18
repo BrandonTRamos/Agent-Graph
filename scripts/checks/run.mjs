@@ -71,11 +71,14 @@ async function run(before) {
     }
     const { status, count, findings, unit = "files" } = result;
     if (status) {
+      // The Workflow's private evidence expires with the Command. Give the
+      // implementer a bounded batch while keeping the local summary short.
+      const limit = process.env.AGENT_GRAPH_QUALITY_BATCH === "1" ? 6 : 1;
       lines.push(
         `FAIL ${name} (${count} ${unit}, ${findings.length} finding${findings.length === 1 ? "" : "s"}, exit ${status})`,
-        findings[0],
+        ...findings.slice(0, limit),
       );
-      details = findings.slice(1);
+      details = findings.slice(limit);
       return status;
     }
     lines.push(`PASS ${name} (${count} ${unit})`);
