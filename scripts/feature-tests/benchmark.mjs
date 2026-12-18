@@ -164,10 +164,20 @@ export function evaluate(m) {
     "events",
     m.cycles.every((c) => count(c.replay) === c.delivered && c.complete),
   );
+  // A single recording must describe only the probe that produced it.
+  function windowFields(window, ...fields) {
+    deepStrictEqual(
+      Object.keys(window).sort(),
+      ["duration", "streams", "batches", ...fields].sort(),
+    );
+  }
+  windowFields(m.redraw, "cards");
   check("redraw", count(m.redraw.cards) === 0);
   const fps = {};
   for (const mode of ["pan", "zoom"]) {
     const { frames, changes, elapsed } = m[mode];
+    windowFields(m[mode], "mode", "frames", "changes", "elapsed");
+    ok(m[mode].mode === mode);
     ok(
       Number.isFinite(elapsed) &&
         elapsed >= 5000 &&
@@ -179,6 +189,7 @@ export function evaluate(m) {
   }
   const inputs = [];
   function latency(window, n) {
+    windowFields(window, "ms");
     ok(
       window.ms.length === n &&
         window.ms.every((x) => Number.isFinite(x) && x > 0),

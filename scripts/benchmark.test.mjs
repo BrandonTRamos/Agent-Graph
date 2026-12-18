@@ -46,8 +46,8 @@ function reference() {
     launches: [1.5, 1, 1, 1, 1],
     hz: 100,
     idle: Array.from({ length: 7 }, (_, i) => sample(i)),
-    pan: motion,
-    zoom: { ...motion },
+    pan: { ...motion, mode: "pan" },
+    zoom: { ...motion, mode: "zoom" },
     latency: window(4, { ms: input(30) }),
     redraw: window(3, { cards: 0 }),
     cycles: Array.from({ length: 5 }, (_, i) => ({
@@ -78,11 +78,42 @@ test("one slow inspector response survives every faster sample", () => {
   assert.deepEqual(evaluate(m).failures, ["input"]);
 });
 
+test("each benchmark probe requires its own complete window", () => {
+  const probes = ["pan", "zoom", "latency", "redraw", "input"];
+  for (const target of probes) {
+    const m = reference();
+    const owner = target === "input" ? m.cycles[0] : m;
+    delete owner[target];
+    assert.throws(() => evaluate(m), `missing ${target}`);
+    for (const source of probes) {
+      if (source === target) continue;
+      const other = source === "input" ? m.cycles[0].input : m[source];
+      owner[target] = { ...other };
+      assert.throws(() => evaluate(m), `${source} substituted for ${target}`);
+    }
+  }
+});
+
+test("a measured window cannot mix motion, input and redraw evidence", () => {
+  for (const field of ["pan", "zoom", "latency", "redraw"]) {
+    const m = reference();
+    const other = field === "redraw" ? m.pan : m.redraw;
+    m[field] = { ...other, ...m[field] };
+    assert.throws(() => evaluate(m), field);
+  }
+  const m = reference();
+  m.cycles[4].input.mode = "zoom";
+  assert.throws(() => evaluate(m));
+});
+
 test("changed frames must meet both motion budgets independently", () => {
   const m = reference();
   m.pan.changes = 299;
   m.zoom.changes = 325;
   assert.deepEqual(evaluate(m).failures, ["pan"]);
+  m.pan.changes = 300;
+  m.zoom.changes = 299;
+  assert.deepEqual(evaluate(m).failures, ["zoom"]);
 });
 
 test("an underloaded producer cannot certify responsive input", () => {
@@ -154,6 +185,18 @@ test("Command verification recomputes budgets from raw evidence", () => {
       }),
     );
   assert.equal(report(), 0);
+  group.measurements.zoom = { ...group.measurements.pan };
+  assert.equal(report(), 78);
+  group.measurements = reference();
+  for (const mode of ["pan", "zoom"]) {
+    delete group.measurements[mode].mode;
+    assert.equal(report(), 78);
+    group.measurements = reference();
+  }
+  const { pan, zoom } = group.measurements;
+  Object.assign(group.measurements, { pan: zoom, zoom: pan });
+  assert.equal(report(), 78);
+  group.measurements = reference();
   group.measurements.launches[0] = 2;
   assert.equal(report(), 78);
   Object.assign(group, { status: "FAIL", exit: 1, failed: [hash], passed: [] });
