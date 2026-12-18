@@ -53,7 +53,8 @@
     "scripts/fuzz.test.mjs#a stalled fuzz target cannot report success",
     "scripts/fuzz.test.mjs#an empty fuzz corpus cannot qualify",
     "scripts/fuzz.test.mjs#the candidate runner requires a reviewed fixed and generated plan for every fuzz target",
-    "scripts/fuzz.test.mjs#zero generated examples cannot qualify"
+    "scripts/fuzz.test.mjs#zero generated examples cannot qualify",
+    "scripts/stress.test.mjs#stress requires both schedules and rejects serialized, skipped and incomplete results"
   ],
   "desktop": [
     "desktop/test/definition.test.ts#a fallback to a removed Step follows it onward",
@@ -628,6 +629,10 @@
     "fuzz/v1/replay/generated-7",
     "fuzz/v1/replay/generated-8",
     "fuzz/v1/replay/generated-9"
+  ],
+  "stress": [
+    "stress/v1/fixed",
+    "stress/v1/generated"
   ],
   "sdk": [
     "service/test/commands#quality_sdk::aliased_service_bypass_matches_local_eslint",
