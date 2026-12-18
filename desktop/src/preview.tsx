@@ -1,15 +1,27 @@
 /// <reference types="vite/client" />
 // A service-free page that renders the real editor and canvas from a
-// Workflow file. scripts/canvas_screenshots.mjs uses it with a headless
-// browser. Parameters: file (name without .workflow.json), select (a Step
-// ID, Loop ID or `step:reviewer:0`) and view (editor or canvas).
+// Workflow file, or a recorded Run. scripts/canvas_screenshots.mjs uses it
+// with a headless browser. Parameters: file (name without .workflow.json),
+// select (a Step ID, Loop ID or `step:reviewer:0`) and view (editor or
+// canvas). A Run takes run (review-running, split-verdict or legacy-<id>),
+// optionally focus (the seq of an event to inspect) and at (the seq Replay
+// stops at).
 import { flushSync } from "react-dom";
+import { Suspense, useState } from "react";
 import { createRoot } from "react-dom/client";
 import WorkflowEditor from "./editor/WorkflowEditor";
 import { WorkflowPicture } from "./canvas/WorkflowPicture";
 import { present } from "./canvas/presentation";
 import type { Definition, Workflow } from "./editor/definition";
+import Inspector from "./Inspector";
+import { Modes, Scrubber } from "./Replay";
+import { atEvent } from "./replayState";
+import { Status } from "./presentation";
+import { reviewRunning, splitVerdict } from "../test/runs";
+import legacy from "../../service/tests/fixtures/legacy-runs.json";
+import type { Activity, Run } from "./service";
 import "./style.css";
+import "./shell.css";
 
 const modules = import.meta.glob<Definition>(
   [
@@ -92,11 +104,95 @@ function Index() {
           </li>
         ))}
       </ul>
+      <h2>Runs</h2>
+      <ul>
+        {Object.keys(recorded).map((run) => (
+          <li key={run}>
+            <a href={"?run=" + run}>{run}</a>
+          </li>
+        ))}
+      </ul>
+    </main>
+  );
+}
+
+const recorded: Record<string, () => { run: Run; events: Activity[] }> = {
+  "review-running": () =>
+    reviewRunning({ definition: files["workflow-editor"] as never }),
+  "split-verdict": () =>
+    splitVerdict({ definition: files["workflow-editor"] as never }),
+};
+for (const row of legacy.runs as unknown as { id: number; state: Run }[])
+  recorded["legacy-" + row.id] = () => ({
+    run: row.state,
+    events: (legacy.events as unknown as Activity[]).filter(
+      (e) => e.runId === row.id,
+    ),
+  });
+
+// The Run screen as the app draws it, without the service.
+function RunPage({ run, events }: { run: Run; events: Activity[] }) {
+  const history = events.map((e, i) => ({ ...e, seq: e.seq ?? i + 1 }));
+  const seq = (name: string) => {
+    const value = params.get(name);
+    return value === null ? undefined : Number(value);
+  };
+  const [cursor, setCursor] = useState(seq("at"));
+  const index = history.findIndex((e) => e.seq === cursor);
+  const current = history[index];
+  const shown = current ? history.slice(0, index + 1) : history;
+  const state = current ? atEvent(run, shown) : run;
+  const focus = history.find((e) => e.seq === seq("focus"));
+  const [destination] = useState(() => ({
+    step: params.get("select") ?? undefined,
+    event: focus,
+  }));
+  return (
+    <main>
+      <header>
+        <div className="copy">
+          <small>
+            {run.project ?? "Local"} / {run.workflow ?? "Workflow"} / Run #
+            {run.id}
+          </small>
+          <h1>{run.title ?? "Run #" + run.id}</h1>
+        </div>
+        <Status value={state.status} />
+        <Modes
+          replaying={!!current}
+          available={history.length}
+          seek={(i) => setCursor(i === undefined ? undefined : history[i]?.seq)}
+        />
+      </header>
+      {current && (
+        <Scrubber
+          event={current}
+          index={index}
+          count={history.length}
+          seek={(i) => setCursor(i === undefined ? undefined : history[i]?.seq)}
+        />
+      )}
+      <Suspense>
+        <Inspector
+          key={run.id}
+          run={state}
+          events={shown}
+          cursor={current}
+          destination={destination}
+          onSelection={() => {}}
+        />
+      </Suspense>
+      <footer>
+        <Status value="connected" />
+        Coordinator · {run.coordinator} · Preview
+      </footer>
     </main>
   );
 }
 
 function Page() {
+  const make = recorded[params.get("run") ?? ""];
+  if (make) return <RunPage {...make()} />;
   if (!definition) return <Index />;
   if (params.get("view") === "canvas")
     return (

@@ -63,6 +63,25 @@ From **Live**, select **Next verdict** twice, then **Evaluate**. Claude Code app
 
 ![Review panel showing one approval and one change request, with the pull request blocked](screenshots/verdict.png)
 
+### The real Run view beside the mockup
+
+Live and Replay draw a Run on the editor's canvas: the same cards, lines and Loop tag, with each card's state added. The screenshots below come from the desktop app's own code, rendered in the preview page from a recorded Run of the fixture's story ([desktop/test/runs.ts](../../desktop/test/runs.ts)) with the service replaced by a stub.
+
+| Mockup | Run view |
+| --- | --- |
+| ![Mockup of both reviewers running with zero of two verdicts](screenshots/step-inspector.png) | ![Run view with both reviewer cards running, the decision card waiting at 0 of 2 and the inspector listing both running sessions](screenshots/run-review-running.png) |
+| ![Mockup of one approval and one change request](screenshots/verdict.png) | ![Run view of pass 1 with Codex requesting changes, Claude approving and the decision card returning to Fix](screenshots/run-split-verdict.png) |
+
+The Loop tag reads `Fix · 1/5` and opens the pass picker. Pass 1 routed back, so its return line is highlighted; the body cards show that pass only.
+
+![Run view with the Fix tag selected on pass 1, the return line highlighted and the pass picker showing pass 1 routed back and pass 2 running](screenshots/run-looped-back.png)
+
+Replay draws the same picture at the chosen event. Here Claude has approved and Codex is still running, so the decision card counts 1 of 2 and nothing from later events shows.
+
+![Replay stopped after Claude's verdict, with Codex still running and the decision at 1 of 2](screenshots/run-replay.png)
+
+The Run view differs from the mockup on purpose in a few places. The cards keep the editor's layout, start pill, route labels and Loop tag, so a Run reads like its Workflow. The mockup's **Pass 1 failed** chip is left out, because each card shows only the selected pass. Running cards say **Running** rather than a ticking duration. Reviewer cards tell their state in words, without a status mark.
+
 ## Narrow screens
 
 These are 390-pixel-wide browser views of the mockups. The [planned iPhone client](../adr/0021-shared-client-interface.md#iphone-experience) prioritizes monitoring, approvals, and intervention.
