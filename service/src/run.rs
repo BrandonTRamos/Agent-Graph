@@ -724,16 +724,9 @@ mod cleanup_tests {
     use super::*;
 
     #[test]
-    fn shipped_build_in_a_loop_attests_only_the_successful_command_and_head() {
-        let shipped: Value = serde_json::from_str(include_str!(
-            "../../.agent-graph/workflows/implement-feature.workflow.json"
-        ))
-        .unwrap();
-        let command = shipped["steps"][3]["loop"]["steps"][2]["command"].clone();
-        assert_eq!(
-            crate::digest(command["argv"][2].as_str().unwrap().as_bytes()),
-            SCRATCH_BUILD
-        );
+    fn frozen_build_in_a_loop_attests_only_the_successful_command_and_head() {
+        let scratch = include_str!("../tests/fixtures/scratch-offline-build.sh");
+        assert_eq!(crate::digest(scratch.as_bytes()), SCRATCH_BUILD);
         let legacy = include_str!("../tests/fixtures/legacy-offline-build.sh");
         assert_eq!(crate::digest(legacy.as_bytes()), LEGACY_OFFLINE_BUILD);
         let mut run = Run::start(1, "host".into(), 0, 1);
@@ -742,7 +735,7 @@ mod cleanup_tests {
                 project: None,
                 file: "test.workflow.json".into(),
             },
-            definition: json!({"steps":[{"command":command}]}),
+            definition: json!({"steps":[{"command":{"argv":["sh","-ec",scratch]}}]}),
             revision: String::new(),
             inputs: json!({}),
             files: Default::default(),

@@ -1172,16 +1172,19 @@ else:
         "prompt":r#"shell: npm --prefix desktop ci --offline --ignore-scripts --cache="$PWD/target/npm-cache" --no-fund --no-audit"#,
         "outputs":{"type":"object","properties":{"answer":{"type":"string"}},"required":["answer"],"additionalProperties":false},
         "next":[{"to":"build"}]});
-    let shipped: Value = serde_json::from_str(include_str!(
-        "../../.agent-graph/workflows/implement-feature.workflow.json"
-    ))
-    .unwrap();
+    // Before quality and bundling became separate Steps, this frozen build
+    // installed dependencies in its own scratch cache on every pass.
     let mut build = step("");
     build["id"] = json!("build");
     build["profile"] = json!("developer");
-    build["command"] = shipped["steps"][3]["loop"]["steps"][2]["command"].clone();
-    build["command"]["environment"] = json!({"AG_BASE":base,"AG_PREVIOUS":"0000000000000000000000000000000000000000",
-        "AG_HEAD":"{{ steps.check.outputs.stdout }}"});
+    build["command"] = json!({
+        "argv":["sh","-ec",include_str!("fixtures/scratch-offline-build.sh")],
+        "disposableOutputs":["desktop/node_modules","desktop/dist"],
+        "timeoutSeconds":1200,
+        "resolveEnvironment":true,
+        "environment":{"AG_BASE":base,"AG_PREVIOUS":"0000000000000000000000000000000000000000",
+            "AG_HEAD":"{{ steps.check.outputs.stdout }}"}
+    });
     if mode == DeliveryCache::Scratch {
         // Use the actual delivery script on both sides of an agent install
         // with different argument order. The second build checks the new HEAD.
