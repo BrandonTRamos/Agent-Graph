@@ -76,12 +76,15 @@ export const groups = {
   service: 1200,
   decisions: 1200,
   fuzz: 1200,
+  stress: 900,
   sdk: 3600,
   canvas: 300,
   installed: 900,
   benchmark: 300,
 };
 export async function discover(group, command, head) {
+  if (group === "stress")
+    return (await import("./stress.mjs")).stressSuites(head);
   if (group === "decisions")
     return (await import("./decisions.mjs")).decisionSuites();
   if (group === "fuzz") {

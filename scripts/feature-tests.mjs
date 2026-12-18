@@ -83,6 +83,7 @@ async function check(name, minimum) {
       throw Error();
     }
     expected[name] = [...result.expected];
+    if (name === "stress") result.schedules = shards.map((s) => s.schedule);
     if (name === "fuzz") result.campaigns = shards.map((s) => s.campaign);
     for (const shard of shards) {
       exit = null;
