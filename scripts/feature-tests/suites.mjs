@@ -74,12 +74,17 @@ export const groups = {
   quality: 900,
   api: 900,
   service: 1200,
+  fuzz: 1200,
   sdk: 3600,
   canvas: 300,
   installed: 900,
   benchmark: 300,
 };
-export async function discover(group, command) {
+export async function discover(group, command, head) {
+  if (group === "fuzz") {
+    const { fuzzSuites } = await import("../fuzz/suite.mjs");
+    return fuzzSuites(head);
+  }
   if (Object.hasOwn(programs, group)) {
     const [argv, marker] = programs[group];
     const id = argv.slice(1).join(" ");

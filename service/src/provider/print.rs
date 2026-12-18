@@ -546,3 +546,11 @@ fn agy_event(f: &Value) -> Result<Event<'_>> {
         _ => bail!("Invalid Antigravity stream"),
     }
 }
+
+#[cfg(test)]
+pub(crate) fn result_frame(frame: &Value) -> Option<&Value> {
+    match claude_event(frame) {
+        Ok(Event::Result(_, value)) => Some(value),
+        _ => None,
+    }
+}

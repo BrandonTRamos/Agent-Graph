@@ -35,11 +35,11 @@ async function check(name, minimum) {
   report.groups.push(result);
   const scratch = mkdtempSync(join(tmpdir(), "ft-"));
   let exit;
-  const command = async (argv, allowed = [0], cwd) => {
+  const command = async (argv, allowed = [0], cwd, limit = Infinity) => {
     const child = await execute(
       argv,
       cwd,
-      groups[name] * 1000 - (performance.now() - start),
+      Math.min(limit, groups[name] * 1000 - (performance.now() - start)),
       scratch,
     );
     exit = child.status;
@@ -51,7 +51,7 @@ async function check(name, minimum) {
     return child.stdout;
   };
   try {
-    const all = await discover(name, command);
+    const all = await discover(name, command, report.context?.head);
     if (listing) {
       listed[name] = all.flatMap((s) => s.ids).sort();
       return;
@@ -80,6 +80,7 @@ async function check(name, minimum) {
       throw Error();
     }
     expected[name] = [...result.expected];
+    if (name === "fuzz") result.campaigns = shards.map((s) => s.campaign);
     for (const shard of shards) {
       exit = null;
       const rows = await shard.run(command);
@@ -194,7 +195,8 @@ try {
       }
     }
   }
-  plan = { context: report.context, nonce, expected };
+  const campaigns = report.groups.find((g) => g.name === "fuzz")?.campaigns;
+  plan = { context: report.context, nonce, expected, campaigns };
 } catch {
   report.reason ??= "incomplete evidence";
 }
@@ -227,7 +229,27 @@ for (const group of report.groups) {
     group.reason ?? "",
     problem ? "replay=" + problem.slice(0, 16) : "",
   );
+  if (group.campaigns) {
+    for (const c of group.campaigns)
+      console.log(
+        "Fuzz",
+        c.version,
+        c.target,
+        "seed=" + c.seed,
+        "planned=" + c.cases,
+      );
+  }
   if (process.exitCode === 42 && group.status === "FAIL") {
+    if (group.name === "fuzz") {
+      const { replay } = await import("./fuzz/suite.mjs");
+      const campaign = group.campaigns.find((c) => c.failures.length);
+      console.log(
+        "REPAIR fuzz",
+        campaign.failures[0].property,
+        replay(campaign),
+      );
+      continue;
+    }
     const replay = group.failed[0].slice(0, 16);
     console.log(
       "REPAIR",

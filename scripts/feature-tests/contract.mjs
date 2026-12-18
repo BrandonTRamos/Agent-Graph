@@ -5,7 +5,7 @@ function same(ids, expected) {
 }
 
 // Only compare with a plan owned by the caller, never one read from the report.
-export function verify({ context, nonce, expected }, bytes) {
+export function verify({ context, nonce, expected, campaigns }, bytes) {
   try {
     if (
       !context ||
@@ -35,6 +35,15 @@ export function verify({ context, nonce, expected }, bytes) {
     let code = 0;
     for (const g of report.groups) {
       const ids = expected[g.name];
+      if (
+        g.name === "fuzz" &&
+        (!campaigns?.length ||
+          !equal(g.campaigns, campaigns) ||
+          campaigns.some((c) => c.seed !== context.head) ||
+          campaigns.reduce((n, c) => n + c.cases, 0) !== ids.length ||
+          campaigns.flatMap((c) => c.failures).length !== g.failed.length)
+      )
+        return 78;
       if (
         g.reason !== undefined ||
         !Object.hasOwn(groups, g.name) ||

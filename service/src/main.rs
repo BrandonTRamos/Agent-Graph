@@ -2,6 +2,8 @@ mod alerts;
 mod approval;
 mod authority;
 mod execution;
+#[cfg(test)]
+mod fuzz;
 mod github;
 mod projects;
 mod provider;
