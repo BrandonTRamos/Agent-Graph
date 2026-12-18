@@ -262,7 +262,7 @@
       ],
       "dependentRequired": {
         "review": ["profile"], "agent": ["profile"], "typescript": ["profile"], "github": ["profile"], "command": ["profile"],
-        "script": ["typescript"], "scriptFile": ["typescript"], "waitSeconds": ["result"]
+        "script": ["typescript"], "waitSeconds": ["result"]
       },
       "not": { "required": ["prompt", "promptFile"] },
       "allOf": [{
@@ -272,6 +272,9 @@
       }, {
         "if": { "anyOf": [{ "required": ["prompt"] }, { "required": ["promptFile"] }] },
         "then": { "anyOf": [{ "required": ["agent"] }, { "required": ["result"] }] }
+      }, {
+        "if": { "required": ["scriptFile"] },
+        "then": { "anyOf": [{ "required": ["typescript"] }, { "required": ["result"] }] }
       }, {
         "if": { "required": ["agent"] },
         "then": {

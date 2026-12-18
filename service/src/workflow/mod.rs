@@ -770,5 +770,11 @@ mod tests {
         assert!(validator.is_valid(&workflow(&wait)));
         wait.as_object_mut().unwrap().remove("result");
         assert!(!validator.is_valid(&workflow(&wait)));
+        // A script file belongs to a TypeScript Step, or is frozen beside Data.
+        let data = json!({"id":"d","scriptFile":"check.ts","result":{},"outputs":record});
+        assert!(validator.is_valid(&workflow(&data)));
+        let agent = json!({"id":"a","profile":"readOnly","prompt":"Go","scriptFile":"check.ts","outputs":record,
+            "agent":{"provider":"codex","model":"m","effort":"low"}});
+        assert!(!validator.is_valid(&workflow(&agent)));
     }
 }
