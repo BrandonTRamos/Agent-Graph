@@ -41,12 +41,15 @@ def exercise_composition(app, home):
     app.expect("Review execution")
     fill("decisionReason", "Review the Workflow")
     app.click("Approve")
-    app.expect("Loop limit reached", "The last pass asked for another.", "Extend Loop")
-    app.click("Iterations")
-    app.click("Iteration 2")
-    app.expect("Iteration 2 of 5 · 3 remaining", "Attempt 1", "Pass routed back for another")
+    app.expect("Loop limit reached", "The last pass asked for another.", "Extend Loop",
+               "Repeat check · 5/5 · Paused")
+    # The tag opens the pass picker; the body cards follow the chosen pass.
+    app.click("Loop repeat")
+    app.click("Pass 2 · Routed back")
+    app.expect("Repeat check · 2/5 · Paused", "5 of 5 passes run · 0 left",
+               "Pass routed back for another")
     fill("extensionReason", "One extra pass")
     app.click("Extend Loop")
-    app.expect("Succeeded", "Iteration 6", "Iteration 2 of 5 · 3 remaining")
-    app.click("Iteration 6")
-    app.expect("Iteration 6 of 6 · 0 remaining", "Pass ended without routing back")
+    app.expect("Succeeded", "Pass 6 · Ended", "Repeat check · 2/")
+    app.click("Pass 6 · Ended")
+    app.expect("Repeat check · 6/", "6 of", "Pass ended without routing back")

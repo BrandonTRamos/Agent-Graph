@@ -58,7 +58,6 @@ def check_projects(app, home):
     app.call(app.element("//input[@name='decisionReason']") + "/value", {"text": "Project checked"})
     app.click("Approve")
     app.click_xpath("//details[@class='workspace']/summary")
-    app.click("All steps (3)")
     app.expect("Isolated", str(repo), "agent-graph/run-", "Route selected",
                "→ fix", "Skipped", "Eligible for cleanup")
     app.click("Request changes")

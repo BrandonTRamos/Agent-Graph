@@ -18,7 +18,10 @@ def exercise_typescript(app, home):
     fill("file", "compute.workflow.json")
     app.click("New Workflow")
     app.click("TypeScript")
-    app.expect("Execution Profile", "TypeScript file", "Timeout")
+    # A new TypeScript Step holds its source inline. This one names a file.
+    app.expect("Execution Profile", "Source", "Timeout")
+    app.call(app.element("//select[@name='scriptSource']/option[@value='file']") + "/click", {})
+    app.expect("TypeScript file")
     fill("scriptFile", "double.ts")
     app.click("Inputs")
     fill("fieldName", "count")
