@@ -116,6 +116,55 @@ export function WorkflowPicture({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // Bring a card or Loop tag fully into view, when it is not, by the
+  // shortest slide. Keyboard focus and a new selection reveal their card.
+  const reveal = useCallback(
+    (id?: string) => {
+      const el = stage.current;
+      const v = viewRef.current;
+      const box =
+        picture.cards.find((c) => c.id === id) ??
+        picture.tags.find((t) => t.loop === id);
+      if (!el || !v || !box) return;
+      // Keep clear of the edges and of the zoom tools along the bottom.
+      const shift = (
+        from: number,
+        size: number,
+        room: number,
+        before: number,
+        after: number,
+      ) => {
+        if (size + before + after > room || from < before) return before - from;
+        if (from + size > room - after) return room - after - from - size;
+        return 0;
+      };
+      const dx = shift(
+        v.x + box.x * v.zoom,
+        box.width * v.zoom,
+        el.clientWidth,
+        16,
+        16,
+      );
+      const dy = shift(
+        v.y + box.y * v.zoom,
+        box.height * v.zoom,
+        el.clientHeight,
+        16,
+        72,
+      );
+      if (dx || dy) setView({ ...v, x: v.x + dx, y: v.y + dy });
+    },
+    [picture],
+  );
+  const pressed = useRef(false);
+  const shown = useRef(selected);
+  useEffect(() => {
+    // The first selection opens on the saved or initial viewport.
+    if (shown.current === selected) return;
+    shown.current = selected;
+    reveal(selected);
+  }, [selected, reveal]);
+
   useEffect(() => {
     if (!viewKey || !view) return;
     const timer = setTimeout(
@@ -295,6 +344,21 @@ export function WorkflowPicture({
         backgroundPosition: v.x + "px " + v.y + "px",
         backgroundSize: 18 * v.zoom + "px " + 18 * v.zoom + "px",
       }}
+      onFocus={(e) => {
+        const target = e.target as HTMLElement;
+        // Focus scrolls a clipped stage natively; the view pans instead.
+        const el = e.currentTarget;
+        el.scrollLeft = el.scrollTop = 0;
+        // Not focus from a press: a click must land where it was aimed.
+        if (pressed.current) return;
+        reveal(
+          target.closest<HTMLElement>("[data-card]")?.dataset.card ??
+            target.closest<HTMLElement>("[data-loop]")?.dataset.loop,
+        );
+      }}
+      onPointerDownCapture={() => (pressed.current = true)}
+      onPointerUpCapture={() => (pressed.current = false)}
+      onPointerCancelCapture={() => (pressed.current = false)}
       onPointerDown={down}
       onPointerMove={move}
       onPointerUp={up}
@@ -527,6 +591,7 @@ const TagView = memo(
         className="cv-tag"
         aria-pressed={selected}
         aria-label={"Loop " + tag.loop}
+        data-loop={tag.loop}
         data-paused={loop?.paused || undefined}
         title={
           !loop
@@ -612,8 +677,11 @@ const CardView = memo(
         <button
           className="cv-body"
           aria-label={
-            (card.role === "reviewer" ? "Reviewer " : "Step ") +
-            (start ? "start" : card.id)
+            // A Run names its cards as they read; the editor by Step ID.
+            state
+              ? card.title
+              : (card.role === "reviewer" ? "Reviewer " : "Step ") +
+                (start ? "start" : card.id)
           }
           aria-pressed={selected}
           aria-describedby={card.clipped ? "full-" + card.id : undefined}
