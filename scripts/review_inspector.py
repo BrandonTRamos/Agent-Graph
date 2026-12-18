@@ -66,7 +66,7 @@ async def exercise_reviews(app, ws, runs, seq):
     app.click("Live")
     app.expect("2/2 verdicts", "Scope the key")
 
-    # A retry inside the Subworkflow keeps the caller's Attempt and one report.
+    # A retry inside a Loop pass keeps the Loop's Attempt and one report.
     app.click("Dashboard")
     run_id = 193
     runs.insert(0, run(run_id, "Relay", "Recover review", "running", [step("assess", "running")]))

@@ -42,10 +42,7 @@ def exercise_github(app, home):
         "action": "verifyDeployment", "repository": "test/demo", "mergeRevision": "c" * 40,
         "environment": "Test East", "timeoutSeconds": 60,
     }
-    # Validate the entire example via MCP without starting any external operations.
-    folder = home / "example/.agent-graph/workflows"
-    for name in ("repair-loop.workflow.json", "delivery-pass.workflow.json", "published-pull.ts"):
-        (folder / name).write_bytes((Path("examples") / name).read_bytes())
+    # Validate the entire one-file example via MCP without starting any external operations.
     example = json.loads(Path("examples/issue-to-pr.workflow.json").read_text())
     assert call(home, token, "validateWorkflow", {"source": source, "definition": example})["valid"]
     app.click("Trust and grants")

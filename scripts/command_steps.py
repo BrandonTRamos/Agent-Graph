@@ -56,15 +56,11 @@ def exercise_commands(app, home):
     app.click("Data")
     app.expect("Duration ms", "Timed out", "verified", "diagnostic")
 
-    # Reuse the editor-authored command as a Loop body and inspect its history.
+    # Repeat the editor-authored command in an inline Loop and inspect its history.
     folder = repo / ".agent-graph/workflows"
     empty = {"type": "object", "properties": {}}
-    outputs = {"type": "object", "properties": {"log": {"type": "string"}}, "required": ["log"]}
-    body = {"name": "Build", "version": 1, "inputs": empty, "steps": [step],
-            "outputs": outputs, "result": {"log": "{{ steps." + step["id"] + ".outputs.stdout }}"}}
-    (folder / "body.workflow.json").write_text(json.dumps(body))
-    loop = {"id": "repeat", "outputs": outputs, "loop": {"until": {"ref": "loop.index", "equals": 2}},
-            "subworkflow": {"file": "body.workflow.json", "scope": "project", "inputs": {}}}
+    body = dict(step, next=[{"to": "repeat", "when": {"ref": "loop.index", "equals": 1}}])
+    loop = {"id": "repeat", "name": "Repeat build", "loop": {"maxIterations": 2, "steps": [body]}}
     parent = {"name": "Repeated build", "version": 1, "inputs": empty, "steps": [loop]}
     (folder / "repeat.workflow.json").write_text(json.dumps(parent))
     app.click("Dashboard")
@@ -75,16 +71,13 @@ def exercise_commands(app, home):
     app.expect("Repeated build")
     app.click("Start Workflow")
     app.expect("Review execution")
-    for reason in ["Approve parent", "Approve nested command"]:
-        app.call(app.element("//input[@name='decisionReason']") + "/value", {"text": reason})
-        app.click("Approve")
-        if reason == "Approve parent":
-            app.expect("Review execution", "Iteration 1", "body.workflow.json")
-    app.expect("Succeeded", "Iteration 2 · Stopping condition met")
+    app.call(app.element("//input[@name='decisionReason']") + "/value", {"text": "Approve build"})
+    app.click("Approve")
+    app.expect("Succeeded", "Iteration 2 · Pass ended without routing back")
     assert "planted-canary" not in app.text()
     app.click("Iterations")
     app.click("Iteration 1")
-    app.expect("Stopping condition unmet", "verified", "[Redacted]")
+    app.expect("Pass routed back for another", "verified", "[Redacted]")
     app.click("Iteration 2")
     app.click("Inspect in graph →")
     app.expect("Pass 2 · Succeeded", step["id"], "Exit code 0", "verified", "diagnostic")
