@@ -67,7 +67,15 @@ gh api repos/BrandonTRamos/Agent-Graph/rules/branches/main
 gh api repos/BrandonTRamos/Agent-Graph/rulesets/29932045
 ```
 
-The Host's Maintainer grant uses the GitHub CLI login, with no release configured. The active login, `BrandonTRamos`, was the sole listed collaborator and an admin. On non-draft [disposable PR #86](https://github.com/BrandonTRamos/Agent-Graph/pull/86), [78e1f57](https://github.com/BrandonTRamos/Agent-Graph/actions/runs/50366811414) contained a deliberate type error. With Linux pending, GitHub reported `isRequired: true` for app 15368, `mergeStateStatus: BLOCKED`, `viewerCanMergeAsAdmin: false` and no review decision. The PR was conflict-free with auto-merge off. The correction `626b821` removes the error and retains only a disposable marker relative to `45eb982`.
+The Host's Maintainer grant uses the GitHub CLI login, with no release configured. The active login, `BrandonTRamos`, was the sole listed collaborator and an admin. On 2026-12-18, [disposable PR #86](https://github.com/BrandonTRamos/Agent-Graph/pull/86) targeted main as a non-draft with auto-merge off. All three revisions were conflict-free. GitHub reported no review decision and `viewerCanMergeAsAdmin: false` throughout.
+
+| Head and Actions evidence | Change relative to the previous revision | Required Linux check when inspected | GitHub `mergeStateStatus` |
+| --- | --- | --- | --- |
+| [78e1f57](https://github.com/BrandonTRamos/Agent-Graph/actions/runs/50366811414) | Added a marker and a deliberate type error to `45eb982` | Pending, app 15368 | `BLOCKED` |
+| [626b821](https://github.com/BrandonTRamos/Agent-Graph/actions/runs/50366923492/job/155383390510) | Removed the type error, leaving only the marker | Success | `CLEAN` |
+| [e1c089a](https://github.com/BrandonTRamos/Agent-Graph/actions/runs/50368480588/job/155388801089) | Added one line to the marker | Pending on a new job | `BLOCKED` |
+
+The corrected head was eligible for an ordinary merge. Its success did not carry forward to the marker edit. We closed the PR unmerged while the new job was pending, confirmed the closed head and deleted only the probe branch. We attempted no merge or bypass.
 
 The empty bypass list covers ordinary contributors too. No second writer or live Workflow merge was exercised. Administrators can still edit the rule. GitHub binds the job name and publisher, so independently review changes to CI triggers, job names, conditions, scripts and tests on the exact proposed revision. Keep the job unique and unconditional. GitHub can accept skipped or neutral checks. The delivery Workflow separately requires success on the reviewed head.
 
