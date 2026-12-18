@@ -72,13 +72,20 @@ Live and Replay draw a Run on the editor's canvas: the same cards, lines and Loo
 | ![Mockup of both reviewers running with zero of two verdicts](screenshots/step-inspector.png) | ![Run view with both reviewer cards running, the decision card waiting at 0 of 2 and the inspector listing both running sessions](screenshots/run-review-running.png) |
 | ![Mockup of one approval and one change request](screenshots/verdict.png) | ![Run view of pass 1 with Codex requesting changes, Claude approving and the decision card returning to Fix](screenshots/run-split-verdict.png) |
 
-The Loop tag reads `Fix · 1/5` and opens the pass picker. Pass 1 routed back, so its return line is highlighted; the body cards show that pass only.
+The Loop tag counts the passes run against the limit and, when an earlier pass is shown, names it: here `Fix · 2/5 · Pass 1`. It opens the pass picker, where **Latest** returns to following the newest pass. Pass 1 routed back, so its return line is highlighted; the body cards show that pass only.
 
 ![Run view with the Fix tag selected on pass 1, the return line highlighted and the pass picker showing pass 1 routed back and pass 2 running](screenshots/run-looped-back.png)
 
 Replay draws the same picture at the chosen event. Here Claude has approved and Codex is still running, so the decision card counts 1 of 2 and nothing from later events shows.
 
 ![Replay stopped after Claude's verdict, with Codex still running and the decision at 1 of 2](screenshots/run-replay.png)
+
+The desktop app itself, in WebKitGTK, at the mockup's wide size (712 × 679) and at the narrowest window it allows (620 pixels, against the mockup's 390). Wide, the graph keeps the width it needs to read beside the inspector; narrow, the inspector stacks under the graph as in the mockup's narrow layout. The zoom and slide tools sit in a strip the graph never enters.
+
+| Mockup | Desktop app |
+| --- | --- |
+| ![Mockup of both reviewers running with zero of two verdicts](screenshots/step-inspector.png) | ![Desktop Run view at 712 pixels with the whole graph beside the reviewer inspector](screenshots/run-native-wide.png) |
+| ![Narrow inspector with both reviewers above the activity details](screenshots/step-inspector-narrow.png) | ![Desktop Run view at 620 pixels with the inspector stacked under the graph](screenshots/run-native-narrow.png) |
 
 The Run view differs from the mockup on purpose in a few places. The cards keep the editor's layout, start pill, route labels and Loop tag, so a Run reads like its Workflow. The mockup's **Pass 1 failed** chip is left out, because each card shows only the selected pass. Running cards say **Running** rather than a ticking duration. Reviewer cards tell their state in words, without a status mark.
 
