@@ -46,7 +46,13 @@ def exercise(image, root):
         expected = ["Journey " + step for step in steps]
         expected.append("Journey assertion failed" if failed_after else "Editor exercise passed")
         assert result.returncode == int(bool(failed_after)), name
-        assert result.stdout.splitlines() == expected, name
+        # WebKit can write distribution diagnostics to stdout too.
+        markers = [line for line in result.stdout.splitlines()
+                   if line.startswith(("Journey ", "Editor exercise "))]
+        assert markers == expected, name
+        if failed_after:
+            message = "Saved" if name == "save" else "Create Workflow"
+            assert "Missing " + message in result.stdout.splitlines(), name
         print(name, "exit", result.returncode, round(time.monotonic() - start, 2), "s", flush=True)
 
     for name, path, before, after, checkpoint in [

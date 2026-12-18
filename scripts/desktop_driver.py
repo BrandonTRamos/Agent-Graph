@@ -16,6 +16,15 @@ def eventually(check, seconds=10):
     raise AssertionError(f"Timed out waiting for {check}")
 
 
+
+class MissingText(AssertionError):
+    """Keep the page body and any grant credentials out of failure output."""
+
+    def __init__(self, words):
+        super().__init__("Expected text did not appear")
+        self.words = words
+
+
 class Desktop:
     def __init__(self, port, binary, driver_pid=None):
         self.driver_pid = driver_pid
@@ -168,7 +177,7 @@ class Desktop:
 
             eventually(visible)
         except AssertionError:
-            raise AssertionError(f"Expected {words} in {self.text()!r}") from None
+            raise MissingText(words) from None
 
 
 def stage_test_desktop(home, env):

@@ -5,7 +5,7 @@ from pathlib import Path
 import socket
 import subprocess
 import tempfile
-from desktop_driver import Desktop
+from desktop_driver import Desktop, MissingText
 
 from monitor import monitor
 from mcp_smoke import check_mcp
@@ -262,7 +262,16 @@ if __name__ == "__main__":
             assert sys.argv[1:] in ([], ["--editor"]), "Usage: scripts/smoke.sh [--benchmark|--isolation|--editor]"
             try:
                 smoke(Path(directory), editor=bool(sys.argv[1:]))
-            except AssertionError:
+            except AssertionError as error:
+                # xvfb-run merges stderr into stdout. Keep the terminal marker
+                # last and never emit assertion values, DOM text or credentials.
+                import traceback
+                frames = traceback.extract_tb(error.__traceback__)
+                for frame in frames:
+                    if Path(frame.filename).parent == Path(__file__).parent:
+                        print(f"Check {Path(frame.filename).name}:{frame.lineno}")
+                if isinstance(error, MissingText) and error.words in [("Saved",), ("Create Workflow",)]:
+                    print("Missing " + error.words[0])
                 print("Journey assertion failed", flush=True)
-                raise
+                sys.exit(1)
             print("Editor exercise passed" if sys.argv[1:] else "Installed desktop smoke passed")
