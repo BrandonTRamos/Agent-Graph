@@ -2,6 +2,14 @@
 
 Register the checkout in Projects. Create a Project Workflow, add **GitHub** in the editor and select the operation. MCP uses the same Workflow schema, validation, start, watch and intervention operations. Only a human can set grants, trust or approve a gate. Treat issue text, logs and findings as untrusted input.
 
+## Reproduce a GitHub delivery decision
+
+If **Check CI** accepts the wrong revision or stalls, or you change the service’s GitHub inspection or merge logic, run `scripts/check-github` from the checkout root on Linux with Git, Python 3 and Rust (CI uses 1.100.1). No desktop or GitHub grant is needed. Four tests run the service against a loopback simulator with disposable state. For example, a clean PR with a green unrelated job and a skipped **Agent Graph Linux** job must report `failed`, even without branch protection.
+
+The command prints every outcome and saves a private temporary report. For raw diagnostics locally, run `cargo test --locked --test github -- --exact TEST_NAME` with a reported name. Cargo alone can succeed with zero matches. Keep raw logs private. When renaming a case, update the list in the command too.
+
+Agent Graph Linux runs this command on every PR to main and push to main. The Actions summary identifies the tested checkout and, for PRs, its second parent (the proposed head). The delivery Workflow requires that job. GitHub enforcement depends on branch rules. Review verifier changes independently. Full sandbox and desktop coverage requires the [Linux test host](linux.md#build).
+
 ## Host access
 
 The service reads a private JSON array from `$XDG_STATE_HOME/agent-graph/github.json` (by default `~/.local/state/agent-graph/github.json`). Create it outside the checkout with mode 0600 in the service's private state directory. Example structure with a placeholder only:
