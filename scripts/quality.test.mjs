@@ -318,3 +318,18 @@ ${probe}
     assert.equal(result.stdout, "SETUP Install Node 22.24.0 and rerun scripts/quality.\n");
   }
 });
+
+test("checkout changes invalidate failing evidence and keep the tool status", (t) => {
+  const { git, run, write } = project(t);
+  write("desktop/src/demo.ts", "export const value: any = 1;\n");
+  const config = readFileSync("desktop/eslint.config.mjs", "utf8");
+  for (const command of ["touch extra", "git -c user.name=Test -c user.email=test@example.org commit --allow-empty -qm move"]) {
+    write("desktop/eslint.config.mjs", config + `\nimport { execSync } from "node:child_process"; execSync("${command}");\n`);
+    const before = git("rev-parse", "HEAD");
+    const result = run();
+    assert.equal(result.status, 1, result.output);
+    assert.match(result.report, /SETUP Git .*checkout changed/);
+    assert.doesNotMatch(result.report, /FAIL|no-explicit-any/);
+    if (command.startsWith("git")) assert.notEqual(git("rev-parse", "HEAD"), before);
+  }
+});

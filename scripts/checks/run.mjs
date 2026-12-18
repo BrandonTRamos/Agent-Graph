@@ -31,8 +31,7 @@ const checks = [
 const lines = [];
 let passed = 0;
 let details = [];
-async function run() {
-  const before = checkout();
+async function run(before) {
   lines.push(`Quality at ${before.revision} (${before.dirty ? "local modifications" : "clean"})`);
   if (
     process.env.GITHUB_ACTIONS === "true" &&
@@ -82,17 +81,23 @@ async function run() {
     lines.push(`PASS ${name} (${count} ${unit})`);
     passed++;
   }
-  if (checkout().state !== before.state) {
-    lines.push("SETUP Git — checkout changed during checks. Rerun on a stable revision.");
-    return 78;
-  }
   return 0;
 }
+function invalidate(message) {
+  lines.splice(0, lines.length, "SETUP Git — " + message);
+  details = [];
+  passed = 0;
+}
 try {
-  process.exitCode = await run();
+  const before = checkout();
+  process.exitCode = await run(before);
+  if (checkout().state !== before.state) {
+    invalidate("The checkout changed during checks. Rerun on a stable revision.");
+    process.exitCode ||= 78;
+  }
 } catch (error) {
-  lines.push("SETUP Git — install Git and run from a checkout with a commit.");
-  process.exitCode = error.signal ? 128 + constants.signals[error.signal] : error.status || 78;
+  invalidate("Install Git and run from a checkout with a commit.");
+  process.exitCode ||= error.signal ? 128 + constants.signals[error.signal] : error.status || 78;
 }
 lines.push(`${passed}/${checks.length} checks passed`, "Rerun scripts/quality");
 try {
