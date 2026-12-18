@@ -107,6 +107,13 @@ const probes = {
     ["--test", "mcp"],
     "competing_editors_preserve_the_running_route_and_watch_agrees_after_restart",
   ],
+  "service-stale": [
+    "service/src/run/review.rs",
+    'execution::inspect_git(ws, &["rev-parse", "HEAD"])? == head',
+    "true",
+    ["--test", "reviews"],
+    "moving_candidate_during_review_blocks_approval_and_new_head_needs_fresh_sessions",
+  ],
   approval: [
     "service/src/approval.rs",
     "strip_steps(body);",
