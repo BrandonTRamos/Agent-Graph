@@ -331,7 +331,7 @@
   padding: 2px;
   cursor: default;
 }
-.cv-stage .cv-tools button {
+.cv-tools button {
   display: grid;
   place-items: center;
   border-radius: 5px;
@@ -339,11 +339,11 @@
   min-width: 29px;
   color: var(--cv-sub);
 }
-.cv-stage .cv-tools button:hover:enabled {
+.cv-tools button:hover:enabled {
   color: white;
   background: #323440;
 }
-.cv-stage .cv-tools button:disabled {
+.cv-tools button:disabled {
   opacity: 0.4;
   cursor: default;
 }
@@ -358,7 +358,8 @@
   margin: 0 3px;
 }
 /* Edge buttons for a graph wider than the canvas. */
-.cv-stage .cv-more {
+.cv-stage .cv-more,
+.cv-bar .cv-more {
   position: absolute;
   top: 50%;
   display: grid;
@@ -373,7 +374,7 @@
   box-shadow: 0 3px 9px #0004;
   cursor: pointer;
 }
-.cv-stage .cv-more:hover:enabled {
+.cv-more:hover:enabled {
   background: #323440;
 }
 .cv-more.left {
@@ -394,7 +395,45 @@
   bottom: 13px;
   left: 13px;
 }
-.cv-stage .cv-zoom .cv-percent {
+/* A Run's tools sit in a bar under the canvas, clear of every card. */
+.cv-stage.cv-run {
+  flex: 1;
+  height: auto;
+}
+.cv-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 8px;
+}
+.cv-bar button {
+  font: inherit;
+  padding: 0;
+  margin: 0;
+  background: transparent;
+  border: 0;
+  cursor: pointer;
+}
+.cv-bar .cv-tools {
+  position: static;
+}
+.cv-bar .cv-more {
+  position: static;
+  width: 29px;
+  height: 29px;
+  transform: none;
+  border: 0;
+  border-radius: 5px;
+  box-shadow: none;
+  background: transparent;
+  color: var(--cv-sub);
+}
+.cv-bar .cv-more:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+.cv-zoom .cv-percent {
   padding: 0 6px;
   font-size: 11px;
 }

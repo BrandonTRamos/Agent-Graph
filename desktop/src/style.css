@@ -286,13 +286,44 @@ footer,
   border-top: 1px solid var(--line);
   font-size: 11px;
 }
+/* The Run view: graph, divider, inspector. Columns follow
+   docs/design/step-inspector.html, with the graph column kept wide enough
+   to read; a window too narrow for both stacks the inspector under the
+   graph, as in the mockup's narrow layout. */
 .split {
   display: grid;
   grid-template-rows: minmax(0, 1fr);
-  grid-template-columns: minmax(260px, 1fr) minmax(0, 56%);
+  grid-template-columns: minmax(390px, 1fr) 1px minmax(0, 56%);
   background: var(--nav);
   min-height: 0;
   flex: 1;
+}
+@media (min-width: 920px) {
+  .split {
+    grid-template-columns: 1fr 1px minmax(460px, 46%);
+  }
+}
+@media (min-width: 800px) {
+  .split.sized {
+    grid-template-columns: clamp(250px, var(--graph), 100% - 310px) 1px minmax(
+        0,
+        1fr
+      );
+  }
+}
+@media (max-width: 799px) {
+  .split,
+  .split.sized {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 3fr) minmax(0, 2fr);
+  }
+  .split > .divider {
+    display: none;
+  }
+  .split > .canvas {
+    border-right: 0;
+    border-bottom: 1px solid var(--line);
+  }
 }
 .canvas {
   background:

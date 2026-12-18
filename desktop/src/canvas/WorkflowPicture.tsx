@@ -125,6 +125,8 @@ export function WorkflowPicture({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // The editor floats its tools over the canvas; a Run puts them below it.
+  const floating = !run;
   // Bring a card or Loop tag fully into view, when it is not, by the
   // shortest slide. Keyboard focus and a new selection reveal their card.
   const reveal = useCallback(
@@ -159,11 +161,11 @@ export function WorkflowPicture({
         box.height * v.zoom,
         el.clientHeight,
         16,
-        72,
+        floating ? 72 : 16,
       );
       if (dx || dy) setView({ ...v, x: v.x + dx, y: v.y + dy });
     },
-    [picture],
+    [picture, floating],
   );
   const pressed = useRef(false);
   const shown = useRef(selected);
@@ -356,7 +358,69 @@ export function WorkflowPicture({
     view && setView({ ...view, x: view.x + direction * width * 0.6 });
   const dragging = (e: React.DragEvent) =>
     !!onDropStep && Array.from(e.dataTransfer.types).includes(STEP_MIME);
-  return (
+  const more = (side: "left" | "right") => (
+    <button
+      className={"cv-more " + side}
+      aria-label={"Show more to the " + side}
+      title={"More to the " + side + " · Shift+scroll"}
+      disabled={!hidden[side]}
+      onClick={() => slide(side === "left" ? 1 : -1)}
+    >
+      {side === "left" ? <ChevronLeft /> : <ChevronRight />}
+    </button>
+  );
+  const zoomTools = (
+    <div className="cv-tools cv-zoom">
+      <button
+        aria-label="Zoom out"
+        title="Zoom out"
+        onClick={() => view && zoomAt(view, 1 / 1.2)}
+      >
+        <Minus />
+      </button>
+      <button
+        className="cv-percent"
+        title="Reset zoom"
+        onClick={() => view && zoomAt(view, 1 / view.zoom)}
+      >
+        {Math.round(v.zoom * 100)}%
+      </button>
+      <button
+        aria-label="Zoom in"
+        title="Zoom in"
+        onClick={() => view && zoomAt(view, 1.2)}
+      >
+        <Plus />
+      </button>
+      <span className="cv-divide" />
+      <button
+        aria-label="Fit graph"
+        title="Fit graph"
+        onClick={() => {
+          const el = stage.current!;
+          setView(fitView(picture, el.clientWidth, el.clientHeight));
+        }}
+      >
+        <Maximize />
+      </button>
+    </div>
+  );
+  const tools = !floating ? (
+    <div className="cv-bar">
+      {zoomTools}
+      <div className="cv-tools cv-slide">
+        {more("left")}
+        {more("right")}
+      </div>
+    </div>
+  ) : (
+    <>
+      {hidden.left && more("left")}
+      {hidden.right && more("right")}
+      {zoomTools}
+    </>
+  );
+  const drawing = (
     <div
       ref={stage}
       className={"cv-stage" + (wire ? " linking" : "") + (run ? " cv-run" : "")}
@@ -469,61 +533,16 @@ export function WorkflowPicture({
         </div>
       )}
       {children}
-      {hidden.left && (
-        <button
-          className="cv-more left"
-          aria-label="Show more to the left"
-          title="More to the left · Shift+scroll"
-          onClick={() => slide(1)}
-        >
-          <ChevronLeft />
-        </button>
-      )}
-      {hidden.right && (
-        <button
-          className="cv-more right"
-          aria-label="Show more to the right"
-          title="More to the right · Shift+scroll"
-          onClick={() => slide(-1)}
-        >
-          <ChevronRight />
-        </button>
-      )}
-      <div className="cv-tools cv-zoom">
-        <button
-          aria-label="Zoom out"
-          title="Zoom out"
-          onClick={() => view && zoomAt(view, 1 / 1.2)}
-        >
-          <Minus />
-        </button>
-        <button
-          className="cv-percent"
-          title="Reset zoom"
-          onClick={() => view && zoomAt(view, 1 / view.zoom)}
-        >
-          {Math.round(v.zoom * 100)}%
-        </button>
-        <button
-          aria-label="Zoom in"
-          title="Zoom in"
-          onClick={() => view && zoomAt(view, 1.2)}
-        >
-          <Plus />
-        </button>
-        <span className="cv-divide" />
-        <button
-          aria-label="Fit graph"
-          title="Fit graph"
-          onClick={() => {
-            const el = stage.current!;
-            setView(fitView(picture, el.clientWidth, el.clientHeight));
-          }}
-        >
-          <Maximize />
-        </button>
-      </div>
+      {floating && tools}
     </div>
+  );
+  return !floating ? (
+    <>
+      {drawing}
+      {tools}
+    </>
+  ) : (
+    drawing
   );
 }
 

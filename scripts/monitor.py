@@ -165,13 +165,17 @@ async def monitor(app, socket_path):
         app.expect("Host · linux-01")
         assert app.evaluate("return document.querySelector('aside h1').textContent") == "Repair"
         divider = "const divider=document.querySelector('[role=separator]');"
+        # Until resized, the stylesheet splits the view; a resize is kept.
+        assert app.evaluate(divider + "return divider.getAttribute('aria-valuenow')") is None
         app.evaluate(divider + """
             divider.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowRight',bubbles:true}))
         """)
+        resized = app.evaluate(divider + "return divider.getAttribute('aria-valuenow')")
+        assert resized and 30 <= int(resized) <= 65, resized
         app.evaluate("window.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape'}))")
         app.expect("Dashboard")
         app.click("Route tests")
-        assert app.evaluate(divider + "return divider.getAttribute('aria-valuenow')") == "46"
+        assert app.evaluate(divider + "return divider.getAttribute('aria-valuenow')") == resized
         app.click("Dashboard")
         batch = step("Delivery", "running")
         batch["parallel"] = dict(concurrency=1, branches=[

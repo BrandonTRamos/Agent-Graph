@@ -303,3 +303,15 @@ footer {
     border-left: 0;
   }
 }
+/* The Run graph is drawn on the dark canvas in both themes. In the light
+   theme its whole column turns dark, edge to edge, so the canvas reads as
+   one deliberate pane rather than a dark box inset in a light one. */
+.light .run-canvas {
+  color-scheme: dark;
+  --bg: #121318;
+  --ink: #eeeff6;
+  --sub: #aaaebf;
+  --quiet: #9499ac;
+  --line: #2d2f3a;
+  color: var(--ink);
+}

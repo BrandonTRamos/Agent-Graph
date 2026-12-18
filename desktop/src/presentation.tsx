@@ -65,4 +65,3 @@ export function reason(attempt?: Attempt) {
   const text = attempt?.reason ?? attempt?.error;
   return text && redact(text);
 }
-

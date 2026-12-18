@@ -261,12 +261,22 @@ function Scope({
       if (companion) select(companion.start.stepId);
     } else localStorage.removeItem(splitKey);
   }
-  const [width, resize] = useState(
-    () => Number(localStorage.getItem("execution-width")) || 44,
+  // The graph column's share, once the reader has resized it; until then
+  // the stylesheet splits the view as the mockup does.
+  const [width, setWidth] = useState(
+    () => Number(localStorage.getItem("run-graph-width")) || undefined,
   );
-  useEffect(() => {
-    localStorage.setItem("execution-width", String(width));
-  }, [width]);
+  const splitRef = React.useRef<HTMLDivElement>(null);
+  function resize(change: (current: number) => number) {
+    const canvas = splitRef.current?.firstElementChild;
+    const whole = splitRef.current?.clientWidth;
+    const current =
+      width ??
+      (canvas && whole ? Math.round((100 * canvas.clientWidth) / whole) : 44);
+    const next = Math.min(65, Math.max(30, change(current)));
+    localStorage.setItem("run-graph-width", String(next));
+    setWidth(next);
+  }
   const replay = !!cursor;
   const selectCard = React.useCallback(
     (card: Card) => select(card.id),
@@ -392,10 +402,9 @@ function Scope({
         </p>
       )}
       <div
-        className="split"
-        style={{
-          gridTemplateColumns: `clamp(250px,${width}%,100% - 310px) 1px minmax(0,1fr)`,
-        }}
+        ref={splitRef}
+        className={width ? "split sized" : "split"}
+        style={width ? ({ "--graph": width + "%" } as React.CSSProperties) : {}}
       >
         <div className="canvas run-canvas">
           <div className="row execution-heading">
@@ -432,19 +441,13 @@ function Scope({
             if (!event.currentTarget.hasPointerCapture(event.pointerId)) return;
             const bounds =
               event.currentTarget.parentElement!.getBoundingClientRect();
-            resize(
-              Math.min(
-                65,
-                Math.max(
-                  30,
-                  Math.round((100 * (event.clientX - bounds.x)) / bounds.width),
-                ),
-              ),
+            resize(() =>
+              Math.round((100 * (event.clientX - bounds.x)) / bounds.width),
             );
           }}
           onKeyDown={(event) => {
-            if (event.key === "ArrowRight") resize(Math.min(65, width + 2));
-            if (event.key === "ArrowLeft") resize(Math.max(30, width - 2));
+            if (event.key === "ArrowRight") resize((w) => w + 2);
+            if (event.key === "ArrowLeft") resize((w) => w - 2);
           }}
         />
         <div className="inspectors">
