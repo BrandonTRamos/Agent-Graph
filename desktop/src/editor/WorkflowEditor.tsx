@@ -16,6 +16,9 @@ import {
   GitBranch,
   Save,
   X,
+  Plus,
+  RotateCw,
+  ShieldCheck,
 } from "lucide-react";
 import { Returns } from "./Composition";
 import { Inspector } from "./Inspector";
@@ -94,6 +97,8 @@ export default function WorkflowEditor({
   const future = useRef<Definition[]>([]);
   const [selected, setSelected] = useState(selectedStep ?? "");
   const [routing, setRouting] = useState(false);
+  // On a narrow window the library opens from "+ Add step".
+  const [adding, setAdding] = useState(false);
   function select(id: string, routes = false) {
     setSelected(id);
     setRouting(routes);
@@ -246,6 +251,7 @@ export default function WorkflowEditor({
     kind: string,
     after: string | undefined = pathStep ? selected : step?.id,
   ) {
+    setAdding(false);
     const ids = new Set(allSteps(draft.steps).map((s) => s.id));
     // A path holds Data, Wait and Agent Steps, in order.
     const path = picture.cards.find((c) => c.role === "path" && c.id === after);
@@ -423,17 +429,31 @@ export default function WorkflowEditor({
             JSON
           </button>
         </div>
-        <button disabled={disabled} onClick={() => request("validate")}>
-          Validate
+        <button
+          disabled={disabled}
+          title="Validate"
+          onClick={() => request("validate")}
+        >
+          <ShieldCheck className="ed-narrow" />
+          <span className="ed-label">Validate</span>
         </button>
         {saved && (
-          <button disabled={disabled} onClick={() => request("reload")}>
-            Reload
+          <button
+            disabled={disabled}
+            title="Reload"
+            onClick={() => request("reload")}
+          >
+            <RotateCw className="ed-narrow" />
+            <span className="ed-label">Reload</span>
           </button>
         )}
-        <button disabled={disabled} onClick={() => request("save")}>
+        <button
+          disabled={disabled}
+          title="Save"
+          onClick={() => request("save")}
+        >
           <Save />
-          Save
+          <span className="ed-label">Save</span>
         </button>
         <button
           className="btn primary"
@@ -442,7 +462,7 @@ export default function WorkflowEditor({
           onClick={() => request("run")}
         >
           <Play />
-          Test run
+          <span className="ed-label">Test run</span>
         </button>
         <button
           onClick={() =>
@@ -457,7 +477,7 @@ export default function WorkflowEditor({
         <pre className="ed-source">{JSON.stringify(draft, null, 2)}</pre>
       ) : (
         <div className="ed-body">
-          <div className="ed-library">
+          <div className={"ed-library" + (adding ? " open" : "")}>
             <b>Add step</b>
             {(pathStep ?? step) && (
               <span className="ed-after">
@@ -516,7 +536,10 @@ export default function WorkflowEditor({
                 // A Loop's limit fallback is set up on the Loop itself.
                 edge.step && select(edge.step, edge.kind !== "limit")
               }
-              onClear={() => select("")}
+              onClear={() => {
+                setAdding(false);
+                select("");
+              }}
               onConnect={connect}
               canStart={canStart}
               canLink={(from, to) => typeof link(from, to) !== "string"}
@@ -531,6 +554,15 @@ export default function WorkflowEditor({
                 )
               }
             >
+              <div className="cv-tools ed-add">
+                <button
+                  aria-expanded={adding}
+                  onClick={() => setAdding(!adding)}
+                >
+                  <Plus />
+                  Add step
+                </button>
+              </div>
               <div className="cv-tools ed-tools">
                 <button
                   aria-label="Undo"

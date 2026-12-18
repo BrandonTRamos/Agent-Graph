@@ -447,6 +447,29 @@ try {
     new WheelEvent("wheel", { deltaY: 120, shiftKey: true, bubbles: true, cancelable: true }))`);
   const moved = (await world()).x - before;
   assert.ok(Math.abs(moved + 120) < 0.5, "Shift+wheel pans sideways: " + moved);
+
+  // A narrow window keeps the header on one line and opens the library
+  // from "+ Add step" on the canvas.
+  await client.send("WebDriver:SetWindowRect", { width: 640, height: 700 });
+  await client.send("WebDriver:Navigate", {
+    url: preview.url("file=workflow-editor"),
+  });
+  const narrow = () =>
+    run(`const head = document.querySelector(".ed-head");
+      const library = document.querySelector(".ed-library");
+      return {
+        rows: Math.max(...[...head.children].map((c) => c.getBoundingClientRect().top)) < head.getBoundingClientRect().top + 20 ? 1 : 2,
+        library: getComputedStyle(library).display,
+        inside: library.getBoundingClientRect().right <= document.querySelector(".ed-canvas").getBoundingClientRect().right,
+      };`);
+  assert.deepEqual(await narrow(), { rows: 1, library: "none", inside: true });
+  await click(label("Step tests"));
+  await button("Add step");
+  assert.equal((await narrow()).library, "block");
+  await button("Wait");
+  assert.equal((await narrow()).library, "none", "adding closes the library");
+  assert.equal(steps(await draft()).tests.next.length, 1);
+  assert.notDeepEqual(steps(await draft()).tests.next, [{ to: "review" }]);
   console.log("Canvas interactions passed");
 } finally {
   await client?.send("WebDriver:DeleteSession").catch(() => {});

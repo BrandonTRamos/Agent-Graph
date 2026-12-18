@@ -257,27 +257,43 @@ dialog.editor {
   user-select: text;
   -webkit-user-select: text;
 }
+/* Narrow: the header stays on one line with icon buttons, and the Step
+   library opens from "+ Add step" on the canvas, as in the mockup. */
+.ed-canvas .cv-tools.ed-add,
+.ed-head .ed-narrow {
+  display: none;
+}
 @media (max-width: 900px) {
   .ed-body {
+    position: relative;
     grid-template-columns: minmax(0, 1fr) 265px;
-    grid-template-rows: auto minmax(0, 1fr);
   }
   .ed-library {
-    display: flex;
-    padding: 3px 8px;
-    border-bottom: 1px solid var(--line);
-  }
-  .ed-library small,
-  .ed-library > b,
-  .ed-library .cv-icon {
     display: none;
+    position: absolute;
+    z-index: 5;
+    top: 56px;
+    left: 13px;
+    width: 200px;
+    max-height: calc(100% - 70px);
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    background: var(--nav);
+    box-shadow: 0 8px 24px #0008;
   }
-  .ed-library button {
-    width: auto;
+  .ed-library.open {
+    display: block;
   }
-  .ed-inspector {
-    grid-column: 2;
-    grid-row: 1/3;
+  .ed-canvas .cv-tools.ed-add {
+    display: flex;
+    top: 13px;
+    left: 13px;
+  }
+  .ed-canvas .cv-tools.ed-add button {
+    display: flex;
+    gap: 6px;
+    padding: 0 10px 0 7px;
+    color: var(--cv-ink);
   }
   .ed-head {
     gap: 2px;
@@ -286,22 +302,20 @@ dialog.editor {
   .ed-head button {
     padding: 7px;
   }
-  .ed-switch svg.lucide,
-  .ed-head button > svg.lucide-save {
+  .ed-head .ed-label,
+  .ed-switch svg.lucide {
     display: none;
+  }
+  .ed-head .ed-narrow {
+    display: block;
+  }
+  .ed-head .btn.primary .ed-label {
+    display: inline;
   }
 }
 @media (max-width: 720px) {
-  .ed-head {
-    flex-wrap: wrap;
-  }
-  .ed-head > div:first-child {
-    flex-basis: 100%;
-    display: flex;
-    gap: 10px;
-    align-items: center;
-    flex-direction: row-reverse;
-    justify-content: flex-end;
+  .ed-head small {
+    display: none;
   }
 }
 .command-row,
@@ -338,8 +352,7 @@ dialog.editor {
 .ed-crumbs h1 {
   color: var(--ink);
 }
-.ed-after,
-.ed-overview button > span:last-child > * {
+.ed-after {
   display: block;
   overflow: hidden;
   white-space: nowrap;
@@ -364,27 +377,12 @@ dialog.editor {
   padding-top: 14px;
 }
 .ed-section > b,
-.ed-section > small,
-.ed-overview small {
+.ed-section > small {
   display: block;
 }
 .ed-section > b {
   margin-bottom: 4px;
   font-size: 14px;
-}
-.ed-overview {
-  margin: 8px 0 18px;
-}
-.ed-overview button {
-  width: 100%;
-  padding: 6px 2px;
-  text-align: left;
-}
-.ed-overview button > span:last-child {
-  min-width: 0;
-}
-.ed-overview small {
-  margin-top: 2px;
 }
 .ed-summary {
   margin: 8px 0;
@@ -398,14 +396,6 @@ dialog.editor {
 }
 .ed-summary.ed-fallback {
   border-color: var(--orange);
-}
-@media (max-width: 900px) {
-  .ed-after {
-    display: none;
-  }
-  .ed-library {
-    overflow-x: auto;
-  }
 }
 .ed-head small,
 .ed-head h1 {
