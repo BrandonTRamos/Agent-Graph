@@ -16,7 +16,7 @@ except PermissionError:
 cli = sys.argv[1]
 args = sys.argv[2:]
 if args == ["--version"]:
-    print("2.1.351 (Claude Code)" if cli == "claude" else "1.5.32")
+    print("42.7.1 (Claude Code)" if cli == "claude" else "agy v7.2.3")
 elif args[0] in ("auth", "login") and "SIGNED_OUT" in os.environ:
     print(json.dumps(dict(loggedIn=False, email="private@example.org")))
     sys.exit(1)

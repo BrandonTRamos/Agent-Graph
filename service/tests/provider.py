@@ -22,7 +22,7 @@ for line in sys.stdin:
     method = req.get("method")
     p = req.get("params")
     if method == "initialize":
-        result = {"userAgent":"agent_graph/0.178.0"}
+        result = {"userAgent":"agent_graph/9.0.0-preview.1"}
     elif method == "account/read":
         result = {"account":{"type":"chatgpt","email":"private@example.org"}}
     elif method == "model/list":

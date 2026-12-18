@@ -2,6 +2,7 @@ mod catalog;
 mod check;
 pub mod parallel;
 mod prompts;
+use crate::authority::Actor;
 use agent_graph_api::{Operation, Source};
 use anyhow::{Context, Result, bail, ensure};
 pub use check::instance;
@@ -22,6 +23,7 @@ impl super::Service {
         &self,
         mut op: Operation,
         grant: Option<&crate::authority::Grant>,
+        actor: &Actor,
     ) -> Result<Value> {
         let source = match &mut op {
             Operation::SetTriggers { source, .. }
@@ -43,15 +45,9 @@ impl super::Service {
         }
         path(source, false)?;
         let key = serde_json::to_string(source)?;
-        let actor = grant
-            .map(|g| g.authorize(&key, &op))
-            .transpose()?
-            .unwrap_or_else(|| "local user".into());
-        let trusted_author = || -> Result<bool> {
-            Ok(grant.is_some()
-                && crate::approval::Policy::load(self.store.lock().unwrap().db(), &key)?.trust
-                    == agent_graph_api::Trust::Trusted)
-        };
+        if let Some(grant) = grant {
+            grant.authorize(&key, &op)?;
+        }
         match &op {
             Operation::Grant { .. }
             | Operation::Revoke { .. }
@@ -81,10 +77,10 @@ impl super::Service {
                 text,
                 revision,
             } => {
-                if text.is_some() && revision.is_some() && trusted_author()? {
+                if text.is_some() && revision.is_some() && grant.is_some() {
                     ensure!(
                         !read(&source)?.has_gate(),
-                        "Trusted Workflow with gates requires owner review before editing Prompts"
+                        "Only the owner can edit Prompts in a Workflow with gates"
                     );
                 }
                 prompts::edit(&source, &file, text, revision, grant.is_some())
@@ -99,15 +95,15 @@ impl super::Service {
                 definition,
                 revision,
             } => {
-                if revision.is_some() && trusted_author()? {
+                if revision.is_some() && grant.is_some() {
                     let before = read(&source)?;
                     if before.has_gate() {
                         // An author must not remove a gate, move the protected action
-                        // ahead of it or reroute around it under automatic trust.
+                        // ahead of it or reroute around it before an agent start.
                         ensure!(
                             crate::approval::logic(before.definition)
                                 == crate::approval::logic(definition.clone()),
-                            "Trusted Workflow contains Human Approval Gates. Ask the owner to require review before editing execution."
+                            "Workflow contains Human Approval Gates. Only the owner can edit execution."
                         );
                     }
                 }
@@ -137,7 +133,11 @@ impl super::Service {
                         revision.is_none_or(|r| r == snapshot.revision),
                         "Workflow revision changed. Reload before starting."
                     );
-                    let kind = if grant.is_some() { "agent" } else { "manual" };
+                    let kind = if matches!(actor, Actor::Agent(_)) {
+                        "agent"
+                    } else {
+                        "manual"
+                    };
                     let rule = snapshot.definition["triggers"]
                         .as_array()
                         .into_iter()
@@ -157,12 +157,12 @@ impl super::Service {
                     || branch.is_some()
                     || retention_days.is_some();
                 ensure!(
-                    !custom || (grant.is_none() && snapshot.source.project.is_some()),
+                    !custom || (matches!(actor, Actor::Human) && snapshot.source.project.is_some()),
                     "Workspace selection requires a person and a registered Project"
                 );
                 self.admit(
                     snapshot,
-                    &actor,
+                    actor,
                     grant,
                     trigger,
                     WorkspaceChoice {
@@ -178,7 +178,7 @@ impl super::Service {
     pub(crate) fn launch(
         &self,
         snapshot: Snapshot,
-        actor: &str,
+        actor: &Actor,
         request: Option<i64>,
         choice: WorkspaceChoice,
     ) -> Result<Value> {

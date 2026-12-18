@@ -200,6 +200,20 @@ impl Store {
 }
 
 impl Service {
+    // Tokenless peers never enter the desktop dispatch path, including Watch.
+    pub fn local_agent_action(&self, op: Operation) -> Result<Value> {
+        match op {
+            Operation::Capabilities => Ok(json!({"localStart":true,"author":false,"level":"none"})),
+            Operation::WorkflowSchema => Ok(crate::workflow::schema()),
+            Operation::Providers => Ok(crate::provider::list()),
+            Operation::StartWorkflow { .. } => {
+                let _guard = self.permissions.read().unwrap();
+                self.workflow_action(op, None, &Actor::Agent("local agent".into()))
+            }
+            _ => bail!("Desktop or Workflow grant required"),
+        }
+    }
+
     pub fn action(&self, op: Operation, token: Option<String>) -> Result<Value> {
         // A revocation waits for already authorized operations, including file saves.
         // Trigger admission takes the same read lock as interactive starts.
@@ -214,7 +228,7 @@ impl Service {
         ) {
             ensure!(token.is_none(), "Only a person can change access");
             let _guard = self.permissions.write().unwrap();
-            return self.workflow_action(op, None);
+            return self.workflow_action(op, None, &Actor::Human);
         }
         // Serialize checkout access before taking permissions, admission or
         // store locks. A retry must wait out a parked rename, then check the
@@ -256,7 +270,7 @@ impl Service {
             | Operation::LoadWorkflow { .. }
             | Operation::ValidateWorkflow { .. }
             | Operation::SaveWorkflow { .. }
-            | Operation::StartWorkflow { .. } => self.workflow_action(op, grant.as_ref()),
+            | Operation::StartWorkflow { .. } => self.workflow_action(op, grant.as_ref(), &actor),
             Operation::ExtendLoop { id, .. } => {
                 let mut store = self.store.lock().unwrap();
                 if let Some(g) = grant {
@@ -363,7 +377,7 @@ impl Service {
 }
 
 impl Grant {
-    pub fn authorize(&self, key: &str, op: &Operation) -> Result<String> {
+    pub fn authorize(&self, key: &str, op: &Operation) -> Result<()> {
         ensure!(self.source == key, "No grant for this Workflow");
         match op {
             Operation::StartWorkflow { .. } => {
@@ -377,6 +391,6 @@ impl Grant {
             }
             _ => bail!("Desktop required"),
         }
-        Ok(format!("agent:{}", self.label))
+        Ok(())
     }
 }

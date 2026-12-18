@@ -8,14 +8,16 @@ use serde_json::{Value, json};
 use std::sync::LazyLock;
 
 struct Bridge {
-    token: String,
+    token: Option<String>,
 }
 
 impl Bridge {
     async fn request(&self, op: Operation) -> anyhow::Result<Value> {
-        let mut replies = Replies::connect(op, Some(&self.token)).await.map_err(|_| {
-            anyhow::anyhow!("Cannot reach Agent Graph. Check the service and XDG_STATE_HOME.")
-        })?;
+        let mut replies = Replies::connect(op, self.token.as_deref())
+            .await
+            .map_err(|_| {
+                anyhow::anyhow!("Cannot reach Agent Graph. Check the service and XDG_STATE_HOME.")
+            })?;
         let reply = replies.receive().await;
         // Even a validation error may quote untrusted content from disk.
         let text = match &reply {
@@ -33,7 +35,10 @@ impl Bridge {
             regex::Regex::new(&agent_graph_api::credential_pattern(true)).unwrap()
         });
         anyhow::ensure!(
-            !text.contains(&self.token) && !CREDENTIAL.is_match(text),
+            self.token
+                .as_ref()
+                .is_none_or(|token| !text.contains(token))
+                && !CREDENTIAL.is_match(text),
             "Remove credentials from Workflow data and rotate any exposed grants."
         );
         Ok(())
@@ -52,7 +57,7 @@ fn tool(
 
 // Discovery reflects the grant. Calling a known tool always goes through the
 // service, including calls made from a stale tool list.
-fn tools(author: bool, level: Level, loops: bool) -> Vec<Tool> {
+fn tools(author: bool, level: Level, loops: bool, local_start: bool) -> Vec<Tool> {
     let mut tools = vec![
         tool(
             "providers",
@@ -62,7 +67,7 @@ fn tools(author: bool, level: Level, loops: bool) -> Vec<Tool> {
         ),
         tool(
             "capabilities",
-            "Discover your Workflow source, grants and supported operations.",
+            "Discover local start access, any Workflow grant and supported operations.",
             json!({}),
             &[],
         ),
@@ -120,13 +125,15 @@ fn tools(author: bool, level: Level, loops: bool) -> Vec<Tool> {
         ));
     }
     let id = json!({"type":"integer","minimum":1});
-    if level >= Level::Operate {
+    if local_start || level >= Level::Operate {
         tools.push(tool(
             "startWorkflow",
             "Supply typed inputs, or name an agent Trigger and pass event data in inputs. Returns a Run or a queued, skipped or failed request.",
             json!({"source":source,"revision":revision,"trigger":{"type":"string"},"inputs":{"type":"object"}}),
             &["source", "inputs"],
         ));
+    }
+    if level >= Level::Operate {
         for (name, description) in [
             (
                 "pause",
@@ -170,12 +177,13 @@ fn discovered(caps: &Value) -> Vec<Tool> {
         caps["author"] == true,
         serde_json::from_value(caps["level"].clone()).unwrap_or(Level::None),
         caps["loops"] == true,
+        caps["localStart"] == true,
     )
 }
 
 impl Bridge {
     async fn call(&self, request: CallToolRequestParams) -> anyhow::Result<Value> {
-        let tool = tools(true, Level::Override, true)
+        let tool = tools(true, Level::Override, true, false)
             .into_iter()
             .find(|t| t.name == request.name)
             .ok_or_else(|| anyhow::anyhow!("Unknown or human-only operation. Use tools/list."))?;
@@ -242,10 +250,11 @@ impl ServerHandler for Bridge {
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> anyhow::Result<()> {
-    let token = std::env::var("AGENT_GRAPH_TOKEN")
-        .ok()
-        .filter(|s| s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit()))
-        .ok_or_else(|| anyhow::anyhow!("Supply a Workflow credential in AGENT_GRAPH_TOKEN"))?;
+    let token = match std::env::var("AGENT_GRAPH_TOKEN") {
+        Err(std::env::VarError::NotPresent) => None,
+        Ok(s) if s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit()) => Some(s),
+        _ => anyhow::bail!("Invalid AGENT_GRAPH_TOKEN. Omit it for local starts."),
+    };
     Bridge { token }
         .serve(stdio_pipes())
         .await?

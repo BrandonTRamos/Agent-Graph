@@ -16,6 +16,7 @@ async fn readiness_separates_installation_account_and_exact_model_efforts() {
         assert!(r[id]["reason"].as_str().unwrap().contains("Install"));
         let ready = &r[format!("scripted-{id}")];
         assert_eq!(ready["signedIn"], true, "{r}");
+        assert_eq!(ready["version"], if id == "agy" { "v7.2.3" } else { "42.7.1" });
         assert_eq!(
             ready["models"][0],
             json!({"id":(if id=="agy"{"fixture-high"}else{"fixture"}),"efforts":["high"]})
@@ -35,6 +36,7 @@ async fn readiness_separates_installation_account_and_exact_model_efforts() {
         assert!(ready["limitations"].as_str().unwrap().contains("redirect"));
     }
     assert_eq!(r["scripted"]["signedIn"], true, "{r}");
+    assert_eq!(r["scripted"]["version"], "9.0.0-preview.1");
     assert_eq!(
         r["scripted"]["models"][0],
         json!({"id":"fixture","efforts":["high"]})

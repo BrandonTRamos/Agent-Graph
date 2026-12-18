@@ -43,11 +43,13 @@ The Host looks for standalone x86-64 Linux binaries in `~/.local/bin`, `/usr/loc
 
 | Workflow provider | CLI | Existing sign-in | Model and effort discovery |
 | --- | --- | --- | --- |
-| `codex` | Codex 0.178.0 | ChatGPT file in `CODEX_HOME` or `~/.codex` | App server model catalog |
-| `claude` | Claude Code 2.1.351 or 2.1.352 | Claude.ai OAuth in `~/.claude/.credentials.json` | Resolved model IDs and effort lists from initialization |
-| `agy` | Antigravity 1.5.32 or 1.6.0 | Google OAuth in `~/.gemini/antigravity-cli/antigravity-oauth-token` | Only exact IDs from `agy models` with an explicit effort suffix. For example, `gemini-4-hydrogen-low` requires `low`. |
+| `codex` | Codex | ChatGPT file in `CODEX_HOME` or `~/.codex` | App server model catalog |
+| `claude` | Claude Code | Claude.ai OAuth in `~/.claude/.credentials.json` | Resolved model IDs and effort lists from initialization |
+| `agy` | Antigravity | Google OAuth in `~/.gemini/antigravity-cli/antigravity-oauth-token` | Only exact IDs from `agy models` with an explicit effort suffix. For example, `gemini-4-hydrogen-low` requires `low`. |
 
-Keychain-only sign-in, API keys, other versions and unrestricted Agent profiles are unsupported. Account readiness cannot guarantee entitlement or remaining quota.
+The service reports the installed version when available. A version number never determines eligibility. The CLI must run in the sandbox, authenticate, list compatible models and speak the provider protocol. A release that changes these behaviors can fail during discovery or execution.
+
+Keychain-only sign-in, API keys and unrestricted Agent profiles are unsupported. Account readiness cannot guarantee entitlement or remaining quota.
 
 The Host checks the exact model and effort pair against the selected provider’s catalog before sending a Prompt. A conflicting model or effort reported by the CLI stops the Attempt. Claude Code and Antigravity may omit the effort from their streams. In that case the session records the requested CLI setting. The Host cannot independently confirm the effective effort.
 

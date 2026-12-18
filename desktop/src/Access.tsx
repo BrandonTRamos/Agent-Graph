@@ -85,7 +85,7 @@ export function WorkflowAccess({
             <fieldset disabled={busy || disabled}>
               <h2>Current trust · {trustNames[access.trust]}</h2>
               <label>
-                Start approval
+                Desktop and automatic start approval
                 <select
                   value={trust}
                   onChange={(e) => choose(e.target.value as Trust)}
@@ -103,6 +103,10 @@ export function WorkflowAccess({
                   : trust === "everyRun"
                     ? "Review every new Run."
                     : "Review execution changes, including referenced files."}
+              </p>
+              <p>
+                Local agents can start this Workflow without a grant or start
+                review. Step approvals and Full access controls still apply.
               </p>
               <button
                 className="btn"
