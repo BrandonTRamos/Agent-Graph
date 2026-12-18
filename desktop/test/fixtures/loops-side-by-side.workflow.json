@@ -1,0 +1,121 @@
+{
+  "version": 1,
+  "name": "loops-side-by-side",
+  "inputs": {
+    "type": "object",
+    "properties": {
+      "ok": {
+        "type": "boolean"
+      },
+      "text": {
+        "type": "string"
+      }
+    },
+    "required": ["ok", "text"]
+  },
+  "steps": [
+    {
+      "id": "Begin",
+      "name": "Begin",
+      "result": {},
+      "outputs": {
+        "type": "object",
+        "properties": {}
+      },
+      "next": [
+        {
+          "to": "Foo",
+          "when": {
+            "ref": "inputs.ok",
+            "equals": true
+          }
+        },
+        {
+          "to": "Bar"
+        }
+      ]
+    },
+    {
+      "id": "Foo",
+      "name": "Foo",
+      "loop": {
+        "steps": [
+          {
+            "id": "FooStart",
+            "name": "FooStart",
+            "result": {},
+            "outputs": {
+              "type": "object",
+              "properties": {}
+            },
+            "next": [
+              {
+                "to": "FooCheck"
+              }
+            ]
+          },
+          {
+            "id": "FooCheck",
+            "name": "FooCheck",
+            "result": {},
+            "outputs": {
+              "type": "object",
+              "properties": {}
+            },
+            "next": [
+              {
+                "to": "Foo",
+                "when": {
+                  "ref": "inputs.ok",
+                  "equals": true
+                }
+              }
+            ]
+          }
+        ],
+        "maxIterations": 4
+      }
+    },
+    {
+      "id": "Bar",
+      "name": "Bar",
+      "loop": {
+        "steps": [
+          {
+            "id": "BarStart",
+            "name": "BarStart",
+            "result": {},
+            "outputs": {
+              "type": "object",
+              "properties": {}
+            },
+            "next": [
+              {
+                "to": "BarCheck"
+              }
+            ]
+          },
+          {
+            "id": "BarCheck",
+            "name": "BarCheck",
+            "result": {},
+            "outputs": {
+              "type": "object",
+              "properties": {}
+            },
+            "next": [
+              {
+                "to": "Bar",
+                "when": {
+                  "ref": "inputs.ok",
+                  "equals": true
+                }
+              }
+            ]
+          }
+        ],
+        "maxIterations": 4
+      }
+    }
+  ]
+}

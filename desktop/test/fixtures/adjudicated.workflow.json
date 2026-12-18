@@ -1,0 +1,109 @@
+{
+  "version": 1,
+  "name": "adjudicated",
+  "inputs": {
+    "type": "object",
+    "properties": {
+      "repository": {
+        "type": "string",
+        "pattern": "^[A-Za-z0-9_-]+/[A-Za-z0-9_-][A-Za-z0-9_.-]*$"
+      },
+      "issue": {
+        "type": "integer",
+        "minimum": 1
+      },
+      "base": {
+        "type": "string",
+        "pattern": "^[0-9a-f]{40}$"
+      },
+      "branch": {
+        "type": "string",
+        "pattern": "^agent-graph/[a-zA-Z0-9_-]+$"
+      }
+    },
+    "required": ["repository", "issue", "base", "branch"],
+    "additionalProperties": false
+  },
+  "steps": [
+    {
+      "id": "review",
+      "name": "Evaluate reviews",
+      "profile": "readOnly",
+      "review": {
+        "repository": "{{ inputs.repository }}",
+        "base": "{{ inputs.base }}",
+        "head": "{{ inputs.base }}",
+        "strategy": "adjudicated",
+        "reviewers": [
+          {
+            "id": "person0",
+            "area": "Check isolation.",
+            "provider": "codex",
+            "model": "gpt-5",
+            "effort": "high"
+          },
+          {
+            "id": "person1",
+            "area": "Check concurrency.",
+            "provider": "claude",
+            "model": "claude-sonnet-4-5",
+            "effort": "high"
+          },
+          {
+            "id": "person2",
+            "area": "Decide.",
+            "provider": "codex",
+            "model": "gpt-5",
+            "effort": "high"
+          }
+        ]
+      },
+      "outputs": {
+        "type": "object",
+        "properties": {
+          "repository": {
+            "type": "string",
+            "pattern": "\\S"
+          },
+          "base": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{40}$"
+          },
+          "reviewedHead": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{40}$"
+          },
+          "verdict": {
+            "type": "string",
+            "enum": ["approve", "requestChanges"]
+          },
+          "approved": {
+            "type": "boolean"
+          },
+          "findings": {
+            "type": "array"
+          },
+          "reports": {
+            "type": "array"
+          },
+          "rationale": {
+            "type": "string",
+            "pattern": "\\S"
+          }
+        },
+        "required": [
+          "repository",
+          "base",
+          "reviewedHead",
+          "verdict",
+          "approved",
+          "findings",
+          "reports",
+          "rationale"
+        ],
+        "additionalProperties": false
+      },
+      "next": []
+    }
+  ]
+}

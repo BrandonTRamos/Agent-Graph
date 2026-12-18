@@ -67,7 +67,8 @@
 .cv-route.good {
   stroke: #5ec4a1;
 }
-.cv-route.return {
+.cv-route.return,
+.cv-route.limit {
   stroke: #d39660;
   stroke-width: 1.5;
   stroke-dasharray: 5 5;

@@ -16,6 +16,7 @@ const modules = import.meta.glob<Definition>(
     "../../docs/design/*.workflow.json",
     "../../examples/*.workflow.json",
     "../../.agent-graph/workflows/*.workflow.json",
+    "../test/fixtures/*.workflow.json",
   ],
   { eager: true, import: "default" },
 );

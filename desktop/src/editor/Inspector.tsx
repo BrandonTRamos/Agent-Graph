@@ -7,13 +7,27 @@ import { Routes } from "./Routes";
 import { useState } from "react";
 import { Trash2 } from "lucide-react";
 import { StepSymbol } from "./symbols";
-import { editMetadata, stepKindLabel } from "./definition";
+import { editMetadata } from "./definition";
+import { classifyStepKind } from "../stepMeta";
 import reviewContract from "../../../service/src/run/review.contract.json";
 import type { Definition, Step } from "./definition";
 import { Expression, Fields, Mapping, variables } from "./Fields";
 import { KindSymbol } from "./symbols";
 import { modelName, providerName } from "../canvas/presentation";
 import { newReviewer, reviewerIcon, strategyNames } from "./Reviewer";
+
+const kindLabels = {
+  loop: "Loop",
+  review: "Review",
+  agent: "Agent",
+  github: "GitHub",
+  deployment: "Deployment",
+  typescript: "TypeScript",
+  command: "Command",
+  parallel: "Parallel",
+  wait: "Wait",
+  data: "Data",
+} as const;
 
 export function Inspector({
   source,
@@ -47,7 +61,7 @@ export function Inspector({
       <div className="ed-row">
         <StepSymbol step={step} />
         <div>
-          <b>{stepKindLabel(step)} Step</b>
+          <b>{kindLabels[classifyStepKind(step)]} Step</b>
           <small>{step.id}</small>
         </div>
         <button aria-label="Remove Step" onClick={remove}>

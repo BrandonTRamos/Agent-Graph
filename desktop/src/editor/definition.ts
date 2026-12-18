@@ -1,4 +1,3 @@
-import { classifyStepKind } from "../stepMeta";
 import type { GitHub } from "./GitHub";
 import type { Command, Profile } from "./Command";
 
@@ -116,26 +115,9 @@ export interface Workflow {
   files: Record<string, string>;
 }
 
-const kindLabels = {
-  loop: "Loop",
-  review: "Review",
-  agent: "Agent",
-  github: "GitHub",
-  deployment: "Deployment",
-  typescript: "TypeScript",
-  command: "Command",
-  parallel: "Parallel",
-  wait: "Wait",
-  data: "Data",
-} as const;
-
 // Every Step, followed by the Steps of its inline Loop body.
 export function allSteps(steps: Step[]): Step[] {
   return steps.flatMap((s) => [s, ...allSteps(s.loop?.steps ?? [])]);
-}
-
-export function stepKindLabel(step: Step) {
-  return kindLabels[classifyStepKind(step)];
 }
 
 export function findStep(steps: Step[], id: string): Step | undefined {

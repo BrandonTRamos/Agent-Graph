@@ -48,6 +48,11 @@ export interface Card extends Box {
   approval: boolean;
   // Draws a return port on the right edge.
   side: boolean;
+  // The text is wider than the card: the full text shows on hover and focus.
+  clipped: boolean;
+  // A card of a Parallel path: the path and the Step in it.
+  branch?: string;
+  inner?: string;
 }
 
 export interface Label extends Box {
@@ -61,7 +66,8 @@ export interface Edge {
   to: string;
   // The Step whose route or order this edge draws.
   step: string;
-  kind: "plain" | "fork" | "good" | "return";
+  // A limit edge leaves a Loop's rail for its fallback after the last pass.
+  kind: "plain" | "fork" | "good" | "return" | "limit";
   path: string;
   points: Point[];
   label?: Label;
@@ -93,8 +99,9 @@ const RAIL_GAP = 18;
 const MAX_WIDTH = 360;
 
 // Approximate advance widths of Arial and Liberation Sans, the fonts the
-// desktop falls back to, in thousandths of an em for ASCII 32 to 126. A
-// small margin covers wider system fonts.
+// desktop falls back to, in thousandths of an em for ASCII 32 to 126. The
+// margin covers WebKitGTK, which sets the same text a few percent wider
+// than Firefox. Wide scripts such as CJK take a full em.
 const REGULAR =
   "278,278,355,556,556,889,667,191,333,333,389,584,278,333,278,278,556,556,556,556,556,556,556,556,556,556,278,278,584,584,584,556,1015,667,667,722,722,667,611,778,722,278,500,667,556,833,722,778,667,778,722,667,611,722,667,944,667,667,611,278,278,278,469,556,333,556,556,500,556,556,278,556,556,222,222,500,222,833,556,556,556,556,333,500,278,556,500,722,500,500,500,334,260,334,584"
     .split(",")
@@ -116,9 +123,11 @@ export function textWidth(text: string, size: number, bold = false) {
           ? 278
           : char === "×"
             ? 584
-            : 700;
+            : code >= 0x2e80
+              ? 1000
+              : 700;
   }
-  return (units / 1000) * size * 1.08;
+  return (units / 1000) * size * 1.15;
 }
 
 // The text column of a card: padding, icon, gap and border around it.
@@ -316,7 +325,16 @@ export function startName(definition: Definition) {
     case "github": {
       const type = String(filter.type ?? "").replace(/Event$/, "");
       const action = filter["payload.action"];
-      if (type === "WorkflowRun") return "CI finished";
+      if (type === "WorkflowRun") {
+        const status =
+          filter["payload.workflow_run.status"] ??
+          filter["payload.action"] ??
+          filter["payload.workflow_run.conclusion"];
+        if (status === "completed") return "CI finished";
+        return typeof status === "string"
+          ? "CI " + words(status).toLowerCase()
+          : "CI run";
+      }
       if (!type) return "GitHub event";
       return words(type) + (typeof action === "string" ? " " + action : "");
     }
@@ -392,7 +410,8 @@ export function routeLabel(hop: Hop) {
   if (when.exists) return field + " present";
   if (when.equals === true) return field;
   if (when.equals === false) return "Not " + field.toLowerCase();
-  if (typeof when.equals === "string") return valueText(when.equals);
+  if (when.equals === "" || when.equals === null) return field + " empty";
+  if (typeof when.equals === "string") return valueText(when.equals) || field;
   return field + " " + valueText(when.equals);
 }
 
@@ -511,27 +530,86 @@ function r(n: number) {
 
 // ---------------------------------------------------------------------------
 // Layout
+//
+// Every Step is a block: one card, a Review's reviewers over its decision, a
+// Parallel header over its paths, or a Loop's body with a rail column on its
+// right. A list of Steps (the file or a Loop body) stacks its blocks in
+// layers by longest path. Blocks of one layer share it side by side, each
+// under the lines that enter it, with room kept for every label. A route
+// that skips layers runs in a channel of its own, and a return that cannot
+// reach its rail straight across drops to a lane under its layer. Lines are
+// drawn last, through the space kept for them.
 
-interface Unit {
-  entries: string[];
-  exits: string[];
+const LANE_GAP = 10;
+const CHANNEL = 6;
+const LABEL_HEIGHT = 19;
+const TAG_HEIGHT = 22;
+
+interface Block {
+  // Extents around the anchor, the x where lines enter the block.
+  left: number;
+  right: number;
+  height: number;
+  cards: Card[];
+  entries: Card[];
+  exits: Card[];
+  // A Loop's rail, right of the anchor, and the lowest point a pass joins it.
+  rail?: number;
+  railBottom?: () => number;
+  // The card whose return draws the rail's lowest point.
+  railCard?: () => Card;
+  // Whether a Loop pass can route back, and end without routing back.
+  repeats?: boolean;
+  place(x: number, y: number): void;
 }
 
-interface LoopInfo {
-  id: string;
-  name: string;
-  max: number;
-  entry: string[];
-  sources: string[];
-  depth: number;
+interface Flow {
+  from: number;
+  to: number;
+  hops: Hop[];
+  // The Loop's limit fallback, drawn from its rail.
+  limit: boolean;
+  order: number;
+  dummies: Item[];
+  label?: {
+    text: string;
+    tone: Label["tone"];
+    width: number;
+    side: "left" | "right";
+    offset: number;
+    item: Item;
+    rel: number;
+  };
 }
 
-interface Link {
-  from: string;
-  to: string;
-  step: string;
-  hop?: Hop;
-  internal?: "fork" | "join" | "path";
+interface Item {
+  unit?: number;
+  flow?: Flow;
+  layer: number;
+  left: number;
+  right: number;
+  x: number;
+}
+
+interface Plan {
+  card: Card;
+  lane: boolean;
+  // Where the line drops to the lane, right of the anchor.
+  x: number;
+  layer: number;
+}
+
+interface List extends Block {
+  ax: number;
+  ay: number;
+  tops: number[];
+  heights: number[];
+  plans: Plan[];
+}
+
+interface Widths {
+  single: number;
+  sibling: number;
 }
 
 const empty: Picture = {
@@ -541,17 +619,208 @@ const empty: Picture = {
   bounds: { x: 0, y: 0, width: 0, height: 0 },
 };
 
+const bottom = (c: Box) => c.y + c.height;
+const cx = (c: Box) => c.x + c.width / 2;
+const cy = (c: Box) => c.y + c.height / 2;
+const right = (c: Box) => c.x + c.width;
+const mean = (values: number[]) =>
+  values.reduce((sum, v) => sum + v, 0) / Math.max(1, values.length);
+
+// Can a pass of this Loop route back, or end without routing back?
+function repeats(loop: Step): boolean {
+  return (loop.loop?.steps ?? []).some((s) =>
+    routesOf(s).some(
+      (hop) =>
+        hop.to === loop.id && (!s.loop || !!hop.fallbackKind || exits(s)),
+    ),
+  );
+}
+function exits(loop: Step): boolean {
+  return (loop.loop?.steps ?? []).some(
+    (s) => !(s.next ?? []).some((r) => !r.when) && (!s.loop || exits(s)),
+  );
+}
+
+// One label for every route a line draws. Routes that together always
+// take the line draw it plain.
+export function flowLabel(hops: Hop[]): { text: string; tone: Label["tone"] } {
+  if (!hops.length || hops.some((hop) => !isConditional(hop)))
+    return { text: "", tone: "plain" };
+  const texts: string[] = [];
+  const failures: string[] = [];
+  for (const hop of hops) {
+    const named = hop.metadata?.label;
+    if (
+      hop.fallbackKind &&
+      hop.fallbackKind !== "loop" &&
+      !(typeof named === "string" && named.trim())
+    )
+      failures.push(words(hop.fallbackKind).toLowerCase());
+    else {
+      const text = routeLabel(hop);
+      if (!texts.includes(text)) texts.push(text);
+    }
+  }
+  if (failures.length) texts.push("On " + failures.join(" or "));
+  const text = texts.join(" or ");
+  return {
+    text,
+    tone:
+      hops.length === 1
+        ? toneOf(hops[0], text)
+        : positive.test(text) && !/ or /.test(text)
+          ? "good"
+          : "plain",
+  };
+}
+
+// Find a path around every box, for a line the layout has no space for.
+// The layout keeps such lines rare: they come from drafts the service would
+// reject.
+function detour(from: Point, to: Point, avoid: Box[]): Point[] {
+  const step = 8;
+  const pad = 6;
+  const xs = [from.x, to.x, ...avoid.flatMap((b) => [b.x, right(b)])];
+  const ys = [from.y, to.y, ...avoid.flatMap((b) => [b.y, bottom(b)])];
+  const x0 = Math.min(...xs) - 64;
+  const y0 = Math.min(...ys) - 64;
+  const w = Math.ceil((Math.max(...xs) + 64 - x0) / step) + 1;
+  const h = Math.ceil((Math.max(...ys) + 64 - y0) / step) + 1;
+  const blocked = new Uint8Array(w * h);
+  for (const b of avoid)
+    for (let gx = 0; gx < w; gx++) {
+      const x = x0 + gx * step;
+      if (x < b.x - pad || x > right(b) + pad) continue;
+      for (let gy = 0; gy < h; gy++) {
+        const y = y0 + gy * step;
+        if (y >= b.y - pad && y <= bottom(b) + pad) blocked[gy * w + gx] = 1;
+      }
+    }
+  const cell = (p: Point) => [
+    Math.round((p.x - x0) / step),
+    Math.round((p.y - y0) / step),
+  ];
+  const [sx, sy] = cell(from);
+  const [tx, ty] = cell(to);
+  blocked[sy * w + sx] = 0;
+  blocked[ty * w + tx] = 0;
+  const moves = [
+    [0, 1],
+    [1, 0],
+    [0, -1],
+    [-1, 0],
+  ];
+  // States are cell * 4 + direction, so a turn can cost extra.
+  const cost = new Float64Array(w * h * 4).fill(Infinity);
+  const parent = new Int32Array(w * h * 4).fill(-1);
+  const heap: [number, number][] = [];
+  const push = (f: number, s: number) => {
+    heap.push([f, s]);
+    let i = heap.length - 1;
+    while (i > 0) {
+      const p = (i - 1) >> 1;
+      if (heap[p][0] <= heap[i][0]) break;
+      [heap[p], heap[i]] = [heap[i], heap[p]];
+      i = p;
+    }
+  };
+  const pop = () => {
+    const top = heap[0];
+    const last = heap.pop()!;
+    if (heap.length) {
+      heap[0] = last;
+      let i = 0;
+      for (;;) {
+        const l = 2 * i + 1;
+        const r = l + 1;
+        let m = i;
+        if (l < heap.length && heap[l][0] < heap[m][0]) m = l;
+        if (r < heap.length && heap[r][0] < heap[m][0]) m = r;
+        if (m === i) break;
+        [heap[m], heap[i]] = [heap[i], heap[m]];
+        i = m;
+      }
+    }
+    return top;
+  };
+  const start = (sy * w + sx) * 4;
+  cost[start] = 0;
+  push(Math.abs(tx - sx) + Math.abs(ty - sy), start);
+  let goal = -1;
+  while (heap.length) {
+    const [, state] = pop();
+    const at = state >> 2;
+    const dir = state & 3;
+    const gx = at % w;
+    const gy = (at - gx) / w;
+    if (gx === tx && gy === ty) {
+      goal = state;
+      break;
+    }
+    moves.forEach(([dx, dy], d) => {
+      const nx = gx + dx;
+      const ny = gy + dy;
+      if (nx < 0 || ny < 0 || nx >= w || ny >= h || blocked[ny * w + nx])
+        return;
+      const next = (ny * w + nx) * 4 + d;
+      const c = cost[state] + 1 + (d !== dir && state !== start ? 3 : 0);
+      if (c >= cost[next]) return;
+      cost[next] = c;
+      parent[next] = state;
+      push(c + Math.abs(tx - nx) + Math.abs(ty - ny), next);
+    });
+  }
+  if (goal < 0) return [to];
+  const cells: Point[] = [];
+  for (let s = goal; s >= 0; s = parent[s]) {
+    const at = s >> 2;
+    const gx = at % w;
+    cells.unshift({ x: x0 + gx * step, y: y0 + ((at - gx) / w) * step });
+  }
+  // Keep the corners only.
+  const corners = cells.filter((p, i) => {
+    const a = cells[i - 1];
+    const b = cells[i + 1];
+    return (
+      !a ||
+      !b ||
+      !((a.x === p.x && p.x === b.x) || (a.y === p.y && p.y === b.y))
+    );
+  });
+  return [...corners, to];
+}
+
 export function present(definition: Definition): Picture {
-  const cards = new Map<string, Card>();
-  const lanes = new Map<
-    string,
-    { lane: number; count: number; group: string }
-  >();
-  const links: Link[] = [];
-  const loops: LoopInfo[] = [];
-  const card = (
+  // The first pass finds the widest text alone in a row and side by side,
+  // so columns stay straight. A Loop whose tag finds no gap on its rail is
+  // given room beside its first card.
+  const first = build(
+    definition,
+    { single: CARD_WIDTH, sibling: SIBLING_WIDTH },
+    new Set(),
+  );
+  const widths = {
+    single: Math.min(MAX_WIDTH, first.single),
+    sibling: Math.min(MAX_WIDTH, first.sibling),
+  };
+  const wide = new Set<string>();
+  for (;;) {
+    const result = build(definition, widths, wide);
+    const more = result.cramped.filter((id) => !wide.has(id));
+    if (!more.length) return result.picture;
+    more.forEach((id) => wide.add(id));
+  }
+}
+
+function build(definition: Definition, widths: Widths, wide: Set<string>) {
+  const cards: Card[] = [];
+  let single = CARD_WIDTH;
+  let sibling = SIBLING_WIDTH;
+  const pitch = widths.sibling + SIBLING_GAP;
+  const make = (
     fields: Partial<Card> &
       Pick<Card, "id" | "step" | "role" | "icon" | "title">,
+    crowded: boolean,
   ) => {
     const made: Card = {
       subtitle: "",
@@ -559,89 +828,117 @@ export function present(definition: Definition): Picture {
       stacked: false,
       approval: false,
       side: false,
+      clipped: false,
       x: 0,
       y: 0,
-      width: CARD_WIDTH,
+      width: crowded ? widths.sibling : widths.single,
       height: CARD_HEIGHT,
       ...fields,
     };
-    cards.set(made.id, made);
+    const need = neededWidth(made);
+    if (crowded) sibling = Math.max(sibling, need);
+    else single = Math.max(single, need);
+    made.clipped = need > made.width;
+    cards.push(made);
     return made;
   };
 
-  const start = card({
-    id: ":start",
-    step: "",
-    role: "start",
-    icon: "start",
-    title: startName(definition),
-    width: START_WIDTH,
-    height: START_HEIGHT,
-  });
+  // Lines between cards, drawn once every card has its place.
+  const internal: { from: Card; to: Card; step: string; fork: boolean }[] = [];
+  const lines: (() => void)[] = [];
+  const returns: (() => void)[] = [];
+  const tagged: (() => void)[] = [];
+  const edges: Edge[] = [];
+  const forks = new Set<Edge>();
+  const tags: Tag[] = [];
+  const cramped: string[] = [];
 
-  function unitOf(step: Step, within: string[]): Unit {
+  function leaf(c: Card): Block {
+    return {
+      left: -c.width / 2,
+      right: c.width / 2,
+      height: c.height,
+      cards: [c],
+      entries: [c],
+      exits: [c],
+      place(x, y) {
+        c.x = x - c.width / 2;
+        c.y = y;
+      },
+    };
+  }
+
+  // Cards side by side, centered on the anchor.
+  const offset = (i: number, n: number) =>
+    n > 1 ? (i - (n - 1) / 2) * pitch : 0;
+
+  function unit(step: Step, within: string[], crowded: boolean): Block {
     const shared = { step: step.id, loops: within, approval: !!step.approval };
-    if (step.loop) {
-      const body = layoutContainer(step.loop.steps ?? [], [...within, step.id]);
-      const info: LoopInfo = {
-        id: step.id,
-        name: step.name || step.id,
-        max: step.loop.maxIterations ?? 5,
-        entry: body.first?.entries ?? [],
-        sources: body.returns.get(step.id) ?? [],
-        depth: within.length,
-      };
-      loops.push(info);
-      // A pass leaves the Loop from any Step that can end without a match.
-      const exits = (step.loop.steps ?? []).flatMap((s) =>
-        (s.next ?? []).some((hop) => !hop.when)
-          ? []
-          : body.units.get(s.id)!.exits,
-      );
-      return { entries: info.entry, exits };
-    }
-    if (
-      step.review &&
-      Array.isArray(step.review.reviewers) &&
-      step.review.reviewers.length
-    ) {
-      const reviewers = step.review.reviewers;
+    if (step.loop) return loop(step, within, crowded);
+    const reviewers = step.review?.reviewers;
+    if (Array.isArray(reviewers) && reviewers.length) {
+      const n = reviewers.length;
       const titles = reviewerTitles(reviewers);
-      const decision = card({
-        ...shared,
-        id: step.id,
-        role: "decision",
-        icon: "decision",
-        title: step.name || step.id,
-        subtitle: subtitleOf(step),
-      });
-      const entries = reviewers.map((reviewer, i) => {
+      // The third reviewer of an adjudicated Review decides.
+      const judge =
+        /adjudicated/i.test(step.review!.strategy) && n === 3 ? 2 : -1;
+      const row = reviewers.map((reviewer, i) => {
         const fields = (
           reviewer && typeof reviewer === "object" ? reviewer : {}
         ) as Record<string, unknown>;
         const provider = String(fields.provider ?? "");
-        const id = step.id + ":reviewer:" + i;
-        card({
-          ...shared,
-          approval: false,
-          id,
-          role: "reviewer",
-          reviewer: i,
-          icon:
-            (["codex", "claude", "agy"] as const).find((p) => p === provider) ??
-            "agent",
-          title: titles[i],
-          subtitle: providerName(provider) + " · Read-only",
-        });
-        links.push({
-          from: id,
-          to: decision.id,
-          step: step.id,
-          internal: "join",
-        });
-        return id;
+        return make(
+          {
+            ...shared,
+            approval: false,
+            id: step.id + ":reviewer:" + i,
+            role: "reviewer",
+            reviewer: i,
+            icon:
+              (["codex", "claude", "agy"] as const).find(
+                (p) => p === provider,
+              ) ?? "agent",
+            title: titles[i],
+            subtitle:
+              providerName(provider) +
+              (i === judge ? " · Adjudicator" : " · Read-only"),
+          },
+          crowded || n > 1,
+        );
       });
-      return { entries, exits: [decision.id] };
+      const decision = make(
+        {
+          ...shared,
+          id: step.id,
+          role: "decision",
+          icon: "decision",
+          title: step.name || step.id,
+          subtitle: subtitleOf(step),
+        },
+        crowded,
+      );
+      const gap = n > 1 ? FORK_GAP : ROW_GAP;
+      for (const c of row)
+        internal.push({ from: c, to: decision, step: step.id, fork: n > 1 });
+      return {
+        left: Math.min(-decision.width / 2, offset(0, n) - row[0].width / 2),
+        right: Math.max(
+          decision.width / 2,
+          offset(n - 1, n) + row[0].width / 2,
+        ),
+        height: CARD_HEIGHT * 2 + gap,
+        cards: [...row, decision],
+        entries: row,
+        exits: [decision],
+        place(x, y) {
+          row.forEach((c, i) => {
+            c.x = x + offset(i, n) - c.width / 2;
+            c.y = y;
+          });
+          decision.x = x - decision.width / 2;
+          decision.y = y + CARD_HEIGHT + gap;
+        },
+      };
     }
     if (step.parallel) {
       const parallel = step.parallel as {
@@ -649,451 +946,920 @@ export function present(definition: Definition): Picture {
         steps?: Step[];
         branches?: { id: string; steps?: Step[] }[];
       };
-      const header = card({
-        ...shared,
-        id: step.id,
-        role: "parallel",
-        icon: "parallel",
-        title: step.name || step.id,
-        subtitle: subtitleOf(step),
-      });
+      const header = make(
+        {
+          ...shared,
+          id: step.id,
+          role: "parallel",
+          icon: "parallel",
+          title: step.name || step.id,
+          subtitle: subtitleOf(step),
+        },
+        crowded,
+      );
       const columns = parallel.collection
         ? [{ id: "item", steps: parallel.steps ?? [] }]
         : (parallel.branches ?? []);
-      const exits: string[] = [];
-      columns.forEach((column, lane) => {
-        let previous = header.id;
-        for (const inner of column.steps ?? []) {
-          const id = step.id + ":" + column.id + ":" + inner.id;
-          card({
-            ...shared,
-            id,
-            role: "path",
-            icon: iconOf(inner),
-            title: inner.name || inner.id,
-            subtitle: subtitleOf(inner),
-            stacked: !!parallel.collection,
-          });
-          if (columns.length > 1)
-            lanes.set(id, { lane, count: columns.length, group: step.id });
-          links.push({
-            from: previous,
-            to: id,
+      const n = columns.length;
+      const lanes = columns.map((column) =>
+        (column.steps ?? []).map((inner) =>
+          make(
+            {
+              ...shared,
+              id: step.id + ":" + column.id + ":" + inner.id,
+              role: "path",
+              icon: iconOf(inner),
+              title: inner.name || inner.id,
+              subtitle: subtitleOf(inner),
+              stacked: !!parallel.collection,
+              branch: column.id,
+              inner: inner.id,
+              approval: !!inner.approval,
+            },
+            crowded || n > 1,
+          ),
+        ),
+      );
+      const gap = n > 1 ? FORK_GAP : ROW_GAP;
+      const exits: Card[] = [];
+      let left = -header.width / 2;
+      let rightmost = header.width / 2;
+      lanes.forEach((lane, k) => {
+        lane.forEach((c, j) => {
+          internal.push({
+            from: j ? lane[j - 1] : header,
+            to: c,
             step: step.id,
-            internal:
-              previous === header.id && columns.length > 1 ? "fork" : "path",
+            fork: !j && n > 1,
           });
-          previous = id;
-        }
-        if (previous !== header.id) exits.push(previous);
+          left = Math.min(left, offset(k, n) - c.width / 2);
+          rightmost = Math.max(rightmost, offset(k, n) + c.width / 2);
+        });
+        if (lane.length) exits.push(lane.at(-1)!);
       });
+      const tallest = Math.max(0, ...lanes.map((lane) => lane.length));
       return {
-        entries: [header.id],
-        exits: exits.length ? exits : [header.id],
+        left,
+        right: rightmost,
+        height: tallest
+          ? CARD_HEIGHT + gap + tallest * CARD_HEIGHT + (tallest - 1) * ROW_GAP
+          : CARD_HEIGHT,
+        cards: [header, ...lanes.flat()],
+        entries: [header],
+        exits: exits.length ? exits : [header],
+        place(x, y) {
+          header.x = x - header.width / 2;
+          header.y = y;
+          lanes.forEach((lane, k) =>
+            lane.forEach((c, j) => {
+              c.x = x + offset(k, n) - c.width / 2;
+              c.y = y + CARD_HEIGHT + gap + j * (CARD_HEIGHT + ROW_GAP);
+            }),
+          );
+        },
       };
     }
-    const made = card({
-      ...shared,
-      id: step.id,
-      role: step.review ? "decision" : "step",
-      icon: iconOf(step),
-      title: step.name || step.id,
-      subtitle: subtitleOf(step),
-    });
-    return { entries: [made.id], exits: [made.id] };
+    return leaf(
+      make(
+        {
+          ...shared,
+          id: step.id,
+          role: step.review ? "decision" : "step",
+          icon: iconOf(step),
+          title: step.name || step.id,
+          subtitle: subtitleOf(step),
+        },
+        crowded,
+      ),
+    );
   }
 
-  function layoutContainer(steps: Step[], within: string[]) {
-    const units = new Map<string, Unit>();
-    for (const step of steps) units.set(step.id, unitOf(step, within));
-    const returns = new Map<string, string[]>();
-    for (const step of steps) {
-      const unit = units.get(step.id)!;
-      const seen = new Set<string>();
-      for (const hop of routesOf(step)) {
-        if (within.includes(hop.to)) {
-          const list = returns.get(hop.to) ?? [];
-          for (const exit of unit.exits)
-            if (!list.includes(exit)) list.push(exit);
-          returns.set(hop.to, list);
+  function loop(step: Step, within: string[], crowded: boolean): Block {
+    const body = list(step.loop!.steps ?? [], [...within, step.id], crowded);
+    const text =
+      (step.name || step.id) + " · " + (step.loop!.maxIterations ?? 5) + "×";
+    const width = Math.ceil(textWidth(text, TAG_SIZE) + 14 + 16 + 2);
+    const rail = body.right + RAIL_GAP;
+    const entry = () =>
+      body.entries.reduce((p, q) => (right(q) > right(p) ? q : p));
+    const absRail = () => body.ax + rail;
+    // Where each return joins the rail or its lane.
+    const joins = () =>
+      body.plans.map((plan) => {
+        const s = plan.card;
+        const laneY =
+          body.ay + body.tops[plan.layer] + body.heights[plan.layer] + LANE_GAP;
+        return { plan, y: plan.lane ? laneY : cy(s), drop: body.ax + plan.x };
+      });
+    const selfLoop = () =>
+      body.plans.length === 1 &&
+      !body.plans[0].lane &&
+      body.plans[0].card === entry();
+    const lowest = () =>
+      [...joins()].sort((p, q) => q.y - p.y || p.drop - q.drop)[0];
+    const railBottom = () => (selfLoop() ? cy(entry()) + 9 : lowest().y);
+    returns.push(() => {
+      if (!body.entries.length || !body.plans.length) return;
+      const top = entry();
+      const x = absRail();
+      top.side = true;
+      const add = (s: Card, path: Path) => {
+        s.side = true;
+        edges.push({
+          id: s.id + ">" + step.id + ":return",
+          from: s.id,
+          to: top.id,
+          step: s.step,
+          kind: "return",
+          path: path.d,
+          points: path.points,
+        });
+      };
+      if (selfLoop()) {
+        // Only the first card asks for another pass: a small loop on its side.
+        add(
+          top,
+          new Path().move(right(top), cy(top) + 9).corners(
+            [
+              { x, y: cy(top) + 9 },
+              { x, y: cy(top) - 9 },
+              { x: right(top), y: cy(top) - 9 },
+            ],
+            9,
+          ),
+        );
+        return;
+      }
+      const all = joins();
+      const bottomJoin = all.find((j) => j.plan === lowest().plan)!;
+      for (const join of all) {
+        const s = join.plan.card;
+        const path = new Path().move(right(s), cy(s));
+        if (join.plan.lane && Number.isNaN(join.drop)) {
+          const avoid = cards.filter((c) => c !== s);
+          path.corners(
+            detour({ x: right(s) + 8, y: cy(s) }, { x, y: join.y }, avoid),
+            8,
+          );
+          path.corners([{ x, y: join.y - 14 }]);
+          add(s, path);
           continue;
         }
-        const target = units.get(hop.to);
-        if (!target || seen.has(hop.to)) continue;
-        seen.add(hop.to);
-        for (const from of unit.exits)
-          for (const to of target.entries)
-            links.push({ from, to, step: step.id, hop });
+        const route: Point[] = join.plan.lane
+          ? [
+              { x: join.drop, y: cy(s) },
+              { x: join.drop, y: join.y },
+            ]
+          : [];
+        if (join === bottomJoin)
+          route.push(
+            { x, y: join.y },
+            { x, y: cy(top) },
+            { x: right(top), y: cy(top) },
+          );
+        else if (
+          join.plan.lane &&
+          all.some(
+            (other) =>
+              other.plan.lane && other.y === join.y && other.drop < join.drop,
+          )
+        )
+          // Another return draws this lane: join it.
+          route.push({ x: join.drop + 14, y: join.y });
+        else route.push({ x, y: join.y }, { x, y: join.y - 14 });
+        add(s, path.corners(route, join.plan.lane ? 10 : 14));
       }
-    }
-    // Returns to an outer Loop pass through this one.
-    for (const [loop, sources] of returns) {
-      if (loop === within.at(-1)) continue;
-      const outer = pendingReturns.get(loop) ?? [];
-      outer.push(...sources);
-      pendingReturns.set(loop, outer);
-    }
-    return {
-      units,
-      returns,
-      first: steps[0] ? units.get(steps[0].id) : undefined,
-    };
-  }
-  const pendingReturns = new Map<string, string[]>();
-
-  const top = layoutContainer(definition.steps ?? [], []);
-  for (const info of loops) {
-    for (const source of pendingReturns.get(info.id) ?? [])
-      if (!info.sources.includes(source)) info.sources.push(source);
-  }
-  if (top.first)
-    for (const to of top.first.entries)
-      links.push({ from: start.id, to, step: "" });
-  if (cards.size === 1) {
-    start.x = -start.width / 2;
-    return {
-      ...empty,
-      cards: [start],
-      bounds: { x: start.x, y: 0, width: start.width, height: start.height },
-    };
-  }
-
-  // Rank by longest path over forward links. Links that close a cycle are
-  // drawn on a side lane instead.
-  const order = [...cards.keys()];
-  const outgoing = new Map<string, Link[]>(order.map((id) => [id, []]));
-  for (const link of links) outgoing.get(link.from)?.push(link);
-  const back = new Set<Link>();
-  const state = new Map<string, 1 | 2>();
-  function visit(id: string) {
-    state.set(id, 1);
-    for (const link of outgoing.get(id) ?? []) {
-      const seen = state.get(link.to);
-      if (seen === 1) back.add(link);
-      else if (!seen) visit(link.to);
-    }
-    state.set(id, 2);
-  }
-  visit(start.id);
-  for (const id of order) if (!state.has(id)) visit(id);
-  const forward = links.filter((l) => !back.has(l));
-  const incoming = new Map<string, Link[]>(order.map((id) => [id, []]));
-  for (const link of forward) incoming.get(link.to)!.push(link);
-  const rank = new Map<string, number>([[start.id, 0]]);
-  const pending = new Map(order.map((id) => [id, incoming.get(id)!.length]));
-  const queue = order.filter((id) => !pending.get(id));
-  for (const id of queue) if (!rank.has(id)) rank.set(id, 1);
-  while (queue.length) {
-    const id = queue.shift()!;
-    for (const link of forward.filter((l) => l.from === id)) {
-      rank.set(link.to, Math.max(rank.get(link.to) ?? 0, rank.get(id)! + 1));
-      const left = pending.get(link.to)! - 1;
-      pending.set(link.to, left);
-      if (!left) queue.push(link.to);
-    }
-  }
-
-  const rows: Card[][] = [];
-  for (const id of order) {
-    const row = rank.get(id)!;
-    (rows[row] ??= []).push(cards.get(id)!);
-  }
-  for (let i = 0; i < rows.length; i++) rows[i] ??= [];
-
-  // Every card alone in its row shares one width; side-by-side cards share
-  // another, so columns stay straight.
-  let single = CARD_WIDTH;
-  let sibling = SIBLING_WIDTH;
-  for (const row of rows.slice(1))
-    for (const c of row) {
-      const crowded = row.length > 1 || lanes.has(c.id);
-      if (crowded) sibling = Math.max(sibling, neededWidth(c));
-      else single = Math.max(single, neededWidth(c));
-    }
-  single = Math.min(MAX_WIDTH, single);
-  sibling = Math.min(MAX_WIDTH, sibling);
-  start.width = Math.max(START_WIDTH, Math.min(MAX_WIDTH, neededWidth(start)));
-  const pitch = sibling + SIBLING_GAP;
-
-  const isFork = (link: Link) =>
-    link.internal === "fork" ||
-    link.internal === "join" ||
-    forward.filter((l) => l.from === link.from).length > 1 ||
-    forward.filter((l) => l.to === link.to).length > 1;
-
-  let y = 0;
-  rows.forEach((row, index) => {
-    if (index > 0) {
-      const above = rows[index - 1];
-      const crossing = forward.filter(
-        (l) => above.some((c) => c.id === l.from) && rank.get(l.to) === index,
-      );
-      y += index === 1 ? START_GAP : crossing.some(isFork) ? FORK_GAP : ROW_GAP;
-      if (index === 1 && crossing.some(isFork)) y += FORK_GAP - ROW_GAP;
-    }
-    const laned = row.filter((c) => lanes.has(c.id));
-    const free = row.filter((c) => !lanes.has(c.id));
-    for (const c of row) {
-      if (c.role !== "start")
-        c.width = row.length > 1 || lanes.has(c.id) ? sibling : single;
-      c.y = y;
-    }
-    for (const c of laned) {
-      const { lane, count } = lanes.get(c.id)!;
-      c.x = (lane - (count - 1) / 2) * pitch - c.width / 2;
-    }
-    free.forEach((c, i) => {
-      const center =
-        (i - (free.length - 1) / 2) * (free.length > 1 ? pitch : 0);
-      c.x = center - c.width / 2;
     });
-    y += Math.max(...row.map((c) => c.height), 0);
-  });
-
-  const all = [...cards.values()];
-  const bottom = (c: Card) => c.y + c.height;
-  const cx = (c: Card) => c.x + c.width / 2;
-  const cy = (c: Card) => c.y + c.height / 2;
-  const right = (c: Card) => c.x + c.width;
-
-  // A vertical line at x between two heights, clear of every card?
-  const clear = (x: number, from: number, to: number, skip: Card[]) =>
-    !all.some(
-      (c) =>
-        !skip.includes(c) &&
-        c.x - 4 < x &&
-        x < right(c) + 4 &&
-        c.y < to &&
-        bottom(c) > from,
-    );
-
-  const edges: Edge[] = [];
-  const used = new Set<string>();
-  let lanesUsed = 0;
-  const leftmost = Math.min(...all.map((c) => c.x));
-
-  for (const link of links) {
-    const a = cards.get(link.from)!;
-    const b = cards.get(link.to)!;
-    const key = a.id + ">" + b.id;
-    if (used.has(key)) continue;
-    used.add(key);
-    const conditional = link.hop && isConditional(link.hop);
-    const text = conditional ? routeLabel(link.hop!) : "";
-    const tone = link.hop && text ? toneOf(link.hop, text) : "plain";
-    const kind: Edge["kind"] =
-      text && tone === "good" ? "good" : isFork(link) ? "fork" : "plain";
-    const x = cx(a);
-    const y0 = bottom(a);
-    const u = cx(b);
-    const v = b.y;
-    const path = new Path().move(x, y0);
-    // Where a label sits, and on which side of that point.
-    let labelAt: Point;
-    let leftSide = false;
-    const adjacent = !back.has(link) && rank.get(b.id)! === rank.get(a.id)! + 1;
-    if (adjacent || (!back.has(link) && x === u && clear(x, y0, v, [a, b]))) {
-      const bend = (v - y0) * 0.56;
-      if (x === u) {
-        path.line(u, v);
-        labelAt = { x: x + 12, y: (y0 + v) / 2 };
-      } else {
-        path.cubic({ x, y: y0 + bend }, { x: u, y: v - bend }, u, v);
-        // Beside the upright end of a curve, on its outer side.
-        leftSide = u < x;
-        labelAt = { x: u + (leftSide ? -8 : 8), y: v - 16 };
-      }
-    } else {
-      // Skip or backward links run on a lane left of every card.
-      const lane = leftmost - 24 - lanesUsed++ * 14;
-      path.corners([
-        { x, y: y0 + 14 },
-        { x: lane, y: y0 + 14 },
-        { x: lane, y: v - 14 },
-        { x: u, y: v - 14 },
-        { x: u, y: v },
-      ]);
-      labelAt = { x: lane - 8, y: (y0 + v) / 2 };
-      leftSide = true;
-    }
-    let label: Label | undefined;
-    if (text) {
-      const width = Math.ceil(textWidth(text, LABEL_SIZE) + 14);
-      const height = 19;
-      label = {
-        text,
-        tone,
-        width,
-        height,
-        x: leftSide ? labelAt.x - width : labelAt.x,
-        y: labelAt.y - height / 2,
-      };
-    }
-    edges.push({
-      id: key,
-      from: a.id,
-      to: b.id,
-      step: link.step,
-      kind,
-      path: path.d,
-      points: path.points,
-      label,
-    });
-  }
-
-  // Each Loop draws one dashed return path on a rail right of its rows.
-  const tags: Tag[] = [];
-  const rails = new Map<string, number>();
-  const byDepth = [...loops].sort((p, q) => q.depth - p.depth);
-  for (const info of byDepth) {
-    const entryCards = info.entry.map((id) => cards.get(id)!).filter(Boolean);
-    if (!entryCards.length) continue;
-    const entry = entryCards.reduce((p, q) => (right(q) > right(p) ? q : p));
-    const sources = info.sources.map((id) => cards.get(id)!).filter(Boolean);
-    const span = [entry, ...sources];
-    const top = Math.min(...span.map((c) => c.y));
-    const low = Math.max(...span.map(bottom));
-    const members = all.filter(
-      (c) => c.loops.includes(info.id) || (c.y >= top && bottom(c) <= low),
-    );
-    let rail = Math.max(...members.map(right)) + RAIL_GAP;
-    for (const inner of loops)
-      if (
-        inner.depth > info.depth &&
-        rails.has(inner.id) &&
-        members.some((c) => c.loops.includes(inner.id))
-      )
-        rail = Math.max(rail, rails.get(inner.id)! + 16);
-    rails.set(info.id, rail);
-    const text = info.name + " · " + info.max + "×";
-    const width = Math.ceil(textWidth(text, TAG_SIZE) + 14 + 16 + 2);
-    const height = 22;
-    // The tag sits on the rail just below the entry, as in the mockup, or
-    // in the next gap that leaves every card, label and line readable.
-    const free = (box: Box) =>
-      !all.some((c) => overlaps(box, c)) &&
-      !tags.some((t) => overlaps(box, t)) &&
-      !edges.some(
-        (e) =>
-          (e.label && overlaps(box, e.label)) ||
-          e.points.some(
-            (p) =>
-              p.x > box.x &&
-              p.x < box.x + box.width &&
-              p.y > box.y &&
-              p.y < box.y + box.height,
-          ),
+    tagged.push(() => {
+      if (!body.entries.length) return;
+      const top = entry();
+      const x = absRail();
+      const own = (e: Edge) =>
+        (e.kind === "return" && e.id.endsWith(">" + step.id + ":return")) ||
+        (e.kind === "limit" && e.step === step.id);
+      // A tag may sit on its own rail, never on another line.
+      const free = (box: Box) =>
+        !cards.some((c) => overlaps(box, c)) &&
+        !tags.some((t) => overlaps(box, t)) &&
+        !edges.some(
+          (e) =>
+            (e.label && overlaps(box, e.label)) ||
+            e.points.some(
+              (p) =>
+                !(own(e) && Math.abs(p.x - x) < 1) &&
+                p.x > box.x &&
+                p.x < box.x + box.width &&
+                p.y > box.y &&
+                p.y < box.y + box.height,
+            ),
+        );
+      const center = Math.min(
+        Math.max(x - 25, cx(top) + 12 + width / 2),
+        x + 14 - width / 2,
       );
-    const center = Math.min(
-      Math.max(rail - 25, cx(entry) + 12 + width / 2),
-      rail + 14 - width / 2,
-    );
-    const gaps = [cy(entry) + 43];
-    for (const row of rows) {
-      const below = Math.min(...row.map((c) => c.y));
-      const above = Math.max(
-        ...all.filter((c) => bottom(c) <= below).map(bottom),
-        -Infinity,
-      );
-      if (above > bottom(entry) && below <= low) gaps.push((above + below) / 2);
-    }
-    const tag: Tag = {
-      loop: info.id,
-      text,
-      width,
-      height,
-      x: rail + 10,
-      y: cy(entry) - height / 2,
-    };
-    for (const middle of gaps) {
-      const candidate = {
-        ...tag,
+      // On the rail just below the first card, as in the mockup, or in the
+      // next gap of the body.
+      const ys = [cy(top) + 43];
+      for (let l = 0; l + 1 < body.tops.length; l++)
+        ys.push(
+          body.ay + (body.tops[l] + body.heights[l] + body.tops[l + 1]) / 2,
+        );
+      const candidates: Box[] = ys.map((y) => ({
         x: center - width / 2,
-        y: middle - height / 2,
-      };
-      if (free(candidate)) {
-        Object.assign(tag, candidate);
-        break;
+        y: y - TAG_HEIGHT / 2,
+        width,
+        height: TAG_HEIGHT,
+      }));
+      // Beside the first card, right of the rail, in room kept for it.
+      const beside = [0, -15, 15].map((dy) => ({
+        x: x + 10,
+        y: cy(top) + dy - TAG_HEIGHT / 2,
+        width,
+        height: TAG_HEIGHT,
+      }));
+      let box = candidates.find(free);
+      if (!box) {
+        if (!wide.has(step.id)) cramped.push(step.id);
+        box = beside.find(free) ?? beside[0];
       }
-    }
-    tags.push(tag);
-    if (!sources.length) continue;
-    entry.side = true;
-    const sorted = [...sources].sort((p, q) => cy(q) - cy(p));
-    sorted.forEach((source, i) => {
-      source.side = true;
-      const path = new Path();
-      if (source === entry && sources.length === 1) {
-        // Only the first card asks for another pass: a small loop on its side.
-        path.move(right(source), cy(source) + 9).corners(
-          [
-            { x: rail, y: cy(source) + 9 },
-            { x: rail, y: cy(source) - 9 },
-            { x: right(source), y: cy(source) - 9 },
-          ],
-          9,
+      tags.push({ loop: step.id, text, ...box });
+    });
+    return {
+      left: body.left,
+      right: wide.has(step.id) ? rail + 10 + width + 6 : rail + 14,
+      height: body.height,
+      cards: body.cards,
+      entries: body.entries,
+      exits: body.exits,
+      rail,
+      railBottom,
+      railCard: () => (selfLoop() ? entry() : lowest().plan.card),
+      repeats: body.plans.length > 0,
+      place: (x, y) => body.place(x, y),
+    };
+  }
+
+  function list(steps: Step[], within: string[], crowded: boolean): List {
+    const loopId = within.at(-1);
+    const n = steps.length;
+    const index = new Map(steps.map((s, i) => [s.id, i]));
+
+    // Routes between the Steps of this list, one flow per pair.
+    const flows: Flow[] = [];
+    const back: number[] = [];
+    steps.forEach((s, i) => {
+      const again = s.loop ? repeats(s) : false;
+      const out = s.loop ? exits(s) : true;
+      routesOf(s).forEach((hop, order) => {
+        if (loopId !== undefined && hop.to === loopId) {
+          if ((out || hop.fallbackKind) && !back.includes(i)) back.push(i);
+          return;
+        }
+        const j = index.get(hop.to);
+        if (j === undefined || j === i) return;
+        const limit = hop.fallbackKind === "loop";
+        // A fallback no pass can reach, or an exit no pass can take, is
+        // never followed.
+        if (limit ? !again : !out) return;
+        let flow = flows.find(
+          (f) => f.from === i && f.to === j && f.limit === limit,
         );
-      } else if (i === 0) {
-        path.move(right(source), cy(source)).corners(
-          [
-            { x: rail, y: cy(source) },
-            { x: rail, y: cy(entry) },
-            { x: right(entry), y: cy(entry) },
-          ],
-          14,
-        );
-      } else {
-        // Later sources join the rail on their way up.
-        path.move(right(source), cy(source)).corners(
-          [
-            { x: rail, y: cy(source) },
-            { x: rail, y: cy(source) - 14 },
-          ],
-          14,
-        );
-      }
-      edges.push({
-        id: source.id + ">" + info.id + ":return",
-        from: source.id,
-        to: entry.id,
-        step: source.step,
-        kind: "return",
-        path: path.d,
-        points: path.points,
+        if (!flow) {
+          flow = { from: i, to: j, hops: [], limit, order, dummies: [] };
+          flows.push(flow);
+        }
+        flow.hops.push(hop);
       });
     });
+
+    // Longest-path layers. A draft may hold a cycle: its closing route
+    // takes no part in layering and is drawn around the cards.
+    const state: number[] = new Array(n).fill(0);
+    const cyclic = new Set<Flow>();
+    const visit = (i: number) => {
+      state[i] = 1;
+      for (const f of flows)
+        if (f.from === i) {
+          if (state[f.to] === 1) cyclic.add(f);
+          else if (!state[f.to]) visit(f.to);
+        }
+      state[i] = 2;
+    };
+    for (let i = 0; i < n; i++) if (!state[i]) visit(i);
+    const forward = flows.filter((f) => !cyclic.has(f));
+    const rank: number[] = new Array(n).fill(0);
+    const waiting = steps.map(
+      (_, i) => forward.filter((f) => f.to === i).length,
+    );
+    const queue = steps.map((_, i) => i).filter((i) => !waiting[i]);
+    while (queue.length) {
+      const i = queue.shift()!;
+      for (const f of forward)
+        if (f.from === i) {
+          rank[f.to] = Math.max(rank[f.to], rank[i] + 1);
+          if (!--waiting[f.to]) queue.push(f.to);
+        }
+    }
+    const layers: Item[][] = [];
+    for (let i = 0; i < n; i++)
+      (layers[rank[i]] ??= []).push({
+        unit: i,
+        layer: rank[i],
+        left: 0,
+        right: 0,
+        x: 0,
+      });
+    for (let l = 0; l < layers.length; l++) layers[l] ??= [];
+    for (const f of forward)
+      for (let l = rank[f.from] + 1; l < rank[f.to]; l++) {
+        const item: Item = {
+          flow: f,
+          layer: l,
+          left: -CHANNEL,
+          right: CHANNEL,
+          x: 0,
+        };
+        layers[l].push(item);
+        f.dummies.push(item);
+      }
+    const itemOf = new Map<number, Item>();
+    for (const layer of layers)
+      for (const item of layer)
+        if (item.unit !== undefined) itemOf.set(item.unit, item);
+
+    // Blocks: a card that shares its layer is side by side with another.
+    const shared = layers.map(
+      (layer) => layer.filter((it) => it.unit !== undefined).length > 1,
+    );
+    const blocks = steps.map((s, i) =>
+      unit(s, within, crowded || shared[rank[i]]),
+    );
+    for (const [i, item] of itemOf) {
+      item.left = blocks[i].left;
+      item.right = blocks[i].right;
+    }
+
+    // Where a flow leaves its source, right of the anchor.
+    const ports = (f: Flow) =>
+      f.limit
+        ? [itemOf.get(f.from)!.x + blocks[f.from].rail!]
+        : blocks[f.from].exits.map(cx);
+    const ends = (item: Item) =>
+      item.unit !== undefined ? blocks[item.unit].entries.map(cx) : [item.x];
+    const incoming = (item: Item) =>
+      item.flow
+        ? [
+            item.flow.dummies[item.flow.dummies.indexOf(item) - 1]?.x ??
+              mean(ports(item.flow)),
+          ]
+        : forward
+            .filter((f) => f.to === item.unit)
+            .flatMap((f) =>
+              f.dummies.length ? [f.dummies.at(-1)!.x] : ports(f),
+            );
+    // A channel or a limit fallback pulls less than a Step's own line, so
+    // the main column stays straight.
+    const upright = new Set<Item>();
+    const weight = (item: Item) =>
+      upright.has(item)
+        ? 1e6
+        : item.flow || forward.every((f) => f.to !== item.unit || f.limit)
+          ? 0.3
+          : 1;
+    const pack = (layer: Item[], desire: number[]) => {
+      // Each item as near its desired x as the gaps allow: merge clusters
+      // that would overlap and center each on its members' wishes.
+      const offs: number[] = [];
+      const clusters: {
+        first: number;
+        last: number;
+        sum: number;
+        count: number;
+      }[] = [];
+      layer.forEach((item, i) => {
+        offs[i] = 0;
+        const w = l0(item) ? 1 : weight(item);
+        clusters.push({ first: i, last: i, sum: desire[i] * w, count: w });
+        while (clusters.length > 1) {
+          const p = clusters[clusters.length - 2];
+          const q = clusters[clusters.length - 1];
+          const end = p.sum / p.count + offs[p.last] + layer[p.last].right;
+          const start = q.sum / q.count + layer[q.first].left;
+          if (start - end >= SIBLING_GAP - 0.01) break;
+          const shift =
+            offs[p.last] +
+            layer[p.last].right +
+            SIBLING_GAP -
+            layer[q.first].left;
+          for (let k = q.first; k <= q.last; k++) offs[k] += shift;
+          // Every member of q now sits shift further from p's first.
+          p.sum += q.sum - shift * q.count;
+          p.count += q.count;
+          p.last = q.last;
+          clusters.pop();
+        }
+      });
+      for (const c of clusters)
+        for (let k = c.first; k <= c.last; k++)
+          layer[k].x = c.sum / c.count + offs[k];
+    };
+    const l0 = (item: Item) => item.layer === 0;
+    const placeLayer = (layer: Item[]) => {
+      for (const item of layer)
+        if (item.unit !== undefined) blocks[item.unit].place(item.x, 0);
+    };
+
+    layers.forEach((layer, l) => {
+      if (l === 0) {
+        // The first Step anchors the list. Steps nothing reaches sit left.
+        layer.sort((p, q) =>
+          p.unit === 0 ? 1 : q.unit === 0 ? -1 : p.unit! - q.unit!,
+        );
+        pack(
+          layer,
+          layer.map(() => 0),
+        );
+        const anchor = layer.find((it) => it.unit === 0)?.x ?? 0;
+        for (const item of layer) item.x -= anchor;
+        placeLayer(layer);
+        return;
+      }
+      const wish = new Map(layer.map((item) => [item, mean(incoming(item))]));
+      // Equal wishes keep route order; a Step that asks for another pass
+      // goes right, toward the rail.
+      const key = (item: Item) => {
+        const f = item.flow ?? forward.find((g) => g.to === item.unit);
+        return [
+          wish.get(item)!,
+          loopId !== undefined &&
+          item.unit !== undefined &&
+          back.includes(item.unit)
+            ? 1
+            : 0,
+          f?.order ?? 0,
+          f ? (item.flow ? f.to + 0.5 : f.to) : (item.unit ?? 0),
+        ];
+      };
+      const keys = new Map(layer.map((item) => [item, key(item)]));
+      layer.sort((p, q) => {
+        const a = keys.get(p)!;
+        const b = keys.get(q)!;
+        for (let k = 0; k < a.length; k++)
+          if (a[k] !== b[k]) return a[k] - b[k];
+        return 0;
+      });
+      const desire = layer.map((item) => wish.get(item)!);
+      pack(layer, desire);
+      placeLayer(layer);
+      // Keep room for each label beside the end of its line, on the
+      // outer side of its curve. Moving a card can change that side, so
+      // repeat until the sides settle.
+      const extents = new Map(layer.map((it) => [it, [it.left, it.right]]));
+      for (let round = 0; round < 3; round++) {
+        const used = new Set<string>();
+        let changed = false;
+        for (const it of layer) [it.left, it.right] = extents.get(it)!;
+        for (const f of forward) {
+          const item = f.dummies[0] ?? itemOf.get(f.to)!;
+          if (item.layer !== l) continue;
+          const { text, tone } = flowLabel(f.hops);
+          if (!text) continue;
+          const source = mean(ports(f));
+          const xs = ends(item);
+          const lo = Math.min(...xs);
+          const hi = Math.max(...xs);
+          let side: "left" | "right" = lo < source - 0.5 ? "left" : "right";
+          let end = side === "left" ? lo : hi;
+          let straight = Math.abs(end - source) < 0.5;
+          if (used.has(end + side)) {
+            side = side === "left" ? "right" : "left";
+            end = side === "left" ? lo : hi;
+            straight = false;
+          }
+          used.add(end + side);
+          const width = Math.ceil(textWidth(text, LABEL_SIZE) + 14);
+          const gap = straight ? 12 : 8;
+          const rel = end - item.x;
+          if (f.label?.side !== side) changed = true;
+          // A labelled line that runs straight down stays straight.
+          if (straight && !round) upright.add(item);
+          f.label = { text, tone, width, side, offset: gap, item, rel };
+          if (side === "left")
+            item.left = Math.min(item.left, rel - gap - width - 4);
+          else item.right = Math.max(item.right, rel + gap + width + 4);
+        }
+        if (!changed) break;
+        pack(layer, desire);
+        placeLayer(layer);
+      }
+    });
+
+    const items = layers.flat();
+    const left = Math.min(0, ...items.map((it) => it.x + it.left));
+    const rightEdge = Math.max(0, ...items.map((it) => it.x + it.right));
+    const rail = rightEdge + RAIL_GAP;
+
+    // Returns: straight across to the rail when nothing is in the way,
+    // otherwise down beside the card to a lane under its layer.
+    const heights = layers.map((layer) =>
+      Math.max(
+        0,
+        ...layer.map((it) =>
+          it.unit !== undefined ? blocks[it.unit].height : 0,
+        ),
+      ),
+    );
+    const plans: Plan[] = [];
+    const lane = layers.map(() => false);
+    for (const i of loopId !== undefined ? back : []) {
+      const l = rank[i];
+      placeLayer(layers[l]);
+      const near = layers[l].flatMap((it) =>
+        it.unit !== undefined ? blocks[it.unit].cards : [],
+      );
+      for (const s of blocks[i].exits) {
+        const y = cy(s);
+        const blocked = (x0: number, x1: number, y0: number, y1: number) =>
+          near.some(
+            (c) =>
+              c !== s &&
+              c.x - 4 < x1 &&
+              right(c) + 4 > x0 &&
+              c.y - 4 < y1 &&
+              bottom(c) + 4 > y0,
+          );
+        if (!blocked(right(s), rail, y - 2, y + 2)) {
+          plans.push({ card: s, lane: false, x: rail, layer: l });
+          continue;
+        }
+        const drop = right(s) + SIBLING_GAP / 2;
+        const clear =
+          !blocked(right(s), drop, y - 2, y + 2) &&
+          !blocked(drop, drop, y, heights[l] + LANE_GAP);
+        plans.push({ card: s, lane: true, x: clear ? drop : NaN, layer: l });
+        lane[l] = true;
+      }
+    }
+
+    // Heights: a gap where lines bend is taller, and a lane adds its own.
+    const tops: number[] = [];
+    layers.forEach((layer, l) => {
+      if (!l) return tops.push(0);
+      const segments: { flow: Flow; from: number; to: number }[] = [];
+      for (const f of forward) {
+        if (!(rank[f.from] < l && l <= rank[f.to])) continue;
+        const before =
+          rank[f.from] === l - 1
+            ? ports(f)
+            : [f.dummies[l - 1 - rank[f.from] - 1].x];
+        const after =
+          rank[f.to] === l
+            ? ends(itemOf.get(f.to)!)
+            : [f.dummies[l - rank[f.from] - 1].x];
+        for (const from of before)
+          for (const to of after) segments.push({ flow: f, from, to });
+      }
+      const bends = segments.some((g) => Math.abs(g.from - g.to) > 0.5);
+      // Lines cross the middle of a gap and run nearly upright near its
+      // end, where labels sit. Lengthen the gap until no other line
+      // crosses a label.
+      const labelled = forward.flatMap((f) =>
+        f.label && f.label.item.layer === l ? [f] : [],
+      );
+      const crosses = (gap: number) =>
+        labelled.some((f) => {
+          const label = f.label!;
+          const end = label.item.x + label.rel;
+          const x0 =
+            label.side === "left"
+              ? end - label.offset - label.width
+              : end + label.offset;
+          const top = gap - 16 - LABEL_HEIGHT / 2;
+          return segments.some((g) => {
+            if (g.flow === f) return false;
+            const b = gap * 0.56;
+            for (let k = 0; k <= 32; k++) {
+              const t = k / 32;
+              const x = g.from + (g.to - g.from) * (3 * t * t - 2 * t * t * t);
+              const y =
+                3 * b * t * (1 - t) ** 2 +
+                3 * (gap - b) * t * t * (1 - t) +
+                gap * t ** 3;
+              if (
+                x > x0 - 3 &&
+                x < x0 + label.width + 3 &&
+                y > top - 3 &&
+                y < top + LABEL_HEIGHT + 3
+              )
+                return true;
+            }
+            return false;
+          });
+        });
+      let gap = bends ? FORK_GAP : ROW_GAP;
+      while (crosses(gap) && gap < FORK_GAP + 96) gap += 8;
+      tops.push(
+        tops[l - 1] + heights[l - 1] + gap + (lane[l - 1] ? LANE_GAP : 0),
+      );
+    });
+    const last = layers.length - 1;
+    const height = n
+      ? tops[last] + heights[last] + (lane[last] ? LANE_GAP + 6 : 0)
+      : 0;
+
+    const self: List = {
+      left,
+      right: rightEdge,
+      height,
+      cards: blocks.flatMap((b) => b.cards),
+      entries: n ? blocks[0].entries : [],
+      exits: steps.flatMap((s, i) =>
+        (s.next ?? []).some((r) => !r.when) ? [] : blocks[i].exits,
+      ),
+      ax: 0,
+      ay: 0,
+      tops,
+      heights,
+      plans,
+      place(x, y) {
+        self.ax = x;
+        self.ay = y;
+        for (const [i, item] of itemOf)
+          blocks[i].place(x + item.x, y + tops[item.layer]);
+      },
+    };
+
+    lines.push(() => {
+      const { ax, ay } = self;
+      const top = (l: number) => ay + tops[l];
+      const floor = (l: number) => ay + tops[l] + heights[l];
+      for (const f of flows) {
+        const sources: { at: Point; card?: Card }[] = f.limit
+          ? [
+              {
+                at: {
+                  x: ax + itemOf.get(f.from)!.x + blocks[f.from].rail!,
+                  y: blocks[f.from].railBottom!(),
+                },
+              },
+            ]
+          : blocks[f.from].exits.map((c) => ({
+              at: { x: cx(c), y: bottom(c) },
+              card: c,
+            }));
+        const label = f.label;
+        let labelled = false;
+        for (const { at, card } of sources)
+          for (const target of blocks[f.to].entries) {
+            const path = new Path().move(at.x, at.y);
+            const { text, tone } = flowLabel(f.hops);
+            let ok = !cyclic.has(f);
+            let point = { ...at };
+            const below = floor(rank[f.from]);
+            if (ok && point.y < below - 0.5) {
+              ok = !cards.some(
+                (c) =>
+                  c !== card &&
+                  c.x - 4 < point.x &&
+                  point.x < right(c) + 4 &&
+                  c.y < below &&
+                  bottom(c) > point.y,
+              );
+              point = { x: point.x, y: below };
+            }
+            if (ok) {
+              if (point.y > at.y) path.line(point.x, point.y);
+              for (const d of f.dummies) {
+                const x = ax + d.x;
+                bend(path, point, x, top(d.layer));
+                path.line(x, floor(d.layer));
+                point = { x, y: floor(d.layer) };
+              }
+              bend(path, point, cx(target), target.y);
+            } else {
+              path.line(at.x, at.y + 12);
+              path.corners(
+                detour(
+                  { x: at.x, y: at.y + 12 },
+                  { x: cx(target), y: target.y - 12 },
+                  cards.filter((c) => c !== card || !cyclic.has(f)),
+                ),
+                8,
+              );
+              path.line(cx(target), target.y);
+            }
+            let box: Label | undefined;
+            if (label && !labelled) {
+              const end = ax + label.item.x + label.rel;
+              const passes = f.dummies.length
+                ? true
+                : Math.abs(cx(target) - end) < 0.5;
+              if (passes) {
+                labelled = true;
+                const y = top(label.item.layer) - 16 - LABEL_HEIGHT / 2;
+                box = {
+                  text: label.text,
+                  tone: label.tone,
+                  width: label.width,
+                  height: LABEL_HEIGHT,
+                  x:
+                    label.side === "left"
+                      ? end - label.offset - label.width
+                      : end + label.offset,
+                  y,
+                };
+              }
+            } else if (!label && text && !labelled) {
+              // A cycle in a draft: no room was kept, so search for some.
+              labelled = true;
+              box = {
+                text,
+                tone,
+                width: Math.ceil(textWidth(text, LABEL_SIZE) + 14),
+                height: LABEL_HEIGHT,
+                x: cx(target) + 8,
+                y: target.y - 16 - LABEL_HEIGHT / 2,
+              };
+            }
+            const edge: Edge = {
+              id:
+                (card?.id ?? steps[f.from].id) +
+                ">" +
+                target.id +
+                (f.limit ? ":limit" : ""),
+              from: card?.id ?? blocks[f.from].railCard!().id,
+              to: target.id,
+              step: steps[f.from].id,
+              kind: f.limit
+                ? "limit"
+                : tone === "good" && text
+                  ? "good"
+                  : "plain",
+              path: path.d,
+              points: path.points,
+              label: box,
+            };
+            edges.push(edge);
+          }
+      }
+    });
+    return self;
   }
 
+  function bend(path: Path, from: Point, u: number, v: number) {
+    if (Math.abs(from.x - u) < 0.5) path.line(u, v);
+    else {
+      const b = (v - from.y) * 0.56;
+      path.cubic({ x: from.x, y: from.y + b }, { x: u, y: v - b }, u, v);
+    }
+  }
+
+  const start = make(
+    {
+      id: ":start",
+      step: "",
+      role: "start",
+      icon: "start",
+      title: startName(definition),
+      width: START_WIDTH,
+      height: START_HEIGHT,
+    },
+    false,
+  );
+  start.width = Math.max(START_WIDTH, Math.min(MAX_WIDTH, neededWidth(start)));
+  start.clipped = neededWidth(start) > start.width;
+  const top = list(definition.steps ?? [], [], false);
+  start.x = -start.width / 2;
+  const fork = top.entries.length > 1;
+  top.place(0, START_HEIGHT + START_GAP + (fork ? FORK_GAP - ROW_GAP : 0));
+
+  if (!top.entries.length) {
+    start.x = -start.width / 2;
+    return {
+      single,
+      sibling,
+      cramped,
+      picture: {
+        ...empty,
+        cards: [start],
+        bounds: { x: start.x, y: 0, width: start.width, height: start.height },
+      },
+    };
+  }
+
+  for (const target of top.entries) {
+    const path = new Path().move(0, START_HEIGHT);
+    bend(path, { x: 0, y: START_HEIGHT }, cx(target), target.y);
+    const edge: Edge = {
+      id: start.id + ">" + target.id,
+      from: start.id,
+      to: target.id,
+      step: "",
+      kind: "plain",
+      path: path.d,
+      points: path.points,
+    };
+    edges.push(edge);
+  }
+  for (const link of internal) {
+    const path = new Path().move(cx(link.from), bottom(link.from));
+    bend(
+      path,
+      { x: cx(link.from), y: bottom(link.from) },
+      cx(link.to),
+      link.to.y,
+    );
+    const edge: Edge = {
+      id: link.from.id + ">" + link.to.id,
+      from: link.from.id,
+      to: link.to.id,
+      step: link.step,
+      kind: "plain",
+      path: path.d,
+      points: path.points,
+    };
+    if (link.fork) forks.add(edge);
+    edges.push(edge);
+  }
+  lines.forEach((draw) => draw());
+  // Purple where one card fans out or several join.
+  const outs = new Map<string, number>();
+  const ins = new Map<string, number>();
+  for (const e of edges) {
+    if (e.kind === "limit") continue;
+    outs.set(e.from, (outs.get(e.from) ?? 0) + 1);
+    ins.set(e.to, (ins.get(e.to) ?? 0) + 1);
+  }
+  for (const e of edges)
+    if (
+      e.kind === "plain" &&
+      (forks.has(e) || outs.get(e.from)! > 1 || ins.get(e.to)! > 1)
+    )
+      e.kind = "fork";
+  returns.forEach((draw) => draw());
+
+  // A label goes beside the end of its line, in the room kept for it. If
+  // another line crosses that room, it tries the other side and the start
+  // of its line.
+  const labelFree = (box: Box, self: Edge) =>
+    !cards.some((c) => overlaps(box, c)) &&
+    !edges.some(
+      (e) =>
+        e !== self &&
+        ((e.label && e.label !== self.label && overlaps(box, e.label)) ||
+          e.points.some(
+            (p) =>
+              p.x > box.x - 2 &&
+              p.x < box.x + box.width + 2 &&
+              p.y > box.y - 2 &&
+              p.y < box.y + box.height + 2,
+          )),
+    );
+  for (const e of edges) {
+    if (!e.label || labelFree(e.label, e)) continue;
+    const l = e.label;
+    const end = e.points.at(-1)!;
+    const first = e.points[0];
+    const options = [
+      { ...l, x: end.x + 8 },
+      { ...l, x: end.x - 8 - l.width },
+      { ...l, x: first.x + 8, y: first.y + 6 },
+      { ...l, x: first.x - 8 - l.width, y: first.y + 6 },
+    ];
+    const found = options.find((box) => labelFree(box, e));
+    if (found) Object.assign(l, found);
+  }
+
+  // Tags last, inner Loops first, clear of every line and label.
+  tagged.forEach((place) => place());
+
   const boxes: Box[] = [
-    ...all,
+    ...cards,
     ...tags,
     ...edges.flatMap((e) => (e.label ? [e.label] : [])),
   ];
   const points = edges.flatMap((e) => e.points);
-  const left = Math.min(...boxes.map((b) => b.x), ...points.map((p) => p.x));
-  const topEdge = Math.min(...boxes.map((b) => b.y), ...points.map((p) => p.y));
-  const rightEdge = Math.max(
-    ...boxes.map((b) => b.x + b.width),
+  const leftEdge = Math.min(
+    ...boxes.map((b) => b.x),
     ...points.map((p) => p.x),
   );
-  const bottomEdge = Math.max(
-    ...boxes.map((b) => b.y + b.height),
-    ...points.map((p) => p.y),
-  );
+  const topEdge = Math.min(...boxes.map((b) => b.y), ...points.map((p) => p.y));
+  const rightEdge = Math.max(...boxes.map(right), ...points.map((p) => p.x));
+  const bottomEdge = Math.max(...boxes.map(bottom), ...points.map((p) => p.y));
   return {
-    cards: all,
-    edges,
-    tags,
-    bounds: {
-      x: left,
-      y: topEdge,
-      width: rightEdge - left,
-      height: bottomEdge - topEdge,
+    single,
+    sibling,
+    cramped,
+    picture: {
+      cards,
+      edges,
+      tags,
+      bounds: {
+        x: leftEdge,
+        y: topEdge,
+        width: rightEdge - leftEdge,
+        height: bottomEdge - topEdge,
+      },
     },
   };
-}
-
-// Every Step in the file, with Loop bodies.
-export function everyStep(steps: Step[]): Step[] {
-  return steps.flatMap((s) => [s, ...everyStep(s.loop?.steps ?? [])]);
 }
