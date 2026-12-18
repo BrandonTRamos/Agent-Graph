@@ -114,6 +114,27 @@ const probes = {
     service,
     unit + "explicit_false_beats_route_and_result_defaults",
   ],
+  "service-route": [
+    "service/src/run/graph.rs",
+    'value == rule.get("equals")',
+    'value != rule.get("equals")',
+    ["--test", "mcp"],
+    "competing_editors_preserve_the_running_route_and_watch_agrees_after_restart",
+  ],
+  "service-stale": [
+    "service/src/run/review.rs",
+    'execution::inspect_git(ws, &["rev-parse", "HEAD"])? == head',
+    "true",
+    ["--test", "reviews"],
+    "moving_candidate_during_review_blocks_approval_and_new_head_needs_fresh_sessions",
+  ],
+  "service-duplicate": [
+    "service/src/github/mod.rs",
+    'journal.begin("create")?',
+    'journal.begin("create").is_ok()',
+    ["--test", "github"],
+    "interrupted_create_reconciles_after_restart_and_updates_same_issue",
+  ],
   approval: [
     "service/src/approval.rs",
     "strip_steps(body);",

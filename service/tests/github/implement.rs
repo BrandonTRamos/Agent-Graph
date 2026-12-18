@@ -329,6 +329,8 @@ exit "$code"
     )
     .await;
     assert_eq!(started["run"]["status"], "running", "{started}");
+    let draft = f.repo.path().join("unrelated-draft");
+    fs::write(&draft, "keep this local work").unwrap();
     let mut stream = connect(&f.state, json!({"op":"watch","after":0})).await;
     // Cold checks and fingerprinting the SDK and outputs can be quiet.
     let deadline =
@@ -362,6 +364,7 @@ exit "$code"
             assert_eq!(fs::read_dir(sessions).unwrap().count(), 0);
             assert_eq!(cleaned["run"]["outputs"], run["outputs"]);
         }
+        assert_eq!(fs::read_to_string(&draft).unwrap(), "keep this local work");
         return Delivery {
             run: run.clone(),
             remote,
@@ -377,6 +380,21 @@ async fn delivery_takes_another_pass_after_ci_fails_then_merges_the_reviewed_com
     let s = d.remote.lock().unwrap();
     assert_eq!((s.pushes.len(), s.opened, s.merges), (2, 1, 1));
     assert_eq!(d.attempt(0, "ci")["outputs"]["status"], "failed");
+    assert_ne!(s.pushes[0], s.pushes[1]);
+    for (pass, head) in s.pushes.iter().enumerate() {
+        for step in ["quality", "build", "test"] {
+            assert_eq!(d.attempt(pass, step)["outputs"]["exitCode"], 0);
+        }
+        let review = &d.attempt(pass, "review")["outputs"];
+        assert_eq!(review["reviewedHead"], *head);
+        let reports = review["reports"].as_array().unwrap();
+        assert_eq!(reports.len(), 2);
+        for (report, reviewer) in reports.iter().zip(["deliveryA", "deliveryB"]) {
+            assert_eq!(report["reviewer"], reviewer);
+            assert_eq!(report["head"], *head);
+            assert_eq!(report["verdict"], "approve");
+        }
+    }
     // The second pass carries the PR and its published commit forward, and
     // the implementer sees the CI failure.
     assert_eq!(d.attempt(1, "pr")["outputs"]["pull"], 7);

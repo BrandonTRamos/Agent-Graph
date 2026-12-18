@@ -116,7 +116,16 @@ async fn unfinished_stored_runs_that_call_workflows_fail_on_load_and_keep_their_
             .unwrap()
             .iter()
             .filter(|e| e["runId"] == id);
-        for (kept, old) in events(&frame, id).into_iter().zip(recorded) {
+        let history = events(&frame, id);
+        // Runs 6 and 8 also had an active Parallel Branch to retire.
+        let added: &[&str] = match id {
+            1 | 2 => &[],
+            6 | 8 => &["branchCancelled", "failed"],
+            _ => &["failed"],
+        };
+        let suffix = &history[recorded.clone().count()..];
+        assert_eq!(suffix.iter().map(|e| &e["kind"]).collect::<Vec<_>>(), added);
+        for (kept, old) in history.into_iter().zip(recorded) {
             let mut kept = kept.clone();
             kept.as_object_mut().unwrap().remove("seq");
             assert_eq!(&kept, old);
@@ -200,12 +209,22 @@ async fn unfinished_stored_runs_that_call_workflows_fail_on_load_and_keep_their_
         assert!(reply.to_string().contains(REFUSED), "{reply}");
     }
 
-    // Nothing was dispatched, and the service still serves every Run.
-    tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
+    // Cross a real scheduling checkpoint. A second startup must not
+    // dispatch old work, rewrite completed history or append failures again.
+    let due = run(&frame, unrelated)["steps"][0]["attempts"][0]["dueAt"]
+        .as_i64()
+        .unwrap();
+    drop(up._service);
+    let _restart = launch_at(state, Some(due));
     assert!(!up.workspace.path().join("marker").exists());
     let after = request(state, json!({"op":"watch","after":0})).await;
     assert_eq!(after["runs"].as_array().unwrap().len(), stored.len() + 1);
-    assert_eq!(run(&after, unrelated)["status"], "running");
+    assert_eq!(run(&after, unrelated)["status"], "succeeded");
+    for old in stored {
+        let id = old["id"].as_i64().unwrap();
+        assert_eq!(run(&after, id), run(&frame, id));
+        assert_eq!(events(&after, id), events(&frame, id));
+    }
     assert!(
         events(&after, 7)
             .iter()
