@@ -860,12 +860,15 @@ function build(definition: Definition, widths: Widths, wide: Set<string>) {
   let single = CARD_WIDTH;
   let sibling = SIBLING_WIDTH;
   const pitch = widths.sibling + SIBLING_GAP;
+  const needs = new Map<Card, number>();
   const make = (
     fields: Partial<Card> &
       Pick<Card, "id" | "step" | "role" | "icon" | "title">,
     crowded: boolean,
     // Text a Run may show in place of the subtitle.
     reserve: string[] = [],
+    // A card of one of several Parallel paths: its path sets its width.
+    path = false,
   ) => {
     const made: Card = {
       subtitle: "",
@@ -884,7 +887,8 @@ function build(definition: Definition, widths: Widths, wide: Set<string>) {
     made.title = redact(made.title);
     made.subtitle = redact(made.subtitle);
     const need = neededWidth(made, reserve.map(redact));
-    if (crowded) sibling = Math.max(sibling, need);
+    if (path) needs.set(made, need);
+    else if (crowded) sibling = Math.max(sibling, need);
     else single = Math.max(single, need);
     made.clipped = need > made.width;
     cards.push(made);
@@ -1060,9 +1064,35 @@ function build(definition: Definition, widths: Widths, wide: Set<string>) {
             },
             crowded || n > 1,
             parallel.collection ? [] : [...reasons, ...after],
+            n > 1,
           );
         }),
       );
+      // Side by side, each path is as wide as its widest card, so one long
+      // reason does not widen every path.
+      const laneWidths = lanes.map((lane) =>
+        Math.min(
+          MAX_WIDTH,
+          Math.max(widths.sibling, ...lane.map((c) => needs.get(c) ?? 0)),
+        ),
+      );
+      if (n > 1)
+        lanes.forEach((lane, k) =>
+          lane.forEach((c) => {
+            c.width = laneWidths[k];
+            c.clipped = (needs.get(c) ?? 0) > c.width;
+          }),
+        );
+      const total =
+        laneWidths.reduce((sum, w) => sum + w, 0) + SIBLING_GAP * (n - 1);
+      const centers = laneWidths.map(
+        (w, k) =>
+          -total / 2 +
+          laneWidths.slice(0, k).reduce((sum, v) => sum + v, 0) +
+          SIBLING_GAP * k +
+          w / 2,
+      );
+      const at = (k: number) => (n > 1 ? centers[k] : offset(k, n));
       const gap = n > 1 ? FORK_GAP : ROW_GAP;
       const exits: Card[] = [];
       let left = -header.width / 2;
@@ -1076,8 +1106,8 @@ function build(definition: Definition, widths: Widths, wide: Set<string>) {
             loops: within,
             fork: !j && n > 1,
           });
-          left = Math.min(left, offset(k, n) - c.width / 2);
-          rightmost = Math.max(rightmost, offset(k, n) + c.width / 2);
+          left = Math.min(left, at(k) - c.width / 2);
+          rightmost = Math.max(rightmost, at(k) + c.width / 2);
         });
         if (lane.length) exits.push(lane.at(-1)!);
       });
@@ -1096,7 +1126,7 @@ function build(definition: Definition, widths: Widths, wide: Set<string>) {
           header.y = y;
           lanes.forEach((lane, k) =>
             lane.forEach((c, j) => {
-              c.x = x + offset(k, n) - c.width / 2;
+              c.x = x + at(k) - c.width / 2;
               c.y = y + CARD_HEIGHT + gap + j * (CARD_HEIGHT + ROW_GAP);
             }),
           );
