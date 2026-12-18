@@ -42,7 +42,7 @@ The GitHub suite runs the example against a local HTTP simulator and a temporary
    | Steps | Editable behavior |
    | --- | --- |
    | Check access, Read issue, Check base | Readiness, issue lookup and the base check |
-   | Deliver fix | The delivery Loop. Each pass finds the open PR, implements, builds, tests and reviews, then publishes, requests reviews and checks the PR. A failed build or test, requested changes, or failed CI routes back for another pass. Choose Codex, Claude Code or Antigravity CLI on `implement` with a supported model and effort. The `review` Step assigns independent read-only sessions: Codex to data isolation and Claude Code to concurrency. |
+   | Fix | The delivery Loop. Each pass finds the open PR, implements, builds, tests and reviews, then publishes, requests reviews and checks the PR. A failed build or test, requested changes, or failed CI routes back for another pass. Choose Codex, Claude Code or Antigravity CLI on `implement` with a supported model and effort. The `review` Step assigns independent read-only sessions: Codex to data isolation and Claude Code to concurrency. |
    | Merge PR, Verify deployment | The gated merge of the reviewed commit and deployment verification |
 
 ## Single-owner live exercise

@@ -1,0 +1,84 @@
+{
+  "version": 1,
+  "name": "limit-and-exit",
+  "inputs": {
+    "type": "object",
+    "properties": {
+      "ok": {
+        "type": "boolean"
+      },
+      "text": {
+        "type": "string"
+      }
+    },
+    "required": ["ok", "text"]
+  },
+  "steps": [
+    {
+      "id": "Again",
+      "loop": {
+        "steps": [
+          {
+            "id": "Retry",
+            "name": "Retry",
+            "result": {},
+            "outputs": {
+              "type": "object",
+              "properties": {}
+            },
+            "next": [
+              {
+                "to": "Again",
+                "when": {
+                  "ref": "inputs.ok",
+                  "equals": true
+                }
+              },
+              {
+                "to": "Done"
+              }
+            ]
+          },
+          {
+            "id": "Done",
+            "name": "Done",
+            "result": {},
+            "outputs": {
+              "type": "object",
+              "properties": {}
+            },
+            "next": []
+          }
+        ],
+        "maxIterations": 2,
+        "onLimit": "fallback",
+        "fallback": "Rescue"
+      },
+      "next": [
+        {
+          "to": "Finish"
+        }
+      ]
+    },
+    {
+      "id": "Rescue",
+      "name": "Rescue",
+      "result": {},
+      "outputs": {
+        "type": "object",
+        "properties": {}
+      },
+      "next": []
+    },
+    {
+      "id": "Finish",
+      "name": "Finish",
+      "result": {},
+      "outputs": {
+        "type": "object",
+        "properties": {}
+      },
+      "next": []
+    }
+  ]
+}

@@ -1,0 +1,139 @@
+{
+  "version": 1,
+  "name": "parallel-beside-step",
+  "inputs": {
+    "type": "object",
+    "properties": {
+      "ok": {
+        "type": "boolean"
+      },
+      "text": {
+        "type": "string"
+      }
+    },
+    "required": ["ok", "text"]
+  },
+  "steps": [
+    {
+      "id": "Fork",
+      "name": "Fork",
+      "result": {},
+      "outputs": {
+        "type": "object",
+        "properties": {}
+      },
+      "next": [
+        {
+          "to": "delivery",
+          "when": {
+            "ref": "inputs.ok",
+            "equals": true
+          }
+        },
+        {
+          "to": "Other"
+        }
+      ]
+    },
+    {
+      "id": "delivery",
+      "name": "Deliver tickets",
+      "parallel": {
+        "concurrency": 2,
+        "branches": [
+          {
+            "id": "path0",
+            "steps": [
+              {
+                "id": "verify",
+                "name": "Check 0",
+                "result": {
+                  "verifiedTicket": 0
+                },
+                "outputs": {
+                  "type": "object",
+                  "properties": {
+                    "verifiedTicket": {
+                      "type": "integer"
+                    }
+                  }
+                }
+              }
+            ]
+          },
+          {
+            "id": "path1",
+            "steps": [
+              {
+                "id": "verify",
+                "name": "Check 1",
+                "result": {
+                  "verifiedTicket": 1
+                },
+                "outputs": {
+                  "type": "object",
+                  "properties": {
+                    "verifiedTicket": {
+                      "type": "integer"
+                    }
+                  }
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "outputs": {
+        "type": "object",
+        "required": ["results"],
+        "properties": {
+          "results": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["id", "outputs"],
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "outputs": {
+                  "type": "object",
+                  "required": ["verifiedTicket"],
+                  "properties": {
+                    "verifiedTicket": {
+                      "type": "integer"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "Other",
+      "name": "Other",
+      "result": {},
+      "outputs": {
+        "type": "object",
+        "properties": {}
+      },
+      "next": [
+        {
+          "to": "Hidden"
+        }
+      ]
+    },
+    {
+      "id": "Hidden",
+      "name": "Hidden",
+      "result": {},
+      "outputs": {
+        "type": "object",
+        "properties": {}
+      },
+      "next": []
+    }
+  ]
+}

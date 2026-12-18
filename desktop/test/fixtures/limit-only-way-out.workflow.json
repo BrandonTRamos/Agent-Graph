@@ -1,0 +1,52 @@
+{
+  "version": 1,
+  "name": "limit-only-way-out",
+  "inputs": {
+    "type": "object",
+    "properties": {
+      "ok": {
+        "type": "boolean"
+      },
+      "text": {
+        "type": "string"
+      }
+    },
+    "required": ["ok", "text"]
+  },
+  "steps": [
+    {
+      "id": "Again",
+      "loop": {
+        "steps": [
+          {
+            "id": "Retry",
+            "name": "Retry",
+            "result": {},
+            "outputs": {
+              "type": "object",
+              "properties": {}
+            },
+            "next": [
+              {
+                "to": "Again"
+              }
+            ]
+          }
+        ],
+        "maxIterations": 2,
+        "onLimit": "fallback",
+        "fallback": "Rescue"
+      }
+    },
+    {
+      "id": "Rescue",
+      "name": "Rescue",
+      "result": {},
+      "outputs": {
+        "type": "object",
+        "properties": {}
+      },
+      "next": []
+    }
+  ]
+}

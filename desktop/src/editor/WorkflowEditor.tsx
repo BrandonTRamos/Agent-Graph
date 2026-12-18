@@ -4,26 +4,43 @@ import { agentStep } from "./Agent";
 import { githubStep } from "./GitHub";
 import { commandStep } from "./Command";
 import { starter } from "./TypeScript";
-import { Fragment, useState, useEffect, useRef } from "react";
+import { Fragment, useState, useEffect, useMemo, useRef } from "react";
 import { invokeOperation as invoke } from "../service";
 import {
   Play,
   Workflow as CanvasIcon,
   Undo2,
   Redo2,
-  Network,
   Braces,
   CheckCircle2,
   GitBranch,
   Save,
   X,
+  Plus,
+  RotateCw,
+  ShieldCheck,
 } from "lucide-react";
 import { Returns } from "./Composition";
 import { Inspector } from "./Inspector";
-import { Fields, inputError } from "./Fields";
-import { Graph, stepIcons, StepSymbol } from "./Graph";
-import { allSteps, arrange, isInternalStep, stepSubtitle } from "./definition";
+import { Fields, inputError, pathVariables } from "./Fields";
+import { KindSymbol, libraryIcons } from "./symbols";
+import { ReviewerInspector } from "./Reviewer";
+import { fitReviewers, reviewerCount } from "./reviewers";
+import {
+  addToLane,
+  allSteps,
+  changeLane,
+  connect as connectSteps,
+  findStep,
+  insertAfter,
+  laneOf,
+  removeFromLane,
+  removeStep,
+  replaceStep,
+} from "./definition";
 import type { Definition, Step, Source, Workflow } from "./definition";
+import { present, type Card } from "../canvas/presentation";
+import { STEP_MIME, WorkflowPicture } from "../canvas/WorkflowPicture";
 import "./editor.css";
 
 interface Props {
@@ -33,6 +50,8 @@ interface Props {
   selectedStep?: string;
   onExit: (saved?: Workflow, test?: boolean, changed?: boolean) => void;
 }
+
+const pathKinds: string[] = ["Agent", "Wait", "Data"];
 
 const library = [
   ["Core steps", ["Agent", "Command", "GitHub", "Review"]],
@@ -48,7 +67,7 @@ function reviewStep(): Pick<Step, "review" | "profile" | "outputs"> {
       base: "",
       head: "",
       strategy: "specialized",
-      reviewers: [],
+      reviewers: fitReviewers([], "specialized"),
     },
     // Validation requires the exact service contract, including constraints.
     outputs: structuredClone(reviewContract.outputs) as Step["outputs"],
@@ -62,7 +81,6 @@ export default function WorkflowEditor({
   disabled,
   onExit,
 }: Props) {
-  const [keyOnly, setKeyOnly] = useState(false);
   const [saved, setSaved] = useState(initial);
   const savedAny = useRef(false);
   const [draft, setDraft] = useState<Definition>(
@@ -77,21 +95,75 @@ export default function WorkflowEditor({
   const [generation, refresh] = useState(0);
   const past = useRef<Definition[]>([]);
   const future = useRef<Definition[]>([]);
-  const dragging = useRef(false);
   const [selected, setSelected] = useState(selectedStep ?? "");
   const [routing, setRouting] = useState(false);
+  // On a narrow window the library opens from "+ Add step".
+  const [adding, setAdding] = useState(false);
   function select(id: string, routes = false) {
     setSelected(id);
     setRouting(routes);
   }
-  function connect(source: string, target: string) {
-    const steps = draft.steps.map((s) =>
-      s.id === source ? { ...s, next: [...(s.next ?? []), { to: target }] } : s,
-    );
-    edit({ ...draft, steps });
-    select(source, true);
+  const picture = useMemo(() => present(draft), [draft]);
+  // A selection is a Step ID, a Loop ID from its tag, one reviewer card or
+  // one path card of a Parallel.
+  const reviewerMatch = /^(.+):reviewer:(\d+)$/.exec(selected);
+  const step = findStep(
+    draft.steps,
+    reviewerMatch ? reviewerMatch[1] : selected,
+  );
+  const reviewers = Array.isArray(step?.review?.reviewers)
+    ? (step.review.reviewers as unknown[])
+    : undefined;
+  // A reviewer that is gone after undo or a rule change shows its Review.
+  const reviewer =
+    reviewerMatch && reviewers && Number(reviewerMatch[2]) < reviewers.length
+      ? Number(reviewerMatch[2])
+      : undefined;
+  const pathCard = picture.cards.find(
+    (c) => c.role === "path" && c.id === selected,
+  );
+  const parallel = pathCard && findStep(draft.steps, pathCard.step);
+  const lane = parallel && laneOf(parallel, pathCard.branch!);
+  const pathStep = lane?.find((s) => s.id === pathCard!.inner);
+  function changePath(change: (lane: Step[]) => Step[]) {
+    edit({
+      ...draft,
+      steps: changeLane(draft.steps, parallel!.id, pathCard!.branch!, change),
+    });
   }
-  const step = draft.steps.find((s) => s.id === selected);
+  // A route leaves a Step from the card its routes are drawn from, and
+  // enters a Step at a card nothing inside the Step leads to.
+  const inner = useMemo(() => {
+    const stepOf = new Map(picture.cards.map((c) => [c.id, c.step]));
+    const outs = new Set<string>();
+    const ins = new Set<string>();
+    for (const e of picture.edges)
+      if (stepOf.get(e.from) === stepOf.get(e.to)) {
+        outs.add(e.from);
+        ins.add(e.to);
+      }
+    return { outs, ins };
+  }, [picture]);
+  function canStart(card: Card) {
+    const source = findStep(draft.steps, card.step);
+    return (
+      card.role !== "start" &&
+      !inner.outs.has(card.id) &&
+      !!source &&
+      !(source.next ?? []).some((r) => !r.when)
+    );
+  }
+  function link(from: Card, to: Card) {
+    if (!canStart(from) || to.role === "start" || inner.ins.has(to.id))
+      return "Connect to the top of a Step at the same level.";
+    return connectSteps(draft.steps, from.step, to.step, saved?.files);
+  }
+  function connect(from: Card, to: Card) {
+    const steps = link(from, to);
+    if (typeof steps === "string") return setError(steps);
+    edit({ ...draft, steps });
+    select(from.step, true);
+  }
   const [valid, setValid] = useState(!!initial);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -129,20 +201,16 @@ export default function WorkflowEditor({
     };
   }, [saved, source, disabled, busy]);
   function replace(next: Definition) {
-    dragging.current = false;
     setConfirm(undefined);
     setError("");
     setValid(false);
     setDraft(next);
   }
-  function edit(next: Definition, moving = false) {
-    if (!dragging.current) {
-      past.current.push(draft);
-      if (past.current.length > 100) past.current.shift();
-    }
+  function edit(next: Definition) {
+    past.current.push(draft);
+    if (past.current.length > 100) past.current.shift();
     future.current = [];
     replace(next);
-    dragging.current = moving;
   }
   function restore(redo = false) {
     const previous = (redo ? future : past).current.pop();
@@ -151,28 +219,48 @@ export default function WorkflowEditor({
     replace(previous);
     refresh((g) => g + 1);
   }
-  function tidy() {
-    const positions = arrange(draft.steps);
-    edit({
-      ...draft,
-      steps: draft.steps.map((s) => ({
-        ...s,
-        position: { ...s.position, ...positions.get(s.id) },
-      })),
-    });
-    refresh((g) => g + 1);
-  }
   function update(patch: Partial<Step>) {
-    if (keyOnly && step && isInternalStep({ ...step, ...patch }))
-      setKeyOnly(false);
+    if (pathStep)
+      return changePath((l) =>
+        l.map((s) => (s === pathStep ? { ...s, ...patch } : s)),
+      );
+    if (!step) return;
     edit({
       ...draft,
-      steps: draft.steps.map((s) => (s === step ? { ...s, ...patch } : s)),
+      steps: replaceStep(draft.steps, step.id, { ...step, ...patch }),
     });
   }
-  function add(kind: (typeof library)[number][1][number]) {
-    setKeyOnly(false);
+  // A reviewer goes only while the rule has more than it needs.
+  const removeReviewer =
+    step?.review &&
+    reviewers &&
+    reviewer !== undefined &&
+    reviewers.length > reviewerCount(step.review.strategy)
+      ? () => {
+          update({
+            review: {
+              ...step.review!,
+              reviewers: reviewers.filter((_, i) => i !== reviewer),
+            },
+          });
+          select(step.id);
+        }
+      : undefined;
+  // Add after the selected card, or after a card the Step was dropped on.
+  function add(
+    kind: string,
+    after: string | undefined = pathStep ? selected : step?.id,
+  ) {
+    setAdding(false);
     const ids = new Set(allSteps(draft.steps).map((s) => s.id));
+    // A path holds Data, Wait and Agent Steps, in order.
+    const path = picture.cards.find((c) => c.role === "path" && c.id === after);
+    if (path) {
+      if (!pathKinds.includes(kind))
+        return setError("A path holds only Data, Wait and Agent Steps.");
+      const owner = findStep(draft.steps, path.step)!;
+      laneOf(owner, path.branch!)?.forEach((s) => ids.add(s.id));
+    }
     const fresh = () => {
       let index = ids.size + 1;
       while (ids.has("step" + index)) index++;
@@ -196,8 +284,16 @@ export default function WorkflowEditor({
                   outputs: { type: "object", properties: {} },
                   result: kind === "TypeScript" ? undefined : {},
                 }),
-      position: { x: 0, y: draft.steps.length * 120 },
     };
+    if (path) {
+      edit({
+        ...draft,
+        steps: changeLane(draft.steps, path.step, path.branch!, (l) =>
+          addToLane(l, path.inner!, next),
+        ),
+      });
+      return select(path.step + ":" + path.branch + ":" + id);
+    }
     if (kind === "TypeScript") {
       next.script = starter;
       next.profile = "readOnly";
@@ -216,35 +312,34 @@ export default function WorkflowEditor({
         steps: [{ id: fresh(), name: "Data", outputs: empty, result: {} }],
       };
     }
-    const steps = draft.steps.map((s) =>
-      s === step && !s.next?.length ? { ...s, next: [{ to: id }] } : s,
-    );
-    edit({ ...draft, steps: [...steps, next] });
+    // The start pill inserts before the first Step.
+    const first = draft.steps[0];
+    const steps =
+      after === ""
+        ? [
+            { ...next, next: first ? [{ to: first.id }] : undefined },
+            ...draft.steps,
+          ]
+        : after && findStep(draft.steps, after)
+          ? insertAfter(draft.steps, after, next)
+          : [...draft.steps, next];
+    edit({ ...draft, steps });
     select(id);
   }
   function remove() {
-    const steps = draft.steps
-      .filter((s) => s !== step)
-      .map((s) => {
-        const next = { ...s };
-        if (s.next) next.next = s.next.filter((edge) => edge.to !== selected);
-        if (s.recovery) {
-          next.recovery = { ...s.recovery };
-          for (const [category, rule] of Object.entries(s.recovery)) {
-            if (rule.fallback !== selected) continue;
-            const { fallback, ...rest } = rule;
-            if (Object.keys(rest).length) next.recovery[category] = rest;
-            else delete next.recovery[category];
-          }
-          if (!Object.keys(next.recovery).length) delete next.recovery;
-        }
-        if (s.loop?.fallback === selected) {
-          next.loop = { ...s.loop };
-          delete next.loop.fallback;
-          if (next.loop.onLimit === "fallback") next.loop.onLimit = "pause";
-        }
-        return next;
-      });
+    if (reviewer !== undefined) return removeReviewer?.();
+    if (pathStep) {
+      const rest = removeFromLane(lane!, pathStep.id);
+      if (typeof rest === "string") return setError(rest);
+      changePath(() => rest);
+      return select(parallel!.id);
+    }
+    if (!step) return;
+    const steps = removeStep(draft.steps, step.id, {
+      result: draft.result,
+      files: saved?.files,
+    });
+    if (typeof steps === "string") return setError(steps);
     edit({ ...draft, steps });
     select("");
   }
@@ -337,17 +432,31 @@ export default function WorkflowEditor({
             JSON
           </button>
         </div>
-        <button disabled={disabled} onClick={() => request("validate")}>
-          Validate
+        <button
+          disabled={disabled}
+          title="Validate"
+          onClick={() => request("validate")}
+        >
+          <ShieldCheck className="ed-narrow" />
+          <span className="ed-label">Validate</span>
         </button>
         {saved && (
-          <button disabled={disabled} onClick={() => request("reload")}>
-            Reload
+          <button
+            disabled={disabled}
+            title="Reload"
+            onClick={() => request("reload")}
+          >
+            <RotateCw className="ed-narrow" />
+            <span className="ed-label">Reload</span>
           </button>
         )}
-        <button disabled={disabled} onClick={() => request("save")}>
+        <button
+          disabled={disabled}
+          title="Save"
+          onClick={() => request("save")}
+        >
           <Save />
-          Save
+          <span className="ed-label">Save</span>
         </button>
         <button
           className="btn primary"
@@ -356,7 +465,7 @@ export default function WorkflowEditor({
           onClick={() => request("run")}
         >
           <Play />
-          Test run
+          <span className="ed-label">Test run</span>
         </button>
         <button
           onClick={() =>
@@ -371,88 +480,147 @@ export default function WorkflowEditor({
         <pre className="ed-source">{JSON.stringify(draft, null, 2)}</pre>
       ) : (
         <div className="ed-body">
-          <div className="ed-library">
+          <div className={"ed-library" + (adding ? " open" : "")}>
             <b>Add step</b>
-            {step && (
-              <span className="ed-after">After {step.name || step.id}</span>
+            {(pathStep ?? step) && (
+              <span className="ed-after">
+                After {(pathStep ?? step)!.name || (pathStep ?? step)!.id}
+              </span>
             )}
             {library.map(([heading, kinds]) => (
               <Fragment key={heading}>
                 <small>{heading}</small>
-                {kinds.map((kind) => {
-                  const Icon = stepIcons[kind];
-                  return (
-                    <button key={kind} onClick={() => add(kind)}>
-                      <Icon />
-                      {kind}
-                    </button>
-                  );
-                })}
+                {kinds.map((kind) => (
+                  <button
+                    key={kind}
+                    disabled={!!pathStep && !pathKinds.includes(kind)}
+                    title={
+                      pathStep && !pathKinds.includes(kind)
+                        ? "A path holds only Data, Wait and Agent Steps"
+                        : undefined
+                    }
+                    draggable
+                    onDragStart={(e) => {
+                      e.dataTransfer.setData(STEP_MIME, kind);
+                      e.dataTransfer.effectAllowed = "copy";
+                    }}
+                    onClick={() => add(kind)}
+                  >
+                    <KindSymbol kind={libraryIcons[kind]} />
+                    {kind}
+                  </button>
+                ))}
               </Fragment>
             ))}
             <small>Settings</small>
             <button onClick={() => select("")}>
-              <GitBranch />
+              <span className="cv-icon ed-settings-icon">
+                <GitBranch />
+              </span>
               Workflow
             </button>
           </div>
           <div className="ed-canvas">
-            <Graph
-              key={generation + ":" + draft.steps.length + ":" + keyOnly}
-              keyOnly={keyOnly}
-              edit={edit}
-              draft={draft}
-              selected={selected}
-              select={select}
-              connect={connect}
-            />
-            <div className="ed-tools">
-              <button
-                className="ed-focus"
-                aria-pressed={keyOnly}
-                onClick={() => {
-                  if (step && isInternalStep(step)) select("");
-                  setKeyOnly(true);
-                }}
-              >
-                Key steps
-              </button>
-              <button
-                className="ed-focus"
-                aria-pressed={!keyOnly}
-                onClick={() => setKeyOnly(false)}
-              >
-                All steps
-              </button>
-              <button
-                aria-label="Undo"
-                title="Undo"
-                disabled={!past.current.length}
-                onClick={() => restore()}
-              >
-                <Undo2 />
-              </button>
-              <button
-                aria-label="Redo"
-                title="Redo"
-                disabled={!future.current.length}
-                onClick={() => restore(true)}
-              >
-                <Redo2 />
-              </button>
-              <button
-                aria-label="Arrange Steps"
-                title="Arrange Steps"
-                disabled={!draft.steps.length}
-                onClick={tidy}
-              >
-                <Network />
-              </button>
-            </div>
+            <WorkflowPicture
+              picture={picture}
+              editable
+              selected={
+                pathStep || reviewer !== undefined ? selected : step?.id
+              }
+              onSelectCard={(card) =>
+                select(
+                  card.role === "reviewer" || card.role === "path"
+                    ? card.id
+                    : card.step,
+                )
+              }
+              onSelectTag={(loop) => select(loop)}
+              onSelectEdge={(edge) =>
+                // A Loop's limit fallback is set up on the Loop itself.
+                edge.step && select(edge.step, edge.kind !== "limit")
+              }
+              onClear={() => {
+                setAdding(false);
+                select("");
+              }}
+              onConnect={connect}
+              canStart={canStart}
+              canLink={(from, to) => typeof link(from, to) !== "string"}
+              onDropStep={(kind, after) =>
+                add(
+                  kind,
+                  after
+                    ? after.role === "path"
+                      ? after.id
+                      : after.step
+                    : undefined,
+                )
+              }
+            >
+              <div className="cv-tools ed-add">
+                <button
+                  aria-expanded={adding}
+                  onClick={() => setAdding(!adding)}
+                >
+                  <Plus />
+                  Add step
+                </button>
+              </div>
+              <div className="cv-tools ed-tools">
+                <button
+                  aria-label="Undo"
+                  title="Undo"
+                  disabled={!past.current.length}
+                  onClick={() => restore()}
+                >
+                  <Undo2 />
+                </button>
+                <button
+                  aria-label="Redo"
+                  title="Redo"
+                  disabled={!future.current.length}
+                  onClick={() => restore(true)}
+                >
+                  <Redo2 />
+                </button>
+              </div>
+            </WorkflowPicture>
           </div>
           <div className="ed-inspector" key={generation + ":" + selected}>
-            {step ? (
+            {pathStep ? (
               <Inspector
+                selectReviewer={() => {}}
+                source={source}
+                promptSaved={() => {}}
+                routing={false}
+                key={selected + saved?.revision + generation}
+                draft={draft}
+                step={pathStep}
+                update={update}
+                files={saved?.files ?? {}}
+                error={error}
+                remove={remove}
+                path={{
+                  where:
+                    (parallel!.name || parallel!.id) +
+                    " · " +
+                    (pathCard!.branch === "item"
+                      ? "each item"
+                      : "path " + pathCard!.branch),
+                  options: pathVariables(draft, parallel!, lane!, pathStep),
+                }}
+              />
+            ) : step?.review && reviewers && reviewer !== undefined ? (
+              <ReviewerInspector
+                key={step.id + reviewer + generation}
+                step={step}
+                index={reviewer}
+                update={update}
+                remove={removeReviewer}
+              />
+            ) : step ? (
+              <Inspector
+                selectReviewer={(i) => select(step.id + ":reviewer:" + i)}
                 source={source}
                 promptSaved={(text) => {
                   const file = step.promptFile;
@@ -499,23 +667,6 @@ export default function WorkflowEditor({
                     }
                   />
                 </label>
-                <b>Pipeline overview</b>
-                <div className="ed-overview">
-                  {draft.steps.every(isInternalStep) && (
-                    <small>No key steps yet.</small>
-                  )}
-                  {draft.steps
-                    .filter((s) => !isInternalStep(s))
-                    .map((s) => (
-                      <button key={s.id} onClick={() => select(s.id)}>
-                        <StepSymbol step={s} />
-                        <span>
-                          <b>{s.name || s.id}</b>
-                          <small>{stepSubtitle(s)}</small>
-                        </span>
-                      </button>
-                    ))}
-                </div>
                 <b>Workflow inputs</b>
                 <Fields
                   schema={draft.inputs}
@@ -571,10 +722,14 @@ export default function WorkflowEditor({
                 <CheckCircle2 /> Saved
               </>
             )}{" "}
-            · {draft.steps.length} Steps
+            · {count(allSteps(draft.steps).length)}
           </>
         )}
       </div>
     </div>
   );
+}
+
+function count(steps: number) {
+  return steps === 1 ? "1 Step" : `${steps} Steps`;
 }

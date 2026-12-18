@@ -1,0 +1,33 @@
+{
+  "version": 1,
+  "name": "ci-in-progress",
+  "inputs": {
+    "type": "object",
+    "properties": {},
+    "required": []
+  },
+  "steps": [
+    {
+      "id": "One",
+      "name": "One",
+      "result": {},
+      "outputs": {
+        "type": "object",
+        "properties": {}
+      },
+      "next": []
+    }
+  ],
+  "triggers": [
+    {
+      "id": "build",
+      "kind": "github",
+      "filter": {
+        "type": "WorkflowRunEvent",
+        "payload.workflow_run.status": "in_progress"
+      },
+      "repository": "test/demo",
+      "inputs": {}
+    }
+  ]
+}

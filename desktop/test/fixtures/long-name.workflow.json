@@ -1,0 +1,57 @@
+{
+  "version": 1,
+  "name": "long-name",
+  "inputs": {
+    "type": "object",
+    "properties": {
+      "ok": {
+        "type": "boolean"
+      },
+      "text": {
+        "type": "string"
+      }
+    },
+    "required": ["ok", "text"]
+  },
+  "steps": [
+    {
+      "id": "tests",
+      "name": "Verify every delivery artifact on the production environment for the onboarding project",
+      "metadata": {
+        "summary": "Run the project's tests on the new commit."
+      },
+      "profile": "developer",
+      "command": {
+        "argv": [
+          "npm",
+          "test",
+          "--workspace",
+          "packages/complex-project-really-long-name",
+          "--verbose"
+        ]
+      },
+      "outputs": {
+        "type": "object",
+        "properties": {
+          "stdout": {
+            "type": "string"
+          },
+          "stderr": {
+            "type": "string"
+          },
+          "exitCode": {
+            "type": "integer"
+          },
+          "durationMs": {
+            "type": "integer"
+          },
+          "timedOut": {
+            "type": "boolean"
+          }
+        },
+        "required": ["stdout", "stderr", "exitCode", "durationMs", "timedOut"],
+        "additionalProperties": false
+      }
+    }
+  ]
+}

@@ -1,0 +1,403 @@
+/* The Workflow canvas. Colors, sizes, radii, ports and dash patterns come
+   from docs/design/workflow-editor.html. */
+:root {
+  --cv-bg: #121318;
+  --cv-sub: #adb0c0;
+  --cv-ink: #f1f2f8;
+  --cv-violet: #bba7ff;
+  --cv-mint: #68ddbb;
+  --cv-amber: #ffbc79;
+  --cv-blue: #87c5ff;
+}
+.cv-stage {
+  position: relative;
+  overflow: hidden;
+  isolation: isolate;
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+  color: var(--cv-ink);
+  background: var(--cv-bg) radial-gradient(#31333f 0.8px, transparent 1px);
+  touch-action: none;
+  cursor: grab;
+  user-select: none;
+  -webkit-user-select: none;
+  font:
+    13px/1.45 -apple-system,
+    BlinkMacSystemFont,
+    "Segoe UI",
+    Arial,
+    sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+.cv-stage button {
+  font: inherit;
+  color: inherit;
+  padding: 0;
+  margin: 0;
+  background: transparent;
+  border: 0;
+  cursor: pointer;
+}
+.cv-stage button:focus-visible {
+  outline: 2px solid var(--cv-violet);
+  outline-offset: 2px;
+}
+.cv-world {
+  position: absolute;
+  top: 0;
+  left: 0;
+  transform-origin: 0 0;
+}
+.cv-wires {
+  position: absolute;
+  left: 0;
+  top: 0;
+  overflow: visible;
+  pointer-events: none;
+}
+.cv-route {
+  fill: none;
+  stroke-width: 1.7;
+  stroke: #666c81;
+}
+.cv-route.fork {
+  stroke: #9082c4;
+}
+.cv-route.good {
+  stroke: #5ec4a1;
+}
+.cv-route.return,
+.cv-route.limit {
+  stroke: #d39660;
+  stroke-width: 1.5;
+  stroke-dasharray: 5 5;
+}
+.cv-route.wire {
+  stroke: var(--cv-violet);
+  stroke-dasharray: 4 4;
+}
+.cv-route.hot {
+  stroke: var(--cv-mint);
+  stroke-dasharray: 5 4;
+  animation: cv-flow 650ms linear infinite;
+}
+@keyframes cv-flow {
+  to {
+    stroke-dashoffset: -18;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .cv-route.hot {
+    animation: none;
+  }
+}
+.cv-hit {
+  fill: none;
+  stroke: transparent;
+  stroke-width: 15;
+  pointer-events: stroke;
+  cursor: pointer;
+}
+.cv-hit:hover + .cv-route {
+  stroke: white;
+  stroke-width: 2.5;
+}
+.cv-label,
+.cv-tag {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  white-space: nowrap;
+  font-size: 10.5px;
+  font-weight: 500;
+  border-radius: 6px;
+  box-sizing: border-box;
+}
+.cv-label {
+  color: var(--cv-sub);
+  background: var(--cv-bg);
+  pointer-events: none;
+}
+.cv-label.good {
+  color: var(--cv-mint);
+}
+.cv-stage .cv-tag {
+  color: var(--cv-amber);
+  padding: 3px 7px;
+  border: 1px solid #554032;
+  background: #281f1d;
+  font-size: 10.5px;
+  font-weight: 500;
+}
+.cv-stage .cv-tag[aria-pressed="true"] {
+  border-color: var(--cv-violet);
+  box-shadow: 0 0 0 3px #aa8cff25;
+}
+.cv-card {
+  position: absolute;
+  box-sizing: border-box;
+}
+.cv-card[data-clipped]:hover,
+.cv-card[data-clipped]:focus-within {
+  z-index: 3;
+}
+.cv-full {
+  display: none;
+  position: absolute;
+  left: 0;
+  bottom: calc(100% + 8px);
+  width: max-content;
+  max-width: 420px;
+  padding: 7px 10px;
+  border: 1px solid #44475a;
+  border-radius: 8px;
+  background: #26272f;
+  box-shadow: 0 4px 12px #0006;
+  overflow-wrap: anywhere;
+  pointer-events: none;
+}
+.cv-full b,
+.cv-full small {
+  display: block;
+}
+.cv-full small {
+  color: var(--cv-sub);
+  font-size: 11px;
+}
+.cv-card:hover .cv-full,
+.cv-card:focus-within .cv-full {
+  display: block;
+}
+.cv-stage .cv-body {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  height: 100%;
+  box-sizing: border-box;
+  text-align: left;
+  padding: 10px 12px;
+  border: 1px solid #393b47;
+  border-radius: 11px;
+  background: linear-gradient(#20222a, #1c1e25);
+  box-shadow: 0 3px 8px #0003;
+  cursor: pointer;
+}
+.cv-stage .cv-body:hover {
+  border-color: #77788a;
+}
+.cv-card.stacked .cv-body {
+  box-shadow:
+    4px 4px 0 -1px var(--cv-bg),
+    4px 4px 0 0 #393b47,
+    8px 8px 0 -1px var(--cv-bg),
+    8px 8px 0 0 #2d2f3a;
+}
+.cv-card[aria-current="true"] .cv-body {
+  border-color: var(--cv-violet);
+  box-shadow:
+    0 0 0 3px #aa8cff25,
+    0 3px 18px #0003;
+  background: linear-gradient(115deg, #2e2841, #201e2c);
+}
+.cv-card[data-state="succeeded"] .cv-body {
+  border-color: #519b85;
+}
+.cv-card[data-state="running"] .cv-body {
+  border-color: var(--cv-mint);
+  box-shadow: 0 0 0 3px #68ddbb26;
+}
+.cv-card[data-state="failed"] .cv-body {
+  border-color: #ff897e;
+}
+.cv-card[data-state="skipped"] .cv-body {
+  opacity: 0.55;
+}
+.cv-stage .cv-card[data-role="start"] .cv-body {
+  border-radius: 23px;
+  padding: 5px 12px;
+  justify-content: center;
+  gap: 7px;
+  background: #162824;
+  border-color: #336154;
+  color: #8aebca;
+}
+.cv-card[data-role="start"] .cv-copy {
+  flex: none;
+}
+.cv-card[data-role="start"][aria-current="true"] .cv-body {
+  border-color: var(--cv-violet);
+}
+.cv-icon {
+  display: grid;
+  place-items: center;
+  width: 31px;
+  height: 31px;
+  border-radius: 8px;
+  flex: none;
+  background: color-mix(in srgb, var(--cv-color) 12%, transparent);
+  color: var(--cv-color);
+}
+.cv-copy {
+  min-width: 0;
+  flex: 1;
+}
+.cv-copy b,
+.cv-copy small {
+  display: block;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.cv-copy b {
+  font-weight: 600;
+  font-size: 13px;
+  letter-spacing: -0.1px;
+}
+.cv-copy small {
+  margin-top: 2px;
+  color: var(--cv-sub);
+  font-size: 11px;
+}
+.cv-approval {
+  display: flex;
+  color: #ff99b7;
+}
+.cv-approval svg {
+  width: 16px;
+  height: 16px;
+}
+.cv-stage .cv-port {
+  position: absolute;
+  padding: 0;
+  box-sizing: border-box;
+  width: 18px;
+  height: 18px;
+  display: grid;
+  place-items: center;
+  left: 50%;
+  top: 0;
+  transform: translate(-50%, -50%);
+  cursor: crosshair;
+}
+.cv-stage .cv-port:disabled {
+  cursor: default;
+}
+.cv-port::after {
+  content: "";
+  width: 7px;
+  height: 7px;
+  box-sizing: content-box;
+  border: 1.5px solid #86899d;
+  border-radius: 50%;
+  background: #17181e;
+}
+.cv-port.out {
+  top: 100%;
+}
+.cv-stage .cv-port:hover:enabled::after,
+.cv-card[aria-current="true"] .cv-port:not(.side)::after,
+.linking [data-link="to"] .cv-port.in::after {
+  border-color: var(--cv-violet);
+  background: #7459c6;
+}
+/* While connecting, only the cards a route may reach stay bright. */
+.linking .cv-card:not([data-link]) {
+  opacity: 0.45;
+}
+.linking [data-link="to"] .cv-port.in:hover::after {
+  box-shadow: 0 0 0 5px #ae96ff33;
+  background: var(--cv-violet);
+}
+.cv-port.side {
+  left: 100%;
+  top: 50%;
+  pointer-events: none;
+}
+.cv-port.side::after {
+  border-color: #e9a366;
+}
+.cv-card[data-role="decision"] .cv-port.out::after {
+  border-color: var(--cv-mint);
+}
+.cv-tools {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  background: #202129;
+  border-radius: 8px;
+  border: 1px solid #373945;
+  box-shadow: 0 3px 9px #0002;
+  padding: 2px;
+  cursor: default;
+}
+.cv-stage .cv-tools button {
+  display: grid;
+  place-items: center;
+  border-radius: 5px;
+  height: 29px;
+  min-width: 29px;
+  color: var(--cv-sub);
+}
+.cv-stage .cv-tools button:hover:enabled {
+  color: white;
+  background: #323440;
+}
+.cv-stage .cv-tools button:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+.cv-tools svg {
+  width: 16px;
+  height: 16px;
+}
+.cv-divide {
+  height: 15px;
+  width: 1px;
+  background: #40424d;
+  margin: 0 3px;
+}
+/* Edge buttons for a graph wider than the canvas. */
+.cv-stage .cv-more {
+  position: absolute;
+  top: 50%;
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 64px;
+  padding: 0;
+  transform: translateY(-50%);
+  border: 1px solid #373945;
+  background: #202129;
+  color: var(--cv-ink);
+  box-shadow: 0 3px 9px #0004;
+  cursor: pointer;
+}
+.cv-stage .cv-more:hover:enabled {
+  background: #323440;
+}
+.cv-more.left {
+  left: 0;
+  border-left: 0;
+  border-radius: 0 9px 9px 0;
+}
+.cv-more.right {
+  right: 0;
+  border-right: 0;
+  border-radius: 9px 0 0 9px;
+}
+.cv-more svg {
+  width: 18px;
+  height: 18px;
+}
+.cv-zoom {
+  bottom: 13px;
+  left: 13px;
+}
+.cv-stage .cv-zoom .cv-percent {
+  padding: 0 6px;
+  font-size: 11px;
+}

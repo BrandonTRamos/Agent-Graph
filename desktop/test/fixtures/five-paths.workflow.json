@@ -1,0 +1,154 @@
+{
+  "version": 1,
+  "name": "five-paths",
+  "inputs": {
+    "type": "object",
+    "properties": {
+      "ok": {
+        "type": "boolean"
+      },
+      "text": {
+        "type": "string"
+      }
+    },
+    "required": ["ok", "text"]
+  },
+  "steps": [
+    {
+      "id": "delivery",
+      "name": "Deliver tickets",
+      "parallel": {
+        "concurrency": 2,
+        "branches": [
+          {
+            "id": "path0",
+            "steps": [
+              {
+                "id": "verify",
+                "name": "Check 0",
+                "result": {
+                  "verifiedTicket": 0
+                },
+                "outputs": {
+                  "type": "object",
+                  "properties": {
+                    "verifiedTicket": {
+                      "type": "integer"
+                    }
+                  }
+                }
+              }
+            ]
+          },
+          {
+            "id": "path1",
+            "steps": [
+              {
+                "id": "verify",
+                "name": "Check 1",
+                "result": {
+                  "verifiedTicket": 1
+                },
+                "outputs": {
+                  "type": "object",
+                  "properties": {
+                    "verifiedTicket": {
+                      "type": "integer"
+                    }
+                  }
+                }
+              }
+            ]
+          },
+          {
+            "id": "path2",
+            "steps": [
+              {
+                "id": "verify",
+                "name": "Check 2",
+                "result": {
+                  "verifiedTicket": 2
+                },
+                "outputs": {
+                  "type": "object",
+                  "properties": {
+                    "verifiedTicket": {
+                      "type": "integer"
+                    }
+                  }
+                }
+              }
+            ]
+          },
+          {
+            "id": "path3",
+            "steps": [
+              {
+                "id": "verify",
+                "name": "Check 3",
+                "result": {
+                  "verifiedTicket": 3
+                },
+                "outputs": {
+                  "type": "object",
+                  "properties": {
+                    "verifiedTicket": {
+                      "type": "integer"
+                    }
+                  }
+                }
+              }
+            ]
+          },
+          {
+            "id": "path4",
+            "steps": [
+              {
+                "id": "verify",
+                "name": "Check 4",
+                "result": {
+                  "verifiedTicket": 4
+                },
+                "outputs": {
+                  "type": "object",
+                  "properties": {
+                    "verifiedTicket": {
+                      "type": "integer"
+                    }
+                  }
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "outputs": {
+        "type": "object",
+        "required": ["results"],
+        "properties": {
+          "results": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["id", "outputs"],
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "outputs": {
+                  "type": "object",
+                  "required": ["verifiedTicket"],
+                  "properties": {
+                    "verifiedTicket": {
+                      "type": "integer"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  ]
+}

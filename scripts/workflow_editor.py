@@ -14,7 +14,7 @@ def exercise_editor(app, home):
     app.call(app.element("//dialog//option[@value='global']") + "/click", {})
     fill("file", "blank.workflow.json")
     app.click("New Workflow")
-    app.expect("Add your first Step")
+    app.expect("Add step", "Manual start")
     app.click("Agent")
     app.expect("Reasoning effort", "Agent Session", "Execution Profile", "Install standalone Codex")
     for provider, label in [("claude", "Claude Code"), ("agy", "Google Antigravity CLI")]:
@@ -36,17 +36,18 @@ def exercise_editor(app, home):
     assert first["name"] == "Decide"
     assert first["next"] == [{"to": second["id"]}]
     assert second["waitSeconds"] > 0
-    assert first["position"]["y"] < second["position"]["y"]
+    # The canvas lays itself out; the editor writes no geometry.
+    assert "position" not in first and "layout" not in saved
 
-    # File-authored settings, routing and layout must survive a visual edit.
+    # File-authored settings, routing and legacy layout fields must survive
+    # a visual edit even though the canvas ignores them.
     def click_label(name):
         app.click_xpath(f"//dialog[@open]//*[@aria-label='{name}']")
 
     click_label("Close editor")
     app.click("Change Workflow")
     saved["layout"] = {"zoom": 1.25, "groups": ["checks"]}
-    first["position"]["x"] = 48
-    first["position"]["pin"] = True
+    first["position"] = {"x": 48, "y": 0, "pin": True}
     first["metadata"] = {"owner": "author"}
     first["next"][0].update(when={"ref": "inputs.issue", "exists": True}, metadata={"link": 1})
     saved["inputs"]["properties"]["issue"] = {"type": "integer", "minimum": 1}
@@ -124,8 +125,8 @@ def exercise_editor(app, home):
         {"to": "step3"},
     ]
 
-    # Dragging changes only geometry. A collapsed group keeps both Steps
-    # and the original route, even when the Workflow is reopened.
+    # Cards do not move. Dragging one leaves the draft unchanged and the
+    # file, including its legacy position and layout, as saved.
     card = app.element("//dialog//*[@aria-label='Step step1']").split("/")[-1]
     origin = {"element-6066-11e4-a52e-4f735466cecf": card}
     app.call(app.session + "/actions", {"actions": [{
@@ -138,28 +139,12 @@ def exercise_editor(app, home):
             {"type": "pointerUp", "button": 0},
         ],
     }]})
-    click_label("Step step1")
-    app.click("Setup")
-    fill("group", "Checks")
-    click_label("Step step2")
-    fill("group", "Checks")
-    app.click("Collapse Checks")
-    app.click("Save")
-    app.expect("Saved")
-    grouped = json.loads(path.read_text())
-    assert grouped["steps"][0]["position"]["x"] > 48, grouped
-    assert grouped["steps"][0]["position"]["pin"]
-    assert grouped["steps"][0]["next"] == graph["steps"][0]["next"]
-    assert grouped["layout"]["groups"] == ["checks"]
-    click_label("Close editor")
-    app.click("Change Workflow")
-    app.click("Load Workflow")
-    app.click("Edit Workflow")
-    app.click("Expand Checks")
-    app.expect("Check", "Wait")
+    assert "Unsaved changes" not in app.text()
+    assert json.loads(path.read_text()) == graph
+    assert graph["steps"][0]["position"]["pin"]
+    assert graph["layout"]["groups"] == ["checks"]
 
     click_label("Close editor")
-    app.click("Discard and close")
     app.click("Change Workflow")
     # A Step without a result mapping (parallel execution) must also
     # round-trip, including the collection schema and milestone rules.
@@ -194,11 +179,9 @@ def exercise_editor(app, home):
     app.click("Load Workflow")
     app.click("Edit Workflow")
     app.expect("Review decision")
-    app.click("Arrange Steps")
     app.click("JSON")
-    app.expect('"position"')
+    app.expect('"steps"')
     app.click("Canvas")
-    app.click("Undo")
     fill("workflowName", "Scoped decision")
     app.click("Save")
     app.expect("Saved")

@@ -1,0 +1,28 @@
+{
+  "version": 1,
+  "name": "cjk-name",
+  "inputs": {
+    "type": "object",
+    "properties": {
+      "ok": {
+        "type": "boolean"
+      },
+      "text": {
+        "type": "string"
+      }
+    },
+    "required": ["ok", "text"]
+  },
+  "steps": [
+    {
+      "id": "test",
+      "name": "\u5de5\u7a0b\u5e2b\u9700\u8981\u6aa2\u67e5\u6240\u6709\u7522\u54c1\u7684\u6e2c\u8a66\u60c5\u6cc1\u662f\u5426\u5b8c\u5584",
+      "result": {},
+      "outputs": {
+        "type": "object",
+        "properties": {}
+      },
+      "next": []
+    }
+  ]
+}

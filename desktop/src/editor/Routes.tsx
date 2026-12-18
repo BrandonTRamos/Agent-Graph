@@ -1,12 +1,13 @@
 import { ArrowUp, Trash2 } from "lucide-react";
 import { variables, parseValue } from "./Fields";
 import {
+  allSteps,
   changeCondition,
   conditionLabel,
   editMetadata,
-  humanRouteLabel,
-  routes as allRoutes,
+  placeOf,
 } from "./definition";
+import { routeLabel, routesOf } from "../canvas/presentation";
 import type { Definition, Route, Step } from "./definition";
 
 export function Routes({
@@ -23,8 +24,18 @@ export function Routes({
   const options = variables(draft, step, true);
   const routes = step.next ?? [];
   const destination = (id: string) =>
-    draft.steps.find((s) => s.id === id)?.name || id;
-  const targets = draft.steps.filter((s) => s !== step);
+    allSteps(draft.steps).find((s) => s.id === id)?.name || id;
+  // A Step routes to Steps of its own list, or back to its Loop.
+  const place = placeOf(draft.steps, step.id);
+  const loop = place?.loops.at(-1);
+  const targets = [
+    ...(place?.siblings ?? []).filter((s) => s.id !== step.id),
+    ...(loop ? [loop] : []),
+  ];
+  const targetName = (s: Step) =>
+    s === loop
+      ? "Back to " + (s.name || s.id) + " · another pass"
+      : (s.name || s.id) + " · " + s.id;
   function change(index: number, patch: Partial<Route>) {
     update({
       next: routes.map((edge, i) =>
@@ -35,11 +46,11 @@ export function Routes({
   return (
     <>
       <small>First match wins. Keep the default route last.</small>
-      {allRoutes(step)
+      {routesOf(step)
         .filter((edge) => edge.fallbackKind)
         .map((edge) => (
           <p key={edge.fallbackKind} className="ed-summary ed-fallback">
-            {humanRouteLabel(edge, edge.fallbackKind)} → {destination(edge.to)}
+            {routeLabel(edge)} → {destination(edge.to)}
           </p>
         ))}
       {routes.map(({ to, when, metadata }, i) => {
@@ -78,21 +89,23 @@ export function Routes({
                   : "Always"}{" "}
               → {destination(to)}
             </p>
-            <label>
-              Edge label
-              <input
-                name={"edgeLabel-" + i}
-                placeholder="Optional"
-                value={
-                  typeof metadata?.label === "string" ? metadata.label : ""
-                }
-                onChange={(e) =>
-                  change(i, {
-                    metadata: editMetadata(metadata, "label", e.target.value),
-                  })
-                }
-              />
-            </label>
+            {when && (
+              <label>
+                Edge label
+                <input
+                  name={"edgeLabel-" + i}
+                  placeholder={routeLabel({ to, when })}
+                  value={
+                    typeof metadata?.label === "string" ? metadata.label : ""
+                  }
+                  onChange={(e) =>
+                    change(i, {
+                      metadata: editMetadata(metadata, "label", e.target.value),
+                    })
+                  }
+                />
+              </label>
+            )}
             <label>
               Go to
               <select
@@ -101,7 +114,7 @@ export function Routes({
               >
                 {targets.map((s) => (
                   <option key={s.id} value={s.id}>
-                    {s.name || s.id} · {s.id}
+                    {targetName(s)}
                   </option>
                 ))}
               </select>
@@ -197,7 +210,7 @@ export function Routes({
           </option>
           {targets.map((s) => (
             <option key={s.id} value={s.id}>
-              {s.name || s.id} · {s.id}
+              {targetName(s)}
             </option>
           ))}
         </select>

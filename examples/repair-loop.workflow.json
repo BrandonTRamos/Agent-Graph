@@ -44,7 +44,7 @@
   "steps": [
     {
       "id": "repairLoop",
-      "name": "Repair fix",
+      "name": "Repair",
       "metadata": {
         "summary": "Feed the previous failure or review findings into each attempt and pause at the five-pass limit."
       },

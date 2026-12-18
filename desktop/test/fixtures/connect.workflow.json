@@ -1,0 +1,57 @@
+{
+  "version": 1,
+  "name": "connect",
+  "inputs": {
+    "type": "object",
+    "properties": {
+      "ok": {
+        "type": "boolean"
+      }
+    },
+    "required": ["ok"]
+  },
+  "steps": [
+    {
+      "id": "Choose",
+      "name": "Choose",
+      "result": {},
+      "outputs": {
+        "type": "object",
+        "properties": {}
+      },
+      "next": [
+        {
+          "to": "Fix",
+          "when": {
+            "ref": "inputs.ok",
+            "equals": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "Fix",
+      "name": "Fix",
+      "result": {},
+      "outputs": {
+        "type": "object",
+        "properties": {}
+      },
+      "next": [
+        {
+          "to": "End"
+        }
+      ]
+    },
+    {
+      "id": "End",
+      "name": "End",
+      "result": {},
+      "outputs": {
+        "type": "object",
+        "properties": {}
+      },
+      "next": []
+    }
+  ]
+}

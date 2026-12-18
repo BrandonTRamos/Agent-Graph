@@ -9,7 +9,6 @@ import {
 } from "react";
 import { ReviewGraph, reviews } from "./ReviewRound";
 import { Canvas } from "./Canvas";
-import { arrange } from "./editor/definition";
 import {
   Controls,
   ReactFlow,
@@ -625,4 +624,36 @@ export function RunGraph({
       )}
     </div>
   );
+}
+
+// Rank Steps once every incoming path is accounted for. Unconnected or
+// cyclic Steps get their own rows. Ticket #64 replaces this layout with the
+// editor's presentation module.
+function arrange(steps: { id: string; next?: { to: string }[] }[]) {
+  const incoming = new Map(steps.map((s) => [s.id, 0]));
+  const lookup = new Map(steps.map((s) => [s.id, s]));
+  for (const step of steps)
+    for (const { to } of step.next ?? [])
+      incoming.set(to, (incoming.get(to) ?? 0) + 1);
+  const rows: (typeof steps)[] = [];
+  let ready = steps.filter((s) => !incoming.get(s.id));
+  while (ready.length) {
+    rows.push(ready);
+    const next: typeof steps = [];
+    for (const s of ready)
+      for (const { to } of s.next ?? []) {
+        const count = incoming.get(to)! - 1;
+        incoming.set(to, count);
+        if (!count && lookup.has(to)) next.push(lookup.get(to)!);
+      }
+    ready = next;
+  }
+  for (const s of steps) if (incoming.get(s.id)) rows.push([s]);
+  const positions = new Map<string, { x: number; y: number }>();
+  rows.forEach((row, r) =>
+    row.forEach((s, i) =>
+      positions.set(s.id, { x: (i - (row.length - 1) / 2) * 252, y: r * 120 }),
+    ),
+  );
+  return positions;
 }

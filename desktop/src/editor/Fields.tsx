@@ -1,6 +1,7 @@
 import { useRef, useState } from "react";
 import { Braces, Plus, Trash2 } from "lucide-react";
-import { allSteps, routes } from "./definition";
+import { allSteps } from "./definition";
+import { routesOf } from "../canvas/presentation";
 import type { Definition, Field, Schema, Step } from "./definition";
 
 const types: Field["type"][] = [
@@ -133,18 +134,22 @@ export function Fields({
   );
 }
 
-type Variable = { path: string; type: Field["type"] };
+export type Variable = { path: string; type: Field["type"] };
 
 // Walk incoming connections, not array order. The service checks whether
 // an upstream value is guaranteed on every path or needs a fallback.
 export function variables(draft: Definition, step: Step, includeSelf = false) {
   const incoming = new Map<string, Step[]>();
-  for (const s of draft.steps)
-    for (const edge of routes(s)) {
+  for (const s of allSteps(draft.steps))
+    for (const edge of routesOf(s)) {
       const list = incoming.get(edge.to) ?? [];
       list.push(s);
       incoming.set(edge.to, list);
     }
+  // A Loop body starts where the Loop is reached.
+  const enclosing = new Map<string, Step>();
+  for (const s of allSteps(draft.steps))
+    for (const inner of s.loop?.steps ?? []) enclosing.set(inner.id, s);
   const seen = new Set([step]);
   const result: Variable[] = [];
   function collect(schema: Schema | undefined, prefix: string) {
@@ -159,14 +164,41 @@ export function variables(draft: Definition, step: Step, includeSelf = false) {
     for (const inner of allSteps(current.loop?.steps ?? []))
       collect(inner.outputs, "steps." + inner.id + ".outputs");
     for (const prev of incoming.get(current.id) ?? []) seen.add(prev);
+    const loop = enclosing.get(current.id);
+    if (loop && !(incoming.get(current.id) ?? []).length)
+      for (const prev of incoming.get(loop.id) ?? [])
+        if (!allSteps(loop.loop!.steps).includes(prev)) seen.add(prev);
   }
   result.push(
     { path: "loop.index", type: "integer" },
     { path: "loop.history", type: "array" },
   );
-  for (const s of draft.steps)
+  for (const s of allSteps(draft.steps))
     collect(s.outputs, "loop.previous." + s.id + ".outputs");
   return result;
+}
+
+// What a path Step of a Parallel can read: what the Parallel Step can,
+// the collection item, and the outputs of earlier Steps in its path.
+export function pathVariables(
+  draft: Definition,
+  parallel: Step,
+  lane: Step[],
+  step: Step,
+): Variable[] {
+  const earlier = lane.slice(0, lane.indexOf(step));
+  return [
+    ...variables(draft, parallel),
+    ...((parallel.parallel as { collection?: string }).collection
+      ? [{ path: "item", type: "object" as const }]
+      : []),
+    ...earlier.flatMap((s) =>
+      Object.entries(s.outputs?.properties ?? {}).map(([key, field]) => ({
+        path: "path." + s.id + ".outputs." + key,
+        type: field.type,
+      })),
+    ),
+  ];
 }
 
 export function Expression({

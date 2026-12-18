@@ -1,0 +1,112 @@
+{
+  "version": 1,
+  "name": "branch-and-join",
+  "inputs": {
+    "type": "object",
+    "properties": {
+      "ok": {
+        "type": "boolean"
+      },
+      "text": {
+        "type": "string"
+      }
+    },
+    "required": ["ok", "text"]
+  },
+  "steps": [
+    {
+      "id": "Choose",
+      "name": "Choose",
+      "result": {},
+      "outputs": {
+        "type": "object",
+        "properties": {}
+      },
+      "next": [
+        {
+          "to": "Left",
+          "when": {
+            "ref": "inputs.ok",
+            "equals": true
+          }
+        },
+        {
+          "to": "Right"
+        }
+      ]
+    },
+    {
+      "id": "Left",
+      "name": "Left",
+      "result": {},
+      "outputs": {
+        "type": "object",
+        "properties": {}
+      },
+      "next": [
+        {
+          "to": "Join"
+        }
+      ]
+    },
+    {
+      "id": "Right",
+      "name": "Right",
+      "result": {},
+      "outputs": {
+        "type": "object",
+        "properties": {}
+      },
+      "next": [
+        {
+          "to": "Join"
+        }
+      ]
+    },
+    {
+      "id": "Join",
+      "name": "Join",
+      "result": {},
+      "outputs": {
+        "type": "object",
+        "properties": {}
+      },
+      "next": [
+        {
+          "to": "Special",
+          "when": {
+            "ref": "inputs.ok",
+            "equals": true
+          }
+        },
+        {
+          "to": "End"
+        }
+      ]
+    },
+    {
+      "id": "Special",
+      "name": "Special",
+      "result": {},
+      "outputs": {
+        "type": "object",
+        "properties": {}
+      },
+      "next": [
+        {
+          "to": "End"
+        }
+      ]
+    },
+    {
+      "id": "End",
+      "name": "End",
+      "result": {},
+      "outputs": {
+        "type": "object",
+        "properties": {}
+      },
+      "next": []
+    }
+  ]
+}
