@@ -10,7 +10,7 @@
 // preview stands in for the service, so service validation is not covered.
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { createServer, connect } from "node:net";
 import { join } from "node:path";
 import { firefox, repo, startPreview } from "./canvas_preview.mjs";
@@ -382,6 +382,37 @@ try {
     await run(`return document.querySelector(".ed-foot").textContent`),
     /Verify deployment reads Implement ticket/,
   );
+
+  // Every name, subtitle, label and tag fits its box as this browser draws
+  // it. A card past the width cap is marked clipped and shows its full text
+  // on focus.
+  const drawn = [
+    "workflow-editor",
+    "implement-feature",
+    ...readdirSync(join(repo, "examples")).map((f) =>
+      f.replace(/\.workflow\.json$/, ""),
+    ),
+    "long-name",
+  ];
+  for (const file of drawn) {
+    await client.send("WebDriver:Navigate", {
+      url: preview.url("view=canvas&file=" + file),
+    });
+    const overflow = await run(`
+      const boxes = [
+        ...document.querySelectorAll(".cv-card:not([data-clipped]) .cv-copy > *"),
+        ...document.querySelectorAll(".cv-label, .cv-tag"),
+      ];
+      return boxes
+        .filter((b) => b.scrollWidth > b.clientWidth)
+        .map((b) => b.textContent + " " + b.scrollWidth + ">" + b.clientWidth);`);
+    assert.deepEqual(overflow, [], file + " overflows");
+  }
+  const full = await run(`
+    const card = document.querySelector(".cv-card[data-clipped]");
+    card.querySelector(".cv-body").focus();
+    return getComputedStyle(card.querySelector(".cv-full")).display;`);
+  assert.equal(full, "block", "a clipped name reads in full on focus");
   console.log("Canvas interactions passed");
 } finally {
   await client?.send("WebDriver:DeleteSession").catch(() => {});

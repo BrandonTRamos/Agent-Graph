@@ -140,6 +140,37 @@
   position: absolute;
   box-sizing: border-box;
 }
+.cv-card[data-clipped]:hover,
+.cv-card[data-clipped]:focus-within {
+  z-index: 3;
+}
+.cv-full {
+  display: none;
+  position: absolute;
+  left: 0;
+  bottom: calc(100% + 8px);
+  width: max-content;
+  max-width: 420px;
+  padding: 7px 10px;
+  border: 1px solid #44475a;
+  border-radius: 8px;
+  background: #26272f;
+  box-shadow: 0 4px 12px #0006;
+  overflow-wrap: anywhere;
+  pointer-events: none;
+}
+.cv-full b,
+.cv-full small {
+  display: block;
+}
+.cv-full small {
+  color: var(--cv-sub);
+  font-size: 11px;
+}
+.cv-card:hover .cv-full,
+.cv-card:focus-within .cv-full {
+  display: block;
+}
 .cv-stage .cv-body {
   display: flex;
   align-items: center;

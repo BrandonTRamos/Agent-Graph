@@ -462,6 +462,7 @@ function CardView({
       data-icon={card.icon}
       data-state={state}
       data-link={link}
+      data-clipped={card.clipped || undefined}
       aria-current={selected}
       style={{
         left: card.x,
@@ -477,6 +478,12 @@ function CardView({
           (start ? "start" : card.id)
         }
         aria-pressed={selected}
+        aria-describedby={card.clipped ? "full-" + card.id : undefined}
+        title={
+          card.clipped
+            ? card.title + (card.subtitle ? "\n" + card.subtitle : "")
+            : undefined
+        }
         onClick={onSelect}
       >
         {start ? <Glyph icon="start" size={16} /> : <Tile icon={card.icon} />}
@@ -490,6 +497,13 @@ function CardView({
           </span>
         )}
       </button>
+      {card.clipped && (
+        // A name past the width cap reads in full on hover and focus.
+        <span className="cv-full" id={"full-" + card.id} role="tooltip">
+          <b>{card.title}</b>
+          {card.subtitle && <small>{card.subtitle}</small>}
+        </span>
+      )}
       {!start && (
         <button
           className="cv-port in"
