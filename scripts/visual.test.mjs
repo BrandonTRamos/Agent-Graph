@@ -3,8 +3,9 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { mkdtempSync, rmSync, readFileSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync, readFileSync } from "node:fs";
 import { verify } from "./feature-tests/contract.mjs";
+import { artifactLine } from "./visual/artifacts.mjs";
 import { createHash } from "node:crypto";
 
 const names = ["edit", "large", "gate", "reviews", "failure", "replay"];
@@ -40,14 +41,15 @@ function cleanFrame(name, index) {
     ],
   };
 }
-function verdict(visual, failed = false) {
+function verdict(visual, failedName) {
+  const failed = ids[names.indexOf(failedName)];
   const group = {
     name: "visual",
     visual,
     status: failed ? "FAIL" : "PASS",
     exit: failed ? 1 : 0,
-    passed: failed ? ids.slice(1) : ids,
-    failed: failed ? [ids[0]] : [],
+    passed: ids.filter((id) => id !== failed),
+    failed: failed ? [failed] : [],
     signal: null,
     durationMs: 1,
     expected: ids,
@@ -71,35 +73,51 @@ test("visual evidence requires each measured frame and blocks unexplained differ
 });
 
 test("a visual repair preserves a bounded inspectable crop after Command teardown", (t) => {
-  const frames = names.map(cleanFrame);
-  const first = frames[0];
-  first.changed = 1;
-  assert.equal(verdict(frames, true), 78);
-  first.crop = {
-    x: 8,
-    y: 24,
-    expected: "00".repeat(96 * 64 * 3),
-    actual: "ff" + "00".repeat(96 * 64 * 3 - 1),
-  };
-  assert.equal(verdict(frames, true), 42);
   const root = mkdtempSync(join(tmpdir(), "inspect-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));
-  const out = join(root, "comparison");
-  const line =
-    "Pixels-v1 8 24 " + first.crop.expected + " " + first.crop.actual + "\n";
-  const restore = (input) =>
-    execFileSync(process.execPath, ["scripts/visual/artifacts.mjs", out], {
-      input,
-      stdio: "pipe",
-    });
-  assert.throws(() => restore(line + line));
-  assert.throws(() => restore(line.slice(0, -2)));
-  restore(line);
-  for (const file of ["actual", "expected", "difference"]) {
-    const pixels = readFileSync(join(out, file + ".ppm"));
-    assert.equal(pixels.length, 96 * 64 * 3 + 13);
-    assert.equal(pixels[13], file === "expected" ? 0 : 255);
+  const expected = "00".repeat(96 * 64 * 3);
+  const actual = "ff" + expected.slice(2);
+  for (const [name, x, y] of [
+    ["gate", 616, 747],
+    ["edit", 1024, 800],
+  ]) {
+    const frames = names.map(cleanFrame);
+    const frame = frames.find((f) => f.name === name);
+    frame.changed = 1;
+    assert.equal(verdict(frames, name), 78);
+    const out = join(root, name);
+    const restore = (input) =>
+      execFileSync(process.execPath, ["scripts/visual/artifacts.mjs", out], {
+        input,
+        stdio: "pipe",
+      });
+    for (const [left, top] of [
+      [x + 1, y],
+      [x, y + 1],
+    ]) {
+      frame.crop = { x: left, y: top, expected, actual };
+      assert.equal(verdict(frames, name), 78);
+      assert.throws(() => artifactLine(frame), /Invalid comparison/);
+      assert.throws(() =>
+        restore(`Pixels-v1 ${name} ${left} ${top} ${expected} ${actual}\n`),
+      );
+    }
+    frame.crop = { x, y, expected, actual };
+    assert.equal(verdict(frames, name), 42);
+    const line = artifactLine(frame) + "\n";
+    assert.equal(line, `Pixels-v1 ${name} ${x} ${y} ${expected} ${actual}\n`);
+    assert.throws(() => restore(`Pixels-v1 ${x} ${y} ${expected} ${actual}\n`));
+    assert.throws(() => restore(line.replace(name, "unknown")));
+    assert.throws(() => restore(line + line));
+    assert.throws(() => restore(line.slice(0, -2)));
+    assert.equal(existsSync(out), false);
+    restore(line);
+    for (const file of ["actual", "expected", "difference"]) {
+      const pixels = readFileSync(join(out, file + ".ppm"));
+      assert.equal(pixels.length, 96 * 64 * 3 + 13);
+      assert.equal(pixels[13], file === "expected" ? 0 : 255);
+    }
+    frame.crop.actual += "00";
+    assert.equal(verdict(frames, name), 78);
   }
-  first.crop.actual += "00";
-  assert.equal(verdict(frames, true), 78);
 });

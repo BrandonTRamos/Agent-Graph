@@ -25,7 +25,7 @@ The desktop size is 1120 × 864. Pin CSS and PNG dimensions, scale 1, UTC, C.UTF
 
 ## Inspect a failure
 
-The private report holds per-frame counts and assertion codes. The first failing frame also contributes one 96 × 64 RGB comparison centered on the first changed pixel, clamped to the viewport. For geometry-only failures with identical pixels, the center crop and an empty difference are expected. The isolated launcher retains the two raw crops as a single fixed-size hexadecimal Pixels-v1 record in Command stdout. No arbitrary file, path, PNG metadata, DOM or browser logs are exported. The Workflow removes the record from repair feedback. Use only synthetic inputs. The candidate controls the harness, so review it as code.
+The private report holds per-frame counts and assertion codes. The first failing frame also contributes one 96 × 64 RGB comparison centered on the first changed pixel, clamped to the viewport. For geometry-only failures with identical pixels, the center crop and an empty difference are expected. The isolated launcher retains the frame name, crop origin and two fixed-size hexadecimal RGB crops in one Pixels-v1 record in Command stdout. No arbitrary file, path, PNG metadata, DOM or browser logs are exported. The Workflow removes the record from repair feedback. Use only synthetic inputs. The candidate controls the harness, so review it as code.
 
 Save the Attempt's stdout as plain text, or use the local log. Run the following with a new output directory after the original environment has gone away.
 
@@ -33,7 +33,7 @@ Save the Attempt's stdout as plain text, or use the local log. Run the following
 node scripts/visual/artifacts.mjs "$private/comparison" < "$private/visual.log"
 ```
 
-Open expected.ppm, actual.ppm and difference.ppm. Red marks differing pixels. The decoder supplies all headers and names and refuses malformed or repeated records. The original crops alone suffice to reconstruct the difference.
+Open expected.ppm, actual.ppm and difference.ppm. Red marks differing pixels. The decoder supplies all headers and filenames. Before creating the output directory, it requires exactly one complete record with a known frame name. The last valid top-left coordinate is (616, 747) for Gate and (1024, 800) for desktop frames. Older records without a frame name cannot identify the viewport and are rejected.
 
 ## Review intentional changes
 

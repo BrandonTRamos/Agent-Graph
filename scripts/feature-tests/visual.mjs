@@ -1,4 +1,4 @@
-import { validCrop } from "../visual/artifacts.mjs";
+import { validCrop, viewport } from "../visual/artifacts.mjs";
 import { readFileSync, statSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { isDeepStrictEqual as equal } from "node:util";
@@ -32,11 +32,13 @@ export function verifiedVisual(group) {
   const failures = [];
   for (const [index, frame] of frames.entries()) {
     const { name, changed, errors } = frame;
+    const size = viewport(name);
     if (
       name !== names[index] ||
+      !size ||
       !Number.isSafeInteger(changed) ||
       changed < 0 ||
-      changed > (name === "gate" ? 712 * 811 : 1120 * 864) ||
+      changed > size.width * size.height ||
       !Array.isArray(errors) ||
       new Set(errors).size !== errors.length ||
       !equal(frame.checks, [
@@ -54,7 +56,7 @@ export function verifiedVisual(group) {
       return false;
     if (failed(frame) && !failures.length) {
       if (
-        !validCrop(frame.crop) ||
+        !validCrop(name, frame.crop) ||
         changed > 0 !== (frame.crop.actual !== frame.crop.expected)
       )
         return false;

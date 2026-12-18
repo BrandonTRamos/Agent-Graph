@@ -3,16 +3,23 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
-export function validCrop(crop) {
-  if (!crop || Object.keys(crop).length !== 4) return false;
+export function viewport(name) {
+  if (name === "gate") return { width: 712, height: 811 };
+  if (["edit", "large", "reviews", "failure", "replay"].includes(name))
+    return { width: 1120, height: 864 };
+}
+
+export function validCrop(name, crop) {
+  const size = viewport(name);
+  if (!size || !crop || Object.keys(crop).length !== 4) return false;
   const { x, y, expected, actual } = crop;
   return (
     Number.isInteger(x) &&
     x >= 0 &&
-    x <= 1120 - 96 &&
+    x <= size.width - 96 &&
     Number.isInteger(y) &&
     y >= 0 &&
-    y <= 864 - 64 &&
+    y <= size.height - 64 &&
     [expected, actual].every(
       (s) =>
         typeof s === "string" &&
@@ -22,10 +29,10 @@ export function validCrop(crop) {
   );
 }
 
-export function artifactLine(frame) {
-  if (!validCrop(frame.crop)) throw Error("Invalid comparison");
-  const { x, y, expected, actual } = frame.crop;
-  return ["Pixels-v1", x, y, expected, actual].join(" ");
+export function artifactLine({ name, crop }) {
+  if (!validCrop(name, crop)) throw Error("Invalid comparison");
+  const { x, y, expected, actual } = crop;
+  return ["Pixels-v1", name, x, y, expected, actual].join(" ");
 }
 if (
   process.argv[1] &&
@@ -38,11 +45,13 @@ if (
     if (input.length > 256 * 1024) throw Error("Output too large");
   }
   const lines = input.split("\n").filter((s) => s.startsWith("Pixels-v1 "));
-  const [, x, y, expected, actual, ...extra] = (lines[0] ?? "").split(" ");
+  const [, name, x, y, expected, actual, ...extra] = (lines[0] ?? "").split(" ");
   if (
     lines.length !== 1 ||
     extra.length ||
-    !validCrop({ x: +x, y: +y, expected, actual })
+    String(+x) !== x ||
+    String(+y) !== y ||
+    !validCrop(name, { x: +x, y: +y, expected, actual })
   )
     throw Error("Expected one complete Pixels-v1 record");
   const a = Buffer.from(expected, "hex"),
