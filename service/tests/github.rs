@@ -654,6 +654,51 @@ async fn unknown_check_conclusion_and_missing_review_decision_cannot_pass() {
         );
     }
 }
+// The Project Workflow names this job even when GitHub has no branch rule.
+// A clean PR and an unrelated green job must never be enough.
+#[tokio::test]
+async fn delivery_requires_current_linux_success_without_branch_protection() {
+    for (revision, conclusion, expected) in [
+        (HEAD, Some("SUCCESS"), "passed"),
+        (HEAD, Some("SKIPPED"), "failed"),
+        (HEAD, Some("FAILURE"), "failed"),
+        (HEAD, Some("CANCELLED"), "failed"),
+        (HEAD, None, "pending"),
+        (BASE, Some("SUCCESS"), "stale"),
+    ] {
+        let mut pr = evidence();
+        pr["baseRef"]["branchProtectionRule"] = Value::Null;
+        pr["reviewDecision"] = Value::Null;
+        let rollup = &mut pr["statusCheckRollup"];
+        rollup["commit"]["oid"] = json!(revision);
+        let checks = rollup["contexts"]["nodes"].as_array_mut().unwrap();
+        checks[0]["isRequired"] = json!(false);
+        if let Some(result) = conclusion {
+            checks.push(json!({
+                "name":"Agent Graph Linux", "status":"COMPLETED", "conclusion":result,
+                "isRequired":false, "detailsUrl":"https://github.com/test/demo/actions/runs/10/job/20"
+            }));
+        }
+        let f = Fixture::new(move |route, _| match route {
+            "POST /graphql" => graphql(&pr),
+            "GET /repos/test/demo/actions/jobs/20/logs" => ok(json!("Linux CI failed")),
+            _ => panic!("unexpected request {route}"),
+        })
+        .await;
+        let mut inspect = pull("inspectPull");
+        inspect["github"]["requiredChecks"] = json!(["Agent Graph Linux"]);
+        f.start(vec![inspect]).await;
+        let run = f.done().await;
+        assert_eq!(run["status"], "succeeded");
+        let out = &run["steps"][0]["attempts"][0]["outputs"];
+        assert_eq!(out["checkHead"], revision);
+        assert_eq!(
+            out["status"], expected,
+            "Linux {conclusion:?} on {revision}"
+        );
+    }
+}
+
 // An inspection that names required checks passes only when each completed
 // successfully as a GitHub Actions run of this repository on the inspected
 // revision. One still running or not yet reported keeps it pending, and one
