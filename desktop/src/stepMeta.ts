@@ -25,7 +25,6 @@ export type StepKind =
   | "github"
   | "typescript"
   | "deployment"
-  | "subworkflow"
   | "loop"
   | "parallel"
   | "wait"
@@ -53,7 +52,6 @@ export function definition(run: Run, step: Step): RichDefinition | undefined {
 
 export function classifyStepKind(def?: RichDefinition | EditorStep): StepKind {
   if (def?.loop) return "loop";
-  if (def?.subworkflow) return "subworkflow";
   if (def?.review) return "review";
   if (def?.agent) return "agent";
   if (def?.github) return "github";
@@ -70,9 +68,10 @@ export function classifyStepKind(def?: RichDefinition | EditorStep): StepKind {
 // Legacy watch streams may only have runtime evidence for a step's kind.
 export function stepKind(def?: RichDefinition, step?: Step): StepKind {
   const kind = classifyStepKind(def ?? step);
-  if (kind !== "data" || !step || (def && def !== step)) return kind;
-  if (step.limit || (step.iterations?.length ?? 0) > 1) return "loop";
-  if (step.iterations?.length) return "subworkflow";
+  if (kind !== "data" || !step) return kind;
+  // Older Runs may call another Workflow; show its passes like a Loop's.
+  if (step.limit || step.iterations?.length) return "loop";
+  if (def && def !== step) return kind;
   if (step.id === "wait") return "wait";
   const attempt = latest(step);
   if (attempt?.session) return "agent";
@@ -188,10 +187,8 @@ export function stepSummary(
       return def?.scriptFile
         ? "Script · " + redact(def.scriptFile)
         : humanize(kind);
-    case "loop":
-    case "subworkflow": {
+    case "loop": {
       const child = step?.iterations?.at(-1);
-      const loop = kind === "loop";
       if (child && !restricted(child)) {
         const active = child.steps.find(
           (s) => !restricted(s) && stateOf(child, s) === "running",
@@ -201,9 +198,7 @@ export function stepSummary(
           active &&
           !hidden(inner) &&
           stepTitle(definition({ ...child, snapshot: inner }, active), active);
-        const progress = loop
-          ? `Pass ${step!.iterations!.length} of ${loopLimit(def, step)}`
-          : "Subworkflow";
+        const progress = `Pass ${step!.iterations!.length} of ${loopLimit(def, step)}`;
         return (
           progress +
           " · " +
@@ -211,11 +206,7 @@ export function stepSummary(
           (title ? ": " + title : "")
         );
       }
-      if (loop) return `Loop · up to ${loopLimit(def, step)} passes`;
-      const file =
-        !hidden(def?.subworkflow) &&
-        def?.subworkflow?.file?.replace(/\.workflow\.json$/, "");
-      return file ? "Subworkflow · " + redact(file) : "Subworkflow";
+      return `Loop · up to ${loopLimit(def, step)} passes`;
     }
     case "wait":
       return def?.waitSeconds != null ? `Wait ${def.waitSeconds} s` : "Wait";
@@ -293,8 +284,8 @@ export function latestPass(step: Step, snapshot?: Run["snapshot"]) {
     : undefined;
 }
 
-// The service stores a single frozen child definition per call site. Each
-// invocation supplies its own runtime state and resolved inputs.
+// The service stores one frozen body definition per Loop. Each pass supplies
+// its own runtime state.
 export function resolveScope(root: Run, stack: Drill[]) {
   let run = root;
   const levels: DrillLevel[] = [];

@@ -24,16 +24,6 @@ function sourceKey(source: Source) {
   return JSON.stringify([source.project, source.file]);
 }
 
-function childSource(
-  parent: WorkflowCatalogEntry,
-  call: WorkflowCatalogEntry["subworkflows"][number],
-): Source {
-  return {
-    file: call.file,
-    project: call.scope === "project" ? parent.source.project : undefined,
-  };
-}
-
 function scopeName(entry: WorkflowCatalogEntry) {
   return (
     entry.projectName ||
@@ -73,26 +63,10 @@ type Actions = { editor: RefObject<EditorHandle | null>; disabled: boolean };
 
 function WorkflowCard({
   entry,
-  bySource,
   editor,
   disabled,
-}: Actions & {
-  entry: WorkflowCatalogEntry;
-  bySource: Map<string, WorkflowCatalogEntry>;
-}) {
-  const { source, isSubworkflow, usedBy, steps, subworkflows } = entry;
-  const children = new Map<string, { source: Source; name: string }>();
-  for (const call of subworkflows) {
-    if (call.scope === "project" && !source.project) continue;
-    const child = childSource(entry, call);
-    const key = sourceKey(child);
-    if (!children.has(key)) {
-      children.set(key, {
-        source: child,
-        name: bySource.get(key)?.name || call.stepName || call.file,
-      });
-    }
-  }
+}: Actions & { entry: WorkflowCatalogEntry }) {
+  const { source, steps } = entry;
   return (
     <div className="box summary workflow-card">
       <div className="row">
@@ -102,7 +76,6 @@ function WorkflowCard({
         <div className="copy">
           <div className="row">
             <b>{entry.name || source.file}</b>
-            {isSubworkflow && <span className="helper-badge">Subworkflow</span>}
           </div>
           <small title={source.project}>
             {scopeName(entry)} · {source.file}
@@ -110,12 +83,12 @@ function WorkflowCard({
         </div>
         <div className="row">
           <button
-            className={isSubworkflow ? "btn" : "btn primary"}
+            className="btn primary"
             disabled={disabled || !!entry.error}
             onClick={() => editor.current?.openWorkflow(source)}
           >
             <Play />
-            {isSubworkflow ? "Run directly" : "Run"}
+            Run
           </button>
           <button
             className="btn"
@@ -136,24 +109,6 @@ function WorkflowCard({
       {entry.description && <p>{entry.description}</p>}
       {entry.error && <p role="alert">{entry.error}</p>}
       {steps.length > 0 && <Pipeline steps={steps} />}
-      {children.size > 0 && (
-        <div className="row workflow-links">
-          Includes
-          {Array.from(children, ([key, { source: child, name }]) => (
-            <button
-              key={key}
-              disabled={disabled}
-              title={"Edit " + child.file}
-              onClick={() => editor.current?.edit(child)}
-            >
-              {name}
-            </button>
-          ))}
-        </div>
-      )}
-      {usedBy.length > 0 && (
-        <span className="used-by">Used by: {usedBy.join(", ")}</span>
-      )}
     </div>
   );
 }
@@ -172,7 +127,6 @@ export function WorkflowsView({
   showProjects: () => void;
 }) {
   const [query, setQuery] = useState("");
-  const [showHelpers, setShowHelpers] = useState(false);
   const [data, setData] = useState<WorkflowCatalogResponse>();
   const [error, setError] = useState("");
   useEffect(() => {
@@ -192,7 +146,6 @@ export function WorkflowsView({
   }, [connected, registry.version]);
 
   const entries = data?.workflows ?? [];
-  const bySource = new Map(entries.map((e) => [sourceKey(e.source), e]));
   const term = query.trim().toLowerCase();
   const matches = entries.filter(
     (e) =>
@@ -201,13 +154,10 @@ export function WorkflowsView({
         s?.toLowerCase().includes(term),
       ),
   );
-  const runnable = matches.filter((e) => !e.isSubworkflow);
-  const helpers = matches.filter((e) => e.isSubworkflow);
   const card = (entry: WorkflowCatalogEntry) => (
     <WorkflowCard
       key={sourceKey(entry.source)}
       entry={entry}
-      bySource={bySource}
       editor={editor}
       disabled={disabled}
     />
@@ -226,13 +176,6 @@ export function WorkflowsView({
             onChange={(e) => setQuery(e.target.value)}
           />
         </label>
-        <button
-          className="btn"
-          aria-pressed={showHelpers}
-          onClick={() => setShowHelpers(!showHelpers)}
-        >
-          Subworkflows ({helpers.length})
-        </button>
         <button
           className="btn primary"
           disabled={disabled}
@@ -269,14 +212,13 @@ export function WorkflowsView({
         <>
           <section>
             <h2>
-              Runnable Workflows{" "}
-              <span className="count">{runnable.length}</span>
+              Workflows <span className="count">{matches.length}</span>
             </h2>
-            {runnable.map(card)}
-            {!runnable.length && (
+            {matches.map(card)}
+            {!matches.length && (
               <div className="box empty">
-                {term || project || helpers.length ? (
-                  "No runnable workflows match this filter."
+                {term || project ? (
+                  "No workflows match this filter."
                 ) : (
                   <>
                     <button
@@ -293,25 +235,6 @@ export function WorkflowsView({
               </div>
             )}
           </section>
-          {helpers.length > 0 &&
-            (showHelpers ? (
-              <section>
-                <h2>
-                  Reusable Subworkflows{" "}
-                  <span className="count">{helpers.length}</span>
-                </h2>
-                {helpers.map(card)}
-              </section>
-            ) : (
-              <button
-                className="hidden-workflows"
-                onClick={() => setShowHelpers(true)}
-              >
-                <ChevronRight /> {helpers.length} internal{" "}
-                {helpers.length === 1 ? "subworkflow" : "subworkflows"} hidden
-                (used inside parent workflows)
-              </button>
-            ))}
         </>
       )}
     </div>

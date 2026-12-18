@@ -872,7 +872,6 @@ function Panel({
               {attempt?.deployment && (
                 <Field label="Deployment" value={attempt.deployment} />
               )}
-              <Field label="Nested call" value={attempt?.subworkflow} />
               {attempt?.session ? (
                 <Field label="Agent Session" value={attempt.session} />
               ) : (

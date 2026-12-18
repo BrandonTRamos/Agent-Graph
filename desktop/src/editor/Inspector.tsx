@@ -1,7 +1,7 @@
 import { AgentFields, SharedPrompt } from "./Agent";
 import { GitHubFields } from "./GitHub";
 import { ScriptInputs, ScriptSetup } from "./TypeScript";
-import { CallSetup } from "./Composition";
+import { LoopSetup } from "./Composition";
 import { CommandFields } from "./Command";
 import { Routes } from "./Routes";
 import { useState } from "react";
@@ -14,7 +14,6 @@ import { Expression, Fields, Mapping, variables } from "./Fields";
 
 export function Inspector({
   source,
-  onOpenSubworkflow,
   promptSaved,
   draft,
   step,
@@ -24,7 +23,6 @@ export function Inspector({
   remove,
   routing,
 }: {
-  onOpenSubworkflow: (step: Step) => void;
   source: import("./definition").Source;
   promptSaved: (text: string) => void;
   draft: Definition;
@@ -140,16 +138,8 @@ export function Inspector({
                 <option key={name} value={name} />
               ))}
           </datalist>
-          {step.subworkflow ? (
-            <CallSetup
-              {...{
-                draft,
-                step,
-                update,
-                project: source.project,
-                onOpenSubworkflow,
-              }}
-            />
+          {step.loop ? (
+            <LoopSetup {...{ draft, step, update }} />
           ) : step.review ? (
             <ReviewSetup
               review={step.review}
@@ -163,7 +153,7 @@ export function Inspector({
           ) : step.command ? (
             <CommandFields step={step} update={update} />
           ) : !step.result && !step.agent ? (
-            <pre>{JSON.stringify(step.parallel ?? step.loop, null, 2)}</pre>
+            <pre>{JSON.stringify(step.parallel, null, 2)}</pre>
           ) : (
             <>
               {step.agent ? (

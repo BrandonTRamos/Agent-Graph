@@ -468,24 +468,15 @@ dialog.editor {
   font-family: monospace;
 }
 
-.ed-crumbs,
-.ed-call-actions {
+.ed-crumbs {
   display: flex;
   gap: 6px;
   align-items: center;
-}
-.ed-crumbs {
   color: var(--sub);
 }
 .ed-crumbs h1 {
   color: var(--ink);
 }
-.ed-crumbs button {
-  max-width: 48%;
-  padding: 3px 2px;
-  color: var(--violet);
-}
-.ed-crumbs button span,
 .ed-after,
 .ed-overview button > span:last-child > * {
   display: block;
@@ -493,7 +484,6 @@ dialog.editor {
   white-space: nowrap;
   text-overflow: ellipsis;
 }
-.ed-crumbs svg,
 .ed-symbol,
 .ed-library svg.lucide {
   flex-shrink: 0;
@@ -547,11 +537,10 @@ dialog.editor {
 .ed-approval {
   display: flex;
 }
-.ed-card:has(.ed-drill, .ed-approval) {
+.ed-card:has(.ed-approval) {
   gap: 6px;
   padding-inline: 8px;
 }
-.ed-card .ed-drill,
 .ed-tools .ed-focus {
   border-radius: 20px;
   padding: 4px 7px;
@@ -624,17 +613,9 @@ dialog.editor {
 .ed-summary.ed-fallback {
   border-color: var(--orange);
 }
-.ed-call-actions {
-  flex-wrap: wrap;
-}
-.ed-call-actions button,
 .ed-reviewer summary {
   cursor: pointer;
   color: var(--violet);
-}
-.ed-call-actions button {
-  background: var(--raised);
-  padding: 6px;
 }
 .ed-reviewer {
   margin: 8px 0;
