@@ -185,6 +185,10 @@ pub fn validate(
             ensure!(action == InspectPull, "waitForReview requires inspectPull");
             continue;
         }
+        if field == "requiredChecks" {
+            ensure!(action == InspectPull, "requiredChecks requires inspectPull");
+            continue;
+        }
         if field == "reviewers" || field == "timeoutSeconds" {
             continue;
         }

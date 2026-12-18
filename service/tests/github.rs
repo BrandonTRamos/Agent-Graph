@@ -652,6 +652,84 @@ async fn unknown_check_conclusion_and_missing_review_decision_cannot_pass() {
         );
     }
 }
+// An inspection that names required checks passes only when each completed
+// successfully as a GitHub Actions run of this repository on the inspected
+// revision. One still running or not yet reported keeps it pending, and one
+// that finished any other way fails it.
+#[tokio::test]
+async fn inspection_requires_named_checks_from_this_repositorys_actions() {
+    let linux = json!({"name":"Agent Graph Linux","status":"COMPLETED","conclusion":"SUCCESS","isRequired":false,
+        "detailsUrl":"https://github.com/test/demo/actions/runs/10/job/20"});
+    let with = |change: Value| {
+        let mut check = linux.clone();
+        check
+            .as_object_mut()
+            .unwrap()
+            .extend(change.as_object().unwrap().clone());
+        Some(check)
+    };
+    for (check, status) in [
+        (Some(linux.clone()), "passed"),
+        (with(json!({"conclusion":"SKIPPED"})), "failed"),
+        (with(json!({"conclusion":"NEUTRAL"})), "failed"),
+        (
+            with(json!({"detailsUrl":"https://example.org/actions/runs/10/job/20"})),
+            "failed",
+        ),
+        (
+            with(json!({"detailsUrl":"https://github.com/other/demo/actions/runs/10/job/20"})),
+            "failed",
+        ),
+        (with(json!({"name":"Agent Graph Linux (old)"})), "pending"),
+        (
+            with(json!({"status":"IN_PROGRESS","conclusion":null})),
+            "pending",
+        ),
+        (
+            Some(
+                json!({"name":"Agent Graph Linux","state":"SUCCESS","isRequired":false,
+            "detailsUrl":"https://github.com/test/demo/actions/runs/10/job/20"}),
+            ),
+            "failed",
+        ),
+        (None, "pending"),
+    ] {
+        let mut pr = evidence();
+        if let Some(check) = &check {
+            pr["statusCheckRollup"]["contexts"]["nodes"]
+                .as_array_mut()
+                .unwrap()
+                .push(check.clone());
+        }
+        let f = Fixture::new(move |_, _| graphql(&pr)).await;
+        let mut inspect = pull("inspectPull");
+        inspect["github"]["requiredChecks"] = json!(["Agent Graph Linux"]);
+        f.start(vec![inspect]).await;
+        let run = f.done().await;
+        assert_eq!(run["status"], "succeeded", "{run}");
+        let out = &run["steps"][0]["attempts"][0]["outputs"];
+        assert_eq!(out["status"], status, "{check:?}");
+    }
+    // Only an inspection names required checks, and it names at least one.
+    let f = Fixture::new(|_, _| None).await;
+    let source = json!({"file":"github.workflow.json","project":f.repo.path()});
+    for (action, checks) in [
+        ("merge", json!(["ci"])),
+        ("inspectPull", json!([])),
+        ("inspectPull", json!([""])),
+    ] {
+        let mut s = pull(action);
+        s["github"]["requiredChecks"] = checks;
+        let reply = request(
+            &f.state,
+            json!({"op":"validateWorkflow","source":source,"definition":{"version":1,
+            "name":"Checks","inputs":{"type":"object","properties":{}},"steps":[s]}}),
+        )
+        .await;
+        assert!(reply["error"].is_string(), "{action} {reply}");
+    }
+}
+
 #[tokio::test]
 async fn publish_fix_requires_matching_open_pull_before_touching_its_branch() {
     let f = Fixture::new(|route, _| match route {
