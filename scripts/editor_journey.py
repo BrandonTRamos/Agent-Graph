@@ -75,7 +75,11 @@ def exercise_save(app, home):
     app.expect("Unsaved changes")
     app.click_xpath("//dialog//*[@data-card and .//*[normalize-space(.)='Wait']]/button[contains(@class,'cv-body')]")
     app.click("Remove Step")
-    app.expect("Saved")
+    # Removing the insertion is itself a draft edit. Verify every route
+    # against the original instead of inferring equality from the dirty flag.
+    app.click("JSON")
+    assert json.loads(app.evaluate("return document.querySelector('.ed-source').textContent")) == expected
+    app.click("Canvas")
     app.click("Step open")
     assert app.evaluate("""
         const card = document.querySelector('[data-card=open][aria-current=true] .cv-body');

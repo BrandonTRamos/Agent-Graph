@@ -23,8 +23,11 @@ def exercise(image, root):
     def check(name, failed_after=None):
         start = time.monotonic()
         for command in (["npm", "--prefix", "desktop", "run", "bundle"],
-                        ["cargo", "build", "--offline", "--locked", "--release",
-                         "-p", "agent-graph", "--features", "test-automation", "--bin", "agent-graph-test"]):
+                        # Only relink the test shell without optimization. The Vite
+                        # production bundle and all Rust dependencies stay optimized.
+                        ["cargo", "rustc", "-j1", "--offline", "--locked", "--release",
+                         "-p", "agent-graph", "--features", "test-automation",
+                         "--bin", "agent-graph-test", "--", "-C", "opt-level=0"]):
             subprocess.run(command, cwd=repo, env=env, check=True, capture_output=True, timeout=900)
         result = subprocess.run([
             "bwrap", "--unshare-all", "--die-with-parent", "--new-session",
