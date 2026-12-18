@@ -67,6 +67,12 @@ async def active(run_id):
     raise AssertionError('Watch closed')
 
 
+async def developer():
+    result = await finished(await start(['sh', 'scripts/offline/developer.sh']))
+    assert result['exitCode'] == 0 and 'Developer probe complete' in result['stdout']
+    assert 'PASS desktop ' in result['stdout']
+
+
 async def lifecycle():
     global service
     # A hostile fixture must not be able to reach its source, state, sibling
@@ -91,6 +97,22 @@ time.sleep(120)'
     subprocess.run(['git', '-C', repo, '-c', 'user.name=Test', '-c', 'user.email=test@example.org',
                     'commit', '-qam', 'Lifecycle fixture'], check=True)
     head = subprocess.check_output(['git', '-C', repo, 'rev-parse', 'HEAD'], text=True).strip()
+
+    # Even a zero exit cannot pass the suite Command without a bound report.
+    benign = repo / 'scripts/offline/run.sh'
+    fixture = benign.read_text()
+    benign.write_text('exit 0\n')
+    def commit():
+        subprocess.run(['git', '-C', repo, '-c', 'user.name=Test', '-c', 'user.email=test@example.org',
+                        'commit', '-qam', 'Evidence fixture'], check=True)
+        return subprocess.check_output(['git', '-C', repo, 'rev-parse', 'HEAD'], text=True).strip()
+
+    env = dict(AG_HEAD=commit(), AG_TEST_CONTEXT='service-v1', AG_TEST_GROUPS='desktop',
+               AG_TEST_INVENTORY='a' * 64)
+    result = await finished(await start(['agent-graph-offline-tests'], env))
+    assert result['exitCode'] == 78 and 'SETUP' in result['stdout']
+    benign.write_text(fixture)
+    head = commit()
 
     async def worker():
         run = await start(['agent-graph-offline-tests', 'probe'], dict(AG_HEAD=head))
@@ -121,12 +143,13 @@ time.sleep(120)'
 async def prove():
     head = subprocess.check_output(['git', '-C', repo, 'rev-parse', 'HEAD'], text=True).strip()
     await request(dict(op='registerProject', path=str(repo)))
+    if os.getenv('PROBE_ONLY') == 'developer':
+        return await developer()
     if os.getenv('PROBE_ONLY') == 'lifecycle':
         return await lifecycle()
     result = await finished(await start(['agent-graph-offline-tests', 'probe'], dict(AG_HEAD=head)))
     assert result['exitCode'] == 0 and 'Isolation probe complete' in result['stdout']
-    result = await finished(await start(['sh', 'scripts/offline/developer.sh']))
-    assert result['exitCode'] == 0 and 'Developer probe complete' in result['stdout']
+    await developer()
     await lifecycle()
 
 

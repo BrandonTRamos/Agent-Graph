@@ -38,5 +38,9 @@ cargo build --locked --offline -q -p agent-graph-service --bin agent-graph-servi
 if target/debug/agent-graph-service >/tmp/log 2>&1; then exit 1; fi
 grep -q 'Operation not permitted' /tmp/log
 echo "DENIED Rust service startup (EPERM)"
+export NODE_OPTIONS=--disable-wasm-trap-handler
+cp -R /sdk/agent-graph-npm /tmp/npm
+npm --prefix desktop ci --ignore-scripts --offline --cache=/tmp/npm --no-fund --no-audit >/tmp/install.log 2>&1
+node scripts/feature-tests.mjs --local desktop
 trap - EXIT
 echo "Developer probe complete"
