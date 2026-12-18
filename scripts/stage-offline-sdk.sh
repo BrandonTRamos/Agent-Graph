@@ -7,6 +7,9 @@ mkdir -p "$(dirname "$sdk")"
 mkdir "$sdk"
 rust=$(rustc --print sysroot)
 npm=$(dirname "$(dirname "$(realpath "$(command -v npm)")")")
+# The public SDK wraps npm in /sdk/bin and keeps the CLI in /sdk/npm.
+if [ "$npm" = /sdk ]; then npm=/sdk/npm; fi
+test -f "$npm/bin/npm-cli.js"
 mkdir -p "$sdk/bin" "$sdk/lib/rustlib"
 cp "$rust/bin/cargo" "$rust/bin/rustc" "$sdk/bin/"
 cp "$rust"/lib/*.so* "$sdk/lib/"

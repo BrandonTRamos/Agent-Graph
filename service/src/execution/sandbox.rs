@@ -517,10 +517,19 @@ fn launch(
     large_build: bool,
     isolated: bool,
 ) -> Result<std::process::Child> {
+    let coordinator = std::process::id() as libc::pid_t;
     // Only async-signal-safe system calls between fork and exec. Bubblewrap
     // consumes the explicitly passed descriptors and closes other inherited descriptors.
     unsafe {
         cmd.pre_exec(move || {
+            // Cover scope creation and receipt verification before bwrap
+            // installs its own parent-death handler and namespace record.
+            if isolated
+                && (libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL, 0, 0, 0) < 0
+                    || libc::getppid() != coordinator)
+            {
+                return Err(io::Error::from_raw_os_error(libc::ESRCH));
+            }
             for &fd in &fds {
                 if libc::fcntl(fd, libc::F_SETFD, 0) < 0 {
                     return Err(io::Error::last_os_error());
@@ -656,10 +665,11 @@ pub(super) fn script(
 // only for a Host-pinned source, image and exact project SDK pair.
 fn isolated_tests(ws: &Workspace, profile: &Value, config: &Value) -> Result<super::Guard> {
     use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+    let probe = config["argv"] == serde_json::json!(["agent-graph-offline-tests", "probe"]);
     let setup = "SETUP Configure the project-specific offline test image and SDK";
     ensure!(
         profile == "developer"
-            && config["argv"] == serde_json::json!(["agent-graph-offline-tests"])
+            && (probe || config["argv"] == serde_json::json!(["agent-graph-offline-tests"]))
             && config.get("cwd").is_none_or(|cwd| cwd == ".")
             && config.get("disposableOutputs").is_none(),
         "SETUP Invalid offline test Command"
@@ -770,7 +780,15 @@ fn isolated_tests(ws: &Workspace, profile: &Value, config: &Value) -> Result<sup
             "PATH",
             "/sdk/bin:/usr/bin:/bin",
         ]);
-    for (key, value) in config["environment"].as_object().context(setup)? {
+    let env = config["environment"].as_object().context(setup)?;
+    ensure!(
+        env.contains_key("AG_HEAD") && env.len() == if probe { 1 } else { 4 },
+        "SETUP Missing offline test binding"
+    );
+    if probe {
+        cmd.args(["--setenv", "AG_ISOLATION_PROBE", "1"]);
+    }
+    for (key, value) in env {
         ensure!(
             matches!(
                 key.as_str(),

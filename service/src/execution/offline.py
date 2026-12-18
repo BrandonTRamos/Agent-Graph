@@ -34,6 +34,14 @@ def fail(*args):
 if __name__ == '__main__':
     try:
         _, expected, image, sdk, *args = sys.argv
+        unified = next(line[3:] for line in Path('/proc/self/cgroup').read_text().splitlines()
+                       if line.startswith('0::/'))
+        scope = Path('/sys/fs/cgroup' + unified)
+        quota, period = map(int, (scope / 'cpu.max').read_text().split())
+        if (quota > 8 * period or int((scope / 'pids.max').read_text()) > 2048 or
+                int((scope / 'memory.max').read_text()) > 32 << 30 or
+                int((scope / 'memory.swap.max').read_text()) != 0):
+            fail()
         paths = [Path('/proc/self/fd', fd) for fd in (image, sdk)]
         if receipt(*paths) != expected:
             fail()

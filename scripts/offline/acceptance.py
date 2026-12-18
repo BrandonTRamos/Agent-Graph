@@ -9,6 +9,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import uuid
 import websockets
 
 
@@ -19,7 +20,7 @@ async def request(data):
 
 
 async def start(argv, env=None):
-    source = dict(file='probe.workflow.json', project=str(repo))
+    source = dict(file=uuid.uuid4().hex + '.workflow.json', project=str(repo))
     empty = dict(type='object', properties={})
     step = dict(id='test', profile='developer', command=dict(
         argv=argv, cwd='.', environment=env or {}, timeoutSeconds=1200))
@@ -92,7 +93,7 @@ time.sleep(120)'
     head = subprocess.check_output(['git', '-C', repo, 'rev-parse', 'HEAD'], text=True).strip()
 
     async def worker():
-        run = await start(['agent-graph-offline-tests'], dict(AG_HEAD=head))
+        run = await start(['agent-graph-offline-tests', 'probe'], dict(AG_HEAD=head))
         return run, await active(run)
 
     first, second = await asyncio.gather(worker(), worker())
@@ -113,7 +114,7 @@ time.sleep(120)'
     assert not list((state / 'sandboxes').glob('command-*'))
     print('PASS concurrent endpoints, cancellation, restart, draft retention', flush=True)
     (state / 'developer-sdk-project/bin/clippy-driver').unlink()
-    result = await finished(await start(['agent-graph-offline-tests'], dict(AG_HEAD=head)))
+    result = await finished(await start(['agent-graph-offline-tests', 'probe'], dict(AG_HEAD=head)))
     assert result['exitCode'] == 78 and 'SETUP' in result['stdout']
 
 
@@ -122,7 +123,7 @@ async def prove():
     await request(dict(op='registerProject', path=str(repo)))
     if os.getenv('PROBE_ONLY') == 'lifecycle':
         return await lifecycle()
-    result = await finished(await start(['agent-graph-offline-tests'], dict(AG_HEAD=head)))
+    result = await finished(await start(['agent-graph-offline-tests', 'probe'], dict(AG_HEAD=head)))
     assert result['exitCode'] == 0 and 'Isolation probe complete' in result['stdout']
     result = await finished(await start(['sh', 'scripts/offline/developer.sh']))
     assert result['exitCode'] == 0 and 'Developer probe complete' in result['stdout']

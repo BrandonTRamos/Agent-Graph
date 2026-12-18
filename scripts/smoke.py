@@ -157,11 +157,34 @@ def smoke(home, isolation=False):
             app.launch()
             app.expect("Connected", "Dashboard")
             if isolation:
-                from benchmark import resources
+                from benchmark import children, resources
+                from select import poll, POLLIN
                 assert resources(service.pid)["Pss"] > 0
                 start_wait(app, 3)
                 app.expect("Run #1", "Running", "Coordinator", "Host", "Attempt 1")
-                app.close()
+                # Hold identities across reparenting. WebKit can still update
+                # its profile after WebDriver acknowledges session deletion.
+                pending = poll()
+                handles = []
+                try:
+                    for pid in children(driver.pid):
+                        handle = os.pidfd_open(pid)
+                        handles.append(handle)
+                        pending.register(handle, POLLIN)
+                    assert handles
+                    app.close()
+                    for _ in range(len(handles)):
+                        ready = pending.poll(5000)
+                        assert ready, "Installed client did not exit"
+                        for handle, _ in ready:
+                            pending.unregister(handle)
+                            handles.remove(handle)
+                            os.close(handle)
+                        if not handles:
+                            break
+                finally:
+                    for handle in handles:
+                        os.close(handle)
                 return
             check_headers(app)
             check_empty_library(app, home)

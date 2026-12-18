@@ -19,8 +19,8 @@ DRIVER = 'f789015ff4711d545758b834ddda87d05bcd857c24c5cbb15416b397dd560fc8'
 TOOLS = """
 ar as awk basename bash bwrap cat chmod cmp cp cut dash date dbus-daemon dbus-run-session
 desktop-file-validate dirname env expr false fc-list file find flock fmt gcc getopt git
-grep head hostname setsid install ld ln ls make mcookie mkdir mktemp mv notify-send pkgconf
-python3 ranlib readlink realpath rm rmdir sed setsid sha256sum sleep sort stat stty
+grep head hostname install ld ln ls make mcookie mkdir mktemp mv notify-send pkgconf
+python3.12 ranlib readlink realpath rm rmdir sed setsid sha256sum sleep sort stat stty
 systemd-analyze tail tar tee timeout touch tr true uname uniq wc which xauth xkbcomp
 Xvfb xvfb-run xz xdg-dbus-proxy glib-compile-schemas
 """.split()
@@ -87,7 +87,7 @@ def stage(root, sdk, llvm, driver):
 
     for name in TOOLS:
         copy(Path('/usr/bin', name))
-    for alias, target in [('sh', 'dash'), ('cc', 'gcc'), ('pkg-config', 'pkgconf'),
+    for alias, target in [('python3', 'python3.12'), ('sh', 'dash'), ('cc', 'gcc'), ('pkg-config', 'pkgconf'),
                           ('firefox', '../lib/firefox/firefox')]:
         (root / 'usr/bin' / alias).symlink_to(target)
     for path in Path("/usr/lib/python3/dist-packages").glob("_dbus*.so"):
@@ -110,7 +110,7 @@ def stage(root, sdk, llvm, driver):
                 copy(path)
     for name in ['webkit2gtk-4.1', 'javascriptcoregtk-4.1', 'gtk-3', 'gdk-3', 'atk-1.0',
                  'pango-1.0', 'cairo', 'gdk_pixbuf-2.0', 'soup-3.0', 'pangocairo-1.0',
-                 'cairo-gobject', 'harfbuzz', 'pangoft2-1.0']:
+                 'cairo-gobject', 'harfbuzz', 'pangoft2-1.0', 'dbus-1']:
         link = root / f'usr/lib/x86_64-linux-gnu/lib{name}.so'
         if not link.is_symlink() and not link.exists():
             link.symlink_to(next(link.parent.glob(link.name + '.[0-9]')).name)
