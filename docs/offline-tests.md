@@ -43,3 +43,19 @@ A transient user scope caps each invocation at eight CPUs, 32 GiB resident memor
 [run.sh](../scripts/offline/run.sh) prepares the toolchain, release binaries and AGENT_GRAPH_QUALITY_SDK. Register downstream suites in the [existing adapters](../scripts/feature-tests/suites.mjs). The nested simulated delivery fixture substitutes only the test invocation with bounded delivery and desktop regressions when it sees the reserved Command. The complete Workflow exercise belongs outside its own suite.
 
 The suite runner's `--isolated` mode saves the discovery plan separately. Before teardown the embedded launcher checks the inventory, clean checkout, digest, context, plan and report and emits bounded summaries. Require exit 0 plus verified evidence for advancement. Exit 42 carries REPAIR lines for confirmed failures. Setup failures, missing prerequisites, signals, timeouts, absent reports and other exits stop. The candidate still controls its own tests and can falsify evidence. Review those sources. Neither the pin nor the report is an attestation of test quality.
+
+## Local acceptance evidence
+
+Measured on a shared x86-64 Linux Host with disposable state. Timings include other jobs competing for resources and are observations, not performance thresholds.
+
+| Revision | Boundary | Observation |
+| --- | --- | --- |
+| `c1f54ec` | Service, reserved probe | 595.867 s total, including cold release 470 s and warm release 46 s. Private IPC, simulated HTTP, exact nested denial, installed Wait operation and client teardown passed. The later lifecycle assertion counted unrelated new inspection records. The current check pins the interrupted workers' records and verifies their locks. |
+| `bc22d90` | Ordinary Developer | 70.585 s including 94/94 desktop assertions in 4.805 s. Local Git and proc CPU/RSS worked. Service startup, named IPC, simulated HTTP and nested user namespaces returned EPERM. No Firefox, WebKitWebDriver, WebKitGTK runtime, Xvfb, fonts or session bus. |
+| `bc22d90` | Reserved Command via public service | No-op rejected (78), Python 12/12 in 12.398 s with a verified digest, simultaneous port reuse and both teardown paths passed, draft retained. Removing the SDK tool stopped before payload in 9.321 s (78). |
+| `bc22d90` | Image prerequisites | An initial Firefox run found a 74 px label in a 70 px slot. The unchanged canvas suite passed with the distribution fonts and metric aliases. A compiled Rust profile merged with llvm-profdata and reported by llvm-cov covered the sample line. |
+| `63293ca` | Public service on the final image | Probe passed in 320.141 s. Release builds took 242 s cold and 38 s warm. Private IPC, simulated HTTP, LLVM tools, font matches, nested service denial and installed Wait interaction passed. |
+| `63293ca` | Combined harness | Developer 38.272 s with 94/94 desktop checks in 3.739 s. No-op rejected (78) in 7.437 s. Python 12/12 in 8.249 s, 15.050 s for the Command. Concurrent endpoints, cancellation, restart and retained draft passed. Missing tool rejected (78) in 6.304 s. |
+| `63293ca` | Evidence checks | 22/22 contract tests passed inside the staged filesystem after including rustdoc. Bounded service fixture on this base returned 42, 78 and 0 respectively in 14.434, 13.861 and 14.245 s. The failing assertion emitted only a replay command. |
+
+These probes do not certify the entire suite inventory, establish benchmark compliance or substitute for the final simulated delivery exercise.
