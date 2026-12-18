@@ -70,6 +70,52 @@ The table assigns checks to [A01–A13](acceptance.md). Live results remain sepa
 | A12 | monitor.exercise_terminal and replay.exercise_replay check failure text, historical visibility and reconnect. | Full offline with scripted Watch |
 | A13 | github#a_rate_limited_write_waits_for_reset_and_renews_the_gate, github#github_read_pauses_for_sign_in_then_observes_server_reset and replay.notifications exercise recovery and alerts. | Partial. Provider accounts and graphical notification shell are live only. |
 
+## Functional service and delivery (#93)
+
+The [executable A01–A13 map](../scripts/acceptance.test.mjs) checks the reviewed minimum once per scenario in the delivery group. Each Rust name without a group prefix denotes a service integration test. Other entries name the owning group and exact identity. These checks detect a missing mapping or a dropped pin. They do not count a mapped test as executed. Discovery, per-case results and full group reconciliation still have to pass in the [common runner](../scripts/feature-tests.mjs). The table above records which journeys also need the installed desktop and which parts remain live only.
+
+Use a clean committed checkout with the [offline Linux test environment](offline-tests.md), including its read-only project SDK. For focused local diagnosis run the following from the repository root. The SDK group copies the export to disposable state and can take much longer than the ordinary service group.
+
+```sh
+node scripts/feature-tests.mjs --local delivery scripts/acceptance.test.mjs
+node scripts/feature-tests.mjs --local service
+node scripts/feature-tests.mjs --local decisions fault/service-
+node scripts/feature-tests.mjs --local sdk
+```
+
+- Service starts actual candidate processes and controls disposable Projects through the desktop socket, Watch and the stdio MCP adapter. The editor race starts two saves from one revision, rejects a retired subworkflow without changing the winning file, and compares the old and new Runs after a clock-controlled restart. The same false input must select different routes, skip the opposite Step and retain each Snapshot. The legacy store fixture checks the complete pre-upgrade event prefix and exact retirement events, then restarts at a new Wait deadline and requires unchanged old Runs and events. The Trigger matrix covers six sources times four policies against a pending start decision. A stale decision cannot release a new Attempt.
+- Each fault runs alone in a disposable copy. The route probe inverts equality, the stale probe bypasses the final checkout comparison, and the duplicate probe ignores an existing GitHub write intent. Each exact integration case must fail an assertion and then pass on restored source. Use `fault/service-route`, `fault/service-stale` or `fault/service-duplicate` to replay one pair.
+- Git objects and private branches are real. Providers are scripted. GitHub, CI, deployment and write receipts are simulated over loopback. A held issue creation reply permits an exact crash after acceptance. A second restart checks the same completed history and exactly one POST. A failed Linux check requires both reviewers on the next tested head. Cleanup must leave an unrelated draft in the registered checkout untouched. The four #75 hosted decisions run under their original names without changing hosted selection.
+- **Open ownership gap (#66).** After the local push, another actor can open an exactly matching PR. The service currently adopts simulated PR 8 without opening it. The characterization stops at publication and permits no merge request. The separate lost-response path recovers PR 7 that this Run opened. #66 should change the first expectation to refusal while preserving the second.
+- The four paid account cases stay outside the offline plan. A08 pins their scripted counterparts. The SDK delivery exercise uses the bounded nested Command described in [offline tests](offline-tests.md). The outer Workflow, Host teardown, real account behavior, OS reboot and actual publication are outside this local evidence.
+
+### Measurements
+
+Local Linux results on a shared Host with competing builds. Only the fault and SDK exercises below use the staged filesystem, private network namespace and project SDK. They are local runner measurements, separate from the outer service Command. No customer account or live publication was involved.
+
+| Revision | Selection | Passed | Seconds |
+| --- | --- | ---: | ---: |
+| `6357119` | Three isolated service fault pairs, fresh Cargo target | 3/3 | 103.842 |
+| `17a97cc` | Service with cached build | 296/296 | 441.991 |
+| `17a97cc` | Delivery and Python | 54/54 and 12/12 | 24.498 and 4.365 |
+| `8a0f7fe` | Service after the second legacy restart and #96 integration | 296/296 | 284.714 |
+| `8a0f7fe` | Delivery with stress contract | 55/55 | 15.848 |
+
+### Large dependency tree regression
+
+The five-second helper could expire during a single post-merge request before any Watch subscription to the restarted service. An isolated verifier compares 5,804 files to the SDK tarball, with up to 45 seconds allowed by the service and no intermediate reply. Under contention on one logical CPU, the original test timed out in `request` after 9.26 seconds of total test time. The blocked clean reply took 7.96 seconds, the subsequent inspection completed at 16.50 seconds and Watch observed cleanup at 32.65 seconds from the first request in an instrumented run. The original #90 result alone cannot identify its exact stalled operation.
+
+Only these three slow operations share a single 90-second deadline. No frame resets it. The general five-second helper and product timeouts are unchanged. The test still requires unmerged work to be blocked, an extra ignored note to survive, successful verification after its removal, automatic cleanup after restart and the original checkout to remain. With the same one-CPU contention the committed helper passed in 53.03 seconds. To reproduce on a disposable Linux worker, use a permitted logical CPU and the locked test binary:
+
+```sh
+cpu=21
+cargo test --offline --locked --test commands --no-run
+taskset -c "$cpu" timeout 50s yes >/dev/null &
+load=$!
+trap 'kill "$load" 2>/dev/null || true' EXIT
+taskset -c "$cpu" cargo test --offline --locked --test commands -- --exact sandbox_verifies_large_npm_trees_and_sweeps_only_after_merge
+```
+
 ## Command interface for suite authors
 
 The intended entry point is `node scripts/feature-tests.mjs` without arguments inside the isolated Command. Use Node 22.24.0. Provide AG_HEAD from the implementation result and AG_TEST_GROUPS and AG_TEST_INVENTORY from the frozen definition. The opt-in literal AG_TEST_CONTEXT=service-v1 asks the service to substitute a JSON object with the root Snapshot's Workflow revision, Run ID, current Iteration and Attempt numbers and Step ID. For Implement feature this is Step test in a single Loop. Compare with Run history and the Command's callPath. The value grants no authority.
@@ -95,13 +141,13 @@ On Linux at `39e7c54`, two complete discovery runs with cached tools took 2.50 a
 | canvas, disposable clone and loopback-only network namespace | 1/1 | 12.76 |
 | quality, earlier revision `4b6693c` in a disposable clone | 32/32 | 211.14 |
 
-At `4b6693c`, service returned 42 with 286/287 passed in 224.26 seconds while quality ran concurrently. Replay prefix `62d1ab8230ec9f7f` identified commands#sandbox_verifies_large_npm_trees_and_sweeps_only_after_merge. The test passed alone in 6.83 seconds. The initial report does not establish the underlying cause. The new runner executes the Commands target serially to reduce contention around its five-second Watch deadline. The full service measurement above used that change with the original assertions and deadlines.
+At `4b6693c`, service returned 42 with 286/287 passed in 224.26 seconds while quality ran concurrently. Replay prefix `62d1ab8230ec9f7f` identified commands#sandbox_verifies_large_npm_trees_and_sweeps_only_after_merge. The test passed alone in 6.83 seconds. That report did not establish the underlying cause. The #90 runner selected one Commands worker to reduce contention. See the [later reproduction and scoped deadline](#large-dependency-tree-regression). The full service measurement above used that change with the original assertions and deadlines.
 
 These are separate local observations with populated caches. The SDK, installed smoke and benchmark groups were inventoried only. No cold Host, complete Workflow pass, live provider or external publication is claimed.
 
 ## Critical decisions (#92)
 
-The [decision tests](decision-tests.md) add seven desktop cases, two API cases, six service binary cases and five delivery guard cases to the #90 baseline. The separate `decisions` group runs 21 isolated fault pairs and two coverage checks with a shared 1,200 second limit. It requires the offline Rust toolchain with matching LLVM tools, desktop dependencies, native build prerequisites and the scripted review environment. See the linked instructions for exact replay commands, supported instrumentation, branch inventory and measurements.
+The [decision tests](decision-tests.md) add seven desktop cases, two API cases, six service binary cases and five delivery guard cases to the #90 baseline. The separate `decisions` group runs 24 isolated fault pairs and two coverage checks with a shared 1,200 second limit. It requires the offline Rust toolchain with matching LLVM tools, desktop dependencies, native build prerequisites and the scripted review environment. See the linked instructions for exact replay commands, supported instrumentation, branch inventory and measurements.
 
 ## Bounded Workflow fuzzing (#95)
 

@@ -1,6 +1,6 @@
 # Critical decisions in Implement feature
 
-The [candidate runner](feature-tests.md) discovers the ordinary API, service and desktop tests. The separate `decisions` group verifies that changing the answer breaks the named test and checks the coverage of the unmodified candidate. Its 23 shards have a shared 1,200 second ceiling. They are pinned in the same inventory as the ordinary groups. The Workflow Command integration belongs to #100.
+The [candidate runner](feature-tests.md) discovers the ordinary API, service and desktop tests. The separate `decisions` group verifies that changing the answer breaks the named test and checks the coverage of the unmodified candidate. Its 26 shards have a shared 1,200 second ceiling. They are pinned in the same inventory as the ordinary groups. The Workflow Command integration belongs to #100.
 
 ## Reproduce
 
@@ -34,6 +34,9 @@ Each row describes the wrong behavior and the assertion that passed after correc
 | validation | Accepted an orphan | Every Step requires a path from the start. The runs target also rejects malformed graphs, cycles and invalid inputs. |
 | reference | Accepted an unguarded optional reference | A missing value needs a typed fallback. False is valid, zero and an unknown reference are invalid. The runs target covers joins and nested results. |
 | route | Fallback true displaced explicit false | Missing uses true, false routes to no and true to yes. Route evidence records whether the fallback was used. Composition covers Loop returns and limit fallbacks. |
+| service-route | Inverted equality during execution | Desktop and MCP agree on both routes and skipped Steps after concurrent edits and restart. |
+| service-stale | Accepted approvals after the Workspace head moved | The stale round fails and a new round requires independent, fresh sessions. |
+| service-duplicate | Repeated a POST with an outstanding intent | Exactly one issue creation reaches the simulator across two restarts, and the completed edit survives. |
 | approval | Moving a Step in a Loop changed approval identity | Nested presentation edits preserve identity. A result field named name or layout still invalidates it. The approvals target covers referenced file edits, gates and snapshot reuse. |
 | retry | Scheduled one extra retry | Budgets 0, 1 and 2 allow exactly that many retries. At 1 ms before each deadline nothing advances. Exhaustion takes the fallback. Recovery covers provider reset, restart and uncertain effects. |
 | review | One approval advanced a split Review Round | The scripted specialized pair requests changes on disagreement. The reviews target also covers stale and partial evidence, adjudication and sequential critique. |

@@ -135,8 +135,7 @@ export async function rustSuites(command) {
                 "--color",
                 "never",
                 "--test-threads",
-                // The Commands target fingerprints thousands of files under
-                // a five-second Watch deadline. Give it the worker to itself.
+                // Keep the large-tree inspections and SDK copies serial.
                 key === "sdk" || target.name === "commands" ? "1" : "2",
                 "--exact",
               ];
