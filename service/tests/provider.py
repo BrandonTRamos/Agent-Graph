@@ -62,8 +62,19 @@ for line in sys.stdin:
             elif move=="same":
                 action={"action":"workspace_shell","text":"git rev-parse HEAD"}
             else:
+                edit="echo "+str(attempt)+" > pass; git add pass; "
+                if move in ("bad", "fixed"):
+                    edit="""LD_LIBRARY_PATH=/sdk/lib node --disable-wasm-trap-handler -e 'const f=require("./service/tests/fixtures/delivery-quality.json");require("fs").writeFileSync(f.path,f.%s)' ; git add desktop/src/Alias.ts; """ % move
+                elif move in ("interrupt", "dirty", "move"):
+                    # Exercise real verification while ESLint reads the committed config.
+                    fault={
+                        "interrupt": 'process.kill(process.pid, "SIGTERM");',
+                        "dirty": 'import { writeFileSync } from "node:fs"; writeFileSync("left", "dirty");',
+                        "move": 'import { execFileSync } from "node:child_process"; execFileSync("git", ["reset", "--soft", "HEAD^"]);',
+                    }[move]
+                    edit="echo '"+fault+"' >> desktop/eslint.config.mjs; git add desktop/eslint.config.mjs; "
                 action={"action":"workspace_shell","text":
-                        "echo "+str(attempt)+" > pass; git add pass; "+
+                        "set -e; "+edit+
                         "git -c user.name=Test -c user.email=test@example.org commit -qm '"+move+" "+str(attempt)+"'; git rev-parse HEAD"}
         elif "implementing" in globals() and prompt.startswith("Workspace tool result"):
             output=json.loads(prompt.split(": ",1)[1])

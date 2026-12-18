@@ -263,3 +263,38 @@ test("compiler tracing and incremental settings cannot leak output or write buil
   assert.doesNotMatch(output + report, /synthetic-private-value/);
   assert.ok(!existsSync(path("desktop/tsconfig.tsbuildinfo")));
 });
+
+test("delivery-quality.json repair matches the Developer Workflow on the proposed revision", (t) => {
+  const fixture = JSON.parse(readFileSync("service/tests/fixtures/delivery-quality.json"));
+  const { git, run, write } = project(t);
+  const proposed = execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim();
+  // Start both probes from the committed checkout, including the actual Rust
+  // targets, while reusing the ignored install and the local Clippy cache.
+  git("fetch", "--no-tags", "--update-shallow", process.cwd(), "HEAD");
+  git("reset", "--hard", "FETCH_HEAD");
+  assert.equal(git("rev-parse", "HEAD"), proposed);
+  write(".git/info/exclude", "/desktop/node_modules\n");
+  for (const [variant, status] of [["bad", 1], ["fixed", 0]]) {
+    write(fixture.path, fixture[variant]);
+    git("add", fixture.path);
+    git("-c", "user.name=Test", "-c", "user.email=test@example.org", "commit", "-qm", variant);
+    const head = git("rev-parse", "HEAD");
+    const result = run({
+      GITHUB_ACTIONS: process.env.GITHUB_ACTIONS || "",
+      GITHUB_SHA: head,
+      CARGO_TARGET_DIR: join(process.cwd(), "target/quality"),
+    });
+    assert.equal(result.status, status, result.output);
+    assert.equal(git("status", "--porcelain"), "");
+    assert.ok(result.report.startsWith(`Quality at ${head} (clean)\n`));
+    assert.ok(result.output.startsWith(result.report));
+    if (status) {
+      assert.ok(result.report.includes(fixture.finding));
+      assert.match(result.report, /FAIL ESLint .*1 finding, exit 1\)/);
+      assert.match(result.report, /1\/5 checks passed/);
+    } else {
+      assert.match(result.report, /5\/5 checks passed/);
+    }
+    t.diagnostic(`${variant} on ${proposed}\n${result.report}`);
+  }
+});
