@@ -11,7 +11,9 @@ import { createServer } from "vite";
 // Load the real TSX with the same JSX transform and CSS imports as the desktop.
 const vite = await createServer({
   root: fileURLToPath(new URL("../", import.meta.url)),
-  server: { middlewareMode: true, hmr: false, watch: null },
+  // Vite resolves its default localhost even in middleware mode. The
+  // offline Developer sandbox has no name service.
+  server: { host: "127.0.0.1", middlewareMode: true, hmr: false, watch: null },
   optimizeDeps: { noDiscovery: true },
 });
 after(() => vite.close());
