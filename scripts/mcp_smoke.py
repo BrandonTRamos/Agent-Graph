@@ -87,3 +87,4 @@ def check_mcp(app, home):
     app.expect("From disk")
     assert json.loads(app.evaluate("return document.querySelector('.ed-source').textContent")) == definition
     print("Editor seconds", dict(open=opened-start, save=saved-saving, disk=observed-changed), flush=True)
+    print("Journey mcp", flush=True)

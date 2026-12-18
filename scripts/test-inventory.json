@@ -621,10 +621,10 @@
     "service/test/github#implement::offline_unverifiable_candidate_stops_without_review_or_publication"
   ],
   "canvas": [
-    "scripts/canvas_interactions.mjs"
+    "scripts/canvas_interactions.mjs#preview+edit+connect+narrow"
   ],
   "installed": [
-    "scripts/smoke.sh"
+    "scripts/smoke.sh#production+ready+keyboard+save+reopen+reconnect+gate+conflict+connect+correction+mcp+disconnected+watch+replay+layout+notifications+review"
   ],
   "benchmark": [
     "scripts/smoke.sh --benchmark"

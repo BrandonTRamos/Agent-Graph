@@ -122,6 +122,7 @@ async def monitor(app, socket_path):
         assert app.evaluate(pane + "return list.scrollTop + list.clientHeight >= list.scrollHeight - 1")
         app.click("Iteration 1 · Attempt 2")
         assert app.text().count("Retry started") == 1
+        print("Journey watch", flush=True)
         app.click("Iteration 2 · Attempt 1")
         app.expect("Recheck export", "Checking fix")
         assert "Inspect file 41" not in app.text()

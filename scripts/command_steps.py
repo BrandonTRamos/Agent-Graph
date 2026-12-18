@@ -147,6 +147,7 @@ def exercise_commands(app, home):
     app.click("Attempt 1")
     check_retry()
     app.click("Live")
+    print("Journey correction", flush=True)
 
 
 def disconnected_implementation(app, home):
@@ -205,3 +206,4 @@ def disconnected_implementation(app, home):
     assert completed["id"] == run["id"] and completed["status"] == "succeeded"
     attempt, = completed["steps"][0]["attempts"]
     assert attempt["outputs"]["stdout"] == "started\nimplemented\n"
+    print("Journey disconnected", flush=True)

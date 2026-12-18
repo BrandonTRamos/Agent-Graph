@@ -128,7 +128,7 @@ fn launch() {
         unsafe { std::env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "1") };
     }
 
-    tauri::Builder::default()
+    desktop_builder()
         .invoke_handler(tauri::generate_handler![
             watch,
             act,

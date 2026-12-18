@@ -14,3 +14,7 @@ fn main() {
     }
     launch();
 }
+
+fn desktop_builder() -> tauri::Builder<tauri::Wry> {
+    tauri::Builder::default()
+}

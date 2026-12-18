@@ -126,13 +126,14 @@ def check_project_picker(app, home):
     app.expect("Global · repeat.workflow.json")
 
 
-def smoke(home, isolation=False):
+def smoke(home, isolation=False, editor=False):
     env = dict(os.environ, HOME=str(home), XDG_STATE_HOME=str(home / ".local/state"),
                XDG_DATA_HOME=str(home / ".local/share"), XDG_CONFIG_HOME=str(home / ".config"),
                XDG_CACHE_HOME=str(home / ".cache"), TAURI_WEBVIEW_AUTOMATION="true")
     subprocess.run(["scripts/install.sh", "--stage"], env=env, check=True)
     from desktop_driver import stage_test_desktop
     stage_test_desktop(home, env)
+    print("Journey production", flush=True)
     subprocess.run(["systemd-analyze", "--user", "verify",
                     home / ".config/systemd/user/agent-graph.service"], env=env, check=True)
     subprocess.run(["desktop-file-validate", home / ".local/share/applications/agent-graph.desktop"],
@@ -153,41 +154,24 @@ def smoke(home, isolation=False):
         assert service.stdout.readline().startswith(b"Ready")
         driver = subprocess.Popen(["WebKitWebDriver", f"--port={port}"], env=env)
         try:
-            app = Desktop(port, binaries / "agent-graph")
+            app = Desktop(port, binaries / "agent-graph", driver.pid)
             app.launch()
             app.expect("Connected", "Dashboard")
             if isolation:
-                from benchmark import children, resources
-                from select import poll, POLLIN
+                from benchmark import resources
                 assert resources(service.pid)["Pss"] > 0
                 start_wait(app, 3)
                 app.expect("Run #1", "Running", "Coordinator", "Host", "Attempt 1")
-                # Hold identities across reparenting. WebKit can still update
-                # its profile after WebDriver acknowledges session deletion.
-                pending = poll()
-                handles = []
-                try:
-                    for pid in children(driver.pid):
-                        handle = os.pidfd_open(pid)
-                        handles.append(handle)
-                        pending.register(handle, POLLIN)
-                    assert handles
-                    app.close()
-                    for _ in range(len(handles)):
-                        ready = pending.poll(5000)
-                        assert ready, "Installed client did not exit"
-                        for handle, _ in ready:
-                            pending.unregister(handle)
-                            handles.remove(handle)
-                            os.close(handle)
-                        if not handles:
-                            break
-                finally:
-                    for handle in handles:
-                        os.close(handle)
+                app.close()
                 return
+            from editor_journey import exercise_save
+            app.check_errors()
+            print("Journey ready", flush=True)
             check_headers(app)
             check_empty_library(app, home)
+            exercise_save(app, home)
+            if editor:
+                return
             start_wait(app, 3)
             app.expect("Run #1", "Running", "Coordinator", "Host", "Attempt 1")
             app.close()
@@ -217,6 +201,7 @@ def smoke(home, isolation=False):
             app.expect("Cancelled", "No remaining effects")
             app.click("Retry")
             app.expect("Running", "Attempt 1", "Attempt 2", "Run retried")
+            print("Journey reconnect", flush=True)
             app.click("Projects")
             app.click("Dashboard")
             exercise_workflow_form(app, home)
@@ -250,8 +235,11 @@ def smoke(home, isolation=False):
                 daemon.terminate()
                 daemon.wait(timeout=5)
         finally:
-            driver.terminate()
-            driver.wait(timeout=5)
+            try:
+                app.close()
+            finally:
+                driver.terminate()
+                driver.wait(timeout=5)
     finally:
         service.terminate()
         service.wait(timeout=5)
@@ -271,6 +259,10 @@ if __name__ == "__main__":
             smoke(Path(directory), isolation=True)
             print("Isolation probe complete")
         else:
-            assert not sys.argv[1:], "Usage: scripts/smoke.sh [--benchmark]"
-            smoke(Path(directory))
-            print("Installed desktop smoke passed")
+            assert sys.argv[1:] in ([], ["--editor"]), "Usage: scripts/smoke.sh [--benchmark|--isolation|--editor]"
+            try:
+                smoke(Path(directory), editor=bool(sys.argv[1:]))
+            except AssertionError:
+                print("Journey assertion failed", flush=True)
+                raise
+            print("Editor exercise passed" if sys.argv[1:] else "Installed desktop smoke passed")

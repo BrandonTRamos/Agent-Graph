@@ -75,10 +75,18 @@ def exercise_editor(app, home):
     app.click("Reload")
     app.click("Discard and reload")
     app.expect("Another editor")
+    print("Journey conflict", flush=True)
 
     fill("promptFile", "../escape.md")
     app.click("Validate")
     app.expect("step1.promptFile", "relative path")
+    assert app.evaluate("""
+        const alert = document.querySelector('.ed-foot [role=alert]');
+        if (!alert?.innerText.includes("relative path")) return false;
+        const box = alert.getBoundingClientRect();
+        return box.top >= 0 && box.bottom <= innerHeight &&
+          alert.contains(document.elementFromPoint(box.x+box.width/2, box.y+box.height/2));
+    """)
     assert json.loads(path.read_text()) == saved
     fill("promptFile", "shared.md")
     app.click("Outputs")
@@ -140,6 +148,7 @@ def exercise_editor(app, home):
     assert json.loads(path.read_text()) == graph
     assert graph["steps"][0]["position"]["pin"]
     assert graph["layout"]["groups"] == ["checks"]
+    print("Journey connect", flush=True)
 
     click_label("Close editor")
     app.click("Change Workflow")

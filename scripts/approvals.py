@@ -70,3 +70,4 @@ def check_approvals(app, home):
     fill("decisionReason", "Changed instructions")
     app.click("Reject")
     app.expect("Failed", "Changed instructions")
+    print("Journey gate", flush=True)

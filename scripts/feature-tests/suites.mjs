@@ -55,7 +55,31 @@ export async function nodeSuite(files, command) {
   return shards;
 }
 
-// The installed harness has two entry points and no test-name filter.
+// These are stateful journeys. A failure ends the journey, so inventory one
+// composite case per process and require its ordered checkpoints on success.
+const checkpoints = {
+  installed: [
+    "production",
+    "ready",
+    "keyboard",
+    "save",
+    "reopen",
+    "reconnect",
+    "gate",
+    "conflict",
+    "connect",
+    "correction",
+    "mcp",
+    "disconnected",
+    "watch",
+    "replay",
+    "layout",
+    "notifications",
+    "review",
+  ],
+  canvas: ["preview", "edit", "connect", "narrow"],
+};
+
 const programs = {
   installed: [["sh", "scripts/smoke.sh"], "Installed desktop smoke passed"],
   benchmark: [
@@ -90,15 +114,34 @@ export async function discover(group, command, head) {
   }
   if (Object.hasOwn(programs, group)) {
     const [argv, marker] = programs[group];
-    const id = argv.slice(1).join(" ");
+    const steps = checkpoints[group];
+    const id = argv.slice(1).join(" ") + (steps ? "#" + steps.join("+") : "");
     if (!git("ls-files", "--error-unmatch", "--", argv[1])) throw Error();
     return [
       {
         ids: [id],
         async run() {
-          const output = await command(argv);
-          if (output.split("\n").filter((line) => line === marker).length !== 1)
-            throw Error();
+          const output = await command(argv, steps ? [0, 1] : [0]);
+          const lines = output.trimEnd().split("\n");
+          const end = lines.pop();
+          if (lines.includes(marker)) throw Error();
+          if (steps) {
+            const seen = lines.filter((line) => line.startsWith("Journey "));
+            if (
+              seen.some(
+                (line, i) =>
+                  i >= steps.length || line !== "Journey " + steps[i],
+              )
+            )
+              throw Error();
+            if (
+              end === "Journey assertion failed" &&
+              seen.length >= (group === "installed" ? 2 : 1)
+            )
+              return [[id, "failed"]];
+            if (seen.length !== steps.length) throw Error();
+          }
+          if (end !== marker) throw Error();
           return [[id, "passed"]];
         },
       },

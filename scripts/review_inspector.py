@@ -95,3 +95,4 @@ async def exercise_reviews(app, ws, runs, seq):
         app.click("Previous event")
     app.expect("1/2 verdicts", "Pending", "Invalid report", "Retry scheduled for")
     assert "Checking again" not in app.text()
+    print("Journey review", flush=True)

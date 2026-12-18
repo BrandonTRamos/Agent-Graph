@@ -1,5 +1,7 @@
 """WebKitGTK driver for the installed desktop exercises."""
 import json
+import os
+from select import poll, POLLIN
 import time
 from urllib import request, error
 
@@ -15,9 +17,11 @@ def eventually(check, seconds=10):
 
 
 class Desktop:
-    def __init__(self, port, binary):
+    def __init__(self, port, binary, driver_pid=None):
+        self.driver_pid = driver_pid
         self.base = f"http://127.0.0.1:{port}"
         self.binary = str(binary)
+        self.session = None
 
     def call(self, path, payload=None, method=None):
         data = json.dumps(payload).encode() if payload is not None else None
@@ -41,8 +45,44 @@ class Desktop:
         }}})
         self.session = "/session/" + session["sessionId"]
 
+    def check_errors(self):
+        assert self.evaluate("return window.__journeyErrors") == 0, "Uncaught UI error"
+
     def close(self):
-        self.call(self.session, method="DELETE")
+        if not self.session:
+            return
+        # WebKit can still be writing to its profile after session deletion.
+        # Hold identities across reparenting, including on assertion failure.
+        handles = set()
+        pending = poll()
+        try:
+            try:
+                if self.driver_pid:
+                    from benchmark import children
+                    for pid in children(self.driver_pid):
+                        try:
+                            handle = os.pidfd_open(pid)
+                        except ProcessLookupError:
+                            continue
+                        handles.add(handle)
+                        pending.register(handle, POLLIN)
+                    if not handles:
+                        raise RuntimeError("Installed client missing")
+                self.check_errors()
+            finally:
+                self.call(self.session, method="DELETE")
+                self.session = None
+                while handles:
+                    ready = pending.poll(5000)
+                    if not ready:
+                        raise RuntimeError("Installed client did not exit")
+                    for handle, _ in ready:
+                        pending.unregister(handle)
+                        handles.remove(handle)
+                        os.close(handle)
+        finally:
+            for handle in handles:
+                os.close(handle)
 
     def evaluate(self, script, *args):
         return self.call(self.session + "/execute/sync", {
@@ -55,6 +95,13 @@ class Desktop:
     def element(self, xpath):
         found = self.call(self.session + "/element", {"using": "xpath", "value": xpath})
         return self.session + "/element/" + next(iter(found.values()))
+
+    def key(self, *keys):
+        self.call(self.session + "/actions", {"actions": [{
+            "type": "key", "id": "keyboard",
+            "actions": ([{"type": "keyDown", "value": key} for key in keys] +
+                        [{"type": "keyUp", "value": key} for key in reversed(keys)]),
+        }]})
 
     def click(self, label):
         self.click_xpath(f"//button[normalize-space(.)='{label}' or @aria-label='{label}']")
@@ -130,6 +177,9 @@ def stage_test_desktop(home, env):
     import subprocess
     from pathlib import Path
     installed = home / ".local/bin/agent-graph"
-    result = subprocess.run([installed], env=env, timeout=5)
-    assert result.returncode == 78, "Production desktop accepted automation"
+    for name in ("TAURI_WEBVIEW_AUTOMATION", "WEBKIT_INSPECTOR_SERVER", "WEBKIT_INSPECTOR_HTTP_SERVER"):
+        probe = {k: v for k, v in env.items() if k != "TAURI_WEBVIEW_AUTOMATION"}
+        probe[name] = "true" if name == "TAURI_WEBVIEW_AUTOMATION" else "127.0.0.1:0"
+        result = subprocess.run([installed], env=probe, timeout=5, capture_output=True)
+        assert result.returncode == 78 and b"Remote desktop control disabled" in result.stderr, name
     shutil.copy2(Path(env["CARGO_TARGET_DIR"]) / "release/agent-graph-test", installed)

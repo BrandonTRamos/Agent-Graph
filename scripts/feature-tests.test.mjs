@@ -308,7 +308,28 @@ test("Cargo discovers test binaries and doctests and refuses an unassigned ignor
 
 test("installed-client shards require their own completion marker", (t) => {
   const { write, commit, run } = project(t);
-  const inventory = JSON.stringify({ installed: ["scripts/smoke.sh"] });
+  const steps = [
+    "production",
+    "ready",
+    "keyboard",
+    "save",
+    "reopen",
+    "reconnect",
+    "gate",
+    "conflict",
+    "connect",
+    "correction",
+    "mcp",
+    "disconnected",
+    "watch",
+    "replay",
+    "layout",
+    "notifications",
+    "review",
+  ];
+  const inventory = JSON.stringify({
+    installed: ["scripts/smoke.sh#" + steps.join("+")],
+  });
   write("scripts/test-inventory.json", inventory);
   const env = {
     AG_TEST_INVENTORY: createHash("sha256").update(inventory).digest("hex"),
@@ -319,7 +340,28 @@ test("installed-client shards require their own completion marker", (t) => {
   assert.equal(run(env).status, 78);
   write("scripts/smoke.sh", "echo 'Installed desktop smoke passed'\n");
   commit();
-  assert.equal(run(env).status, 0);
+  assert.equal(run(env).status, 78);
+  const smoke = (names, end = "Installed desktop smoke passed", exit = 0) => {
+    write(
+      "scripts/smoke.sh",
+      [
+        ...names.map((name) => "echo 'Journey " + name + "'"),
+        "echo '" + end + "'",
+        "exit " + exit,
+        "",
+      ].join("\n"),
+    );
+    commit();
+    return run(env);
+  };
+  assert.equal(smoke(steps.slice(1)).status, 78);
+  assert.equal(smoke([...steps, "review"]).status, 78);
+  assert.equal(smoke([], "Journey assertion failed", 1).status, 78);
+  assert.equal(
+    smoke(steps.slice(0, 2), "Journey assertion failed", 1).status,
+    42,
+  );
+  assert.equal(smoke(steps).status, 0);
 });
 
 test("a failed shard stays failed even when the next shard passes", (t) => {
