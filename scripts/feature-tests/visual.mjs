@@ -17,7 +17,9 @@ function references() {
   return names.map((name) => {
     const id = "webkit-v1/" + name;
     const file = "scripts/visual/" + id + ".png";
-    if (statSync(file).size > 4 << 20) throw Error();
+    const stat = statSync(file, { throwIfNoEntry: false });
+    if (!stat?.isFile() || stat.size > 4 << 20)
+      throw Object.assign(Error(), { visualSetup: "missing" });
     return id + "@" + hash(readFileSync(file));
   });
 }
@@ -68,12 +70,16 @@ export function visualSuite() {
       ids,
       async run(command) {
         const lines = (
-          await command(["sh", "scripts/smoke.sh", "--visual"], [0, 1])
+          await command(["sh", "scripts/smoke.sh", "--visual"], [0, 1, 78])
         )
           .trimEnd()
           .split("\n");
         const rows = lines.filter((line) => line.startsWith("Visual "));
         if (rows.length !== 1 || rows[0] !== lines.at(-1)) throw Error();
+        if (rows[0].startsWith("Visual setup="))
+          throw Object.assign(Error(), {
+            visualSetup: rows[0].slice("Visual setup=".length),
+          });
         this.visual = JSON.parse(rows[0].slice(7));
         return this.visual.map((frame, i) => [
           ids[i],

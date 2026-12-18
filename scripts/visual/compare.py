@@ -11,6 +11,10 @@ from gi.repository import GdkPixbuf
 HERE = Path(__file__).parent
 
 
+class Setup(Exception):
+    """Only fixed prerequisite names may reach the public runner."""
+
+
 def prerequisites():
     pins = {
         "/usr/bin/WebKitWebDriver": "18f4fcab95f3c59e53296614e863677b3f9ba67783365ac27bd9ea99cc3378c6",
@@ -24,17 +28,17 @@ def prerequisites():
         path = subprocess.check_output(["fc-match", "-f", "%{file}", family], text=True)
         with open(path, "rb") as stream:
             if hashlib.file_digest(stream, "sha256").hexdigest() != digest:
-                raise RuntimeError("Unpinned font")
+                raise Setup("font")
     for path, digest in pins.items():
         with open(path, "rb") as stream:
             if hashlib.file_digest(stream, "sha256").hexdigest() != digest:
-                raise RuntimeError("Unpinned WebKitGTK")
+                raise Setup("renderer")
 
 
 def rgb(png, size):
     if (len(png) > 4 << 20 or not png.startswith(b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR")
             or struct.unpack(">II", png[16:24]) != size):
-        raise RuntimeError("Unexpected screenshot dimensions")
+        raise Setup("scale")
     loader = GdkPixbuf.PixbufLoader.new_with_type("png")
     loader.write(png)
     loader.close()
@@ -42,11 +46,11 @@ def rgb(png, size):
     pixels = image.get_pixels()
     if image.get_has_alpha():
         if pixels[3::4].count(255) != size[0]*size[1]:
-            raise RuntimeError("Transparent screenshot")
+            raise Setup("blank")
         pixels = bytearray(pixels)
         del pixels[3::4]
     if len(pixels) != size[0]*size[1]*3 or len(set(pixels)) < 32:
-        raise RuntimeError("Blank screenshot")
+        raise Setup("blank")
     return bytes(pixels)
 
 

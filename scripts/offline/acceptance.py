@@ -132,6 +132,8 @@ async def visual():
     staged.mkdir()
     for binary in ['agent-graph', 'agent-graph-service', 'agent-graph-mcp', 'agent-graph-test']:
         shutil.copy(release / binary, staged)
+    capture = repo / 'scripts/visual/capture.py'
+    original = capture.read_bytes()
     inject(repo, 'rail')
     inventory = repo / 'scripts/test-inventory.json'
     inventory.write_text(json.dumps(dict(visual=json.loads(inventory.read_bytes())['visual'])))
@@ -150,6 +152,11 @@ async def visual():
     expected, actual, diff = restore(saved['stdout'], root / 'comparison')
     assert expected != actual and b'\xff\x00\x00' in diff
     print('PASS visual Command retention', env['AG_HEAD'], flush=True)
+    capture.write_bytes(original)
+    env['AG_HEAD'] = commit()
+    corrected = await finished(await start(['agent-graph-offline-tests'], env))
+    assert corrected['exitCode'] == 0 and 'PASS visual 6/6' in corrected['stdout']
+    assert 'Verified ' in corrected['stdout'] and 'Pixels-v1 ' not in corrected['stdout']
 
 
 async def lifecycle():

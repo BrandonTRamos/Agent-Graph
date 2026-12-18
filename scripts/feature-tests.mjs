@@ -110,6 +110,8 @@ async function check(name, minimum) {
     if (result.skipped.length || result.ignored.length) throw Error();
     result.status = result.failed.length ? "FAIL" : "PASS";
   } catch (error) {
+    if (name === "visual" && ["missing","font","blank","scale","renderer"].includes(error.visualSetup))
+      result.reason = "visual setup=" + error.visualSetup;
     if (error.incomplete) result.reason = "incomplete interaction=" + error.incomplete;
     if (error.ignoreMismatch) {
       result.reason = error.ignored ? "unexpected ignore" : "missing ignore";

@@ -8,7 +8,7 @@ import sys
 from websockets import unix_serve
 from desktop_driver import TAB, eventually
 from monitor import event, step, run
-from .compare import prerequisites, rgb, compare
+from .compare import prerequisites, rgb, compare, Setup
 
 HERE = Path(__file__).parent
 DESKTOP = (1120, 864)
@@ -71,7 +71,8 @@ class Gallery:
         """, "args": []})
         app.check_errors()
         png = base64.b64decode(app.call(app.session + "/screenshot"), validate=True)
-        assert app.evaluate("return [innerWidth,innerHeight,devicePixelRatio]") == [*size, 1]
+        if app.evaluate("return [innerWidth,innerHeight,devicePixelRatio]") != [*size, 1]:
+            raise Setup("scale")
         actual = rgb(png, size)
         geometry = app.evaluate((HERE / "geometry.js").read_text(), name)
         if self.output:

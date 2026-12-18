@@ -265,10 +265,14 @@ if __name__ == "__main__":
             benchmark(Path(directory))
             print("Installed benchmark passed")
         elif sys.argv[1:] == ["--visual"] or (len(sys.argv) == 3 and sys.argv[1] == "--visual-proposals"):
-            from visual.capture import Gallery
-            gallery = Gallery(Path(sys.argv[2]) if len(sys.argv) == 3 else None)
-            smoke(Path(directory), visual=gallery)
-            gallery.finish()
+            from visual.capture import Gallery, Setup
+            try:
+                gallery = Gallery(Path(sys.argv[2]) if len(sys.argv) == 3 else None)
+                smoke(Path(directory), visual=gallery)
+                gallery.finish()
+            except Setup as error:
+                print("Visual setup=" + str(error))
+                sys.exit(78)
         elif sys.argv[1:] == ["--isolation"]:
             smoke(Path(directory), isolation=True)
             print("Isolation probe complete")

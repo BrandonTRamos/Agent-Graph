@@ -20,6 +20,7 @@ FAULTS = {
     "labels": ("edit", 'document.querySelector(".cv-copy b").style.width="5px"'),
     "controls": ("edit", 'document.querySelector(".cv-body").setAttribute("aria-hidden","true")'),
     "obscured": ("gate", 'const b=document.querySelector(".approval .primary").getBoundingClientRect();const o=document.createElement("div");o.style.cssText="position:fixed;z-index:9999;width:40px;height:40px;left:"+b.left+"px;top:"+b.top+"px";document.body.append(o)'),
+    "blank": ("edit", 'document.body.style.visibility="hidden"'),
     "scale": ("gate", 'Object.defineProperty(window,"devicePixelRatio",{value:2})'),
 }
 
@@ -40,26 +41,16 @@ def trial(image, target, fault):
         subprocess.run(["git","remote","remove","origin"],check=True,cwd=repo)
         if fault == "missing":
             (repo / "scripts/visual/webkit-v1/edit.png").unlink()
-        elif fault == "blank":
-            path = repo / "scripts/visual/capture.py"
-            source = path.read_text()
-            path.write_text(source.replace("        actual = rgb(png, size)", """
-        from gi.repository import GdkPixbuf
-        blank = GdkPixbuf.Pixbuf.new(GdkPixbuf.Colorspace.RGB, False, 8, *size)
-        blank.fill(0xFFFFFFFF)
-        actual = rgb(blank.save_to_bufferv("png", [], [])[1], size)"""))
-        elif fault == "font":
-            path = repo / "scripts/visual/compare.py"
-            path.write_text(path.read_text().replace("4659bc0c","00000000"))
-        elif fault:
+        elif fault in FAULTS:
             inject(repo, fault)
-        if fault:
+        if fault and fault != "font":
             subprocess.run(["git","-c","user.name=Test","-c","user.email=test@example.invalid",
                             "commit","-qam","Visual sensitivity"], check=True, cwd=repo)
         start = time.monotonic()
         result = subprocess.run([
             "bwrap", "--unshare-all", "--die-with-parent", "--new-session",
             "--ro-bind", image, "/", "--dev", "/dev", "--proc", "/proc",
+            *(["--tmpfs", "/usr/share/fonts/truetype/liberation"] if fault == "font" else []),
             "--tmpfs", "/tmp", "--dir", "/tmp/home", "--dir", "/tmp/.X11-unix",
             "--ro-bind", repo, "/tmp/repo", "--ro-bind", target, "/tmp/target",
             "--ro-bind", shutil.which("node"), "/tmp/bin/node",
@@ -78,6 +69,7 @@ def trial(image, target, fault):
         print(fault or "clean", code, round(time.monotonic()-start,3), flush=True)
         if fault in ("missing","scale","font","blank"):
             assert code == 78 and "Verified " not in result.stdout
+            assert "visual setup=" + fault in result.stdout
             return
         assert code == (42 if fault else 0)
         group = json.loads(result.stdout.splitlines()[-1])["groups"][0]
@@ -85,7 +77,7 @@ def trial(image, target, fault):
         print(group["durationMs"], [(f["name"], f["changed"], f["errors"]) for f in frames],flush=True)
         if fault:
             name, _ = FAULTS[fault]
-            check = "approval" if fault == "obscured" else fault
+            check = {"obscured":"approval","connections":"edges"}.get(fault, fault)
             frame = next(f for f in frames if f["name"]==name)
             assert check in frame["errors"]
             if fault in ("rail","approval","theme","reviewers"):
@@ -102,10 +94,10 @@ def restore(log, out):
 
 
 if __name__ == "__main__":
-    if not __debug__ or len(sys.argv)!=3 or sys.argv[2] not in ("clean","faults",*FAULTS,"missing","font","blank"):
+    if not __debug__ or len(sys.argv)!=3 or sys.argv[2] not in ("clean","faults",*FAULTS,"missing","font"):
         sys.exit("Usage: python3 -IB scripts/visual/calibrate.py IMAGE clean|faults|FAULT")
     target = Path(os.environ.get("CARGO_TARGET_DIR","target")).resolve(strict=True)
     mode = sys.argv[2]
-    jobs = ([None]*10 if mode=="clean" else [*FAULTS,"missing","font","blank"] if mode=="faults" else [mode])
+    jobs = ([None]*10 if mode=="clean" else [*FAULTS,"missing","font"] if mode=="faults" else [mode])
     for job in jobs:
         trial(Path(sys.argv[1]).resolve(strict=True),target,job)
