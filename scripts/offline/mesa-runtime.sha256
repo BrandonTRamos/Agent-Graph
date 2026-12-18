@@ -1,0 +1,5 @@
+eed028c20a066342421b13295246ef58f2c5ec55c09b81bda9bedab1349957c5  usr/lib/x86_64-linux-gnu/libEGL_mesa.so.0.0.0
+199ca09dfb3500b8555e449e6a5102f0c90ecf004d8cfe2d9014ec78730e3871  usr/lib/x86_64-linux-gnu/libGLX_mesa.so.0.0.0
+8fd64c9a096b8f588be818b077851fc42e0b74635dc739bf67205ef1fb41e907  usr/lib/x86_64-linux-gnu/libgbm.so.1.0.0
+888103b9cb82e05478f8db7fbd9d51bd7047c7965982786428f627daa840d874  usr/lib/x86_64-linux-gnu/libgallium-26.1.6.so
+adc372a5c26d36248dd88d7fe496098e7ce4acc3a70fee4aa83d3caf164a64f8  usr/lib/x86_64-linux-gnu/dri/swrast_dri.so

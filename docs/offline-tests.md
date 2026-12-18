@@ -8,18 +8,46 @@ Use a trusted committed revision on x86-64 Ubuntu 24.04 or compatible Linux, a s
 
 1. Build and verify the [project quality SDK](quality.md#offline-developer-sdk) from the reviewed lockfiles. Keep the original SDK and its receipts private. Use Rust 1.100.1 GNU (including its checksum-pinned rustdoc for discovery and doctests) and Node 22.24.0. Never copy a personal Cargo or npm cache.
 2. Separately obtain the public [Rust llvm-tools-preview archive](https://static.rust-lang.org/dist/2026-11-27/llvm-tools-1.100.1-x86_64-unknown-linux-gnu.tar.xz) and Ubuntu noble `webkit2gtk-driver_2.52.6-0ubuntu0.24.04.2_amd64.deb`. The [stager](../scripts/offline/stage.py) pins their SHA-256 from the matching Rust channel manifest and Ubuntu package index. No downloads occur during staging or execution.
-3. In a private directory outside all checkouts, choose a fresh absolute image path. Stage from the installed, trusted distribution. Review the selected distribution inputs and resulting digest on the first build. Use the same digest on every Run. Deliberate changes to any component require a newly reviewed pin.
+3. Prepare the [pinned Mesa sources and build tools](#software-renderer) in a separate private directory.
+4. In a private directory outside all checkouts, choose a fresh absolute image path. Stage from the installed, trusted distribution. Review the selected distribution inputs and resulting digest on the first build. Use the same digest on every Run. Deliberate changes to any component require a newly reviewed pin.
 
 ```sh
 umask 077
 image="$private/linux-v1"
-pin=$(python3 -IB scripts/offline/stage.py "$image" "$sdk" "$llvm_archive" "$driver_deb") || exit 1
+pin=$(python3 -IB scripts/offline/stage.py "$image" "$sdk" "$llvm_archive" "$driver_deb" "$mesa_inputs") || exit 1
 printf '%s\n' "$pin"
 cargo build --locked --offline -p agent-graph-service
 python3 -I scripts/offline/acceptance.py "${CARGO_TARGET_DIR:-target}/debug/agent-graph-service" "$sdk" "$image" "$pin"
 ```
 
-Only package-owned public distribution files selected by the stager and checked against the installed package database are copied. The dpkg checksums detect local drift. The trust root is the reviewed distribution and SDK, plus the independent SHA-256 pin of the full image and SDK trees. Staging synthesizes user records, fonts configuration and machine identity. It never exports Host /etc, home, /run, /tmp, a package database, devices or a system bus. Do not add extra mounts or secrets under either tree. Keep both trees private, static and owned by the service user. The Host owner and kernel are trusted.
+For installed distribution files, the stager selects only package-owned inputs and checks them against the installed package database. The separately pinned rustdoc, coverage tools, WebDriver and Mesa runtime also enter the combined receipt. The dpkg checksums detect local drift. The trust root is the reviewed distribution and SDK, plus the independent SHA-256 pin of the full image and SDK trees. Staging synthesizes user records, fonts configuration and machine identity. It never exports Host /etc, home, /run, /tmp, a package database, devices or a system bus. Do not add extra mounts or secrets under either tree. Keep both trees private, static and owned by the service user. The Host owner and kernel are trusted.
+
+## Software renderer
+
+The entire disposable X11 image uses an upstream Mesa 26.1.6 softpipe build. EGL and GLX previously loaded a distribution Gallium library linked to LLVM even with software rendering selected. This image uses GLVND, EGL, DRI GLX and GBM with only softpipe, LLVM disabled and no Vulkan drivers. It leaves the distribution's other DRI paths, LLVM libraries, Rust coverage tools and project SDK intact. It makes no production graphics changes. It does not qualify GPU or Wayland behavior.
+
+Prepare inputs **before** staging, on a connected machine with the trusted checkout. The [input lock](../scripts/offline/mesa-inputs.lock) gives each SHA-256, local name and original public URL. Sources are the [Mesa release checksum](https://docs.mesa3d.org/relnotes/26.1.6.html), [Meson 1.8.5 wheel](https://pypi.org/project/meson/1.8.5/) and 72 Ubuntu Noble and Pop package index entries. Preserve verified copies if a package rotates off the mirror. Never substitute the latest version.
+
+```sh
+set -eu
+umask 077
+mkdir "$mesa_inputs"
+while read -r digest name url; do
+    curl --fail --location --proto '=https' --output "$mesa_inputs/$name" "$url"
+    printf '%s  %s\n' "$digest" "$name" | (cd "$mesa_inputs" && sha256sum --check -)
+done < scripts/offline/mesa-inputs.lock
+```
+
+Stage once as an unprivileged maintainer from trusted code, outside the candidate checkout. Use a matching Noble amd64 builder with GCC and G++ 13.3.0-6ubuntu2~24.04.2, GNU ld 2.42, Python 3.12.3, pkgconf 1.8.1, dpkg-deb and the matching system headers and development libraries. The [build recipe](../scripts/offline/build-mesa.sh) runs with 12 Ninja jobs in private scratch under bubblewrap. It sees the builder's read-only /usr and tool alternatives, a fresh /proc, synthetic devices, verified inputs and an empty output directory. The network is isolated. No package is installed on the Host. Milestones and build diagnostics go to stderr. Only a successful combined receipt goes to stdout.
+
+The builder distribution remains a trust input. A compiler or library change can change the output. Staging accepts only the five regular files in the [runtime lock](../scripts/offline/mesa-runtime.sha256) with the reviewed hashes. Replacement uses new inodes because distribution DRI drivers share hard links. Use an absent target directory. Discard a partial result on failure. A mismatch requires review of the builder, public inputs, output bytes, dependency closure and new combined receipt. Never take a runtime overlay from a candidate. Repeat visual comparisons, installed and preview journeys, offline acceptance and performance qualification on any replacement.
+
+To test staging against an existing reviewed image and the same SDK, use the following in place of stage.py. It rejects a corrupt source and a pre-existing destination, stages a fresh image, checks sibling driver preservation and verifies the old and new receipts. Keep the previous image, SDK and input archives read-only.
+
+```sh
+pin=$(python3 -IB scripts/offline/qualify-mesa.py "$sdk" "$llvm_archive" "$driver_deb" \
+    "$mesa_inputs" "$previous_image" "$previous_pin" "$image") || exit 1
+```
 
 ## Public acceptance
 
