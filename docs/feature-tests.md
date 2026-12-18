@@ -1,6 +1,7 @@
 # Candidate test evidence
 
 For restricted execution and the Host acceptance exercise, see [Offline Linux test Command](offline-tests.md).
+For desktop checkpoints, keyboard and save fault injection, see [Desktop journeys](desktop-journeys.md).
 
 [Implement feature](workflows.md) freezes the group names and inventory digest on Run tests. This is the #90 contract. The existing Command still runs its original selection until #100 connects the isolated environments from #91. The contract performs no publication, model calls or service administration. Discovery itself executes candidate code. Run it only on a trusted revision or inside the isolated test environment.
 
@@ -48,7 +49,7 @@ Limits are ceilings per invocation, including discovery. An outer Command may st
 - Node 22.24.0 has no list mode. Tracked `.test` and `.spec` modules with JS or TS suffixes are imported separately with a registration-only node:test hook. This expands computed names and imported helpers. Execution uses the real Node test runner in a separate process per file and checks file and final summaries. Use named top-level tests. Unsupported DSLs, ambiguous duplicates, missing file summaries, skip, todo and cancellations stop. Python uses the same unittest loader in two processes.
 - Cargo metadata and locked, offline, all-feature test artifacts identify each binary. The runner lists tests and ignores with libtest and lists doctests via Cargo. At this baseline the API library and doctests, MCP binary and both desktop binaries contain no tests. New tests there join api or service. Only exact offline names run. An unknown ignored case stops. The seven SDK cases run explicitly with `--ignored --exact`. The five quality cases cover cold/warm success, ESLint, Clippy, missing tools and cleanup. The two delivery cases cover repair and invalid evidence. Ordinary counterparts include commands#host_sdk_builds_offline_with_dependencies_without_home_or_host_cache, the quality group and github#implement route tests. These counterparts never excuse missing SDK results.
 - Four ignored agent tests alone require account access. live_readiness corresponds to readiness_separates_installation_account_and_exact_model_efforts, live_codex to tools_only_touch_private_workspace_and_resume_is_explicit, live_claude to claude_controls and live_agy to agy_controls. Offline scripted CLIs cannot verify live subscriptions.
-- Installed and canvas scripts expose program-level completion markers. Each is one assertion suite. The screenshot generator produces design references without comparison. The reboot script requires a separately installed disposable VM and a real reboot. Neither is a substitute for the automated assertions below.
+- Installed and canvas scripts each expose one assertion suite with an ordered checkpoint list and a terminal completion marker. The screenshot generator produces design references without comparison. The reboot script requires a separately installed disposable VM and a real reboot. Neither is a substitute for the automated assertions below.
 
 ## Linux acceptance map
 
