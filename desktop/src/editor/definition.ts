@@ -320,15 +320,14 @@ function textOf(step: unknown, files: Record<string, string>) {
   return json + prompts.map((m) => files[m[1]] ?? "").join("\n");
 }
 
-// The first of `ids` a text reads, as a field reference or a resumed
-// session. `previous` limits it to the previous pass of a Loop.
-function readsAny(text: string, ids: string[], previous = false) {
+// The first of `ids` a text reads, as a field reference under `scope` or
+// a resumed session.
+function readsAny(text: string, ids: string[], scope = "(steps|previous)") {
   return ids.find((id) => {
     const name = id.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    const reference = previous ? "previous" : "(steps|previous)";
-    return new RegExp(
-      `${reference}\\.${name}(?![\\w-])|"resume":"${name}"`,
-    ).test(text);
+    return new RegExp(`${scope}\\.${name}(?![\\w-])|"resume":"${name}"`).test(
+      text,
+    );
   });
 }
 
@@ -376,7 +375,7 @@ export function connect(
     const reader = list.find((s) => s.id === id);
     const missing = reader
       ? readsAny(textOf(reader, files), lost)
-      : readsAny(textOf(list, files), lost, true);
+      : readsAny(textOf(list, files), lost, "previous");
     if (missing)
       return (
         "Connecting " +
@@ -391,6 +390,95 @@ export function connect(
       );
   }
   return mapLists(steps, (l) => (l === list ? rest : l));
+}
+
+// A Parallel Step runs each path's Steps in order: one path per branch,
+// or one path, named "item", per collection item. A path Step is a Data,
+// Wait or Agent Step without routes; the last one returns the path's result.
+interface ParallelConfig {
+  collection?: string;
+  steps?: Step[];
+  branches?: { id: string; steps?: Step[] }[];
+}
+
+export function laneOf(step: Step, branch: string): Step[] | undefined {
+  const parallel = step.parallel as ParallelConfig | undefined;
+  if (!parallel) return;
+  return parallel.collection
+    ? branch === "item"
+      ? (parallel.steps ?? [])
+      : undefined
+    : parallel.branches?.find((b) => b.id === branch)?.steps;
+}
+
+export function changeLane(
+  steps: Step[],
+  parallelId: string,
+  branch: string,
+  change: (lane: Step[]) => Step[],
+): Step[] {
+  const step = findStep(steps, parallelId);
+  const lane = step && laneOf(step, branch);
+  if (!step || !lane) return steps;
+  const parallel = step.parallel as ParallelConfig;
+  return replaceStep(steps, parallelId, {
+    ...step,
+    parallel: parallel.collection
+      ? { ...parallel, steps: change(lane) }
+      : {
+          ...parallel,
+          branches: parallel.branches!.map((b) =>
+            b.id === branch ? { ...b, steps: change(lane) } : b,
+          ),
+        },
+  });
+}
+
+// Insert a Step after another in a path. A Step added last takes over the
+// path's result: it declares the same outputs and, unless it is an Agent,
+// passes on the values of the Step before it.
+export function addToLane(lane: Step[], after: string, step: Step): Step[] {
+  const index = lane.findIndex((s) => s.id === after);
+  if (index < 0) return lane;
+  const previous = lane[index];
+  let added = step;
+  if (index === lane.length - 1 && previous.outputs) {
+    added = { ...step, outputs: structuredClone(previous.outputs) };
+    if (!step.agent)
+      added.result = Object.fromEntries(
+        Object.keys(previous.outputs.properties).map((key) => [
+          key,
+          "{{ path." + previous.id + ".outputs." + key + " }}",
+        ]),
+      );
+  }
+  return [...lane.slice(0, index + 1), added, ...lane.slice(index + 1)];
+}
+
+// Remove a Step from a path, unless the path would be empty, a later Step
+// reads it, or it is last and the Step before it returns something else.
+export function removeFromLane(lane: Step[], id: string): Step[] | string {
+  const index = lane.findIndex((s) => s.id === id);
+  if (index < 0) return lane;
+  const removed = lane[index];
+  const name = (s: Step) => s.name || s.id;
+  if (lane.length === 1) return "A path keeps at least one Step.";
+  const reader = lane
+    .slice(index + 1)
+    .find((s) => readsAny(JSON.stringify(s), [id], "path"));
+  if (reader) return name(reader) + " reads " + name(removed) + ".";
+  const previous = lane[index - 1];
+  if (
+    index === lane.length - 1 &&
+    JSON.stringify(previous.outputs) !== JSON.stringify(removed.outputs)
+  )
+    return (
+      name(removed) +
+      " returns the path's result. Give " +
+      name(previous) +
+      " the same outputs first."
+    );
+  return lane.filter((s) => s !== removed);
 }
 
 export function editMetadata(

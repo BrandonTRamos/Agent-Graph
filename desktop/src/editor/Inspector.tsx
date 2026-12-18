@@ -12,6 +12,7 @@ import { classifyStepKind } from "../stepMeta";
 import reviewContract from "../../../service/src/run/review.contract.json";
 import type { Definition, Step } from "./definition";
 import { Expression, Fields, Mapping, variables } from "./Fields";
+import type { Variable } from "./Fields";
 import { KindSymbol } from "./symbols";
 import { modelName, providerName } from "../canvas/presentation";
 import { reviewerIcon, strategyNames } from "./Reviewer";
@@ -41,6 +42,7 @@ export function Inspector({
   remove,
   routing,
   selectReviewer,
+  path,
 }: {
   source: import("./definition").Source;
   promptSaved: (text: string) => void;
@@ -52,9 +54,12 @@ export function Inspector({
   remove: () => void;
   routing: boolean;
   selectReviewer: (index: number) => void;
+  // A Step in a Parallel path: where it runs and what it can read. It has
+  // no routes, description or Markdown file.
+  path?: { where: string; options: Variable[] };
 }) {
-  const [tab, setTab] = useState(routing ? "Routes" : "Setup");
-  const options = variables(draft, step);
+  const [tab, setTab] = useState(routing && !path ? "Routes" : "Setup");
+  const options = path?.options ?? variables(draft, step);
   const outputs = step.outputs ?? { type: "object", properties: {} };
   const promptError = error.includes(step.id + ".prompt") ? error : "";
   return (
@@ -63,7 +68,7 @@ export function Inspector({
         <StepSymbol step={step} />
         <div>
           <b>{kindLabels[classifyStepKind(step)]} Step</b>
-          <small>{step.id}</small>
+          <small>{path ? path.where : step.id}</small>
         </div>
         <button aria-label="Remove Step" onClick={remove}>
           <Trash2 />
@@ -75,11 +80,13 @@ export function Inspector({
           : step.agent
             ? ["Setup", "Outputs", "Routes"]
             : ["Setup", "Routes"]
-        ).map((t) => (
-          <button key={t} aria-pressed={tab === t} onClick={() => setTab(t)}>
-            {t}
-          </button>
-        ))}
+        )
+          .filter((t) => !path || t !== "Routes")
+          .map((t) => (
+            <button key={t} aria-pressed={tab === t} onClick={() => setTab(t)}>
+              {t}
+            </button>
+          ))}
       </div>
       {tab === "Routes" && <Routes {...{ draft, step, update, error }} />}
       {tab === "Setup" && (
@@ -92,28 +99,30 @@ export function Inspector({
               onChange={(e) => update({ name: e.target.value })}
             />
           </label>
-          <label>
-            Description
-            <textarea
-              name="stepSummary"
-              rows={3}
-              placeholder="What does this step do?"
-              value={
-                typeof step.metadata?.summary === "string"
-                  ? step.metadata.summary
-                  : ""
-              }
-              onChange={(e) =>
-                update({
-                  metadata: editMetadata(
-                    step.metadata,
-                    "summary",
-                    e.target.value,
-                  ),
-                })
-              }
-            />
-          </label>
+          {!path && (
+            <label>
+              Description
+              <textarea
+                name="stepSummary"
+                rows={3}
+                placeholder="What does this step do?"
+                value={
+                  typeof step.metadata?.summary === "string"
+                    ? step.metadata.summary
+                    : ""
+                }
+                onChange={(e) =>
+                  update({
+                    metadata: editMetadata(
+                      step.metadata,
+                      "summary",
+                      e.target.value,
+                    ),
+                  })
+                }
+              />
+            </label>
+          )}
           {step.loop ? (
             <LoopSetup {...{ draft, step, update }} />
           ) : step.review ? (
@@ -134,7 +143,7 @@ export function Inspector({
           ) : (
             <>
               {step.agent ? (
-                <AgentFields {...{ draft, step, update }} />
+                <AgentFields {...{ draft, step, update }} inPath={!!path} />
               ) : (
                 <label>
                   Wait (seconds)
@@ -154,59 +163,76 @@ export function Inspector({
                   />
                 </label>
               )}
-              <label>
-                Prompt
-                <select
-                  value={step.promptFile !== undefined ? "file" : "inline"}
-                  onChange={(e) =>
-                    update(
-                      e.target.value === "file"
-                        ? { promptFile: "", prompt: undefined }
-                        : {
-                            promptFile: undefined,
-                            prompt: files[step.promptFile!] ?? "",
-                          },
-                    )
-                  }
-                >
-                  <option value="inline">Inline Markdown</option>
-                  <option value="file">Markdown file</option>
-                </select>
-              </label>
-              {step.promptFile !== undefined ? (
+              {path ? (
+                step.agent && (
+                  <Expression
+                    prompt
+                    name="prompt"
+                    value={step.prompt ?? ""}
+                    error={promptError}
+                    change={(prompt) => update({ prompt })}
+                    options={options}
+                  />
+                )
+              ) : (
                 <>
                   <label>
-                    Markdown path
-                    <input
-                      name="promptFile"
-                      placeholder="prompts/review.md"
-                      value={step.promptFile}
-                      aria-invalid={!!promptError}
-                      onChange={(e) => update({ promptFile: e.target.value })}
-                    />
-                    {promptError && <span role="alert">{promptError}</span>}
+                    Prompt
+                    <select
+                      value={step.promptFile !== undefined ? "file" : "inline"}
+                      onChange={(e) =>
+                        update(
+                          e.target.value === "file"
+                            ? { promptFile: "", prompt: undefined }
+                            : {
+                                promptFile: undefined,
+                                prompt: files[step.promptFile!] ?? "",
+                              },
+                        )
+                      }
+                    >
+                      <option value="inline">Inline Markdown</option>
+                      <option value="file">Markdown file</option>
+                    </select>
                   </label>
-                  {step.promptFile && (
-                    <SharedPrompt
-                      key={step.promptFile}
-                      file={step.promptFile}
-                      source={source}
-                      saved={promptSaved}
+                  {step.promptFile !== undefined ? (
+                    <>
+                      <label>
+                        Markdown path
+                        <input
+                          name="promptFile"
+                          placeholder="prompts/review.md"
+                          value={step.promptFile}
+                          aria-invalid={!!promptError}
+                          onChange={(e) =>
+                            update({ promptFile: e.target.value })
+                          }
+                        />
+                        {promptError && <span role="alert">{promptError}</span>}
+                      </label>
+                      {step.promptFile && (
+                        <SharedPrompt
+                          key={step.promptFile}
+                          file={step.promptFile}
+                          source={source}
+                          saved={promptSaved}
+                        />
+                      )}
+                      {Object.hasOwn(files, step.promptFile) && (
+                        <pre>{files[step.promptFile]}</pre>
+                      )}
+                    </>
+                  ) : (
+                    <Expression
+                      prompt
+                      name="prompt"
+                      value={step.prompt ?? ""}
+                      error={promptError}
+                      change={(prompt) => update({ prompt })}
+                      options={options}
                     />
-                  )}
-                  {Object.hasOwn(files, step.promptFile) && (
-                    <pre>{files[step.promptFile]}</pre>
                   )}
                 </>
-              ) : (
-                <Expression
-                  prompt
-                  name="prompt"
-                  value={step.prompt ?? ""}
-                  error={promptError}
-                  change={(prompt) => update({ prompt })}
-                  options={options}
-                />
               )}
             </>
           )}

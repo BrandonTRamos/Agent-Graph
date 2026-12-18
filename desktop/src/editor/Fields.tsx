@@ -134,7 +134,7 @@ export function Fields({
   );
 }
 
-type Variable = { path: string; type: Field["type"] };
+export type Variable = { path: string; type: Field["type"] };
 
 // Walk incoming connections, not array order. The service checks whether
 // an upstream value is guaranteed on every path or needs a fallback.
@@ -176,6 +176,29 @@ export function variables(draft: Definition, step: Step, includeSelf = false) {
   for (const s of allSteps(draft.steps))
     collect(s.outputs, "loop.previous." + s.id + ".outputs");
   return result;
+}
+
+// What a path Step of a Parallel can read: what the Parallel Step can,
+// the collection item, and the outputs of earlier Steps in its path.
+export function pathVariables(
+  draft: Definition,
+  parallel: Step,
+  lane: Step[],
+  step: Step,
+): Variable[] {
+  const earlier = lane.slice(0, lane.indexOf(step));
+  return [
+    ...variables(draft, parallel),
+    ...((parallel.parallel as { collection?: string }).collection
+      ? [{ path: "item", type: "object" as const }]
+      : []),
+    ...earlier.flatMap((s) =>
+      Object.entries(s.outputs?.properties ?? {}).map(([key, field]) => ({
+        path: "path." + s.id + ".outputs." + key,
+        type: field.type,
+      })),
+    ),
+  ];
 }
 
 export function Expression({

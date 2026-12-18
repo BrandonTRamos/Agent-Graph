@@ -4,9 +4,13 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 import {
+  addToLane,
+  changeLane,
   connect,
   findStep,
+  laneOf,
   leadsTo,
+  removeFromLane,
   removeStep,
 } from "../src/editor/definition.ts";
 import type { Definition, Route, Step } from "../src/editor/definition.ts";
@@ -185,4 +189,55 @@ test("leadsTo follows routes and fallbacks within a list", () => {
   assert.equal(leadsTo(steps, "A", "B"), true);
   assert.equal(leadsTo(steps, "B", "A"), false);
   assert.equal(leadsTo(steps, "C", "B"), true);
+});
+
+test("a path takes Steps in order and keeps returning its result", () => {
+  const example: Definition = JSON.parse(
+    readFileSync(join(repo, "examples/parallel.workflow.json"), "utf8"),
+  );
+  const lane = () => laneOf(findStep(steps, "delivery")!, "item")!;
+  let steps = example.steps;
+  // In the middle, a Step runs between two others.
+  steps = changeLane(steps, "delivery", "item", (l) =>
+    addToLane(l, "merge", data("pause")),
+  );
+  assert.deepEqual(
+    lane().map((s) => s.id),
+    ["implement", "merge", "pause", "verify"],
+  );
+  // Added last, it returns what the Step before it returned.
+  steps = changeLane(steps, "delivery", "item", (l) =>
+    addToLane(l, "verify", data("report")),
+  );
+  const report = lane().at(-1)!;
+  assert.deepEqual(report.outputs, lane().at(-2)!.outputs);
+  assert.deepEqual(report.result, {
+    verifiedTicket: "{{ path.verify.outputs.verifiedTicket }}",
+  });
+  // A Step another reads stays; so does the last one if the Step before it
+  // returns something else.
+  assert.equal(
+    removeFromLane(lane(), "implement"),
+    "Verify deployment reads Implement ticket.",
+  );
+  assert.equal(
+    removeFromLane(lane(), "verify"),
+    "report reads Verify deployment.",
+  );
+  assert.deepEqual(
+    (removeFromLane(lane(), "report") as Step[]).map((s) => s.id),
+    ["implement", "merge", "pause", "verify"],
+  );
+  assert.equal(
+    removeFromLane([lane()[0]], "implement"),
+    "A path keeps at least one Step.",
+  );
+  const merge = lane()[1];
+  assert.equal(
+    removeFromLane(
+      [merge, { ...merge, id: "last", name: "Last", outputs: undefined }],
+      "last",
+    ),
+    "Last returns the path's result. Give Merge ticket the same outputs first.",
+  );
 });

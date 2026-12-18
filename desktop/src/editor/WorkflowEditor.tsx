@@ -19,15 +19,19 @@ import {
 } from "lucide-react";
 import { Returns } from "./Composition";
 import { Inspector } from "./Inspector";
-import { Fields, inputError } from "./Fields";
+import { Fields, inputError, pathVariables } from "./Fields";
 import { KindSymbol, libraryIcons } from "./symbols";
 import { ReviewerInspector } from "./Reviewer";
 import { fitReviewers, reviewerCount } from "./reviewers";
 import {
+  addToLane,
   allSteps,
+  changeLane,
   connect as connectSteps,
   findStep,
   insertAfter,
+  laneOf,
+  removeFromLane,
   removeStep,
   replaceStep,
 } from "./definition";
@@ -43,6 +47,8 @@ interface Props {
   selectedStep?: string;
   onExit: (saved?: Workflow, test?: boolean, changed?: boolean) => void;
 }
+
+const pathKinds: string[] = ["Agent", "Wait", "Data"];
 
 const library = [
   ["Core steps", ["Agent", "Command", "GitHub", "Review"]],
@@ -86,7 +92,6 @@ export default function WorkflowEditor({
   const [generation, refresh] = useState(0);
   const past = useRef<Definition[]>([]);
   const future = useRef<Definition[]>([]);
-  const dragging = useRef(false);
   const [selected, setSelected] = useState(selectedStep ?? "");
   const [routing, setRouting] = useState(false);
   function select(id: string, routes = false) {
@@ -94,7 +99,8 @@ export default function WorkflowEditor({
     setRouting(routes);
   }
   const picture = useMemo(() => present(draft), [draft]);
-  // A selection is a Step ID, a Loop ID from its tag, or one reviewer card.
+  // A selection is a Step ID, a Loop ID from its tag, one reviewer card or
+  // one path card of a Parallel.
   const reviewerMatch = /^(.+):reviewer:(\d+)$/.exec(selected);
   const step = findStep(
     draft.steps,
@@ -108,6 +114,18 @@ export default function WorkflowEditor({
     reviewerMatch && reviewers && Number(reviewerMatch[2]) < reviewers.length
       ? Number(reviewerMatch[2])
       : undefined;
+  const pathCard = picture.cards.find(
+    (c) => c.role === "path" && c.id === selected,
+  );
+  const parallel = pathCard && findStep(draft.steps, pathCard.step);
+  const lane = parallel && laneOf(parallel, pathCard.branch!);
+  const pathStep = lane?.find((s) => s.id === pathCard!.inner);
+  function changePath(change: (lane: Step[]) => Step[]) {
+    edit({
+      ...draft,
+      steps: changeLane(draft.steps, parallel!.id, pathCard!.branch!, change),
+    });
+  }
   // A route leaves a Step from the card its routes are drawn from, and
   // enters a Step at a card nothing inside the Step leads to.
   const inner = useMemo(() => {
@@ -178,20 +196,16 @@ export default function WorkflowEditor({
     };
   }, [saved, source, disabled, busy]);
   function replace(next: Definition) {
-    dragging.current = false;
     setConfirm(undefined);
     setError("");
     setValid(false);
     setDraft(next);
   }
-  function edit(next: Definition, moving = false) {
-    if (!dragging.current) {
-      past.current.push(draft);
-      if (past.current.length > 100) past.current.shift();
-    }
+  function edit(next: Definition) {
+    past.current.push(draft);
+    if (past.current.length > 100) past.current.shift();
     future.current = [];
     replace(next);
-    dragging.current = moving;
   }
   function restore(redo = false) {
     const previous = (redo ? future : past).current.pop();
@@ -201,6 +215,10 @@ export default function WorkflowEditor({
     refresh((g) => g + 1);
   }
   function update(patch: Partial<Step>) {
+    if (pathStep)
+      return changePath((l) =>
+        l.map((s) => (s === pathStep ? { ...s, ...patch } : s)),
+      );
     if (!step) return;
     edit({
       ...draft,
@@ -224,8 +242,19 @@ export default function WorkflowEditor({
         }
       : undefined;
   // Add after the selected card, or after a card the Step was dropped on.
-  function add(kind: string, after: string | undefined = step?.id) {
+  function add(
+    kind: string,
+    after: string | undefined = pathStep ? selected : step?.id,
+  ) {
     const ids = new Set(allSteps(draft.steps).map((s) => s.id));
+    // A path holds Data, Wait and Agent Steps, in order.
+    const path = picture.cards.find((c) => c.role === "path" && c.id === after);
+    if (path) {
+      if (!pathKinds.includes(kind))
+        return setError("A path holds only Data, Wait and Agent Steps.");
+      const owner = findStep(draft.steps, path.step)!;
+      laneOf(owner, path.branch!)?.forEach((s) => ids.add(s.id));
+    }
     const fresh = () => {
       let index = ids.size + 1;
       while (ids.has("step" + index)) index++;
@@ -250,6 +279,15 @@ export default function WorkflowEditor({
                   result: kind === "TypeScript" ? undefined : {},
                 }),
     };
+    if (path) {
+      edit({
+        ...draft,
+        steps: changeLane(draft.steps, path.step, path.branch!, (l) =>
+          addToLane(l, path.inner!, next),
+        ),
+      });
+      return select(path.step + ":" + path.branch + ":" + id);
+    }
     if (kind === "TypeScript") {
       next.script = starter;
       next.profile = "readOnly";
@@ -284,6 +322,12 @@ export default function WorkflowEditor({
   }
   function remove() {
     if (reviewer !== undefined) return removeReviewer?.();
+    if (pathStep) {
+      const rest = removeFromLane(lane!, pathStep.id);
+      if (typeof rest === "string") return setError(rest);
+      changePath(() => rest);
+      return select(parallel!.id);
+    }
     if (!step) return;
     const steps = removeStep(draft.steps, step.id);
     if (typeof steps === "string") return setError(steps);
@@ -415,8 +459,10 @@ export default function WorkflowEditor({
         <div className="ed-body">
           <div className="ed-library">
             <b>Add step</b>
-            {step && (
-              <span className="ed-after">After {step.name || step.id}</span>
+            {(pathStep ?? step) && (
+              <span className="ed-after">
+                After {(pathStep ?? step)!.name || (pathStep ?? step)!.id}
+              </span>
             )}
             {library.map(([heading, kinds]) => (
               <Fragment key={heading}>
@@ -424,6 +470,12 @@ export default function WorkflowEditor({
                 {kinds.map((kind) => (
                   <button
                     key={kind}
+                    disabled={!!pathStep && !pathKinds.includes(kind)}
+                    title={
+                      pathStep && !pathKinds.includes(kind)
+                        ? "A path holds only Data, Wait and Agent Steps"
+                        : undefined
+                    }
                     draggable
                     onDragStart={(e) => {
                       e.dataTransfer.setData(STEP_MIME, kind);
@@ -449,9 +501,15 @@ export default function WorkflowEditor({
             <WorkflowPicture
               picture={picture}
               editable
-              selected={reviewer !== undefined ? selected : step?.id}
+              selected={
+                pathStep || reviewer !== undefined ? selected : step?.id
+              }
               onSelectCard={(card) =>
-                select(card.role === "reviewer" ? card.id : card.step)
+                select(
+                  card.role === "reviewer" || card.role === "path"
+                    ? card.id
+                    : card.step,
+                )
               }
               onSelectTag={(loop) => select(loop)}
               onSelectEdge={(edge) =>
@@ -463,7 +521,14 @@ export default function WorkflowEditor({
               canStart={canStart}
               canLink={(from, to) => typeof link(from, to) !== "string"}
               onDropStep={(kind, after) =>
-                add(kind, after ? after.step : undefined)
+                add(
+                  kind,
+                  after
+                    ? after.role === "path"
+                      ? after.id
+                      : after.step
+                    : undefined,
+                )
               }
             >
               <div className="cv-tools ed-tools">
@@ -487,7 +552,30 @@ export default function WorkflowEditor({
             </WorkflowPicture>
           </div>
           <div className="ed-inspector" key={generation + ":" + selected}>
-            {step?.review && reviewers && reviewer !== undefined ? (
+            {pathStep ? (
+              <Inspector
+                selectReviewer={() => {}}
+                source={source}
+                promptSaved={() => {}}
+                routing={false}
+                key={selected + saved?.revision + generation}
+                draft={draft}
+                step={pathStep}
+                update={update}
+                files={saved?.files ?? {}}
+                error={error}
+                remove={remove}
+                path={{
+                  where:
+                    (parallel!.name || parallel!.id) +
+                    " · " +
+                    (pathCard!.branch === "item"
+                      ? "each item"
+                      : "path " + pathCard!.branch),
+                  options: pathVariables(draft, parallel!, lane!, pathStep),
+                }}
+              />
+            ) : step?.review && reviewers && reviewer !== undefined ? (
               <ReviewerInspector
                 key={step.id + reviewer + generation}
                 step={step}

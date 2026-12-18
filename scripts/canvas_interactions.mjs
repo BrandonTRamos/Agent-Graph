@@ -343,6 +343,45 @@ try {
       return [s.value, [...s.options].map((o) => o.value)]`),
     ["Rescue", ["", "Rescue", "End"]],
   );
+
+  // A path card of a Parallel shows its own Step and adds into its path.
+  await client.send("WebDriver:Navigate", {
+    url: preview.url("file=parallel"),
+  });
+  await click(label("Step delivery:item:merge"));
+  assert.match(await inspector(), /Wait Step.*Deliver tickets · each item/s);
+  assert.equal(
+    await run(`return document.querySelector('input[name="stepName"]').value`),
+    "Merge ticket",
+  );
+  assert.doesNotMatch(await inspector(), /Routes|Description/);
+  const disabled = await run(
+    `return [...document.querySelectorAll(".ed-library button:disabled")].map((b) => b.textContent.trim())`,
+  );
+  assert.deepEqual(disabled, [
+    "Command",
+    "GitHub",
+    "Review",
+    "Loop",
+    "TypeScript",
+  ]);
+  await button("Wait");
+  const lane = async () =>
+    (await draft()).steps[0].parallel.steps.map((s) => s.name);
+  assert.deepEqual(await lane(), [
+    "Implement ticket",
+    "Merge ticket",
+    "Wait",
+    "Verify deployment",
+  ]);
+  assert.match(await inspector(), /Wait Step.*each item/s);
+  // A Step another reads stays.
+  await click(label("Step delivery:item:implement"));
+  await click(label("Remove Step"));
+  assert.match(
+    await run(`return document.querySelector(".ed-foot").textContent`),
+    /Verify deployment reads Implement ticket/,
+  );
   console.log("Canvas interactions passed");
 } finally {
   await client?.send("WebDriver:DeleteSession").catch(() => {});

@@ -34,10 +34,13 @@ export function AgentFields({
   draft,
   step,
   update,
+  inPath = false,
 }: {
   draft: Definition;
   step: Step;
   update: (patch: Partial<Step>) => void;
+  // An Agent in a Parallel path always starts fresh and never confirms.
+  inPath?: boolean;
 }) {
   const agent = step.agent!;
   const [catalog, setCatalog] = useState<Record<string, Provider>>({});
@@ -155,38 +158,42 @@ export function AgentFields({
           <option value="developer">Developer</option>
         </select>
       </label>
-      <label>
-        Agent Session
-        <select
-          value={agent.resume ?? ""}
-          onChange={(e) => change({ resume: e.target.value || undefined })}
-        >
-          <option value="">Start fresh</option>
-          <option value="loop.previous">
-            Resume this Step from the previous Iteration
-          </option>
-          {agent.resume &&
-            agent.resume !== "loop.previous" &&
-            !choices.some((s) => s.id === agent.resume) && (
-              <option disabled value={agent.resume}>
-                Unavailable · {agent.resume}
+      {!inPath && (
+        <>
+          <label>
+            Agent Session
+            <select
+              value={agent.resume ?? ""}
+              onChange={(e) => change({ resume: e.target.value || undefined })}
+            >
+              <option value="">Start fresh</option>
+              <option value="loop.previous">
+                Resume this Step from the previous Iteration
               </option>
-            )}
-          {choices.map((s) => (
-            <option key={s.id} value={s.id}>
-              Resume · {s.name || s.id} ({s.id})
-            </option>
-          ))}
-        </select>
-      </label>
-      <label>
-        <input
-          type="checkbox"
-          checked={!!agent.confirmTools}
-          onChange={(e) => change({ confirmTools: e.target.checked })}
-        />{" "}
-        Confirm each command within profile
-      </label>
+              {agent.resume &&
+                agent.resume !== "loop.previous" &&
+                !choices.some((s) => s.id === agent.resume) && (
+                  <option disabled value={agent.resume}>
+                    Unavailable · {agent.resume}
+                  </option>
+                )}
+              {choices.map((s) => (
+                <option key={s.id} value={s.id}>
+                  Resume · {s.name || s.id} ({s.id})
+                </option>
+              ))}
+            </select>
+          </label>
+          <label>
+            <input
+              type="checkbox"
+              checked={!!agent.confirmTools}
+              onChange={(e) => change({ confirmTools: e.target.checked })}
+            />{" "}
+            Confirm each command within profile
+          </label>
+        </>
+      )}
     </>
   );
 }

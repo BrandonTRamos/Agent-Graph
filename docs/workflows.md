@@ -34,11 +34,11 @@ The canvas is derived from the definition every time. Nothing in the file exists
 - Each Step is a card titled with its name, with one line of facts below it: `Claude · Sonnet 4.5`, `Codex · Read-only` for a read-only agent, the command a person would type such as `npm test`, `GitHub · main`, `Wait · 30 s`, `Data` or `Script`. The Step's description appears only in the inspector.
 - A Loop has no card. Its body sits in the main column. Every route back to the Loop draws one dashed amber return path on a rail to the right, with one tag such as **↺ Fix · 5×**, the Loop name and its maximum passes. Select the tag to edit the name, maximum passes and limit behavior. Give a Loop a short name so its tag reads well.
 - A Review shows one card per reviewer side by side, titled after the provider, joining in a decision card such as `Unanimous · 2 inputs`. Select a reviewer to edit it, or the decision card to edit the review rule.
-- A Parallel Step shows a card for the Step, then one column per path. The Steps of a collection, which run once per item, are drawn as stacked cards.
+- A Parallel Step shows a card for the Step, then one column per path. The Steps of a collection, which run once per item, are drawn as stacked cards. Select a path card to edit that Step's name, delay, Agent settings, prompt, inputs and outputs. With a path card selected, the library adds a Data, Wait or Agent Step into that path. A Step added last returns the path's result, so it declares the same outputs and passes on the previous Step's values. The editor keeps at least one Step in each path and never removes a Step a later one reads.
 - Lines carry no labels, except a conditional route that goes forward. Its label is the route's `metadata.label` or is derived from the condition. A route toward a positive outcome such as **Approved** is green.
 - A tall Workflow opens at its top at a readable zoom, never below 75%, and scrolls.
 
-Saved files may still hold `position`, `metadata.internal` or `layout` from earlier editors. The editor keeps them on save but no longer reads or writes them. Use the file to edit Parallel Branch internals or shared Markdown content.
+Saved files may still hold `position`, `metadata.internal` or `layout` from earlier editors. The editor keeps them on save but no longer reads or writes them. Use the file to edit a path's milestones, dependencies and the Parallel Step's own settings, or shared Markdown content.
 
 ## Definition contract
 
