@@ -84,6 +84,17 @@ fn strip_steps(def: &mut Value) {
         if let Some(body) = step.get_mut("loop") {
             strip_steps(body);
         }
+        if let Some(parallel) = step.get_mut("parallel") {
+            strip_steps(parallel);
+            for path in parallel
+                .get_mut("branches")
+                .and_then(Value::as_array_mut)
+                .into_iter()
+                .flatten()
+            {
+                strip_steps(path);
+            }
+        }
         for edge in step
             .get_mut("next")
             .and_then(Value::as_array_mut)
@@ -365,5 +376,22 @@ impl Store {
         Self::save(&tx, &run, events)?;
         tx.commit()?;
         Ok(json!({"run":run}))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    #[test]
+    fn step_names_inside_parallel_paths_are_presentation() {
+        let def = |name: &str| {
+            let step = json!({"id":"a","name":name,"result":{},"outputs":{}});
+            json!({"steps":[
+                {"id":"each","parallel":{"concurrency":1,"collection":"{{ inputs.items }}","steps":[step]}},
+                {"id":"paths","parallel":{"concurrency":1,"branches":[{"id":"p","steps":[step]}]}}
+            ]})
+        };
+        assert_eq!(super::logic(def("One")), super::logic(def("Two")));
     }
 }
