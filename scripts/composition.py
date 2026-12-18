@@ -13,12 +13,8 @@ def exercise_composition(app, home):
         app.call(field + "/value", {"text": text})
 
     # Adding a Loop in the editor creates an inline body in the same file.
-    app.click("Dashboard")
-    app.click("Open Workflow")
-    app.click("Change Workflow")
-    app.call(app.element("//dialog//option[@value='global']") + "/click", {})
-    fill("file", "repeat.workflow.json")
-    app.click("New Workflow")
+    app.click("Workflows")
+    app.new_workflow("repeat.workflow.json")
     app.click("Loop")
     app.click("Save")
     app.expect("Saved")

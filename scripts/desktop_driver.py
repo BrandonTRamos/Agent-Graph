@@ -88,6 +88,22 @@ class Desktop:
         eventually(ready)
         self.call(self.element(xpath) + "/click", {})
 
+    def workflow_action(self, scope, file, action="Run"):
+        # Global and Project workflows can share a filename.
+        self.click_xpath(f"//div[contains(@class,'workflow-card')][.//small[normalize-space(.)='{scope} · {file}']]"
+                         f"//button[normalize-space(.)='{action}']")
+
+    def new_workflow(self, file, project=None):
+        self.click("New Workflow")
+        scope = "project" if project else "global"
+        self.call(self.element(f"//dialog[@open]//option[@value='{scope}']") + "/click", {})
+        if project:
+            field = self.element("//dialog[@open]//input[@name='project']")
+            self.call(field + "/clear", {})
+            self.call(field + "/value", {"text": str(project)})
+        self.call(self.element("//dialog[@open]//input[@name='file']") + "/value", {"text": file})
+        self.click("Create Workflow")
+
     def wait_seconds(self, seconds):
         field = self.element("//input[@type='number']")
         self.call(field + "/clear", {})

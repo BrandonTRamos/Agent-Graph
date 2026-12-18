@@ -11,12 +11,8 @@ def exercise_typescript(app, home):
     folder = home / ".config/agent-graph/workflows"
     folder.mkdir(parents=True, exist_ok=True)
     (folder / "double.ts").write_text("export default ({count}: {count:number}) => ({answer: count*2})")
-    app.click("Dashboard")
-    app.click("Open Workflow")
-    app.click("Change Workflow")
-    app.call(app.element("//dialog//option[@value='global']") + "/click", {})
-    fill("file", "compute.workflow.json")
-    app.click("New Workflow")
+    app.click("Workflows")
+    app.new_workflow("compute.workflow.json")
     app.click("TypeScript")
     # A new TypeScript Step holds its source inline. This one names a file.
     app.expect("Execution Profile", "Source", "Timeout")

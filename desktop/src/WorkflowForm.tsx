@@ -4,7 +4,7 @@ import { useImperativeHandle, useEffect, type Ref } from "react";
 import { WorkflowAccess } from "./Access";
 import { lazy, Suspense, useRef, useState } from "react";
 import { invokeOperation as invoke } from "./service";
-import { FolderOpen, Play } from "lucide-react";
+import { Play } from "lucide-react";
 import "./workflow.css";
 
 import type { Field, Source, Workflow } from "./editor/definition";
@@ -91,8 +91,11 @@ export function WorkflowForm({
   const [saved, setSaved] = useState<Source[]>([]);
   const [mode, setMode] = useState<"open" | "new" | "access">("open");
   const [checkout, setCheckout] = useState("Generated branch");
-  async function open() {
-    dialog.current?.showModal();
+  async function changeWorkflow() {
+    setWorkflow(undefined);
+    setTrigger("");
+    showHistory(false);
+    setError("");
     setSaved([]);
     try {
       const { projects } = await invoke<{
@@ -260,10 +263,6 @@ export function WorkflowForm({
   if (suspended) return null;
   return (
     <>
-      <button className="btn" disabled={disabled} onClick={() => void open()}>
-        <FolderOpen />
-        Open Workflow
-      </button>
       {createPortal(
         <dialog
           className={editing ? "editor" : "workflow"}
@@ -565,12 +564,7 @@ export function WorkflowForm({
                         <button
                           className="btn"
                           type="button"
-                          onClick={() => {
-                            setWorkflow(undefined);
-                            setTrigger("");
-                            showHistory(false);
-                            setError("");
-                          }}
+                          onClick={() => void changeWorkflow()}
                         >
                           Change Workflow
                         </button>

@@ -28,14 +28,40 @@ def start_wait(app, seconds):
     app.click("Start Run")
 
 
+def check_headers(app):
+    for view in ("Inbox", "Runs", "Projects", "Workflows", "Dashboard"):
+        app.click(view)
+        assert app.evaluate("""
+            const header = document.querySelector('main > header:not([hidden])');
+            return header?.querySelector('h1')?.innerText === arguments[0] &&
+                !!header.querySelector('select[aria-label=Project]:enabled') &&
+                !header.querySelector('.lucide-folder-open, [aria-label="Open Workflow"]') &&
+                ![...header.querySelectorAll('button')].some(b => b.textContent.includes('Open Workflow'));
+        """, view), f"Unexpected {view} header"
+
+
 def check_library(app):
     # The composition exercise saved a global Workflow with an inline Loop.
-    app.click("Dashboard")
     app.click("Workflows")
     app.expect("Workflows", "Global · repeat.workflow.json")
     assert "Run directly" not in app.text()
     app.click("example")
     app.expect("Global · repeat.workflow.json", "example · review.workflow.json")
+    app.workflow_action("example", "review.workflow.json", "Access")
+    app.expect("Workflow access", "Current trust · Approve on change")
+    app.click("Close")
+    app.workflow_action("Global", "repeat.workflow.json", "Edit")
+    app.expect("Canvas", "Test run")
+    assert app.evaluate("return document.querySelector('dialog[open] h1').textContent === 'Repeat'")
+    app.click("Close editor")
+    assert not app.evaluate("return !!document.querySelector('dialog[open]')")
+    app.workflow_action("Global", "repeat.workflow.json")
+    app.click("Change Workflow")
+    app.expect("Saved project workflows")
+    saved = app.element("//dialog[@open]//option[normalize-space(.)='example · review.workflow.json']")
+    app.call(saved + "/click", {})
+    app.expect("Issue number", "Approved", "Start Workflow")
+    app.click("Close")
     app.click("All projects")
 
 
@@ -69,6 +95,7 @@ def smoke(home):
             app = Desktop(port, binaries / "agent-graph")
             app.launch()
             app.expect("Connected", "Dashboard")
+            check_headers(app)
             start_wait(app, 3)
             app.expect("Run #1", "Running", "Coordinator", "Host", "Attempt 1")
             app.close()
@@ -104,7 +131,6 @@ def smoke(home):
             app.click("Dashboard")
             check_projects(app, home)
             check_approvals(app, home)
-            app.click("Dashboard")
             exercise_editor(app, home)
             exercise_composition(app, home)
             check_library(app)
@@ -114,7 +140,7 @@ def smoke(home):
             check_mcp(app, home)
             app.close()
             app.launch()
-            app.expect("Connected", "Open Workflow")
+            app.expect("Connected", "Workflows")
             exercise_triggers(app)
             disconnected_implementation(app, home)
             app.close()

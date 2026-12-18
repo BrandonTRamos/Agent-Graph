@@ -199,8 +199,8 @@ def benchmark(home):
         for i in range(5):
             start = time.monotonic()
             app.launch()
-            app.expect("Connected", "Dashboard", "Open Workflow")
-            eventually(lambda: app.evaluate("return !!document.querySelector('header button.btn:enabled')"))
+            app.expect("Connected", "Dashboard", "Workflows")
+            eventually(lambda: app.evaluate("return !!document.querySelector('header select[aria-label=Project]:enabled')"))
             launches.append(time.monotonic()-start)
             if i < 4:
                 app.close()

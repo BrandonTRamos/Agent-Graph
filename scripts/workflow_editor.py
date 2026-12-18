@@ -9,11 +9,8 @@ def exercise_editor(app, home):
         app.call(field + "/clear", {})
         app.call(field + "/value", {"text": text})
 
-    app.click("Open Workflow")
-    app.click("Change Workflow")
-    app.call(app.element("//dialog//option[@value='global']") + "/click", {})
-    fill("file", "blank.workflow.json")
-    app.click("New Workflow")
+    app.click("Workflows")
+    app.new_workflow("blank.workflow.json")
     app.expect("Add step", "Manual start")
     app.click("Agent")
     app.expect("Reasoning effort", "Agent Session", "Execution Profile", "Install standalone Codex")

@@ -54,8 +54,8 @@ def check_mcp(app, home):
         app.expect("Copy this credential now")
         return app.evaluate("return document.querySelector('.workflow-access input[readonly]').value")
 
-    app.click("Dashboard")
-    app.click("Open Workflow")
+    app.click("Workflows")
+    app.workflow_action("Global", "compute.workflow.json")
     app.click("Change Workflow")
     app.call(app.element("//dialog//option[@value='global']") + "/click", {})
     source = {"file": "mcp.workflow.json"}
