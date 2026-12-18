@@ -64,7 +64,16 @@ for line in sys.stdin:
             else:
                 edit="echo "+str(attempt)+" > pass; git add pass; "
                 if move in ("bad", "fixed"):
-                    edit="""LD_LIBRARY_PATH=/sdk/lib node --disable-wasm-trap-handler -e 'const f=require("./service/tests/fixtures/delivery-quality.json");require("fs").writeFileSync(f.path,f.%s)' ; git add desktop/src/Alias.ts; """ % move
+                    # Check the real uncommitted edit before staging it. The later
+                    # Workflow Command must still be able to certify its outputs.
+                    edit="""export LD_LIBRARY_PATH=/sdk/lib NODE_OPTIONS=--disable-wasm-trap-handler
+file=$(node -e 'const f=require("./service/tests/fixtures/delivery-quality.json");require("fs").writeFileSync(f.path,f.%s);console.log(f.path)')
+code=0
+scripts/quality-offline >/tmp/precheck || code=$?
+test "$code" = %d
+test ! -e target/quality
+git add -- "$file"
+""" % (move, 1 if move=="bad" else 0)
                 elif move in ("interrupt", "dirty", "move"):
                     # Exercise real verification while ESLint reads the committed config.
                     fault={

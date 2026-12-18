@@ -279,6 +279,7 @@
               "timeoutSeconds": 1200,
               "resolveEnvironment": true,
               "environment": {
+                "CARGO_TARGET_DIR": "/workspace/target/quality",
                 "AG_HEAD": "{{ steps.implement.outputs.head }}",
                 "AG_BASE": "{{ steps.prepare.outputs.base }}",
                 "AG_PREVIOUS": "{{ loop.previous.implement.outputs.head ?? \"0000000000000000000000000000000000000000\" }}"

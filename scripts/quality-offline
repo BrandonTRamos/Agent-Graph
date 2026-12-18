@@ -1,12 +1,12 @@
 #!/bin/sh
-# Developer Command only. Declare desktop/node_modules and target/quality.
+# Developer sandbox only. The Workflow supplies its declared Cargo cache.
 set -eu
 umask 077
 export MALLOC_ARENA_MAX=2 NODE_OPTIONS="--max-old-space-size=4096 --v8-pool-size=2 --disable-wasm-trap-handler"
 export RAYON_NUM_THREADS=2 GOMAXPROCS=2 UV_THREADPOOL_SIZE=2
 export LD_LIBRARY_PATH=/sdk/lib
 export PKG_CONFIG_LIBDIR=/sdk/pkgconfig
-export CARGO_HOME=/tmp/cargo CARGO_TARGET_DIR=/workspace/target/quality
+export CARGO_HOME=/tmp/cargo
 export CARGO_BUILD_JOBS=8 CARGO_INCREMENTAL=0
 test "$(pwd -P)" = /workspace && test "$HOME" = /tmp && test -d /sdk || {
   echo 'SETUP Run from the Workspace root with the Developer SDK.'

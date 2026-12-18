@@ -67,7 +67,7 @@ async fn candidate(case: Case) -> Fixture {
 async fn finished(f: &Fixture) -> Value {
     let mut client = f.watch().await;
     // A cold build and the read-only fingerprint verifier can both be quiet.
-    tokio::time::timeout(Duration::from_secs(2100), async {
+    tokio::time::timeout(Duration::from_secs(2700), async {
         loop {
             let frame = client.next().await.unwrap().unwrap();
             let msg: Value = serde_json::from_str(frame.to_text().unwrap()).unwrap();
@@ -101,7 +101,8 @@ scripts/quality-offline
     build["profile"] = json!("developer");
     build["command"]["cwd"] = json!(".");
     build["command"]["disposableOutputs"] = json!(["desktop/node_modules", "target/quality"]);
-    build["command"]["timeoutSeconds"] = json!(900);
+    build["command"]["timeoutSeconds"] = json!(1200);
+    build["command"]["environment"] = json!({"CARGO_TARGET_DIR":"/workspace/target/quality"});
     let steps = if case == Case::Valid {
         let mut warm = build.clone();
         warm["id"] = json!("warm");

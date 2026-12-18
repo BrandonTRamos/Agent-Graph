@@ -249,6 +249,8 @@ test("offline quality gates the desktop bundle and both independent reviews", ()
   const quality = step("quality");
   assert.equal(quality.profile, "developer");
   assert.deepEqual(quality.command.disposableOutputs, ["desktop/node_modules", "target/quality"]);
+  assert.equal(quality.command.timeoutSeconds, 1200);
+  assert.equal(quality.command.environment.CARGO_TARGET_DIR, "/workspace/target/quality");
   assert.equal(quality.command.environment.AG_HEAD, "{{ steps.implement.outputs.head }}");
   assert.match(quality.command.argv[2], /scripts\/quality-offline/);
   assert.match(step("implement").prompt, /loop.previous.quality.outputs.stdout/);

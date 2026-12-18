@@ -86,10 +86,16 @@ export function clippy() {
   }
   // Tauri writes gen/schemas and embeds dist. Give it a private source tree
   // and empty assets. The separate desktop build still bundles the real UI.
-  const cache = resolve(process.env.CARGO_TARGET_DIR || "target/quality");
+  // Only the Workflow Command opts into a fingerprinted cache in the sandbox.
+  // Agent prechecks keep Cargo inside the same private tree as the source copy.
+  const sandbox = process.cwd() === "/workspace" && process.env.HOME === "/tmp";
+  const ephemeral = sandbox && !process.env.CARGO_TARGET_DIR;
+  const cache = resolve(process.env.CARGO_TARGET_DIR || (ephemeral ? "target" : "target/quality"));
   mkdirSync(cache, { recursive: true });
-  const target = realpathSync(cache);
-  const cwd = mkdtempSync(join(target, "sources-"));
+  const parent = realpathSync(cache);
+  if (sandbox && parent !== cache) return { status: 78, setup: "Use a real Cargo target directory." };
+  const cwd = mkdtempSync(join(parent, "sources-"));
+  const target = ephemeral ? join(cwd, "target") : parent;
   try {
     for (const file of sources([
       "Cargo.*",
