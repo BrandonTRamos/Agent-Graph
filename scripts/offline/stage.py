@@ -19,7 +19,7 @@ DRIVER = 'f789015ff4711d545758b834ddda87d05bcd857c24c5cbb15416b397dd560fc8'
 TOOLS = """
 ar as awk basename bash bwrap cat chmod cmp cp cut dash date dbus-daemon dbus-run-session
 desktop-file-validate dirname env expr false fc-list file find flock fmt gcc getopt git
-grep head hostname install ld ln ls make mcookie mkdir mktemp mv notify-send pkgconf
+grep head hostname setsid install ld ln ls make mcookie mkdir mktemp mv notify-send pkgconf
 python3 ranlib readlink realpath rm rmdir sed setsid sha256sum sleep sort stat stty
 systemd-analyze tail tar tee timeout touch tr true uname uniq wc which xauth xkbcomp
 Xvfb xvfb-run xz xdg-dbus-proxy glib-compile-schemas
@@ -67,14 +67,21 @@ def stage(root, sdk, llvm, driver):
             if len(line) > 34:
                 known['/' + line[34:]] = line[:32]
 
+    copies = {}
+
     def copy(path, target=None):
         src = path.resolve(strict=True)
         dest = root / (target or str(path).lstrip('/'))
-        if dest.exists():
+        if dest.exists() or dest.is_symlink():
             return
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        identity = (src.stat().st_dev, src.stat().st_ino)
+        if identity in copies:
+            os.link(copies[identity], dest)
+            return
+        copies[identity] = dest
         if str(src) not in known or hashlib.md5(src.read_bytes()).hexdigest() != known[str(src)]:
             sys.exit(f'Unverified package file {src}')
-        dest.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy(src, dest)
         dest.chmod(0o755 if os.access(src, os.X_OK) else 0o644)
 
@@ -87,11 +94,14 @@ def stage(root, sdk, llvm, driver):
         copy(path)
     for folder in PUBLIC:
         for path in Path('/usr', folder).rglob('*'):
+            if '.wants' in str(path) or path.name in ['libgiolibproxy.so', 'libgioremote-volume-monitor.so', 'libgvfsdbus.so']:
+                continue
             if path.is_file() and str(path.resolve()) in known:
                 copy(path)
     libs = Path('/usr/lib/x86_64-linux-gnu')
     for path in libs.iterdir():
-        if path.is_file() and ('.so' in path.name or path.suffix in ('.o', '.a')):
+        if path.is_file() and ('.so' in path.name or path.suffix == '.o' or
+                               path.name in ['libc_nonshared.a', 'libutil.a', 'libpthread.a', 'librt.a', 'libdl.a']):
             if str(path.resolve()) not in known:
                 continue
             if path.is_symlink() and path.resolve().parent == libs:

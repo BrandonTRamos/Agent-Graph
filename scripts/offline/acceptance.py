@@ -2,6 +2,7 @@
 """Public Command acceptance on a trusted checkout with disposable service state."""
 import asyncio
 import json
+import fcntl
 import os
 from pathlib import Path
 import shutil
@@ -49,13 +50,83 @@ async def finished(run_id):
     raise AssertionError('Watch closed')
 
 
+async def active(run_id):
+    async with websockets.unix_connect(str(state / 'control.sock'), max_size=8 << 20) as ws:
+        await ws.send(json.dumps(dict(op='watch', after=0)))
+        async for frame in ws:
+            for run in json.loads(frame)['runs']:
+                if run['id'] == run_id:
+                    assert not run.get('finishedAt'), run['steps'][0]['attempts'][0]
+                    path = Path(run['workspace']['path']) / 'README.md'
+                    with path.open() as marker:
+                        try:
+                            fcntl.flock(marker, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                        except BlockingIOError:
+                            return path
+    raise AssertionError('Watch closed')
+
+
+async def lifecycle():
+    global service
+    # A hostile fixture must not be able to reach its source, state, sibling
+    # SDK, or Host machine. Bind identical endpoints in two concurrent Runs.
+    (repo / 'scripts/offline/run.sh').write_text(f"""
+set -eu
+test ! -e {root}/private
+test ! -e {repo}/.git
+test ! -e {state}/developer-sdk-other
+test ! -e {state}/control.sock
+python3 -IB scripts/offline/preflight.py
+exec setsid python3 -c '
+import fcntl, socket, time
+tcp = socket.socket()
+tcp.bind(("127.0.0.1", 34567))
+tcp.listen()
+marker = open("/input/README.md")
+fcntl.flock(marker, fcntl.LOCK_EX)
+print("ready", flush=True)
+time.sleep(120)'
+""")
+    subprocess.run(['git', '-C', repo, '-c', 'user.name=Test', '-c', 'user.email=test@example.org',
+                    'commit', '-qam', 'Lifecycle fixture'], check=True)
+    head = subprocess.check_output(['git', '-C', repo, 'rev-parse', 'HEAD'], text=True).strip()
+
+    async def worker():
+        run = await start(['agent-graph-offline-tests'], dict(AG_HEAD=head))
+        return run, await active(run)
+
+    first, second = await asyncio.gather(worker(), worker())
+    draft = first[1].parent / 'draft'
+    draft.write_text('keep')
+    cancelled = await request(dict(op='cancel', id=first[0]))
+    assert cancelled['run']['status'] == 'cancelled'
+    with first[1].open() as marker:
+        fcntl.flock(marker, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    service.kill()
+    service.wait()
+    service = launch()
+    runs = (await request(dict(op='watch', after=0)))['runs']
+    assert next(r for r in runs if r['id'] == second[0])['status'] == 'failed'
+    with second[1].open() as marker:
+        fcntl.flock(marker, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    assert draft.read_text() == 'keep'
+    assert not list((state / 'sandboxes').glob('command-*'))
+    print('PASS concurrent endpoints, cancellation, restart, draft retention', flush=True)
+    (state / 'developer-sdk-project/bin/clippy-driver').unlink()
+    result = await finished(await start(['agent-graph-offline-tests'], dict(AG_HEAD=head)))
+    assert result['exitCode'] == 78 and 'SETUP' in result['stdout']
+
+
 async def prove():
     head = subprocess.check_output(['git', '-C', repo, 'rev-parse', 'HEAD'], text=True).strip()
     await request(dict(op='registerProject', path=str(repo)))
+    if os.getenv('PROBE_ONLY') == 'lifecycle':
+        return await lifecycle()
     result = await finished(await start(['agent-graph-offline-tests'], dict(AG_HEAD=head)))
     assert result['exitCode'] == 0 and 'Isolation probe complete' in result['stdout']
     result = await finished(await start(['sh', 'scripts/offline/developer.sh']))
     assert result['exitCode'] == 0 and 'Developer probe complete' in result['stdout']
+    await lifecycle()
 
 
 def launch():
