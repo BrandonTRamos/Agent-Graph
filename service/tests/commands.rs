@@ -842,3 +842,43 @@ npm test --silent"#,
     assert_eq!(a["outputs"]["stdout"], "42\n42\n", "{a}");
     assert_eq!(run["status"], "succeeded", "{a}");
 }
+
+#[tokio::test]
+async fn only_opted_in_sdk_builds_have_room_for_parallel_module_reads() {
+    use std::os::unix::fs::DirBuilderExt;
+    for (tools, large, profile, expanded) in [
+        ("sdk", "1", "developer", true),
+        ("sdk", "0", "developer", false),
+        ("gcc", "1", "developer", false),
+        ("sdk", "1", "readOnly", false),
+    ] {
+        let mut f = Fixture::new().await;
+        fs::DirBuilder::new()
+            .mode(0o700)
+            .create(f.state.path().join("agent-graph/developer-sdk"))
+            .unwrap();
+        drop(f.service);
+        f.service = launch_configured(&f.state, None, true, |cmd| {
+            cmd.env_clear()
+                .env("PATH", "/usr/bin")
+                .env("AGENT_GRAPH_DEVELOPER_TOOLS", tools)
+                .env("AGENT_GRAPH_SDK_LARGE_BUILDS", large);
+        });
+        let mut probe = step("ulimit -Sn; ulimit -Hn");
+        probe["profile"] = json!(profile);
+        f.run(json!([probe])).await;
+        let run = f.done().await;
+        let a = &run["steps"][0]["attempts"][0];
+        assert_eq!(run["status"], "succeeded", "{a}");
+        let limits = a["outputs"]["stdout"].as_str().unwrap();
+        assert_eq!(
+            limits,
+            if expanded {
+                "4096\n4096\n"
+            } else {
+                "256\n256\n"
+            },
+            "{tools} {large} {profile}"
+        );
+    }
+}

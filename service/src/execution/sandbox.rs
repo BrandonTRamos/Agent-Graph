@@ -407,13 +407,8 @@ pub(super) fn spawn_with_pack(
         cmd.arg(arg.as_str().unwrap());
     }
     let sdk = mounts.as_ref().is_some_and(|(_, _, sdk)| sdk.is_some());
-    let address_space =
-        if sdk && std::env::var("AGENT_GRAPH_SDK_LARGE_BUILDS").as_deref() == Ok("1") {
-            16 << 30
-        } else {
-            2 << 30
-        };
-    let child = launch(cmd, fds, address_space)?;
+    let large_build = sdk && std::env::var("AGENT_GRAPH_SDK_LARGE_BUILDS").as_deref() == Ok("1");
+    let child = launch(cmd, fds, large_build)?;
     drop(mounts);
     Ok(super::Guard {
         child,
@@ -422,11 +417,7 @@ pub(super) fn spawn_with_pack(
     })
 }
 
-fn launch(
-    mut cmd: Command,
-    fds: Vec<i32>,
-    address_space: libc::rlim_t,
-) -> Result<std::process::Child> {
+fn launch(mut cmd: Command, fds: Vec<i32>, large_build: bool) -> Result<std::process::Child> {
     // Only async-signal-safe system calls between fork and exec. Bubblewrap
     // consumes the explicitly passed descriptors and closes other inherited descriptors.
     unsafe {
@@ -440,8 +431,11 @@ fn launch(
                 return Err(io::Error::last_os_error());
             }
             for (resource, limit) in [
-                (libc::RLIMIT_NOFILE, 256),
-                (libc::RLIMIT_AS, address_space),
+                (libc::RLIMIT_NOFILE, if large_build { 4096 } else { 256 }),
+                (
+                    libc::RLIMIT_AS,
+                    if large_build { 16 << 30 } else { 2 << 30 },
+                ),
                 (libc::RLIMIT_FSIZE, 256 << 20),
                 (libc::RLIMIT_CORE, 0),
             ] {
@@ -549,5 +543,5 @@ pub(super) fn script(
     ]);
     let mut fds = vec![lifetime.as_raw_fd()];
     fds.extend(files.iter().map(AsRawFd::as_raw_fd));
-    Ok((launch(cmd, fds, 2 << 30)?, reaped))
+    Ok((launch(cmd, fds, false)?, reaped))
 }
