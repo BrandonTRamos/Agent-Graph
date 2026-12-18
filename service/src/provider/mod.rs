@@ -350,3 +350,6 @@ fn wait(
         std::thread::sleep(Duration::from_millis(60));
     }
 }
+
+#[cfg(test)]
+pub(crate) use print::result_frame;

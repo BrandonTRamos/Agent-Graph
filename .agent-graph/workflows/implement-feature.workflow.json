@@ -458,8 +458,8 @@
               "resolveEnvironment": true,
               "environment": {
                 "AG_TEST_CONTEXT": "service-v1",
-                "AG_TEST_GROUPS": "delivery,desktop,python,quality,api,service,decisions,sdk,canvas,installed,benchmark",
-                "AG_TEST_INVENTORY": "61cd1ee6a3b40f9256468bdaa17aba82c9c69fbf4871d92d92fe0dc9c148d694",
+                "AG_TEST_GROUPS": "delivery,desktop,python,quality,api,service,decisions,fuzz,sdk,canvas,installed,benchmark",
+                "AG_TEST_INVENTORY": "e4483c71a40118cf11743d9e27b813d273ba2c9516af63c7edd248dba5d12d90",
                 "AG_HEAD": "{{ steps.implement.outputs.head }}"
               }
             },

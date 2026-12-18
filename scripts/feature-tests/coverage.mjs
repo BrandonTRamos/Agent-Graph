@@ -240,7 +240,8 @@ export function rust(cwd, check) {
   const files = tracked().filter(
     (f) =>
       /^(service|local-api|desktop\/src-tauri)\/src\/.*\.rs$/.test(f) &&
-      f !== "service/src/workflow/decisions.rs",
+      f !== "service/src/workflow/decisions.rs" &&
+      f !== "service/src/fuzz.rs",
   );
   return productionLines(cwd, files, lcov(bins), lcov(units));
 }
