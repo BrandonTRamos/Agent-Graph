@@ -161,6 +161,11 @@ fn simulate_checks(def: &mut Value) {
     ] {
         let script = &mut body(def, id)["command"]["argv"][2];
         let source = script.as_str().unwrap();
+        let source = if id == "test" {
+            source.split_once("# Rust units").unwrap().0.to_owned() + ":\nfi\nexit \"$code\""
+        } else {
+            source.to_owned()
+        };
         assert!(source.contains(command));
         *script = json!(source.replace(
             command,
@@ -447,9 +452,9 @@ async fn delivery_stops_on_a_candidate_that_is_not_the_reported_commit() {
 #[tokio::test]
 #[ignore = "requires a staged AGENT_GRAPH_QUALITY_SDK on a Linux sandbox Host"]
 async fn offline_repair_reviews_and_publishes_only_the_checked_fix() {
-    let d = run_delivery("bad,fixed", 0, "SUCCESS", Checks::Offline).await;
+    let d = run_delivery("bad,fixed,unitfix", 0, "SUCCESS", Checks::Offline).await;
     assert_eq!(d.run["status"], "succeeded", "{}", d.run);
-    assert_eq!(d.passes().len(), 2);
+    assert_eq!(d.passes().len(), 3);
     let fixture: Value =
         serde_json::from_str(include_str!("../fixtures/delivery-quality.json")).unwrap();
     let bad = &d.attempt(0, "quality")["outputs"];
@@ -466,32 +471,57 @@ async fn offline_repair_reviews_and_publishes_only_the_checked_fix() {
     for id in ["build", "test", "review", "publish", "ci"] {
         assert!(d.attempt(0, id).is_null(), "{id}");
     }
-    let head = &d.attempt(1, "implement")["outputs"]["head"];
-    let fixed = &d.attempt(1, "quality")["outputs"];
-    assert_eq!(fixed["exitCode"], 0);
+    let failure = &d.attempt(1, "test")["outputs"];
+    assert_eq!(failure["exitCode"], 1, "{failure}");
+    let feedback = d.attempt(2, "pr")["outputs"]["feedback"].as_str().unwrap();
     assert!(
-        fixed["stdout"]
+        feedback.contains("FAIL Rust units: tests::replies_distinguish"),
+        "{feedback}"
+    );
+    assert!(feedback.contains("cargo test --offline --locked"));
+    assert!(feedback.len() <= 4096 && !feedback.contains("TAP version"));
+    assert!(
+        d.attempt(2, "implement")["prompt"]
             .as_str()
             .unwrap()
-            .contains("5/5 checks passed")
+            .contains(feedback)
     );
-    for (pass, command) in [(0, bad), (1, fixed)] {
+    for id in ["review", "publish", "ci"] {
+        assert!(d.attempt(1, id).is_null(), "{id}");
+    }
+    let head = &d.attempt(2, "implement")["outputs"]["head"];
+    for pass in 0..3 {
         let sha = d.attempt(pass, "implement")["outputs"]["head"]
             .as_str()
             .unwrap();
+        let command = &d.attempt(pass, "quality")["outputs"];
         let summary = command["stdout"].as_str().unwrap();
         assert!(summary.starts_with(&format!("Quality at {sha} (clean)\n")));
         assert!(summary.lines().count() < 20);
         assert_eq!(command["timedOut"], false);
         eprintln!("{command}");
+        if pass == 0 {
+            continue;
+        }
+        assert_eq!(command["exitCode"], 0);
+        assert!(summary.contains("5/5 checks passed"));
+        for id in ["build", "test"] {
+            let out = &d.attempt(pass, id)["outputs"];
+            assert_eq!(
+                out["exitCode"],
+                if pass == 1 && id == "test" { 1 } else { 0 }
+            );
+            assert_eq!(out["timedOut"], false);
+            eprintln!("{pass} {id} {} ms", out["durationMs"]);
+        }
     }
-    for id in ["build", "test"] {
-        let out = &d.attempt(1, id)["outputs"];
-        assert_eq!(out["exitCode"], 0);
-        assert_eq!(out["timedOut"], false);
-        eprintln!("{id} {} ms", out["durationMs"]);
-    }
-    let review = &d.attempt(1, "review")["outputs"];
+    assert!(
+        d.attempt(2, "test")["outputs"]["stdout"]
+            .as_str()
+            .unwrap()
+            .contains("PASS Rust units")
+    );
+    let review = &d.attempt(2, "review")["outputs"];
     assert_eq!(review["reviewedHead"], *head);
     let reports = review["reports"].as_array().unwrap();
     assert_eq!(reports.len(), 2);

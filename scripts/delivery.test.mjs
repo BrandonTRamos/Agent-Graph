@@ -42,7 +42,7 @@ const work = {
 const guard = (id, dir, env, replacement = ":") => {
   const script = step(id).command.argv[2];
   assert.ok(script.includes(work[id]));
-  return spawnSync("sh", ["-ec", script.replace(work[id], replacement)], {
+  return spawnSync("sh", ["-ec", script.replace(work[id], replacement).replace(/  # Rust units[^]*?  guard\nfi/, "  :\nfi")], {
     cwd: dir,
     env: { ...process.env, ...env },
   }).status;
@@ -353,4 +353,50 @@ test("Run tests keeps delivery and desktop regressions independent of the offlin
   assert.match(command.argv[2], /node --test scripts\/delivery\.test\.mjs desktop\/test\/\*\.test\.ts/);
   assert.doesNotMatch(JSON.stringify(workflow), /agent-graph-offline-tests|feature-tests\.mjs|AG_TEST_/);
   assert.deepEqual(all.filter(s => s.next?.some(r => r.to === "review")).map(s => s.id), ["test"]);
+});
+
+test("Rust units require complete nonempty service and API results before review", () => {
+  const command = step("test").command;
+  assert.deepEqual(command.disposableOutputs, ["target/quality"]);
+  assert.equal(command.environment.CARGO_TARGET_DIR, "/workspace/target/quality");
+  const script = command.argv[2];
+  assert.match(script, /cargo test --offline --locked -p agent-graph-service -p agent-graph-api --lib --bin agent-graph-service --no-fail-fast/);
+  const folder = mkdtempSync(join(tmpdir(), "units-"));
+  try {
+    git(folder, "init", "-q", "-b", "main");
+    const head = commit(folder, "base");
+    const report = (name, failed = false) =>
+      `running 1 test\ntest ${name} ... ${failed ? "FAILED" : "ok"}\n` +
+      `test result: ${failed ? "FAILED. 0 passed; 1" : "ok. 1 passed; 0"} failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s\n`;
+    const api = report("api");
+    const service = report("service");
+    const run = (stdout, exit = 0, mutate = ":") => {
+      const simulated = script.replace(work.test, ":")
+        .replace(/# Rust units[^]*?# Verify Rust results/,
+          `printf '%s' "$REPORT" > /tmp/units.out
+          ${mutate}
+          cargo_code=${exit}
+          # Verify Rust results`)
+        .replaceAll("/tmp/units.out", ".git/units.out");
+      return spawnSync("sh", ["-ec", simulated], {
+        cwd: folder, encoding: "utf8",
+        env: { ...process.env, REPORT: stdout, AG_HEAD: head },
+      });
+    };
+    assert.equal(run(api + service).status, 0);
+    const failure = run(report("api", true) + service, 101);
+    assert.equal(failure.status, 1);
+    assert.match(failure.stderr, /FAIL Rust.*api/);
+    for (const [log, exit] of [
+      ["", 0], [api, 0], [api + service, 101], [api + service, 143],
+      [report("api", true) + service, 0], ["compile failed", 101],
+      [api + service.replace("0 ignored", "1 ignored"), 0],
+      [api + service.replace("1 passed", "0 passed"), 0],
+      [api + service.replace("service ... ok", "service ... ignored"), 0],
+      [api + "running 0 tests\ntest result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s\n", 0],
+    ]) assert.equal(run(log, exit).status, 78, log);
+    assert.equal(run(api + service, 0, "echo dirty > extra").status, 2);
+  } finally {
+    rmSync(folder, { recursive: true, force: true });
+  }
 });

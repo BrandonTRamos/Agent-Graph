@@ -32,6 +32,7 @@ const scenarios = {
     "github#implement::quick_test_failure_then_review_and_ci_fixes_recheck_each_commit",
     "repair#a_test_that_changes_head_cannot_release_a_candidate_for_review_or_delivery",
     "delivery/scripts/delivery.test.mjs#Run tests keeps delivery and desktop regressions independent of the offline image",
+    "delivery/scripts/delivery.test.mjs#Rust units require complete nonempty service and API results before review",
     "repair#duplicate_exports_require_a_passing_rebuild_and_two_new_approvals",
     "sdk/service/test/github#implement::offline_repair_reviews_and_publishes_only_the_checked_fix",
     "sdk/service/test/github#implement::offline_unverifiable_candidate_stops_without_review_or_publication",

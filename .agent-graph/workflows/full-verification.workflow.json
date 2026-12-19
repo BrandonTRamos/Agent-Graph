@@ -70,7 +70,7 @@
         "environment": {
           "AG_TEST_CONTEXT": "service-v1",
           "AG_TEST_GROUPS": "delivery,desktop,python,quality,api,service,decisions,fuzz,stress,sdk,canvas,installed,visual,benchmark",
-          "AG_TEST_INVENTORY": "f9597bc914e4d0da8cf1b478c20c4239d51360b4a4264ed3f832c0ee3b0b085f",
+          "AG_TEST_INVENTORY": "fdef93db152f7e34ce2ba1fc70bb5ce029315ced17b7f7fb5f2d598bbbe2364c",
           "AG_HEAD": "{{ steps.checkout.outputs.stdout }}"
         },
         "cwd": "."

@@ -24,6 +24,7 @@
     "scripts/benchmark.test.mjs#one retained resource spike cannot be cancelled by later cleanup",
     "scripts/benchmark.test.mjs#one slow inspector response survives every faster sample",
     "scripts/delivery.test.mjs#Run tests keeps delivery and desktop regressions independent of the offline image",
+    "scripts/delivery.test.mjs#Rust units require complete nonempty service and API results before review",
     "scripts/delivery.test.mjs#a candidate that is not checked out, is dirty or is not new stops the Run",
     "scripts/delivery.test.mjs#a failed build or test takes another pass, and anything else stops the Run",
     "scripts/delivery.test.mjs#a later pass updates the same PR, even after a pass that stopped locally",
