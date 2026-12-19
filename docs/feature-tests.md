@@ -3,7 +3,7 @@
 For restricted execution and the Host acceptance exercise, see [Offline Linux test Command](offline-tests.md).
 For desktop checkpoints, keyboard and save fault injection, see [Desktop journeys](desktop-journeys.md).
 
-[Full verification](workflows.md#full-verification) freezes the group names and inventory digest on Run tests. The reserved Developer Command requires the entire reviewed minimum of 662 identities across 14 groups. Implement feature retains independent quick checks and never invokes this suite. The contract performs no publication, model calls or service administration. Discovery itself executes candidate code. Run it only on a trusted revision or inside the isolated test environment.
+[Full verification](workflows.md#full-verification) freezes the group names and inventory digest on Run tests. The reserved Developer Command requires the entire reviewed minimum of 663 identities across 14 groups. Implement feature retains independent quick checks and never invokes this suite. The contract performs no publication, model calls or service administration. Discovery itself executes candidate code. Run it only on a trusted revision or inside the isolated test environment.
 
 ## Reproduce or update
 
@@ -33,7 +33,7 @@ The baseline at `d8e8927` had 282 service integration cases. Hosted Linux select
 
 | Group | Cases | Limit (s) | Discovery and environment |
 | --- | ---: | ---: | --- |
-| delivery | 73 | 120 | Node test modules outside desktop except quality, including delivery assertions, evidence contracts and the A01–A13 mapping checks. The latter need Python, offline Cargo and Git. |
+| delivery | 74 | 120 | Node test modules outside desktop except quality, including delivery assertions, evidence contracts and the A01–A13 mapping checks. The latter need Python, offline Cargo and Git. |
 | desktop | 97 | 120 | Eight Node TypeScript files, including Vite, JSDOM and mocked IPC. Use the locked desktop install. |
 | python | 12 | 60 | Python unittest discovery under scripts and service/tests. Three simulator evidence tests and nine workspace_artifacts cleanup tests. |
 | quality | 32 | 900 | Node quality tests including imported desktop and Rust registrations. Needs the full offline quality toolchain. |
@@ -48,7 +48,7 @@ The baseline at `d8e8927` had 282 service integration cases. Hosted Linux select
 | visual | 6 | 180 | [Installed WebKitGTK comparisons](visual-tests.md), one ordered session with independently pinned PNGs, DOM checks and retained failure crops. |
 | benchmark | 1 | 300 | [Installed benchmark](desktop-benchmark.md), with exclusive measurement time and verification of raw counters, workload and budgets. |
 
-Limits are ceilings per invocation, including discovery. An outer Command may stop sooner. The SDK and installed suites require a proven isolated environment before Workflow execution. Run SDK tests serially. The two SDK delivery cases use the ordinary quality, bundle and quick regression Commands. Never supply Host accounts or fall back to Full access. The local runner supplies no containment for untrusted code. It bounds each process to 4 MiB combined output, kills the process group on timeout or interruption, and removes per-group scratch. The Host owns detached-process cleanup, network isolation, SDK integrity and disposal of candidate build outputs.
+Limits are ceilings per invocation, including discovery. An outer Command may stop sooner. The SDK and installed suites require a proven isolated environment before Workflow execution. Run SDK tests serially. The two SDK delivery cases use the ordinary quality, bundle, delivery, desktop and Rust unit checks. Never supply Host accounts or fall back to Full access. The local runner supplies no containment for untrusted code. It bounds each process to 4 MiB combined output, kills the process group on timeout or interruption, and removes per-group scratch. The Host owns detached-process cleanup, network isolation, SDK integrity and disposal of candidate build outputs.
 
 - Node 22.24.0 has no list mode. Tracked `.test` and `.spec` modules with JS or TS suffixes are imported separately with a registration-only node:test hook. This expands computed names and imported helpers. Execution uses the real Node test runner in a separate process per file and checks file and final summaries. Use named top-level tests. Unsupported DSLs, ambiguous duplicates, missing file summaries, skip, todo and cancellations stop. Python uses the same unittest loader in two processes.
 - Cargo metadata and locked, offline, all-feature test artifacts identify each binary. The runner lists tests and ignores with libtest and lists doctests via Cargo. The API library and replies share the api group. At this revision the doctests, MCP binary and both desktop binaries contain no tests. New tests there join api or service. Only exact offline names run. An unknown ignored case stops. The seven SDK cases run explicitly with `--ignored --exact`. The five quality cases cover cold/warm success, ESLint, Clippy, missing tools and cleanup. The two delivery cases cover repair and invalid evidence. Ordinary counterparts include commands#host_sdk_builds_offline_with_dependencies_without_home_or_host_cache, the quality group and github#implement route tests. These counterparts never excuse missing SDK results.

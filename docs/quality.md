@@ -204,6 +204,20 @@ The Workflow checks the private evidence before the sandbox disappears. A pass n
 
 The Run retains the short report. Its scratch path expires at Command teardown. Review changes to the checks, the report contract and the Workflow together. The checks execute candidate code and cannot independently attest to their own integrity.
 
+### Quick regression checks
+
+**Run tests** first runs the delivery and desktop regressions. After they pass, it runs both Rust unit targets. To reproduce with the locked tools and an offline Cargo installation, run
+
+```sh
+node --test scripts/delivery.test.mjs desktop/test/*.test.ts
+cargo test --offline --locked -p agent-graph-service -p agent-graph-api \
+  --lib --bin agent-graph-service --no-fail-fast -- --test-threads=1
+```
+
+In the Developer sandbox the Step uses fresh Cargo configuration from the read-only SDK and declares the same fingerprinted `target/quality` directory as Check quality. Only the Run's private Workspace can reuse the build. The command selects the service binary and shared API library explicitly. It leaves integration tests and the separate generated campaigns to Full verification. The service's ordinary parser test runs without its fuzz input mode.
+
+The frozen Command checks two nonempty libtest summaries against the individual result rows and Cargo exit. A failed assertion with complete results sends up to six failing names and a rerun command through the existing bounded repair route. Missing, skipped, filtered, incomplete or conflicting results and build or setup errors stop before review. Each later pass checks its own commit afresh.
+
 ### Reproduce without live providers or publication
 
 Use a trusted clean commit and the verified SDK above. Keep the dedicated test target directory stable throughout the run. Build once before taking measurements. The tests start the debug service with disposable configuration, use scripted providers, a local bare repository and a loopback GitHub simulator. The opt-in tests copy the SDK and fetch local HEAD into each Project. These cases use the shipped quality, build and quick test Commands without the offline test image. Exercise [Full verification](feature-tests.md#manual-workflow-exercise) separately. No installed state or real grant is required.
@@ -225,7 +239,7 @@ for i in $(seq 10); do
 done
 ```
 
-Require six quick tests, one repair test and all ten stop tests, without retries. Each stop test runs four fresh Projects. The scripted implementer runs `scripts/quality-offline` before staging each edit and verifies that no persistent Cargo cache appeared. The repair test commits both variants from `service/tests/fixtures/delivery-quality.json`. Agent Graph Linux runs that pair through its existing `node --test scripts/quality.test.mjs` step against a disposable copy of the proposed revision. Compare the rule, location, remedy, check counts and statuses. Expect different fixture commit IDs and temporary paths. Hosted checks and the simulator publish no artifacts or releases.
+Require six quick tests, one repair test and all ten stop tests, without retries. Each stop test runs four fresh Projects. The scripted implementer runs `scripts/quality-offline` before staging each desktop edit and verifies that no persistent Cargo cache appeared. After correcting the lint error, it introduces a failing API assertion. The simulator requires bounded Rust feedback, no review or publication for the failure, and two reviews on the corrected third commit. The repair test commits both variants from `service/tests/fixtures/delivery-quality.json`. Agent Graph Linux runs that pair through its existing `node --test scripts/quality.test.mjs` step against a disposable copy of the proposed revision. Compare the rule, location, remedy, check counts and statuses. Expect different fixture commit IDs and temporary paths. Hosted checks and the simulator publish no artifacts or releases.
 
 ### Workflow measurements on 2026-12-18
 

@@ -4,7 +4,7 @@ Agent Graph is a native application in development for coordinating coding agent
 
 **[Build and install on Linux](docs/linux.md)** to try the first Workflow. Start a wait, close the app, and return to inspect the completed Run. You can also pause, resume, cancel and retry.
 
-[Run Full verification](docs/workflows.md#full-verification) manually on a committed Agent Graph revision. **Implement feature** keeps the quick delivery and desktop checks.
+[Run Full verification](docs/workflows.md#full-verification) manually on a committed Agent Graph revision. **Implement feature** runs delivery, desktop and Rust unit tests before review.
 
 [Run a conditional Workflow](docs/workflows.md) from a Global or Project definition with typed inputs and inspect the selected path.
 
