@@ -241,6 +241,21 @@ done
 
 Require six quick tests, one repair test and all ten stop tests, without retries. Each stop test runs four fresh Projects. The scripted implementer runs `scripts/quality-offline` before staging each desktop edit and verifies that no persistent Cargo cache appeared. After correcting the lint error, it introduces a failing API assertion. The simulator requires bounded Rust feedback, no review or publication for the failure, and two reviews on the corrected third commit. The repair test commits both variants from `service/tests/fixtures/delivery-quality.json`. Agent Graph Linux runs that pair through its existing `node --test scripts/quality.test.mjs` step against a disposable copy of the proposed revision. Compare the rule, location, remedy, check counts and statuses. Expect different fixture commit IDs and temporary paths. Hosted checks and the simulator publish no artifacts or releases.
 
+### Quick checks with Rust units on 2026-12-18
+
+On Linux at `6b41436`, two scripted commits in a disposable Run used the real SDK Commands with no offline test image. The simulator failed the first CI check to exercise a second pass. The second commit changed a marker, leaving Rust and desktop sources unchanged. Both passes ran 112 Node tests and 23 Rust units. Elapsed time uses the recorded Attempt timestamps and includes service work such as sandbox setup and output fingerprinting. The interval from Check quality starting to Review starting excludes implementation, the reviews themselves and CI. These are observations from one Run.
+
+| Step | First Command (s) | First elapsed (s) | Second Command (s) | Second elapsed (s) |
+| --- | ---: | ---: | ---: | ---: |
+| Check quality | 61.295 | 66.087 | 14.456 | 25.592 |
+| Build app | 1.995 | 2.819 | 2.176 | 2.967 |
+| Run tests | 24.277 | 32.391 | 1.960 | 11.776 |
+| Total before Review | 87.567 | 101.297 | 18.592 | 40.335 |
+
+At `2a1d819` the same second pass took 62.343 seconds before Review, including 14.224 seconds of Run tests Command time. A diagnostic repeat without intervening quality took 2.152 seconds. Inserting just Check quality raised it to 14.483 seconds and rebuilt aws-lc-sys, aws-lc-rs, rustls, rustls-webpki, ureq and the service. Cargo tracked changes to `PKG_CONFIG_LIBDIR` in the aws-lc-sys build fingerprint. Both Steps now set it to `/sdk/pkgconfig`. Output ownership and verification are unchanged. Source or dependency changes can still require recompilation.
+
+The repair exercise at `28dad06` stopped first on ESLint. The next commit passed quality and bundle but failed an API assertion in 24.837 seconds of Run tests Command time. The next implementation received the failing test name and focused Cargo command without passing TAP logs. Only the correction reached the two reviewers and simulated publication. Its Run tests Command took 15.050 seconds. Cleanup preserved the unrelated draft.
+
 ### Workflow measurements on 2026-12-18
 
 Tested `bad3c2f` with the hash-verified SDK from the Host verification above. The bad commit `6238226` reported `desktop/src/Alias.ts:1:1 no-restricted-imports` and recommended the shared client. The next implementation prompt included the seven-line report. The bad pass had zero reviewer calls and no writes. The corrected commit `15ffc67` passed all five checks, bundled in 5.760 seconds and passed the delivery tests in 1.653 seconds. Both scripted reviewers approved that exact SHA. The simulator recorded one push, one PR and one merge, all for the correction. Workspace inspection and cleanup passed. Total elapsed time was 283.56 seconds, including setup and fingerprint checks.

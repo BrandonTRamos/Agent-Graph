@@ -156,6 +156,10 @@ PROBE_ONLY=manual python3 -IB scripts/offline/acceptance.py \
 - `manual-matrix` substitutes controlled reports only in the clone. Each group fails independently. Retry must produce a new proof on the same commit. Missing, skipped, stale, duplicate, malformed, interrupted, dirty and moved results must stop without a verified digest. A complete controlled report checks success routing. These protocol fixtures cannot qualify a revision.
 - The [fast delivery simulations](quality.md#delivery-verification) separately exercise bounded repair, review, CI, four-pass exhaustion and simulated publication without an offline test image.
 
+### Manual Workflow checks
+
+At `d309f44`, 24 controlled Attempts exercised all 14 group failures, a retry on the same revision, eight invalid results and one complete synthetic report. The retry produced distinct evidence. Watch progress matched stored output, and reconnect preserved the result. At `2a1d819`, a real additional failing assertion in disposable commit `2e48964` stopped delivery at 74/75 in 10.204 seconds of suite time and 23.181 seconds of Command time. The Attempt retained a replay selector and 13 NOT RUN records. Neither exercise establishes a real full-suite pass.
+
 ### Historical measurements before the Workflow split
 
 These observations describe the superseded automatic delivery exercise. They do not qualify Full verification.
@@ -166,7 +170,7 @@ The final inventory added a duplicate-minimum regression. In a disposable clone 
 
 A separate service exercise used the unmodified launcher, runner and inventory from `c374f8c` with one additional failing Node assertion in disposable commit `76aa08e`. It took 21.084 seconds, including 9.616 seconds for delivery. The Attempt returned 42 with 73/74, a focused replay selector and 13 NOT RUN records. No native release build started. This checks the actual failure path. Full successful runs, cold and warm budgets and repeated benchmark qualification belong to #101.
 
-The lifecycle check now uses the same reserved Command as delivery. The first exercise stalled because the fixture's private readiness text never reached Watch. Emitting the supported START record after acquiring the marker lock fixed the exercise. The rerun rejected missing results in 7.073 seconds, passed 12/12 Python checks in 15.074 seconds including setup, verified concurrent endpoints, cancellation, restart and draft retention, and rejected a missing SDK component in 7.303 seconds.
+The lifecycle check used the same reserved Command as the former delivery exercise. The first exercise stalled because the fixture's private readiness text never reached Watch. Emitting the supported START record after acquiring the marker lock fixed the exercise. The rerun rejected missing results in 7.073 seconds, passed 12/12 Python checks in 15.074 seconds including setup, verified concurrent endpoints, cancellation, restart and draft retention, and rejected a missing SDK component in 7.303 seconds.
 
 ## Local verification for #90
 
