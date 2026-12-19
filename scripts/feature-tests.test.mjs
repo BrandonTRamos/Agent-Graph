@@ -361,6 +361,13 @@ test("installed-client shards require their own completion marker", (t) => {
   const stopped = smoke(steps.slice(0, 3), "planted-private", 1);
   assert.equal(stopped.status, 78);
   assert.equal(stopped.report.groups[0].reason, "incomplete interaction=save");
+  const beforeMcp = steps.slice(0, steps.indexOf("mcp"));
+  const interrupted = smoke(beforeMcp, "Incomplete mcp_smoke.py:86", 1);
+  assert.equal(interrupted.status, 78);
+  assert.equal(interrupted.report.groups[0].reason, "incomplete interaction=mcp location=mcp_smoke.py:86");
+  const unsafe = smoke(beforeMcp, "Incomplete planted-private:12", 1);
+  assert.equal(unsafe.status, 78);
+  assert.equal(unsafe.report.groups[0].reason, "incomplete interaction=mcp");
   const fault = smoke(steps.slice(0, 2), "Journey assertion failed", 1);
   assert.equal(fault.status, 42);
   assert.equal(fault.report.groups[0].interaction, "keyboard");

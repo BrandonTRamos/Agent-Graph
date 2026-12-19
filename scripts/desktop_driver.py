@@ -138,7 +138,9 @@ class Desktop:
                     XPathResult.FIRST_ORDERED_NODE_TYPE, null).singleNodeValue;
                 if (!target?.getClientRects().length || getComputedStyle(target).visibility !== 'visible')
                     return null;
-                if (target.matches(':disabled')) return null;
+                // A pending Save or Reload makes the whole editor inert,
+                // including buttons which remain visible and enabled.
+                if (target.matches(':disabled') || target.closest('[inert]')) return null;
                 if (target.matches('.review-card, .approval button, .workflow-card button')) {
                     target.scrollIntoView({block: 'center', inline: 'nearest'});
                 } else if (!target.closest('.cv-stage')) return true;

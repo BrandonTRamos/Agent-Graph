@@ -5,6 +5,7 @@ from pathlib import Path
 import socket
 import subprocess
 import tempfile
+import traceback
 from desktop_driver import Desktop, MissingText
 
 from monitor import monitor
@@ -283,7 +284,6 @@ if __name__ == "__main__":
             except AssertionError as error:
                 # xvfb-run merges stderr into stdout. Keep the terminal marker
                 # last and never emit assertion values, DOM text or credentials.
-                import traceback
                 frames = traceback.extract_tb(error.__traceback__)
                 for frame in frames:
                     if Path(frame.filename).parent == Path(__file__).parent:
@@ -291,5 +291,15 @@ if __name__ == "__main__":
                 if isinstance(error, MissingText) and error.words in [("Saved",), ("Create Workflow",)]:
                     print("Missing " + error.words[0])
                 print("Journey assertion failed", flush=True)
+                sys.exit(1)
+            except Exception as error:
+                # Preserve the calling interaction, never WebDriver messages,
+                # page text, credentials or arbitrary paths. Missing evidence
+                # remains SETUP, distinct from the assertion marker above.
+                for frame in traceback.extract_tb(error.__traceback__):
+                    source = Path(frame.filename)
+                    if source.parent == Path(__file__).parent and source.name != "smoke.py":
+                        print(f"Incomplete {source.name}:{frame.lineno}", flush=True)
+                        break
                 sys.exit(1)
             print("Editor exercise passed" if sys.argv[1:] else "Installed desktop smoke passed")

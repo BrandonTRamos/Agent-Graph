@@ -146,10 +146,14 @@ export async function discover(group, command, head) {
             this.interaction = steps[seen.length] ?? "teardown";
             return [[id, "failed"]];
           }
-          if (seen.length !== steps.length || end !== marker)
+          if (seen.length !== steps.length || end !== marker) {
+            const location = group === "installed" &&
+              /^Incomplete ((?:mcp_smoke|github_steps|typescript_steps|command_steps|desktop_driver|workflow_editor|composition|editor_journey|monitor|replay)\.py:[1-9]\d{0,3})$/.exec(end);
             throw Object.assign(Error(), {
               incomplete: steps[seen.length] ?? "teardown",
+              location: location?.[1],
             });
+          }
           return [[id, "passed"]];
         },
       },

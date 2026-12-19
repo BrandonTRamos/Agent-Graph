@@ -136,7 +136,8 @@ async function check(name, minimum) {
     )
       result.reason = "benchmark setup=" + error.benchmarkSetup;
     if (error.incomplete)
-      result.reason = "incomplete interaction=" + error.incomplete;
+      result.reason = "incomplete interaction=" + error.incomplete +
+        (error.location ? " location=" + error.location : "");
     if (error.ignoreMismatch) {
       result.reason = error.ignored ? "unexpected ignore" : "missing ignore";
       if (error.ignored) result.ignored.push(digest(error.ignoreMismatch));

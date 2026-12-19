@@ -57,7 +57,9 @@ with open("/tmp/summary", "xb") as log, subprocess.Popen(
                 print(line.decode().strip(), flush=True)
         elif re.fullmatch(rb"Stopped (installed|canvas) incomplete interaction="
                           rb"(production|ready|keyboard|save|reopen|reconnect|gate|conflict|connect|correction|"
-                          rb"mcp|disconnected|watch|replay|layout|notifications|review|preview|edit|narrow|teardown)\n", line):
+                          rb"mcp|disconnected|watch|replay|layout|notifications|review|preview|edit|narrow|teardown)"
+                          rb"( location=(mcp_smoke|github_steps|typescript_steps|command_steps|desktop_driver|"
+                          rb"workflow_editor|composition|editor_journey|monitor|replay)\.py:[1-9][0-9]{0,3})?\n", line):
             if line.split()[1].decode() in started:
                 print(line.decode().strip(), flush=True)
         elif re.fullmatch(rb"SETUP (checkout|inventory|incomplete evidence|invalid results|Offline build failed)\n", line):

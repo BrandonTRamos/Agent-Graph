@@ -133,15 +133,15 @@ async def verdicts():
         assert ('Verified ' in result['stdout']) == (code != 78)
         assert 'planted-private' not in str(result)
     # A driver can stop after real input but before the next checkpoint.
-    # Keep only the known checkpoint, never raw browser diagnostics.
+    # Keep only the known checkpoint and a bounded location, never raw browser diagnostics.
     inventory.write_text(json.dumps(dict(installed=json.loads(original)['installed'])))
     (repo / 'scripts/smoke.sh').write_text(
-        'echo "Journey production"\necho "Journey ready"\necho "Stopped installed incomplete interaction=private"\nexit 1\n')
+        'echo "Journey production"\necho "Journey ready"\necho "Stopped installed incomplete interaction=private"\necho "Incomplete editor_journey.py:78"\nexit 1\n')
     env = dict(AG_HEAD=commit(), AG_TEST_CONTEXT='service-v1', AG_TEST_GROUPS='installed',
                AG_TEST_INVENTORY=hashlib.sha256(inventory.read_bytes()).hexdigest())
     result = await finished(await start(['agent-graph-offline-tests'], env))
     assert result['exitCode'] == 78
-    assert 'Stopped installed incomplete interaction=keyboard' in result['stdout']
+    assert 'Stopped installed incomplete interaction=keyboard location=editor_journey.py:78' in result['stdout']
     assert all(marker not in result['stdout'] for marker in ('interaction=private', 'Verified ', 'REPAIR '))
     subprocess.run(['git', '-C', repo, 'restore', '--source=' + base, 'scripts'], check=True)
     inventory.write_bytes(original)
