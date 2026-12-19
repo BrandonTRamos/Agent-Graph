@@ -97,6 +97,7 @@ def commit():
 async def verdicts():
     # Bound this exercise to two groups in a new clone. The full inventory is
     # never rewritten in the source checkout or in a delivery Workspace.
+    base = subprocess.check_output(['git', '-C', repo, 'rev-parse', 'HEAD'], text=True).strip()
     cases = repo / 'desktop/test'
     cases.rename(root / 'original-cases')
     cases.mkdir()
@@ -129,7 +130,18 @@ async def verdicts():
         assert ('REPAIR desktop' in result['stdout']) == (code == 42)
         assert ('Verified ' in result['stdout']) == (code != 78)
         assert 'planted-private' not in str(result)
-    subprocess.run(['git', '-C', repo, 'restore', '--source=HEAD~3', 'scripts'], check=True)
+    # A driver can stop after real input but before the next checkpoint.
+    # Keep only the known checkpoint, never raw browser diagnostics.
+    inventory.write_text(json.dumps(dict(installed=json.loads(original)['installed'])))
+    (repo / 'scripts/smoke.sh').write_text(
+        'echo "Journey production"\necho "Journey ready"\necho "Stopped installed incomplete interaction=private"\nexit 1\n')
+    env = dict(AG_HEAD=commit(), AG_TEST_CONTEXT='service-v1', AG_TEST_GROUPS='installed',
+               AG_TEST_INVENTORY=hashlib.sha256(inventory.read_bytes()).hexdigest())
+    result = await finished(await start(['agent-graph-offline-tests'], env))
+    assert result['exitCode'] == 78
+    assert 'Stopped installed incomplete interaction=keyboard' in result['stdout']
+    assert all(marker not in result['stdout'] for marker in ('interaction=private', 'Verified ', 'REPAIR '))
+    subprocess.run(['git', '-C', repo, 'restore', '--source=' + base, 'scripts'], check=True)
     inventory.write_bytes(original)
     cases.rename(root / 'verdict-cases')
     (root / 'original-cases').rename(cases)

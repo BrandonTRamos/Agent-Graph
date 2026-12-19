@@ -49,6 +49,11 @@ with open("/tmp/summary", "xb") as log, subprocess.Popen(
         elif re.fullmatch(rb"Stopped [a-z]+ (incomplete|inventory|skipped|unexpected ignore|missing ignore|timeout|interrupted|output limit|tool unavailable|benchmark setup=(lock|renderer|contention)|visual setup=(missing|font|blank|scale|renderer))\n", line):
             if line.split()[1].decode() in started:
                 print(line.decode().strip(), flush=True)
+        elif re.fullmatch(rb"Stopped (installed|canvas) incomplete interaction="
+                          rb"(production|ready|keyboard|save|reopen|reconnect|gate|conflict|connect|correction|"
+                          rb"mcp|disconnected|watch|replay|layout|notifications|review|preview|edit|narrow|teardown)\n", line):
+            if line.split()[1].decode() in started:
+                print(line.decode().strip(), flush=True)
         elif re.fullmatch(rb"SETUP (checkout|inventory|incomplete evidence|invalid results|Offline build failed)\n", line):
             print(line.decode().strip(), flush=True)
     code = worker.wait()
