@@ -22,6 +22,14 @@ pub(crate) fn reserved(config: &Value) -> bool {
     config["argv"][0] == COMMAND
 }
 
+pub(crate) fn check_integration(config: &Value) -> Result<()> {
+    ensure!(
+        !reserved(&config["validation"]),
+        "{COMMAND} requires a separate Developer Command Step. Choose a different parallel integration validation command."
+    );
+    Ok(())
+}
+
 fn hash(text: &str, size: usize) -> bool {
     text.len() == size
         && text

@@ -440,6 +440,7 @@ fn walk<'a>(
             mapping(&fields, &config["inputs"], &config["inputSchema"], &label)?;
         }
         if let Some(config) = step.get("parallel") {
+            crate::execution::offline::check_integration(&config["integration"])?;
             ensure!(
                 config["integration"]["validation"]
                     .get("disposableOutputs")

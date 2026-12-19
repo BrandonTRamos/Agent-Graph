@@ -605,3 +605,85 @@ async fn ignored_edit_in_integrated_writer_blocks_parallel_cleanup() {
     assert!(path(&batch["integration"]["workspace"]).is_dir());
     assert_eq!(fs::read_to_string(draft).unwrap(), "keep");
 }
+
+#[tokio::test]
+async fn writer_validation_cannot_use_the_reserved_offline_launcher() {
+    let f = Fixture::new(false).await;
+    for argv in [
+        json!(["agent-graph-offline-tests"]),
+        json!(["agent-graph-offline-tests", "probe"]),
+    ] {
+        let mut work = batch("true", "true", "true");
+        work["parallel"]["integration"]["validation"] = json!({
+            "argv":argv, "environment":{"AG_HEAD":git(&f.repo, &["rev-parse","HEAD"])}
+        });
+        let reply = request(
+            &f.state,
+            json!({"op":"saveWorkflow",
+            "source":{"file":"writers.workflow.json","project":f.repo.path()},
+            "definition":{"version":1,"name":"Writers","inputs":{"type":"object","properties":{}},
+                "steps":[work,after("true")]}}),
+        )
+        .await;
+        assert!(
+            reply["error"]
+                .as_str()
+                .is_some_and(|s| s.contains("agent-graph-offline-tests")),
+            "{reply}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn resumed_writer_validation_rejects_an_old_reserved_command_before_launch() {
+    let mut f = Fixture::new(false).await;
+    let write = "echo ok > {{ branch.id }}; git add .; git commit -m edit";
+    let mut work = batch(write, write, "false");
+    work["parallel"]["integration"]["resolver"] = json!("manual");
+    f.run(json!([work, after("true")])).await;
+    let paused = settled(&f).await;
+    assert_eq!(paused["status"], "paused");
+    let id = paused["id"].as_i64().unwrap();
+    let join = &paused["steps"][0]["parallel"]["integration"];
+    assert_eq!(join["validation"]["exitCode"], 1);
+
+    // Model a stopped older service whose frozen definition predates the
+    // reservation check. Exercise resume and observe only public Run history.
+    drop(f._service);
+    let validation = json!({"argv":["agent-graph-offline-tests","probe"],
+                            "environment":{"AG_HEAD":join["head"]}});
+    let db = rusqlite::Connection::open(f.state.path().join("agent-graph/state.sqlite")).unwrap();
+    assert_eq!(
+        db.execute(
+            "UPDATE runs SET state=json_set(state,
+        '$.snapshot.definition.steps[0].parallel.integration.validation',json(?)) WHERE id=?",
+            (validation.to_string(), id)
+        )
+        .unwrap(),
+        1
+    );
+    drop(db);
+    f._service = launch(&f.state);
+    let resumed = request(&f.state, json!({"op":"resume","id":id})).await;
+    assert!(resumed["run"].is_object(), "{resumed}");
+    let run = settled(&f).await;
+    let join = &run["steps"][0]["parallel"]["integration"];
+    assert_eq!(run["status"], "paused");
+    assert!(
+        join["error"]
+            .as_str()
+            .is_some_and(|s| s.contains("agent-graph-offline-tests")),
+        "{join}"
+    );
+    assert!(run["steps"][1]["attempts"].as_array().unwrap().is_empty());
+    let frame = live_receive(&mut f.watch().await).await;
+    assert_eq!(
+        frame["events"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|e| e["kind"] == "validationStarted")
+            .count(),
+        1
+    );
+}

@@ -3,7 +3,7 @@
 For restricted execution and the Host acceptance exercise, see [Offline Linux test Command](offline-tests.md).
 For desktop checkpoints, keyboard and save fault injection, see [Desktop journeys](desktop-journeys.md).
 
-[Full verification](workflows.md#full-verification) freezes the group names and inventory digest on Run tests. The reserved Developer Command requires the entire reviewed minimum of 665 identities across 14 groups. Implement feature retains independent quick checks and never invokes this suite. The contract performs no publication, model calls or service administration. Discovery itself executes candidate code. Run it only on a trusted revision or inside the isolated test environment.
+[Full verification](workflows.md#full-verification) freezes the group names and inventory digest on Run tests. The reserved Developer Command requires the entire reviewed minimum of 667 identities across 14 groups. Implement feature retains independent quick checks and never invokes this suite. The contract performs no publication, model calls or service administration. Discovery itself executes candidate code. Run it only on a trusted revision or inside the isolated test environment.
 
 ## Reproduce or update
 
@@ -38,7 +38,7 @@ The baseline at `d8e8927` had 282 service integration cases. Hosted Linux select
 | python | 12 | 60 | Python unittest discovery under scripts and service/tests. Three simulator evidence tests and nine workspace_artifacts cleanup tests. |
 | quality | 32 | 900 | Node quality tests including imported desktop and Rust registrations. Needs the full offline quality toolchain. |
 | api | 3 | 900 | Cargo shared client and replies. The first Rust group covers the offline build for all three Rust groups. |
-| service | 302 | 1200 | 22 binary and 280 ordinary integration cases, including redaction, permissions and Workspace isolation. Needs private IPC, loopback, scripted providers, local Git and nested Linux isolation. Includes the full GitHub simulator. |
+| service | 304 | 1200 | 22 binary and 282 ordinary integration cases, including redaction, permissions and Workspace isolation. Needs private IPC, loopback, scripted providers, local Git and nested Linux isolation. Includes the full GitHub simulator. |
 | decisions | 26 | 1200 | [Fault pairs and per-file coverage](decision-tests.md) with LLVM tools and private copies. |
 | fuzz | 99 | 1200 | Four generated and fixed campaigns tied to the candidate SHA. |
 | stress | 2 | 900 | Fixed and generated concurrent service schedules, each with three cycles. |

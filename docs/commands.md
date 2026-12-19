@@ -18,7 +18,7 @@ To pass a string reference as data, enable **Resolve string references in AG_ va
 
 With resolution enabled, the literal `AG_TEST_CONTEXT=service-v1` requests [Run and Attempt correlation](feature-tests.md#command-interface-for-suite-authors). The Attempt records the JSON string sent to the Command. With resolution disabled the value stays literal. A reference whose result happens to be `service-v1` is also plain data.
 
-The service reserves `agent-graph-offline-tests` for the [isolated Linux test Command](offline-tests.md#command-contract-for-integration). Its resources show the read-only input, Linux image and project SDK, combined receipt pin, loopback network, nested user namespaces and resource limits. A missing pin cannot start the launcher.
+The service reserves `agent-graph-offline-tests` for the [isolated Linux test Command](offline-tests.md#command-contract-for-integration). Its resources show the read-only input, Linux image and project SDK, combined receipt pin, loopback network, nested user namespaces and resource limits. A missing pin cannot start the launcher. Parallel writer validation cannot use this command or its probe, including when resuming a Run saved by an older service.
 
 ## Example Step
 

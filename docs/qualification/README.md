@@ -40,7 +40,7 @@ The service, SDK selection, read-only checkout Command, Developer Command, locke
 
 ## Review changes and evidence scope
 
-The current minimum is **665 tests in 14 groups**. The [inventory](../../scripts/test-inventory.json) adds fast Node and Python classification regressions and updates only the [Gate and Failure references](../visual-tests.md#gate-and-failure-review). The earlier measurements below apply only to their named commits. Record the final clean manual Run outside the checkout against the exact reviewed SHA. Committing the report would change that SHA.
+The current minimum is **667 tests in 14 groups**. The [inventory](../../scripts/test-inventory.json) adds fast Node, Python classification and two parallel writer validation regressions and updates only the [Gate and Failure references](../visual-tests.md#gate-and-failure-review). The earlier measurements below apply only to their named commits. Record the final clean manual Run outside the checkout against the exact reviewed SHA. Committing the report would change that SHA.
 
 At `c562faa`, full discovery matched the reviewed inventory byte for byte. Delivery passed 76/76, the desktop coverage and layout mutation checks passed, and all five quality checks passed. The real SDK repair fixture took 283.41 seconds. ESLint blocked `132291a`. The API unit failure on `c2d56af` returned for repair after 28.099 seconds in Run tests. Only `4e72ca7` passed Run tests (9.682 seconds), received both scripted reviews and reached simulated publication. The follow-up at `8a5b1f6` also rejects an engine exit without a Node verdict, setup assertions and duplicate group names. These focused checks alone cannot certify the full Workflow.
 
