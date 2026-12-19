@@ -6,7 +6,10 @@ use std::{
     time::Duration,
 };
 use tempfile::TempDir;
-use tokio::{net::UnixStream, time::timeout};
+use tokio::{
+    net::UnixStream,
+    time::{Instant, timeout_at},
+};
 use tokio_tungstenite::{WebSocketStream, client_async, tungstenite::Message};
 
 pub type Client = WebSocketStream<UnixStream>;
@@ -86,7 +89,11 @@ pub async fn connect(state: &TempDir, request: Value) -> Client {
 }
 
 pub async fn receive(client: &mut Client) -> Value {
-    let frame = timeout(Duration::from_secs(5), client.next())
+    receive_until(client, Instant::now() + Duration::from_secs(5)).await
+}
+
+pub async fn receive_until(client: &mut Client, deadline: Instant) -> Value {
+    let frame = timeout_at(deadline, client.next())
         .await
         .unwrap()
         .unwrap()

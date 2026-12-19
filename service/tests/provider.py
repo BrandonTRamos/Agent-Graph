@@ -74,6 +74,13 @@ test "$code" = %d
 test ! -e target/quality
 git add -- "$file"
 """ % (move, 1 if move=="bad" else 0)
+                    if move == "fixed":
+                        # A clean quality correction still needs a real unit test pass.
+                        edit += """node -e 'const fs=require("fs"), p="local-api/src/lib.rs"; fs.writeFileSync(p,fs.readFileSync(p,"utf8").replace(/Some[(]"access denied"[)]/, `Some("wrong answer")`))'
+git add local-api/src/lib.rs
+"""
+                elif move == "unitfix":
+                    edit = "git restore --source=HEAD^ --staged --worktree local-api/src/lib.rs; "
                 elif move in ("interrupt", "dirty", "move"):
                     # Exercise real verification while ESLint reads the committed config.
                     fault={

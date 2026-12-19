@@ -42,7 +42,10 @@ impl Fixture {
         }
     }
     async fn run(&self, steps: Value) -> Value {
-        let source = json!({"file":"test.workflow.json","project":self.repo.path()});
+        self.run_in(&self.repo, steps).await
+    }
+    async fn run_in(&self, repo: &TempDir, steps: Value) -> Value {
+        let source = json!({"file":"test.workflow.json","project":repo.path()});
         let def = json!({"version":1,"name":"Build","inputs":{"type":"object","properties":{}},"steps":steps});
         let reply = request(
             &self.state,
@@ -148,6 +151,14 @@ async fn exit_failure_and_timeout_are_distinct_and_only_explicit_failures_route_
     assert!(a["error"].as_str().unwrap().contains("timed out"));
 }
 
+const SOCKET_PROBE: &str = r#"
+ #include <sys/socket.h>
+ #include <errno.h>
+ int main(){int families[]={AF_INET,AF_INET6,AF_UNIX};
+ for(int i=0;i<3;i++) if(socket(families[i],SOCK_STREAM,0)!=-1||errno!=EPERM)return 1;
+ return 0;}
+ "#;
+
 #[tokio::test]
 async fn developer_compiles_tests_and_commits_privately_with_no_network_or_delivery_secrets() {
     let f = Fixture::new().await;
@@ -164,17 +175,7 @@ async fn developer_compiles_tests_and_commits_privately_with_no_network_or_deliv
  "#,
     );
     command["profile"] = json!("developer");
-    fs::write(
-        f.repo.path().join("src/sockets.c"),
-        r#"
- #include <sys/socket.h>
- #include <errno.h>
- int main(){int families[]={AF_INET,AF_INET6,AF_UNIX};
- for(int i=0;i<3;i++) if(socket(families[i],SOCK_STREAM,0)!=-1||errno!=EPERM)return 1;
- return 0;}
- "#,
-    )
-    .unwrap();
+    fs::write(f.repo.path().join("src/sockets.c"), SOCKET_PROBE).unwrap();
     git(f.repo.path(), &["add", "."]);
     git(f.repo.path(), &["commit", "-m", "probe"]);
     f.run(json!([command])).await;
@@ -502,6 +503,37 @@ async fn writer_supplied_git_metadata_cannot_redirect_later_inspection_to_the_ho
 async fn run_loop(f: &Fixture, steps: Value) -> Value {
     f.run(json!([{"id":"repeat","loop":{"maxIterations":2,"steps":steps}}]))
         .await
+}
+
+#[tokio::test]
+async fn test_command_can_bind_results_to_the_frozen_run_and_each_iteration() {
+    let f = Fixture::new().await;
+    let mut check = step(r#"echo "$AG_TEST_CONTEXT""#);
+    check["command"]["environment"]["AG_TEST_CONTEXT"] = json!("service-v1");
+    let mut literal = check.clone();
+    literal["id"] = json!("literal");
+    literal["next"] = json!([{"to":"check"}]);
+    check["command"]["resolveEnvironment"] = json!(true);
+    check["next"] = json!([{"to":"repeat","when":{"ref":"loop.index","equals":1}}]);
+    run_loop(&f, json!([literal, check])).await;
+    let run = f.done().await;
+    assert_eq!(run["status"], "succeeded", "{run}");
+    for i in 1..=2 {
+        let steps = &run["steps"][0]["iterations"][i - 1]["steps"];
+        assert_eq!(steps[0]["attempts"][0]["outputs"]["stdout"], "service-v1\n");
+        let attempt = &steps[1]["attempts"][0];
+        assert_eq!(
+            attempt["resources"]["environment"]["AG_TEST_CONTEXT"],
+            attempt["outputs"]["stdout"].as_str().unwrap().trim()
+        );
+        let context: Value =
+            serde_json::from_str(attempt["outputs"]["stdout"].as_str().unwrap()).unwrap();
+        assert_eq!(
+            context,
+            json!({"workflow":run["snapshot"]["revision"], "run":run["id"],
+                   "iteration":i, "attempt":1, "step":"check"})
+        );
+    }
 }
 
 #[tokio::test]
@@ -948,16 +980,21 @@ async fn sandbox_verifies_large_npm_trees_and_sweeps_only_after_merge() {
     assert!(info["blocked"].as_str().unwrap().contains("unmerged"));
     git(f.repo.path(), &["fetch", ws.to_str().unwrap(), "HEAD"]);
     git(f.repo.path(), &["merge", "--ff-only", "FETCH_HEAD"]);
+    // The read-only SDK verifier has a 45 s budget and produces no
+    // intermediate frames. Bound all three verifications together, including
+    // the automatic sweep. An arbitrary Watch update cannot renew the budget.
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(90);
     let notes = ws.join("desktop/node_modules/fixture/notes");
     fs::write(&notes, "keep").unwrap();
-    let blocked = request(&f.state, json!({"op":"cleanWorkspace","id":run["id"]})).await;
+    let mut clean = connect(&f.state, json!({"op":"cleanWorkspace","id":run["id"]})).await;
+    let blocked = receive_until(&mut clean, deadline).await;
     assert!(
         blocked["error"].as_str().unwrap().contains("Ignored"),
         "{blocked}"
     );
     assert_eq!(fs::read_to_string(&notes).unwrap(), "keep");
     fs::remove_file(notes).unwrap();
-    let info = request(&f.state, inspect).await;
+    let info = receive_until(&mut connect(&f.state, inspect).await, deadline).await;
     assert!(
         info["blocked"].is_null() && info["dirty"] == false,
         "{info}"
@@ -967,7 +1004,7 @@ async fn sandbox_verifies_large_npm_trees_and_sweeps_only_after_merge() {
     let _restart = launch_configured(&f.state, None, true, configure);
     let mut watch = connect(&f.state, json!({"op":"watch","after":0})).await;
     loop {
-        let frame = receive(&mut watch).await;
+        let frame = receive_until(&mut watch, deadline).await;
         if frame["runs"][0]["workspace"]["cleaned"] == true {
             break;
         }
@@ -1413,5 +1450,117 @@ async fn declaring_build_after_an_intervening_writer_requires_full_replacement()
 #[path = "commands/quality_sdk.rs"]
 mod quality_sdk;
 
+#[path = "commands/boundaries.rs"]
+mod boundaries;
 #[path = "commands/project_sdk.rs"]
 mod project_sdk;
+
+#[tokio::test]
+async fn full_verification_needs_human_approval_and_fails_without_the_image() {
+    let f = Fixture::new().await;
+    let dir = f.repo.path().join(".agent-graph/workflows");
+    fs::create_dir_all(&dir).unwrap();
+    for name in [
+        "implement-feature.workflow.json",
+        "full-verification.workflow.json",
+    ] {
+        fs::copy(
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../.agent-graph/workflows")
+                .join(name),
+            dir.join(name),
+        )
+        .unwrap();
+    }
+    git(&f.repo, &["add", "."]);
+    git(&f.repo, &["commit", "-m", "Workflow definitions"]);
+    let head = git(&f.repo, &["rev-parse", "HEAD"]);
+    let draft = f.repo.path().join("src/test.c");
+    fs::write(&draft, "uncommitted").unwrap();
+    let definition: Value =
+        serde_json::from_slice(&fs::read(dir.join("full-verification.workflow.json")).unwrap())
+            .unwrap();
+    for (path, value) in [
+        ("/profile", json!("fullAccess")),
+        ("/profile", json!("readOnly")),
+        (
+            "/command/argv",
+            json!(["agent-graph-offline-tests", "extra"]),
+        ),
+        ("/command/cwd", json!("src")),
+        ("/command/resolveEnvironment", json!(false)),
+        ("/command/environment/AG_TEST_CONTEXT", json!("forged")),
+        (
+            "/command/environment/AG_TEST_INVENTORY",
+            json!("A".repeat(64)),
+        ),
+        ("/command/environment/AG_TEST_GROUPS", json!("api,api")),
+        ("/command/environment", json!({})),
+        ("/command/disposableOutputs", json!(["target/quality"])),
+    ] {
+        let mut invalid = definition.clone();
+        if path == "/command/disposableOutputs" {
+            invalid["steps"][1]["command"]["disposableOutputs"] = value;
+        } else {
+            *invalid["steps"][1].pointer_mut(path).unwrap() = value;
+        }
+        let reply = request(
+            &f.state,
+            json!({"op":"saveWorkflow",
+            "source":{"file":"invalid.workflow.json","project":f.repo.path()},
+            "definition":invalid}),
+        )
+        .await;
+        assert!(reply["error"].is_string(), "{path}: {reply}");
+    }
+    let library = request(&f.state, json!({"op":"listWorkflows"})).await;
+    let files = library["workflows"].as_array().unwrap();
+    assert_eq!(files.len(), 2);
+    let manual = files
+        .iter()
+        .find(|w| w["name"] == "Full verification")
+        .unwrap();
+    assert_eq!(manual["inputCount"], 0);
+    assert_eq!(manual["scope"], "project");
+    let start = request(
+        &f.state,
+        json!({"op":"startWorkflow","source":manual["source"],"inputs":{}}),
+    )
+    .await;
+    assert_eq!(
+        start["run"]["authorization"]["pending"]["kind"], "start",
+        "{start}"
+    );
+    approve(&f.state, &start["run"]).await;
+    let mut watch = f.watch().await;
+    loop {
+        let frame = receive(&mut watch).await;
+        let run = &frame["runs"][0];
+        if run["status"] == "running" {
+            continue;
+        }
+        assert_eq!(
+            run["steps"][0]["attempts"][0]["outputs"]["stdout"], head,
+            "{run}"
+        );
+        assert_eq!(run["authorization"]["pending"]["kind"], "gate", "{run}");
+        assert_eq!(run["steps"][1]["attempts"], json!([]));
+        approve(&f.state, run).await;
+        break;
+    }
+    let failed = f.done().await;
+    assert_eq!(failed["status"], "failed", "{failed}");
+    assert!(
+        failed["steps"][1]["attempts"][0]["error"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("offline test image and SDK"),
+        "{failed}"
+    );
+    let resources = &failed["steps"][1]["attempts"][0]["resources"];
+    assert_eq!(resources["workspace"], "readOnly");
+    assert_eq!(resources["network"], "loopback");
+    assert_eq!(resources["limits"]["tasks"], 2048);
+    assert_eq!(git(&f.repo, &["rev-parse", "HEAD"]), head);
+    assert_eq!(fs::read_to_string(draft).unwrap(), "uncommitted");
+}

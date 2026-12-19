@@ -204,9 +204,25 @@ The Workflow checks the private evidence before the sandbox disappears. A pass n
 
 The Run retains the short report. Its scratch path expires at Command teardown. Review changes to the checks, the report contract and the Workflow together. The checks execute candidate code and cannot independently attest to their own integrity.
 
+### Quick regression checks
+
+**Run tests** first runs the delivery and desktop regressions. After they pass, it runs both Rust unit targets. To reproduce with the locked tools and an offline Cargo installation, run
+
+```sh
+node --test scripts/delivery.test.mjs desktop/test/*.test.ts
+cargo test --offline --locked -p agent-graph-service -p agent-graph-api \
+  --lib --bin agent-graph-service --no-fail-fast -- --test-threads=1
+```
+
+In the Developer sandbox the Step uses fresh Cargo configuration from the read-only SDK and declares the same fingerprinted `target/quality` directory as Check quality. Only the Run's private Workspace can reuse the build. The command selects the service binary and shared API library explicitly. It leaves integration tests and the separate generated campaigns to Full verification. The service's ordinary parser test runs without its fuzz input mode.
+
+The frozen Command uses Node’s test runner events. Every selected file must report real tests. Unique result rows, per-file totals and the final summary must agree. Empty files, skipped tests, todo cases, cancellations and missing summaries stop execution. A confirmed failure sends at most six file and test names and the rerun command. Passing test logs stay out of repair feedback.
+
+The Rust check compares two nonempty libtest summaries against the individual result rows and Cargo exit. It reads the announced number of rows before any captured failure output and resumes at the failure index. A failed assertion with complete results sends up to six failing names and a rerun command through the existing bounded repair route. Missing, skipped, filtered, incomplete or conflicting results and build or setup errors stop before review. Each later pass checks its own commit afresh.
+
 ### Reproduce without live providers or publication
 
-Use a trusted clean commit and the verified SDK above. Keep the dedicated test target directory stable throughout the run. Build once before taking measurements. The tests start the debug service with disposable configuration, use scripted providers, a local bare repository and a loopback GitHub simulator. The opt-in tests copy the SDK and fetch local HEAD into each Project. No installed state or real grant is required.
+Use a trusted clean commit and the verified SDK above. Keep the dedicated test target directory stable throughout the run. Build once before taking measurements. The tests start the debug service with disposable configuration, use scripted providers, a local bare repository and a loopback GitHub simulator. The opt-in tests copy the SDK and fetch local HEAD into each Project. These cases use the shipped quality, build and quick test Commands without the offline test image. Exercise [Full verification](feature-tests.md#manual-workflow-exercise) separately. No installed state or real grant is required.
 
 ```sh
 set -eu
@@ -225,7 +241,22 @@ for i in $(seq 10); do
 done
 ```
 
-Require five quick tests, one repair test and all ten stop tests, without retries. Each stop test runs four fresh Projects. The scripted implementer runs `scripts/quality-offline` before staging each edit and verifies that no persistent Cargo cache appeared. The repair test commits both variants from `service/tests/fixtures/delivery-quality.json`. Agent Graph Linux runs that pair through its existing `node --test scripts/quality.test.mjs` step against a disposable copy of the proposed revision. Compare the rule, location, remedy, check counts and statuses. Expect different fixture commit IDs and temporary paths. Hosted checks and the simulator publish no artifacts or releases.
+Require six quick tests, one repair test and all ten stop tests, without retries. Each stop test runs four fresh Projects. The scripted implementer runs `scripts/quality-offline` before staging each desktop edit and verifies that no persistent Cargo cache appeared. After correcting the lint error, it introduces a failing API assertion. The simulator requires bounded Rust feedback, no review or publication for the failure, and two reviews on the corrected third commit. The repair test commits both variants from `service/tests/fixtures/delivery-quality.json`. Agent Graph Linux runs that pair through its existing `node --test scripts/quality.test.mjs` step against a disposable copy of the proposed revision. Compare the rule, location, remedy, check counts and statuses. Expect different fixture commit IDs and temporary paths. Hosted checks and the simulator publish no artifacts or releases.
+
+### Quick checks with Rust units on 2026-12-18
+
+On Linux at `6b41436`, two scripted commits in a disposable Run used the real SDK Commands with no offline test image. The simulator failed the first CI check to exercise a second pass. The second commit changed a marker, leaving Rust and desktop sources unchanged. Both passes ran 112 Node tests and 23 Rust units. Elapsed time uses the recorded Attempt timestamps and includes service work such as sandbox setup and output fingerprinting. The interval from Check quality starting to Review starting excludes implementation, the reviews themselves and CI. These are observations from one Run.
+
+| Step | First Command (s) | First elapsed (s) | Second Command (s) | Second elapsed (s) |
+| --- | ---: | ---: | ---: | ---: |
+| Check quality | 61.295 | 66.087 | 14.456 | 25.592 |
+| Build app | 1.995 | 2.819 | 2.176 | 2.967 |
+| Run tests | 24.277 | 32.391 | 1.960 | 11.776 |
+| Total before Review | 87.567 | 101.297 | 18.592 | 40.335 |
+
+At `2a1d819` the same second pass took 62.343 seconds before Review, including 14.224 seconds of Run tests Command time. A diagnostic repeat without intervening quality took 2.152 seconds. Inserting just Check quality raised it to 14.483 seconds and rebuilt aws-lc-sys, aws-lc-rs, rustls, rustls-webpki, ureq and the service. Cargo tracked changes to `PKG_CONFIG_LIBDIR` in the aws-lc-sys build fingerprint. Both Steps now set it to `/sdk/pkgconfig`. Output ownership and verification are unchanged. Source or dependency changes can still require recompilation.
+
+The repair exercise at `28dad06` stopped first on ESLint. The next commit passed quality and bundle but failed an API assertion in 24.837 seconds of Run tests Command time. The next implementation received the failing test name and focused Cargo command without passing TAP logs. Only the correction reached the two reviewers and simulated publication. Its Run tests Command took 15.050 seconds. Cleanup preserved the unrelated draft.
 
 ### Workflow measurements on 2026-12-18
 

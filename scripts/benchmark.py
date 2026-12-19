@@ -4,13 +4,13 @@ import json
 import os
 from pathlib import Path
 import socket
-import statistics
 import subprocess
+import threading
 import time
 
 from websockets import unix_serve
 
-from desktop_driver import Desktop, eventually
+from desktop_driver import Desktop, children, eventually
 from monitor import event, run, step
 
 
@@ -20,37 +20,48 @@ def resources(pid):
     memory = {line.split(":")[0]: int(line.split()[1]) * 1024
               for line in (proc / "smaps_rollup").read_text().splitlines()
               if line.startswith(("Rss:", "Pss:"))}
-    return dict(name=(proc / "comm").read_text().strip(),
+    return dict(pid=pid, start=int(fields[19]), threads=int(fields[17]),
+                fds=len(os.listdir(proc / "fd")), name=(proc / "comm").read_text().strip(),
                 ticks=int(fields[11]) + int(fields[12]), **memory)
 
 
-def children(pid):
-    for file in Path(f"/proc/{pid}/task").glob("*/children"):
-        for child in file.read_text().split():
-            yield int(child)
-            yield from children(child)
+def client(driver):
+    return [resources(pid) for pid in sorted(children(driver.pid))]
 
 
 def idle(driver, service):
     time.sleep(5)
-    pids = list(children(driver.pid)) + [service.pid]
     samples = []
+    start = time.monotonic()
     for i in range(7):
         if i:
             time.sleep(5)
-        assert set(children(driver.pid)) == set(pids[:-1])
-        samples.append((time.monotonic(), [resources(p) for p in pids]))
-    elapsed = samples[-1][0] - samples[0][0]
-    rows = []
-    for index, last in enumerate(samples[-1][1]):
-        ticks = last["ticks"] - samples[0][1][index]["ticks"]
-        rows.append(dict(name=last["name"], cpu=100*ticks/os.sysconf("SC_CLK_TCK")/elapsed,
-                         **{k: sum(s[index][k] for _, s in samples)/len(samples)/1e6
-                            for k in ["Pss", "Rss"]}))
-    print("idle", elapsed, rows, flush=True)
-    for name in ("agent-graph", "WebKitNetwork", "WebKitWeb"):
-        assert any(row["name"].startswith(name) for row in rows[:-1]), name
-    return {k: sum(row[k] for row in rows[:-1]) for k in ["Pss", "Rss", "cpu"]}
+        samples.append(dict(at=time.monotonic()-start if i else 0,
+                            client=client(driver), service=resources(service.pid)))
+    return samples
+
+
+def counters():
+    # Host-wide, including other PID namespaces. CPU excludes idle and iowait.
+    cpu = Path("/proc/stat").read_text().splitlines()[0].split()
+    ticks = sum(int(cpu[i]) for i in (1, 2, 3, 6, 7, 8))
+    def stalls(kind):
+        line = Path("/proc/pressure", kind).read_text().splitlines()[0]
+        return int(line.split("total=")[1])
+    return time.monotonic(), ticks, stalls("cpu"), stalls("memory")
+
+
+def interval(before):
+    now = counters()
+    elapsed, busy, cpu, memory = [v-u for u, v in zip(before, now)]
+    return now, dict(seconds=elapsed, cores=busy/os.sysconf("SC_CLK_TCK")/elapsed,
+                     cpu=cpu/1e6/elapsed, memory=memory/1e6/elapsed)
+
+
+def observe(stop, samples, start):
+    while not stop.wait(1):
+        start, sample = interval(start)
+        samples.append(sample)
 
 
 # Count actual viewport changes at rendering opportunities. Exercise the
@@ -65,17 +76,22 @@ const rect = stage.getBoundingClientRect();
 const options = { view: window, bubbles: true, cancelable: true,
     pointerId: 1, pointerType: 'mouse', isPrimary: true,
     clientX: rect.x + 12, clientY: rect.y + rect.height/2 };
-let previous = world.style.transform, frames = 0, changes = 0;
+function position() {
+    const matrix = new DOMMatrix(world.style.transform);
+    return mode === 'pan' ? matrix.e : matrix.a;
+}
+let previous = position(), frames = 0, changes = 0;
 let start = performance.now();
 if (mode === 'pan')
     stage.dispatchEvent(new PointerEvent('pointerdown', {...options, button:0, buttons:1}));
 function update() {
     const elapsed = performance.now() - start;
-    if (world.style.transform !== previous) changes++;
-    previous = world.style.transform;
+    const current = position();
+    if (current !== previous) changes++;
+    previous = current;
     if (elapsed >= 5000) {
         if (mode === 'pan') stage.dispatchEvent(new PointerEvent('pointerup', options));
-        done({mode, elapsed, frames, changes, fps: changes * 1000/elapsed});
+        done({mode, elapsed, frames, changes});
         return;
     }
     frames++;
@@ -95,11 +111,11 @@ update();
 REDRAWS = """
 const done = arguments[0];
 const before = globalThis.agentGraphRenders.cards;
-setTimeout(() => done(globalThis.agentGraphRenders.cards - before), 3000);
+setTimeout(() => done({cards: globalThis.agentGraphRenders.cards - before}), 3000);
 """
 
 LATENCY = """
-const done = arguments[0], samples = [];
+const n = arguments[0], done = arguments[1], samples = [];
 function select() {
     let down = samples.length%2 === 0;
     let start = performance.now();
@@ -111,7 +127,7 @@ function select() {
             return requestAnimationFrame(check);
         requestAnimationFrame(() => {
             samples.push(performance.now()-start);
-            if (samples.length === 30) done(samples);
+            if (samples.length === n) done({ms:samples});
             else setTimeout(select, 100);
         });
     }
@@ -121,64 +137,132 @@ select();
 """
 
 
-async def stress(app, path):
+GRAPH = """
+const cards=[...document.querySelectorAll('.cv-world [data-card]:not([data-role=start])')];
+return {
+    display:[screen.width,screen.height,screen.colorDepth,innerWidth,innerHeight,devicePixelRatio],
+    cards:cards.filter((c,i) => c.offsetWidth && c.querySelector('.cv-body') &&
+        c.dataset.card === (i<20 ? 'Agent ' : 'Step ')+i).length,
+    active:cards.filter(c => c.dataset.state==='running').length,
+    routes:document.querySelectorAll('.cv-world [data-edge] .cv-route[d]').length
+};
+"""
+
+# Inspect all 20 histories in the installed UI at a fixed producer frontier.
+# Counts alone cannot detect a lost message replaced by a duplicate.
+HISTORY = """
+const batches=arguments[0], done=arguments[1];
+let i=0;
+function select() {
+    const name='Agent '+i;
+    document.querySelector('[data-card="'+name+'"] .cv-body').click();
+    function inspect() {
+        if(document.querySelector('aside h1')?.innerText!==name)
+            return requestAnimationFrame(inspect);
+        const rows=[...document.querySelectorAll('[aria-label=Timeline] article')];
+        if (rows.length!==batches || rows.some((r,b)=>
+            Number(r.dataset.seq)!==b*20+i+1 || !r.innerText.endsWith('Update '+i+'/'+b)))
+            return done(false);
+        if (++i===20) done(true);
+        else select();
+    }
+    requestAnimationFrame(inspect);
+}
+select();
+"""
+
+
+async def stress(app, driver, path, record):
     steps = [step(f"Agent {i}", "running") if i < 20 else
              dict(id=f"Step {i}", attempts=[], host="linux-01") for i in range(500)]
     graph = run(184, "Bench", "Stream load", "running", steps)
+    connections = asyncio.Queue()
     batches = []
 
     async def watch(ws):
         request = json.loads(await ws.recv())
         if request == {"op": "projects"}:
             await ws.send(json.dumps({"projects": []}))
-            await ws.wait_closed()
-            return
-        assert request == {"op": "watch", "after": 0}
+        else:
+            await connections.put((ws, request))
+        await ws.wait_closed()
+
+    async def script(body, *args):
+        return await asyncio.to_thread(app.call, app.session + "/execute/async",
+                                       {"script": body, "args": args})
+
+    async def send():
+        batch = len(batches)
+        events = [event(batch*20+i+1, f"Agent {i}", f"Update {i}/{batch}", kind="agentMessage")
+                  for i in range(20)]
+        await ws.send(json.dumps(dict(cursor=events[-1]["seq"], runs=[graph], events=events)))
+        batches.append((time.monotonic(), len({e["stepId"] for e in events})))
+
+    async def produce():
+        deadline = time.monotonic()
         while True:
-            batch = len(batches)
-            events = [event(batch*20+i+1, f"Agent {i}", f"Update {i}/{batch}", kind="agentMessage")
-                      for i in range(20)]
-            await ws.send(json.dumps(dict(cursor=events[-1]["seq"], runs=[graph], events=events)))
-            batches.append(time.monotonic())
-            try:
-                await asyncio.wait_for(ws.wait_closed(), .2)
-                break
-            except asyncio.TimeoutError:
-                pass
+            await send()
+            deadline += 0.2
+            await asyncio.sleep(max(0, deadline-time.monotonic()))
 
-    async with unix_serve(watch, path=path):
-        await asyncio.to_thread(app.launch)
-        await asyncio.to_thread(app.expect, "Stream load")
-        await asyncio.to_thread(app.click, "Stream load")
-        await asyncio.to_thread(app.expect, "500 complete", "Update 0/", "Agent 0")
-        await asyncio.to_thread(eventually, lambda: app.evaluate(
-            "return !!document.querySelector('[data-card] .cv-body') && !!document.querySelector('.cv-route')"))
-        print("viewport", app.evaluate("return [innerWidth,innerHeight,devicePixelRatio]"), flush=True)
-        results = []
-        for script, args in [(MOTION, ["pan"]), (MOTION, ["zoom"]), (LATENCY, [])]:
-            before = len(batches)
-            result = await asyncio.to_thread(app.call, app.session + "/execute/async",
-                                             {"script": script, "args": args})
-            end = len(batches)
-            print("load", end-before, "batches", result, flush=True)
-            assert end-before >= 10
-            await asyncio.to_thread(app.expect, f"Update 0/{end-1}")
-            results.append(result)
+    async def measure(body, *args):
+        start = time.monotonic()
         before = len(batches)
-        redraws = await asyncio.to_thread(app.call, app.session + "/execute/async",
-                                          {"script": REDRAWS, "args": []})
-        streamed = len(batches) - before
-        print("redraws", dict(cards=redraws, batches=streamed), flush=True)
-        assert streamed >= 5 and redraws == 0, "Unchanged cards were redrawn"
-        await asyncio.to_thread(app.click, "Replay")
-        assert app.evaluate("""
-            return Number(document.querySelector('[aria-label="Replay to event"]').max)+1
-        """) >= end*20, "Replay missed activity from the concurrent streams"
+        result = await script(body, *args)
+        sent = batches[before:]
+        result.update(duration=time.monotonic()-start, batches=len(sent),
+                      streams=min(streams for _, streams in sent))
+        await asyncio.to_thread(app.expect, f"Update 0/{len(batches)-1}")
+        return result
+
+    # Match the service's text-only Watch. The websockets default keepalive
+    # would inject a binary Ping into the stream twenty seconds into the test.
+    async with unix_serve(watch, path=path, ping_interval=None, close_timeout=0.2):
+        await asyncio.to_thread(app.launch)
+        ws, request = await asyncio.wait_for(connections.get(), 10)
+        assert request == {"op": "watch", "after": 0}
+        record["cycles"] = []
+        for index in range(5):
+            producer = asyncio.create_task(produce())
+            try:
+                await asyncio.to_thread(app.expect, "Stream load")
+                await asyncio.to_thread(app.click, "Stream load")
+                await asyncio.to_thread(app.expect, "500 complete", "Update 0/", "Agent 0")
+                await asyncio.to_thread(eventually, lambda: app.evaluate(
+                    "return !!document.querySelector('[data-card] .cv-body')"))
+                cycle = await asyncio.to_thread(app.evaluate, GRAPH)
+                if index == 0:
+                    record["pan"] = await measure(MOTION, "pan")
+                    record["zoom"] = await measure(MOTION, "zoom")
+                    record["latency"] = await measure(LATENCY, 30)
+                    record["redraw"] = await measure(REDRAWS)
+                cycle["input"] = await measure(LATENCY, 8)
+            finally:
+                producer.cancel()
+                try:
+                    await producer
+                except asyncio.CancelledError:
+                    pass
+            await asyncio.to_thread(app.expect, f"Update 0/{len(batches)-1}")
+            cycle["delivered"] = len(batches)*20
+            cycle["complete"] = await script(HISTORY, len(batches))
+            await asyncio.to_thread(app.click, "Replay")
+            cycle["replay"] = app.evaluate("""
+                return Number(document.querySelector('[aria-label="Replay to event"]').max)+1
+            """)
+            await asyncio.to_thread(app.click, "Close tab 184")
+            await asyncio.to_thread(app.expect, "Connected", "Active runs")
+            assert not app.evaluate("return !!document.querySelector('.cv-world,[aria-label=\"Run tab 184\"]')")
+            closed = time.monotonic()
+            await asyncio.sleep(2)
+            cycle["settleSeconds"] = time.monotonic() - closed
+            cycle["settled"] = client(driver)
+            record["cycles"].append(cycle)
+            assert connections.empty() and not ws.closed
         await asyncio.to_thread(app.close)
-        return results
 
 
-def benchmark(home):
+def installed(home, record):
     env = dict(os.environ, HOME=str(home), XDG_STATE_HOME=str(home / ".local/state"),
                XDG_DATA_HOME=str(home / ".local/share"), XDG_CONFIG_HOME=str(home / ".config"),
                XDG_CACHE_HOME=str(home / ".cache"), TAURI_WEBVIEW_AUTOMATION="true")
@@ -193,7 +277,12 @@ def benchmark(home):
     driver = subprocess.Popen(["WebKitWebDriver", f"--port={port}"], env=env)
     try:
         assert service.stdout.readline().startswith(b"Ready")
-        app = Desktop(port, binaries / "agent-graph")
+        binary = binaries / "agent-graph"
+        record["build"] = subprocess.check_output([binary, "--benchmark-build"], env=env,
+                                                   text=True, timeout=5).strip()
+        if record["build"] != "release-3 x11-no-dri3":
+            unavailable("renderer")
+        app = Desktop(port, binary, driver.pid)
         eventually(app.ready)
         launches = []
         for i in range(5):
@@ -207,24 +296,52 @@ def benchmark(home):
             launches.append(time.monotonic()-start)
             if i < 4:
                 app.close()
-        print("launch seconds", launches, flush=True)
+        record["launches"] = launches
         app.click("Dashboard")
-        usage = idle(driver, service)
-        print("client", usage, flush=True)
+        record["idle"] = idle(driver, service)
         app.close()
         service.terminate()
         service.wait(timeout=5)
         path = home / ".local/state/agent-graph/control.sock"
         path.unlink(missing_ok=True)
-        pan, zoom, latency = asyncio.run(stress(app, path))
-        print("Input milliseconds", dict(median=statistics.median(latency),
-                                          p95=sorted(latency)[28], maximum=max(latency)))
-        targets = {"launch": max(launches) < 2, "PSS": usage["Pss"] < 200,
-                   "CPU": usage["cpu"] < 1, "pan": pan["fps"] >= 60,
-                   "zoom": zoom["fps"] >= 60, "input": max(latency) < 100}
-        if not all(targets.values()):
-            raise SystemExit("Missed targets: " + ", ".join(k for k, ok in targets.items() if not ok))
+        asyncio.run(stress(app, driver, path, record))
+        assert not list(children(driver.pid))
     finally:
         for process in (driver, service):
             process.terminate()
             process.wait(timeout=5)
+
+
+def unavailable(reason):
+    print("Benchmark unavailable", reason, flush=True)
+    raise SystemExit(78)
+
+
+def benchmark(home):
+    if any(k.startswith(("WEBKIT_", "LIBGL_", "GALLIUM_", "MESA_", "__EGL_"))
+           for k in os.environ):
+        unavailable("renderer")
+    before = counters()
+    time.sleep(2)
+    start, baseline = interval(before)
+    if baseline["cores"] > 1 or baseline["cpu"] > .05 or baseline["memory"] > .001:
+        unavailable("contention")
+    record = dict(hz=os.sysconf("SC_CLK_TCK"), baseline=baseline, conditions=[])
+    stop = threading.Event()
+    observer = threading.Thread(target=observe, args=(stop, record["conditions"], start))
+    observer.start()
+    try:
+        installed(home, record)
+    finally:
+        stop.set()
+        observer.join()
+    record["seconds"] = time.monotonic()-start[0]
+    encoded = json.dumps(record, separators=(",", ":"), allow_nan=False)
+    print("Benchmark", encoded, flush=True)
+    result = subprocess.run(["node", "scripts/feature-tests/benchmark.mjs"],
+                            input=encoded, text=True, timeout=5)
+    if result.returncode == 1:
+        print("Installed benchmark failed", flush=True)
+        raise SystemExit(1)
+    if result.returncode:
+        raise SystemExit(78)

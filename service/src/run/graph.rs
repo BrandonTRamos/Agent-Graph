@@ -61,6 +61,64 @@ impl Run {
         at: i64,
         events: &mut Vec<Value>,
     ) {
+        let root = scope.is_none();
+        self.advance_steps(db, scope, at, events);
+        // Only the root knows both the frozen revision and complete Loop path.
+        // Persist exactly what dispatch will send, before saving the Attempt.
+        if root
+            && self.status == Status::Running
+            && let Some((_, def, _)) = self.pending_work()
+        {
+            let command = &def["command"];
+            let correlate = command["resolveEnvironment"] == true
+                && command["environment"]["AG_TEST_CONTEXT"] == "service-v1";
+            if crate::execution::offline::reserved(command) {
+                self.bind_offline_resources();
+            }
+            if correlate {
+                self.bind_test_context();
+            }
+        }
+    }
+
+    fn bind_offline_resources(&mut self) {
+        let mut policy = crate::execution::offline::resources(
+            self.workspace.as_ref().map(|ws| ws.source.as_path()),
+        );
+        let attempt = self.active_attempt_mut().unwrap();
+        if let Some(env) = attempt
+            .resources
+            .as_ref()
+            .and_then(|r| r.get("environment"))
+        {
+            policy["environment"] = env.clone();
+        }
+        attempt.resources = Some(policy);
+    }
+
+    fn bind_test_context(&mut self) {
+        let event = self.work_event("commandOutput", 0);
+        let active = event["callPath"]
+            .as_array()
+            .and_then(|p| p.last())
+            .unwrap_or(&event);
+        let context = json!({
+            "workflow":self.snapshot.as_ref().unwrap().revision,
+            "run":self.id, "iteration":active["iteration"].as_u64().unwrap_or(1),
+            "step":active["stepId"], "attempt":active["attempt"]
+        });
+        if let Some(resources) = self.active_attempt_mut().and_then(|a| a.resources.as_mut()) {
+            resources["environment"]["AG_TEST_CONTEXT"] = json!(context.to_string());
+        }
+    }
+
+    fn advance_steps(
+        &mut self,
+        db: &rusqlite::Connection,
+        scope: Option<Value>,
+        at: i64,
+        events: &mut Vec<Value>,
+    ) {
         if self
             .retry_at
             .is_some_and(|t| t > at || self.status == Status::Paused)

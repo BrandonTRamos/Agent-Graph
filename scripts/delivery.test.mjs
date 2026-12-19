@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -37,12 +37,12 @@ const commit = (dir, name) => {
 const work = {
   quality: "scripts/quality-offline",
   build: "npm --prefix desktop run bundle",
-  test: "node --test scripts/delivery.test.mjs desktop/test/*.test.ts",
+  test: step("test").command.argv[2].match(/# Node tests[^]*?\nNODE\n/)[0],
 };
 const guard = (id, dir, env, replacement = ":") => {
   const script = step(id).command.argv[2];
   assert.ok(script.includes(work[id]));
-  return spawnSync("sh", ["-ec", script.replace(work[id], replacement)], {
+  return spawnSync("sh", ["-ec", script.replace(work[id], id === "test" ? replacement + " || code=$?\n" : replacement).replace(/  # Rust units[^]*?  guard\nfi/, "  :\nfi")], {
     cwd: dir,
     env: { ...process.env, ...env },
   }).status;
@@ -344,4 +344,120 @@ test("repairs receive only the failed Command and a bounded diagnostic excerpt",
   assert.match(step("implement").prompt, /steps.pr.outputs.feedback/);
   assert.doesNotMatch(step("implement").prompt, /loop.previous.(quality|build|test).outputs/);
   assert.match(step("test").command.argv[2], /desktop\/test\/\*\.test\.ts/);
+});
+
+test("Run tests keeps delivery and desktop regressions independent of the offline image", () => {
+  const { command, profile } = step("test");
+  assert.equal(profile, "developer");
+  assert.deepEqual(command.argv.slice(0, 2), ["sh", "-ec"]);
+  assert.match(command.argv[2], /node --test scripts\/delivery\.test\.mjs desktop\/test\/\*\.test\.ts/);
+  assert.doesNotMatch(JSON.stringify(workflow), /agent-graph-offline-tests|feature-tests\.mjs|AG_TEST_/);
+  assert.deepEqual(all.filter(s => s.next?.some(r => r.to === "review")).map(s => s.id), ["test"]);
+});
+
+test("Rust units require complete nonempty service and API results before review", (t) => {
+  const command = step("test").command;
+  assert.deepEqual(command.disposableOutputs, ["target/quality"]);
+  assert.equal(command.environment.CARGO_TARGET_DIR, "/workspace/target/quality");
+  const script = command.argv[2];
+  // Switching native dependency discovery between Clippy and tests
+  // invalidates Cargo's aws-lc-sys build and all its dependents.
+  const pkgConfig = "export PKG_CONFIG_LIBDIR=/sdk/pkgconfig";
+  assert.ok(readFileSync("scripts/quality-offline", "utf8").includes(pkgConfig));
+  assert.ok(script.split("cargo test --offline")[0].includes(pkgConfig));
+  assert.match(script, /cargo test --offline --locked -p agent-graph-service -p agent-graph-api --lib --bin agent-graph-service --no-fail-fast/);
+  const folder = mkdtempSync(join(tmpdir(), "units-"));
+  try {
+    git(folder, "init", "-q", "-b", "main");
+    const head = commit(folder, "base");
+    const report = (name, failed = false) =>
+      `running 1 test\ntest ${name} ... ${failed ? "FAILED" : "ok"}\n` +
+      `test result: ${failed ? "FAILED. 0 passed; 1" : "ok. 1 passed; 0"} failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s\n`;
+    const api = report("api");
+    const service = report("service");
+    const run = (stdout, exit = 0, mutate = ":") => {
+      const simulated = script.replace(work.test, ":\n")
+        .replace(/# Rust units[^]*?# Verify Rust results/,
+          `printf '%s' "$REPORT" > /tmp/units.out
+          ${mutate}
+          cargo_code=${exit}
+          # Verify Rust results`)
+        .replaceAll("/tmp/units.out", ".git/units.out");
+      return spawnSync("sh", ["-ec", simulated], {
+        cwd: folder, encoding: "utf8",
+        env: { ...process.env, REPORT: stdout, AG_HEAD: head },
+      });
+    };
+    assert.equal(run(api + service).status, 0);
+    const assertion = "tests::replies_distinguish_empty_results_service_errors_and_invalid_json";
+    const captured = "failures:\n\n---- " + assertion + " stdout ----\n" +
+      "running 99 tests\ntest fake ... ok\n" + api + "\nfailures:\n    " + assertion + "\n\n";
+    const failure = run(report(assertion, true).replace("test result:", captured + "test result:") + service, 101);
+    assert.equal(failure.status, 1);
+    assert.ok(failure.stderr.includes("FAIL Rust units: " + assertion));
+    const { feedback } = pr({
+      qualityCode: 0, qualityOut: "5/5 checks passed",
+      buildCode: 0, buildOut: "bundle succeeded",
+      testCode: failure.status, testOut: "TAP version 13\nok 1 - passed", testErr: "warning before failure\n" + failure.stderr,
+    });
+    assert.equal(feedback, "test failed (exit 1)\n" + failure.stderr);
+    assert.ok(Buffer.byteLength(feedback) <= 4096);
+    t.diagnostic(`Rust repair feedback ${Buffer.byteLength(feedback)} bytes`);
+    for (const [log, exit] of [
+      ["", 0], [api, 0], [api + service, 101], [api + service, 143],
+      [report("api", true) + service, 0], ["compile failed", 101],
+      [api + service.replace("test service", "test extra ... ok\ntest service"), 0],
+      [api + service.replace("0 ignored", "1 ignored"), 0],
+      [api + service.replace("1 passed", "0 passed"), 0],
+      [api + service.replace("service ... ok", "service ... ignored"), 0],
+      [api + "running 0 tests\ntest result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s\n", 0],
+    ]) assert.equal(run(log, exit).status, 78, log);
+    assert.equal(run(api + service, 0, "echo dirty > extra").status, 2);
+  } finally {
+    rmSync(folder, { recursive: true, force: true });
+  }
+});
+
+test("each fast Node file must finish real tests before Rust runs", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "quick-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  git(dir, "init", "-q", "-b", "main");
+  mkdirSync(join(dir, "desktop/test"), { recursive: true });
+  mkdirSync(join(dir, "scripts"));
+  const pass = 'test("pass", () => console.log("passing-log"));';
+  const write = (name, body) =>
+    writeFileSync(join(dir, name), 'import test from "node:test";' + body);
+  write("scripts/delivery.test.mjs", pass);
+  const script = step("test").command.argv[2].split("# Rust units")[0] +
+    'echo reached-rust\nfi\nexit "$code"';
+  for (const [body, status] of [
+    ["", 78], ['test.skip("skip",()=>{})', 78], ['test.todo("later")', 78],
+    ['process.exit(0)', 78], ['process.kill(process.pid,"SIGTERM")', 78],
+    [pass + pass, 78],
+    ['test("bad",()=>{throw Error("failure")})', 1], [pass, 0],
+  ]) {
+    write("desktop/test/quick.test.ts", body);
+    git(dir, "add", ".");
+    git(dir, "commit", "-qm", "fixture");
+    const env = { ...process.env, AG_HEAD: git(dir, "rev-parse", "HEAD") };
+    delete env.NODE_TEST_CONTEXT;
+    if (body === pass) {
+      // An engine that dies before emitting a verdict cannot request repair.
+      const node = join(dir, ".git/node");
+      writeFileSync(node, "#!/bin/sh\nexit 1\n");
+      chmodSync(node, 0o700);
+      const broken = spawnSync("sh", ["-ec", script], {
+        cwd: dir, env: { ...env, PATH: join(dir, ".git") + ":" + env.PATH },
+      });
+      assert.equal(broken.status, 78);
+    }
+    const result = spawnSync("sh", ["-ec", script], { cwd: dir, env, encoding: "utf8" });
+    assert.equal(result.status, status, body + result.stderr);
+    assert.equal(result.stdout.includes("reached-rust"), status === 0);
+    if (status === 1) {
+      const { feedback } = pr({ testCode: 1, testOut: result.stdout, testErr: result.stderr });
+      assert.match(feedback, /bad/);
+      assert.doesNotMatch(feedback, /passing-log/);
+    }
+  }
 });

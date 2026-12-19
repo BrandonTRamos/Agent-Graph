@@ -1,0 +1,54 @@
+full 598460c3e1acf7142eadb7e64bc80987d66f9f01 Run 1 Attempt 1 succeeded 0 1580038 ms
+START delivery
+Finished delivery 74/74 10129ms
+START desktop
+START python
+Finished desktop 97/97 3860ms
+Finished python 12/12 8117ms
+START quality
+Finished quality 32/32 187033ms
+START api
+Finished api 3/3 70261ms
+START service
+Finished service 302/302 149015ms
+START decisions
+Finished decisions 26/26 209782ms
+START fuzz
+Finished fuzz 99/99 21251ms
+START stress
+Finished stress 2/2 22453ms
+START sdk
+Finished sdk 7/7 526233ms
+START release
+Finished release 1/1 219322ms
+START canvas
+Finished canvas 1/1 15207ms
+START installed
+Finished installed 1/1 49028ms
+START visual
+Finished visual 6/6 4612ms
+START benchmark
+Finished benchmark 1/1 76565ms
+{"attempt":1,"iteration":1,"run":1,"step":"test","workflow":"bfd431af2ac6946b1daebe65f593df1de1ce6716af03be6ef4236769e666b420","head":"598460c3e1acf7142eadb7e64bc80987d66f9f01"}
+PASS delivery 74/74 10129ms
+PASS desktop 97/97 3860ms
+PASS python 12/12 8117ms
+PASS quality 32/32 187033ms
+PASS api 3/3 70261ms
+PASS service 302/302 149015ms
+PASS decisions 26/26 209782ms
+PASS fuzz 99/99 21251ms
+Fuzz v1 graph seed=598460c3e1acf7142eadb7e64bc80987d66f9f01 cases=23/23
+Fuzz v1 input seed=598460c3e1acf7142eadb7e64bc80987d66f9f01 cases=30/30
+Fuzz v1 replay seed=598460c3e1acf7142eadb7e64bc80987d66f9f01 cases=20/20
+Fuzz v1 provider seed=598460c3e1acf7142eadb7e64bc80987d66f9f01 cases=26/26
+PASS stress 2/2 22453ms
+Stress seed=fixed peak=28971008/15/2/7827/212992/38197 writers,queue,approve,edit,parallel,cancel-left,late-ack,drain,restart,verify,restart,reconnect 536ms overlap=5 events=45 settled=24838144/10/1/7827/151552/12759 writers,queue,approve,edit,parallel,cancel-left,late-ack,drain,restart,verify,restart,reconnect 819ms overlap=5 events=45 settled=25935872/10/1/7827/184320/25478 writers,queue,approve,edit,parallel,cancel-left,late-ack,drain,restart,verify,restart,reconnect 1034ms overlap=5 events=45 settled=26177536/10/1/7827/212992/38197 node scripts/feature-tests.mjs --local stress fixed
+Stress seed=598460c3e1acf7142eadb7e64bc80987d66f9f01 peak=29437952/15/2/7827/217088/38197 writers,approve,queue,parallel,edit,cancel-left,late-ack,drain,restart,verify,restart,reconnect 540ms overlap=5 events=45 settled=24879104/10/1/7827/151552/12759 writers,edit,parallel,approve,queue,cancel-left,late-ack,drain,restart,verify,restart,reconnect 790ms overlap=5 events=45 settled=25645056/10/1/7827/188416/25478 writers,parallel,edit,queue,approve,cancel-right,late-ack,drain,restart,verify,restart,reconnect 1006ms overlap=5 events=45 settled=26345472/10/1/7827/217088/38197 node scripts/feature-tests.mjs --local stress generated
+PASS sdk 7/7 526233ms
+PASS canvas 1/1 15207ms
+PASS installed 1/1 49028ms
+PASS visual 6/6 4612ms
+PASS benchmark 1/1 76565ms
+Desktop startupMs=824.9,830.9,824.9,815.0,811.8 pssMB=192.68 rssMB=319.24 cpuPercent=0.133 pan=1025/1028@204.92 zoom=794/814@158.80 inputMsMedianP95Max=14.00,25.00,28.00 steps=500 streams=20 events=2240 eventsPerSec=99.8,99.9,96.0,99.9 seconds=74.11 miss=none
+Verified 6e0057e48def6a3674983d00dba1767ad2dee606e48a766d6df99c2c0b157e1e

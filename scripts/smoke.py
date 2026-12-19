@@ -5,7 +5,8 @@ from pathlib import Path
 import socket
 import subprocess
 import tempfile
-from desktop_driver import Desktop
+import traceback
+from desktop_driver import Desktop, MissingText
 
 from monitor import monitor
 from mcp_smoke import check_mcp
@@ -126,13 +127,14 @@ def check_project_picker(app, home):
     app.expect("Global · repeat.workflow.json")
 
 
-def smoke(home):
+def smoke(home, isolation=False, editor=False, visual=None):
     env = dict(os.environ, HOME=str(home), XDG_STATE_HOME=str(home / ".local/state"),
                XDG_DATA_HOME=str(home / ".local/share"), XDG_CONFIG_HOME=str(home / ".config"),
                XDG_CACHE_HOME=str(home / ".cache"), TAURI_WEBVIEW_AUTOMATION="true")
     subprocess.run(["scripts/install.sh", "--stage"], env=env, check=True)
     from desktop_driver import stage_test_desktop
     stage_test_desktop(home, env)
+    print("Journey production", flush=True)
     subprocess.run(["systemd-analyze", "--user", "verify",
                     home / ".config/systemd/user/agent-graph.service"], env=env, check=True)
     subprocess.run(["desktop-file-validate", home / ".local/share/applications/agent-graph.desktop"],
@@ -153,11 +155,33 @@ def smoke(home):
         assert service.stdout.readline().startswith(b"Ready")
         driver = subprocess.Popen(["WebKitWebDriver", f"--port={port}"], env=env)
         try:
-            app = Desktop(port, binaries / "agent-graph")
+            app = Desktop(port, binaries / "agent-graph", driver.pid)
             app.launch()
             app.expect("Connected", "Dashboard")
+            if visual:
+                visual.editor(app, home)
+                app.close()
+                service.terminate()
+                service.wait(timeout=5)
+                socket_path = home / ".local/state/agent-graph/control.sock"
+                socket_path.unlink(missing_ok=True)
+                asyncio.run(visual.watch(app, socket_path))
+                return
+            if isolation:
+                from benchmark import resources
+                assert resources(service.pid)["Pss"] > 0
+                start_wait(app, 3)
+                app.expect("Run #1", "Running", "Coordinator", "Host", "Attempt 1")
+                app.close()
+                return
+            from editor_journey import exercise_save
+            app.check_errors()
+            print("Journey ready", flush=True)
             check_headers(app)
             check_empty_library(app, home)
+            exercise_save(app, home)
+            if editor:
+                return
             start_wait(app, 3)
             app.expect("Run #1", "Running", "Coordinator", "Host", "Attempt 1")
             app.close()
@@ -187,6 +211,7 @@ def smoke(home):
             app.expect("Cancelled", "No remaining effects")
             app.click("Retry")
             app.expect("Running", "Attempt 1", "Attempt 2", "Run retried")
+            print("Journey reconnect", flush=True)
             app.click("Projects")
             app.click("Dashboard")
             exercise_workflow_form(app, home)
@@ -220,8 +245,11 @@ def smoke(home):
                 daemon.terminate()
                 daemon.wait(timeout=5)
         finally:
-            driver.terminate()
-            driver.wait(timeout=5)
+            try:
+                app.close()
+            finally:
+                driver.terminate()
+                driver.wait(timeout=5)
     finally:
         service.terminate()
         service.wait(timeout=5)
@@ -230,11 +258,48 @@ def smoke(home):
 if __name__ == "__main__":
     import sys
 
+    if not __debug__:
+        sys.exit("The installed checks require Python assertions.")
     with tempfile.TemporaryDirectory() as directory:
         if sys.argv[1:] == ["--benchmark"]:
             from benchmark import benchmark
             benchmark(Path(directory))
+            print("Installed benchmark passed")
+        elif sys.argv[1:] == ["--visual"] or (len(sys.argv) >= 3 and sys.argv[1] == "--visual-proposals"):
+            from visual.capture import Gallery, Setup
+            try:
+                gallery = Gallery(Path(sys.argv[2]) if len(sys.argv) >= 3 else None, sys.argv[3:])
+                smoke(Path(directory), visual=gallery)
+                gallery.finish()
+            except Setup as error:
+                print("Visual setup=" + str(error))
+                sys.exit(78)
+        elif sys.argv[1:] == ["--isolation"]:
+            smoke(Path(directory), isolation=True)
+            print("Isolation probe complete")
         else:
-            assert not sys.argv[1:], "Usage: scripts/smoke.sh [--benchmark]"
-            smoke(Path(directory))
-            print("Installed desktop smoke passed")
+            assert sys.argv[1:] in ([], ["--editor"]), "Usage: scripts/smoke.sh [--benchmark|--isolation|--editor]"
+            try:
+                smoke(Path(directory), editor=bool(sys.argv[1:]))
+            except AssertionError as error:
+                # xvfb-run merges stderr into stdout. Keep the terminal marker
+                # last and never emit assertion values, DOM text or credentials.
+                frames = traceback.extract_tb(error.__traceback__)
+                for frame in frames:
+                    if Path(frame.filename).parent == Path(__file__).parent:
+                        print(f"Check {Path(frame.filename).name}:{frame.lineno}")
+                if isinstance(error, MissingText) and error.words in [("Saved",), ("Create Workflow",)]:
+                    print("Missing " + error.words[0])
+                print("Journey assertion failed", flush=True)
+                sys.exit(1)
+            except Exception as error:
+                # Preserve the calling interaction, never WebDriver messages,
+                # page text, credentials or arbitrary paths. Missing evidence
+                # remains SETUP, distinct from the assertion marker above.
+                for frame in traceback.extract_tb(error.__traceback__):
+                    source = Path(frame.filename)
+                    if source.parent == Path(__file__).parent and source.name != "smoke.py":
+                        print(f"Incomplete {source.name}:{frame.lineno}", flush=True)
+                        break
+                sys.exit(1)
+            print("Editor exercise passed" if sys.argv[1:] else "Installed desktop smoke passed")

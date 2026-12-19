@@ -141,6 +141,9 @@ impl Service {
         invocation: &Run,
         config: &Value,
     ) -> Result<()> {
+        // A frozen batch can predate Workflow validation. Reject before
+        // dispatching writers, resuming integration or acknowledging a merge.
+        execution::offline::check_integration(&config["integration"])?;
         let parent = run
             .workspace
             .as_ref()

@@ -1,4 +1,6 @@
 use super::profile::ExecutionProfile;
+#[path = "offline.rs"]
+pub(crate) mod offline;
 use crate::workspace::Workspace;
 use anyhow::{Context, Result, ensure};
 use serde_json::Value;
@@ -12,16 +14,22 @@ use std::{
 };
 
 // Classic BPF for seccomp_data. Reject alternate ABIs before matching syscall
-// numbers. No sockets (including Unix), async syscall submission or host tracing.
+// numbers. Ordinary restricted payloads cannot create socket endpoints.
 fn filter(children: bool, threads: bool) -> Result<File> {
-    syscall_filter(children, threads, false, false)
+    syscall_filter(children, threads, Boundary::Restricted)
 }
 pub(crate) fn controller_filter() -> Result<File> {
-    syscall_filter(false, true, true, false)
+    syscall_filter(false, true, Boundary::Controller)
 }
-// Only the trusted controller may open sockets. Both V8 and Codex need
-// threads, and neither is permitted to fork subprocesses.
-fn syscall_filter(children: bool, threads: bool, controller: bool, sdk: bool) -> Result<File> {
+#[derive(PartialEq)]
+enum Boundary {
+    Restricted,
+    DeveloperSdk,
+    Controller,
+    TestLinux,
+}
+
+fn syscall_filter(children: bool, threads: bool, boundary: Boundary) -> Result<File> {
     ensure!(
         cfg!(target_arch = "x86_64"),
         "Unsupported sandbox architecture"
@@ -38,7 +46,7 @@ fn syscall_filter(children: bool, threads: bool, controller: bool, sdk: bool) ->
     emit(0x20, 0, 0, 0)?; // load nr
     emit(0x35, 0, 1, 0x40000000)?; // x32
     emit(6, 0, 0, libc::SECCOMP_RET_KILL_PROCESS)?;
-    if sdk {
+    if boundary == Boundary::DeveloperSdk {
         // Cargo and Node spawn children with anonymous Unix packet and stream
         // pairs respectively. socket(), bind() and connect() stay denied.
         emit(0x15, 0, 7, libc::SYS_socketpair as u32)?;
@@ -49,6 +57,25 @@ fn syscall_filter(children: bool, threads: bool, controller: bool, sdk: bool) ->
         emit(0x15, 1, 0, libc::SOCK_STREAM as u32)?;
         emit(0x15, 0, 1, libc::SOCK_SEQPACKET as u32)?;
         emit(6, 0, 0, libc::SECCOMP_RET_ALLOW)?;
+        emit(0x20, 0, 0, 0)?;
+    }
+    if boundary == Boundary::TestLinux {
+        // The private Linux environment has only lo. Reject other socket
+        // families (especially VSOCK) even inside further user namespaces.
+        emit(0x15, 0, 6, libc::SYS_socket as u32)?;
+        emit(0x20, 0, 0, 16)?;
+        for (i, family) in [
+            libc::AF_UNIX,
+            libc::AF_INET,
+            libc::AF_INET6,
+            libc::AF_NETLINK,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            emit(0x15, 4 - i as u8, 0, family as u32)?;
+        }
+        emit(6, 0, 0, libc::SECCOMP_RET_ERRNO | libc::EPERM as u32)?;
         emit(0x20, 0, 0, 0)?;
     }
     for nr in [
@@ -71,7 +98,12 @@ fn syscall_filter(children: bool, threads: bool, controller: bool, sdk: bool) ->
         libc::SYS_mount,
         libc::SYS_open_by_handle_at,
     ] {
-        if controller
+        if boundary == Boundary::TestLinux
+            && matches!(nr, libc::SYS_unshare | libc::SYS_mount | libc::SYS_setns)
+        {
+            continue;
+        }
+        if matches!(boundary, Boundary::Controller | Boundary::TestLinux)
             && matches!(
                 nr,
                 libc::SYS_socket | libc::SYS_socketpair | libc::SYS_connect | libc::SYS_bind
@@ -147,6 +179,9 @@ fn tools(cmd: &mut Command, names: &[&str]) -> Result<()> {
 }
 
 pub(super) fn spawn(ws: &Workspace, profile: &Value, config: &Value) -> Result<super::Guard> {
+    if offline::reserved(config) {
+        return offline::spawn(ws, profile, config);
+    }
     spawn_with_pack(ws, profile, config, None)
 }
 
@@ -289,8 +324,11 @@ fn spawn_command(
         let filter = syscall_filter(
             policy["subprocesses"] == true,
             false,
-            false,
-            developer && selected.contains(&"sdk"),
+            if developer && selected.contains(&"sdk") {
+                Boundary::DeveloperSdk
+            } else {
+                Boundary::Restricted
+            },
         )?;
         fds.extend([workspace.as_raw_fd(), filter.as_raw_fd()]);
         cmd.args([
@@ -328,18 +366,10 @@ fn spawn_command(
         // A dedicated Host export only. Never execute SDK binaries (even
         // through the loader) outside the sandbox or mount the parent state.
         let sdk = if verifier_sdk == Some(true) || developer && selected.contains(&"sdk") {
-            use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
             selected.retain(|name| *name != "sdk");
-            let dir = File::options()
-                .read(true)
-                .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW)
-                .open(sdk_directory(&ws.source)?)
-                .context("Cannot open Host Developer SDK. Check the project mapping and export.")?;
-            let meta = dir.metadata()?;
-            ensure!(
-                meta.uid() == unsafe { libc::geteuid() } && meta.mode() & 0o077 == 0,
-                "Expected private Host Developer SDK"
-            );
+            let dir = private_directory(&sdk_directory(&ws.source)?).context(
+                "Cannot open private Host Developer SDK. Check the project mapping and export.",
+            )?;
             fds.push(dir.as_raw_fd());
             cmd.args([
                 "--ro-bind-fd",
@@ -469,8 +499,12 @@ fn spawn_command(
         cmd.arg(arg.as_str().unwrap());
     }
     let sdk = mounts.as_ref().is_some_and(|(_, _, sdk)| sdk.is_some());
-    let large_build = sdk && std::env::var("AGENT_GRAPH_SDK_LARGE_BUILDS").as_deref() == Ok("1");
-    let child = launch(cmd, fds, large_build)?;
+    let limits = if sdk && large_builds_enabled() {
+        LaunchLimits::LargeBuild
+    } else {
+        LaunchLimits::Standard
+    };
+    let child = launch(cmd, fds, limits)?;
     drop(mounts);
     Ok(super::Guard {
         child,
@@ -479,11 +513,33 @@ fn spawn_command(
     })
 }
 
-fn launch(mut cmd: Command, fds: Vec<i32>, large_build: bool) -> Result<std::process::Child> {
+fn large_builds_enabled() -> bool {
+    std::env::var("AGENT_GRAPH_SDK_LARGE_BUILDS").as_deref() == Ok("1")
+}
+
+#[derive(PartialEq)]
+enum LaunchLimits {
+    Standard,
+    LargeBuild,
+    TestScope,
+}
+
+fn launch(mut cmd: Command, fds: Vec<i32>, limits: LaunchLimits) -> Result<std::process::Child> {
+    let large_build = limits != LaunchLimits::Standard;
+    let test_scope = limits == LaunchLimits::TestScope;
+    let coordinator = std::process::id() as libc::pid_t;
     // Only async-signal-safe system calls between fork and exec. Bubblewrap
     // consumes the explicitly passed descriptors and closes other inherited descriptors.
     unsafe {
         cmd.pre_exec(move || {
+            // Cover scope creation and receipt verification before bwrap
+            // installs its own parent-death handler and namespace record.
+            if test_scope
+                && (libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL, 0, 0, 0) < 0
+                    || libc::getppid() != coordinator)
+            {
+                return Err(io::Error::from_raw_os_error(libc::ESRCH));
+            }
             for &fd in &fds {
                 if libc::fcntl(fd, libc::F_SETFD, 0) < 0 {
                     return Err(io::Error::last_os_error());
@@ -498,9 +554,16 @@ fn launch(mut cmd: Command, fds: Vec<i32>, large_build: bool) -> Result<std::pro
                     libc::RLIMIT_AS,
                     if large_build { 16 << 30 } else { 2 << 30 },
                 ),
-                (libc::RLIMIT_FSIZE, 256 << 20),
+                (
+                    libc::RLIMIT_FSIZE,
+                    if test_scope { 1 << 30 } else { 256 << 20 },
+                ),
                 (libc::RLIMIT_CORE, 0),
             ] {
+                // WebKit reserves a large sparse address space. The test scope limits resident memory.
+                if test_scope && resource == libc::RLIMIT_AS {
+                    continue;
+                }
                 if libc::setrlimit(
                     resource,
                     &libc::rlimit {
@@ -605,5 +668,19 @@ pub(super) fn script(
     ]);
     let mut fds = vec![lifetime.as_raw_fd()];
     fds.extend(files.iter().map(AsRawFd::as_raw_fd));
-    Ok((launch(cmd, fds, false)?, reaped))
+    Ok((launch(cmd, fds, LaunchLimits::Standard)?, reaped))
+}
+
+fn private_directory(path: &Path) -> Result<File> {
+    use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+    let dir = File::options()
+        .read(true)
+        .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW)
+        .open(path)?;
+    let meta = dir.metadata()?;
+    ensure!(
+        meta.uid() == unsafe { libc::geteuid() } && meta.mode() & 0o077 == 0,
+        "Expected private directory"
+    );
+    Ok(dir)
 }

@@ -9,7 +9,7 @@ mod sandbox;
 pub(crate) mod teardown;
 use crate::workspace::Workspace;
 use anyhow::{Result, ensure};
-pub(crate) use sandbox::controller_filter;
+pub(crate) use sandbox::{controller_filter, offline};
 use serde_json::{Value, json};
 use std::{
     io::{ErrorKind, Read},

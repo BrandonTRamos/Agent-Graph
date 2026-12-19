@@ -741,13 +741,13 @@ async fn catalog_reports_fifos_and_oversize_files_without_blocking() {
     let _service = launch(&state);
     let dir = state.path().join("agent-graph/workflows");
     fs::create_dir_all(&dir).unwrap();
-    assert!(
-        std::process::Command::new("mkfifo")
-            .arg(dir.join("fifo.workflow.json"))
-            .status()
-            .unwrap()
-            .success()
-    );
+    // The pinned Linux image has no mkfifo executable.
+    use std::os::unix::{ffi::OsStrExt, fs::FileTypeExt};
+    let fifo = dir.join("fifo.workflow.json");
+    let path = std::ffi::CString::new(fifo.as_os_str().as_bytes()).unwrap();
+    // SAFETY: path is a live NUL-terminated string for this call.
+    assert_eq!(unsafe { libc::mkfifo(path.as_ptr(), 0o600) }, 0);
+    assert!(fs::symlink_metadata(fifo).unwrap().file_type().is_fifo());
     let exact = String::from("{}") + &" ".repeat(1024 * 1024 - 2);
     fs::write(dir.join("exact.workflow.json"), &exact).unwrap();
     fs::write(dir.join("large.workflow.json"), exact + " ").unwrap();

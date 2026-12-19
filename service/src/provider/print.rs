@@ -546,3 +546,13 @@ fn agy_event(f: &Value) -> Result<Event<'_>> {
         _ => bail!("Invalid Antigravity stream"),
     }
 }
+
+#[cfg(test)]
+pub(crate) fn result_frame(frame: &Value) -> bool {
+    match claude_event(frame) {
+        Ok(Event::Result(_, value)) => {
+            crate::workflow::instance(&super::action_schema(), value).is_ok()
+        }
+        _ => false,
+    }
+}

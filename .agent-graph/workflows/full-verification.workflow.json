@@ -1,0 +1,109 @@
+{
+  "version": 1,
+  "name": "Full verification",
+  "description": "Manually test the current committed revision in an isolated Workspace. Requires the offline Linux image and project SDK. No agents or publication.",
+  "inputs": {
+    "type": "object",
+    "properties": {}
+  },
+  "steps": [
+    {
+      "id": "checkout",
+      "name": "Read commit",
+      "profile": "readOnly",
+      "command": {
+        "argv": [
+          "git",
+          "log",
+          "-1",
+          "--format=format:%H"
+        ]
+      },
+      "outputs": {
+        "type": "object",
+        "properties": {
+          "stdout": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{40}$"
+          },
+          "stderr": {
+            "type": "string"
+          },
+          "exitCode": {
+            "type": "integer"
+          },
+          "durationMs": {
+            "type": "integer"
+          },
+          "timedOut": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "stdout",
+          "stderr",
+          "exitCode",
+          "durationMs",
+          "timedOut"
+        ],
+        "additionalProperties": false
+      },
+      "next": [
+        {
+          "to": "test"
+        }
+      ]
+    },
+    {
+      "id": "test",
+      "name": "Run tests",
+      "metadata": {
+        "summary": "Verify the complete inventory. Stop on any failure or missing evidence."
+      },
+      "profile": "developer",
+      "command": {
+        "argv": [
+          "agent-graph-offline-tests"
+        ],
+        "timeoutSeconds": 14400,
+        "resolveEnvironment": true,
+        "environment": {
+          "AG_TEST_CONTEXT": "service-v1",
+          "AG_TEST_GROUPS": "delivery,desktop,python,quality,api,service,decisions,fuzz,stress,sdk,canvas,installed,visual,benchmark",
+          "AG_TEST_INVENTORY": "fb8dfc83c266a66a7fa8f866a34f839ea346490407958fca2fb89e859498e9e2",
+          "AG_HEAD": "{{ steps.checkout.outputs.stdout }}"
+        },
+        "cwd": "."
+      },
+      "outputs": {
+        "type": "object",
+        "properties": {
+          "stdout": {
+            "type": "string"
+          },
+          "stderr": {
+            "type": "string"
+          },
+          "exitCode": {
+            "type": "integer"
+          },
+          "durationMs": {
+            "type": "integer"
+          },
+          "timedOut": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "stdout",
+          "stderr",
+          "exitCode",
+          "durationMs",
+          "timedOut"
+        ],
+        "additionalProperties": false
+      },
+      "approval": "Run all 14 offline groups on the recorded commit in the isolated Linux test environment."
+    }
+  ]
+}

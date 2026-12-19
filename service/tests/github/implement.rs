@@ -154,13 +154,16 @@ fn simulate_checks(def: &mut Value) {
     *check = json!(guard);
     for (id, command) in [
         ("build", "npm --prefix desktop run bundle"),
-        (
-            "test",
-            "node --test scripts/delivery.test.mjs desktop/test/*.test.ts",
-        ),
+        ("test", "# Node tests"),
     ] {
         let script = &mut body(def, id)["command"]["argv"][2];
         let source = script.as_str().unwrap();
+        let source = if id == "test" {
+            source.split_once("# Node tests").unwrap().0.to_owned()
+                + "# Node tests || code=$?\nguard\nexit \"$code\""
+        } else {
+            source.to_owned()
+        };
         assert!(source.contains(command));
         *script = json!(source.replace(
             command,
@@ -289,6 +292,9 @@ async fn run_delivery(plan: &str, failing: usize, linux: &'static str, checks: C
     )
     .await;
     assert!(saved["revision"].is_string(), "{saved}");
+    assert_eq!(saved["definition"], def);
+    let loaded = request(&f.state, json!({"op":"loadWorkflow","source":source})).await;
+    assert_eq!(loaded, saved, "saved Workflow changed on reload");
     request(
         &f.state,
         json!({"op":"setTrust","source":source,"trust":"trusted"}),
@@ -296,10 +302,12 @@ async fn run_delivery(plan: &str, failing: usize, linux: &'static str, checks: C
     .await;
     let started = request(
         &f.state,
-        json!({"op":"startWorkflow","source":source,"inputs":{"feature":format!("Plan: {plan}")}}),
+        json!({"op":"startWorkflow","source":source,"revision":saved["revision"],"inputs":{"feature":format!("Plan: {plan}")}}),
     )
     .await;
     assert_eq!(started["run"]["status"], "running", "{started}");
+    let draft = f.repo.path().join("unrelated-draft");
+    fs::write(&draft, "keep this local work").unwrap();
     let mut stream = connect(&f.state, json!({"op":"watch","after":0})).await;
     // Cold checks and fingerprinting the SDK and outputs can be quiet.
     let deadline =
@@ -333,6 +341,7 @@ async fn run_delivery(plan: &str, failing: usize, linux: &'static str, checks: C
             assert_eq!(fs::read_dir(sessions).unwrap().count(), 0);
             assert_eq!(cleaned["run"]["outputs"], run["outputs"]);
         }
+        assert_eq!(fs::read_to_string(&draft).unwrap(), "keep this local work");
         return Delivery {
             run: run.clone(),
             remote,
@@ -441,9 +450,9 @@ async fn delivery_stops_on_a_candidate_that_is_not_the_reported_commit() {
 #[tokio::test]
 #[ignore = "requires a staged AGENT_GRAPH_QUALITY_SDK on a Linux sandbox Host"]
 async fn offline_repair_reviews_and_publishes_only_the_checked_fix() {
-    let d = run_delivery("bad,fixed", 0, "SUCCESS", Checks::Offline).await;
+    let d = run_delivery("bad,fixed,unitfix", 0, "SUCCESS", Checks::Offline).await;
     assert_eq!(d.run["status"], "succeeded", "{}", d.run);
-    assert_eq!(d.passes().len(), 2);
+    assert_eq!(d.passes().len(), 3);
     let fixture: Value =
         serde_json::from_str(include_str!("../fixtures/delivery-quality.json")).unwrap();
     let bad = &d.attempt(0, "quality")["outputs"];
@@ -460,32 +469,61 @@ async fn offline_repair_reviews_and_publishes_only_the_checked_fix() {
     for id in ["build", "test", "review", "publish", "ci"] {
         assert!(d.attempt(0, id).is_null(), "{id}");
     }
-    let head = &d.attempt(1, "implement")["outputs"]["head"];
-    let fixed = &d.attempt(1, "quality")["outputs"];
-    assert_eq!(fixed["exitCode"], 0);
+    let failure = &d.attempt(1, "test")["outputs"];
+    assert_eq!(failure["exitCode"], 1, "{failure}");
+    let feedback = d.attempt(2, "pr")["outputs"]["feedback"].as_str().unwrap();
     assert!(
-        fixed["stdout"]
+        feedback.contains("FAIL Rust units: tests::replies_distinguish"),
+        "{feedback}"
+    );
+    assert!(feedback.contains("cargo test --offline --locked"));
+    assert!(
+        feedback.len() <= 4096
+            && !feedback.contains("TAP version")
+            && !feedback.contains("PASS Node tests")
+    );
+    assert!(
+        d.attempt(2, "implement")["prompt"]
             .as_str()
             .unwrap()
-            .contains("5/5 checks passed")
+            .contains(feedback)
     );
-    for (pass, command) in [(0, bad), (1, fixed)] {
+    for id in ["review", "publish", "ci"] {
+        assert!(d.attempt(1, id).is_null(), "{id}");
+    }
+    let head = &d.attempt(2, "implement")["outputs"]["head"];
+    for pass in 0..3 {
         let sha = d.attempt(pass, "implement")["outputs"]["head"]
             .as_str()
             .unwrap();
+        let command = &d.attempt(pass, "quality")["outputs"];
         let summary = command["stdout"].as_str().unwrap();
         assert!(summary.starts_with(&format!("Quality at {sha} (clean)\n")));
         assert!(summary.lines().count() < 20);
         assert_eq!(command["timedOut"], false);
         eprintln!("{command}");
+        if pass == 0 {
+            continue;
+        }
+        assert_eq!(command["exitCode"], 0);
+        assert!(summary.contains("5/5 checks passed"));
+        for id in ["build", "test"] {
+            let out = &d.attempt(pass, id)["outputs"];
+            assert_eq!(
+                out["exitCode"],
+                if pass == 1 && id == "test" { 1 } else { 0 }
+            );
+            assert_eq!(out["timedOut"], false);
+            eprintln!("{pass} {id} {} ms", out["durationMs"]);
+        }
     }
-    for id in ["build", "test"] {
-        let out = &d.attempt(1, id)["outputs"];
-        assert_eq!(out["exitCode"], 0);
-        assert_eq!(out["timedOut"], false);
-        eprintln!("{id} {} ms", out["durationMs"]);
-    }
-    let review = &d.attempt(1, "review")["outputs"];
+    assert!(
+        d.attempt(2, "test")["outputs"]["stdout"]
+            .as_str()
+            .unwrap()
+            .contains("PASS Rust units")
+    );
+    let review = &d.attempt(2, "review")["outputs"];
     assert_eq!(review["reviewedHead"], *head);
     let reports = review["reports"].as_array().unwrap();
     assert_eq!(reports.len(), 2);
@@ -546,5 +584,56 @@ async fn offline_unverifiable_candidate_stops_without_review_or_publication() {
         }
         let s = d.remote.lock().unwrap();
         assert_eq!((s.pushes.len(), s.opened, s.merges), (0, 0, 0));
+    }
+}
+
+#[tokio::test]
+async fn quick_test_failure_then_review_and_ci_fixes_recheck_each_commit() {
+    let d = deliver("test,reject,commit,commit", 1, "SUCCESS").await;
+    assert_eq!(d.run["status"], "succeeded", "{}", d.run["error"]);
+    assert_eq!(d.passes().len(), 4);
+    assert!(d.attempt(0, "review").is_null());
+    assert!(d.attempt(0, "publish").is_null());
+    assert_eq!(d.attempt(1, "review")["outputs"]["approved"], false);
+    assert!(d.attempt(1, "publish").is_null());
+    assert_eq!(d.attempt(2, "ci")["outputs"]["status"], "failed");
+    assert_eq!(d.attempt(3, "ci")["outputs"]["status"], "passed");
+    let feedback = d.attempt(1, "pr")["outputs"]["feedback"].as_str().unwrap();
+    assert!(feedback.contains("test diagnostic"));
+    assert!(feedback.len() <= 4096 && !feedback.contains("passed log"));
+    assert!(
+        d.attempt(1, "implement")["prompt"]
+            .as_str()
+            .unwrap()
+            .contains(feedback)
+    );
+    eprintln!("repair {} bytes", feedback.len());
+    let mut heads = std::collections::HashSet::new();
+    let s = d.remote.lock().unwrap();
+    assert_eq!((s.pushes.len(), s.opened, s.merges), (2, 1, 1));
+    for pass in 0..4 {
+        let head = &d.attempt(pass, "implement")["outputs"]["head"];
+        assert!(heads.insert(head));
+        for id in ["quality", "build", "test"] {
+            let result = &d.attempt(pass, id)["outputs"];
+            assert_eq!(result["timedOut"], false);
+            assert_eq!(
+                result["exitCode"],
+                if pass == 0 && id == "test" { 1 } else { 0 }
+            );
+        }
+        if pass == 0 {
+            continue;
+        }
+        let review = &d.attempt(pass, "review")["outputs"];
+        assert_eq!(review["reviewedHead"], *head);
+        let reports = review["reports"].as_array().unwrap();
+        assert_eq!(reports.len(), 2);
+        assert!(reports.iter().all(|r| r["head"] == *head));
+        if pass >= 2 {
+            assert_eq!(s.pushes[pass - 2], head.as_str().unwrap());
+            assert_eq!(d.attempt(pass, "publish")["outputs"]["head"], *head);
+            assert_eq!(d.attempt(pass, "ci")["outputs"]["head"], *head);
+        }
     }
 }

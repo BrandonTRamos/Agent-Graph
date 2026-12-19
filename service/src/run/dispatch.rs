@@ -509,6 +509,9 @@ impl Service {
         }
         anyhow::ensure!(kind == StepKind::Command, "Unsupported worker Step");
         let mut command = step["command"].clone();
+        if execution::offline::reserved(&command) {
+            execution::offline::validate(&step["profile"], &command)?;
+        }
         if command["resolveEnvironment"] == true {
             let env = &attempt
                 .resources

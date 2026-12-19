@@ -2,6 +2,7 @@
 import asyncio
 import json
 from replay import exercise_replay
+from desktop_driver import ALT, DOWN, ESCAPE, RIGHT
 
 from websockets import unix_serve
 
@@ -122,6 +123,7 @@ async def monitor(app, socket_path):
         assert app.evaluate(pane + "return list.scrollTop + list.clientHeight >= list.scrollHeight - 1")
         app.click("Iteration 1 · Attempt 2")
         assert app.text().count("Retry started") == 1
+        print("Journey watch", flush=True)
         app.click("Iteration 2 · Attempt 1")
         app.expect("Recheck export", "Checking fix")
         assert "Inspect file 41" not in app.text()
@@ -161,18 +163,17 @@ async def monitor(app, socket_path):
         app.expect("Skipped", "steps.Check.outputs.passed", "false", "→ Repair")
         app.click("Publish")
         app.expect("Check selected Repair", "Skipped", "No activity recorded")
-        app.evaluate("""window.dispatchEvent(new KeyboardEvent("keydown", {key:"ArrowDown", altKey:true}))""")
+        app.key(ALT, DOWN)
         app.expect("Host · linux-01")
         assert app.evaluate("return document.querySelector('aside h1').textContent") == "Repair"
         divider = "const divider=document.querySelector('[role=separator]');"
         # Until resized, the stylesheet splits the view; a resize is kept.
         assert app.evaluate(divider + "return divider.getAttribute('aria-valuenow')") is None
-        app.evaluate(divider + """
-            divider.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowRight',bubbles:true}))
-        """)
+        app.click_xpath("//*[@role='separator']")
+        app.key(RIGHT)
         resized = app.evaluate(divider + "return divider.getAttribute('aria-valuenow')")
         assert resized and 30 <= int(resized) <= 65, resized
-        app.evaluate("window.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape'}))")
+        app.key(ESCAPE)
         app.expect("Dashboard")
         app.click("Route tests")
         assert app.evaluate(divider + "return divider.getAttribute('aria-valuenow')") == resized
@@ -356,12 +357,24 @@ async def exercise_interventions(app, ws, runs):
         dict(kind="stepSucceeded", attempt=2),
     ]
     events = [dict(seq=305+i, at=START, runId=191, stepId="Write", **e) for i, e in enumerate(history)]
-    await ws.send(json.dumps(dict(cursor=311, runs=runs, events=events)))
+    paused = dict(write, attempts=[write["attempts"][0], dict(
+        number=2, status="running", startedAt=START, recovery=unknown, error="Outcome unknown")])
+    before = [dict(runs[0], status="paused", steps=[paused]), *runs[1:]]
+    await ws.send(json.dumps(dict(cursor=308, runs=before, events=events[:4])))
     await asyncio.to_thread(app.expect, "Write recovery")
     app.click("Write recovery")
     app.click("Replay")
-    for _ in range(3):
-        app.click("Previous event")
+    app.expect("4 / 4", "Attempt 2")
+    app.click("Attempt 1")
+    app.expect("Sign in again", "Authentication failed")
+    await ws.send(json.dumps(dict(cursor=311, runs=runs, events=events[4:])))
+    await asyncio.to_thread(app.expect, "4 / 7", "Sign in again", "Authentication failed")
+    assert app.evaluate("""
+        return document.querySelector('aside .identity button[aria-pressed=true]').innerText
+            === 'Attempt 1'
+    """)
+    assert "confirmed-write" not in app.text()
+    app.click("Attempt 2")
     pane = "return document.querySelector('aside .identity').innerText"
     app.expect("Inspect the remote outcome", "Outcome unknown")
     assert "Paused" in app.evaluate(pane), app.text()

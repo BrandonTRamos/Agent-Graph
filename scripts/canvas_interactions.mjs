@@ -10,6 +10,7 @@
 // preview stands in for the service, so service validation is not covered.
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
+import { once } from "node:events";
 import { readdirSync, readFileSync } from "node:fs";
 import { createServer, connect } from "node:net";
 import { join } from "node:path";
@@ -95,12 +96,31 @@ const browser = spawn(firefox, [
   preview.profile,
 ]);
 let client;
+let outcome;
 try {
   client = await open(port);
   await client.send("WebDriver:NewSession", { capabilities: {} });
   await client.send("WebDriver:SetWindowRect", { width: 1120, height: 864 });
   const run = async (script, ...args) =>
     (await client.send("WebDriver:ExecuteScript", { script, args })).value;
+  const healthy = async () => {
+    assert.equal(
+      await run("return window.__journeyErrors"),
+      0,
+      "Uncaught preview error",
+    );
+    assert.ok(
+      await run("return document.querySelectorAll('.cv-card').length"),
+      "No canvas",
+    );
+  };
+  let loaded = false;
+  const navigate = async (query) => {
+    if (loaded) await healthy();
+    await client.send("WebDriver:Navigate", { url: preview.url(query) });
+    await healthy();
+    loaded = true;
+  };
   const find = async (css) =>
     (
       await client.send("WebDriver:FindElement", {
@@ -164,9 +184,9 @@ try {
       "utf8",
     ),
   );
-  await client.send("WebDriver:Navigate", {
-    url: preview.url("file=workflow-editor"),
-  });
+  await navigate("file=workflow-editor");
+
+  console.log("Journey preview");
 
   // Ports sit on the middle of a card's top and bottom edges, where the
   // lines end, even with the editor's button padding.
@@ -321,10 +341,10 @@ try {
   expected.steps[0].loop.steps[3].name = "Open PR";
   assert.deepEqual(saved, expected);
 
+  console.log("Journey edit");
+
   // Connect draws a default route to a legal target only.
-  await client.send("WebDriver:Navigate", {
-    url: preview.url("file=connect"),
-  });
+  await navigate("file=connect");
   await click(label("Connect from Choose"));
   const targets = await run(
     `return [...document.querySelectorAll('[data-link="to"]')].map((c) => c.dataset.card)`,
@@ -347,10 +367,10 @@ try {
     { to: "End" },
   ]);
 
+  console.log("Journey connect");
+
   // A nested Loop's fallback is chosen from the Steps beside it.
-  await client.send("WebDriver:Navigate", {
-    url: preview.url("file=nested-loops"),
-  });
+  await navigate("file=nested-loops");
   await click(label("Loop Inner"));
   assert.deepEqual(
     await run(`const s = document.querySelector('select[name="loopFallback"]');
@@ -359,9 +379,7 @@ try {
   );
 
   // A path card of a Parallel shows its own Step and adds into its path.
-  await client.send("WebDriver:Navigate", {
-    url: preview.url("file=parallel"),
-  });
+  await navigate("file=parallel");
   await click(label("Step delivery:item:merge"));
   assert.match(await inspector(), /Wait Step.*Deliver tickets · each item/s);
   assert.equal(
@@ -409,9 +427,7 @@ try {
     "long-name",
   ];
   for (const file of drawn) {
-    await client.send("WebDriver:Navigate", {
-      url: preview.url("view=canvas&file=" + file),
-    });
+    await navigate("view=canvas&file=" + file);
     const overflow = await run(`
       const boxes = [
         ...document.querySelectorAll(".cv-card:not([data-clipped]) .cv-copy > *"),
@@ -430,9 +446,7 @@ try {
 
   // A graph wider than the canvas opens with its start in view at a
   // readable zoom, shows which way the rest lies and moves sideways.
-  await client.send("WebDriver:Navigate", {
-    url: preview.url("file=five-paths"),
-  });
+  await navigate("file=five-paths");
   const world = () =>
     run(`const stage = document.querySelector(".cv-stage").getBoundingClientRect();
       const start = document.querySelector('[data-role="start"]').getBoundingClientRect();
@@ -453,9 +467,7 @@ try {
   // A narrow window keeps the header on one line and opens the library
   // from "+ Add step" on the canvas.
   await client.send("WebDriver:SetWindowRect", { width: 640, height: 700 });
-  await client.send("WebDriver:Navigate", {
-    url: preview.url("file=workflow-editor"),
-  });
+  await navigate("file=workflow-editor");
   const narrow = () =>
     run(`const head = document.querySelector(".ed-head");
       const library = document.querySelector(".ed-library");
@@ -472,9 +484,25 @@ try {
   assert.equal((await narrow()).library, "none", "adding closes the library");
   assert.equal(steps(await draft()).tests.next.length, 1);
   assert.notDeepEqual(steps(await draft()).tests.next, [{ to: "review" }]);
-  console.log("Canvas interactions passed");
+  await healthy();
+  console.log("Journey narrow");
+  outcome = "Canvas interactions passed";
+} catch (error) {
+  if (!(error instanceof assert.AssertionError)) throw error;
+  console.error(error);
+  outcome = "Journey assertion failed";
+  process.exitCode = 1;
 } finally {
-  await client?.send("WebDriver:DeleteSession").catch(() => {});
-  browser.kill();
-  preview.close();
+  try {
+    await client?.send("WebDriver:DeleteSession");
+  } finally {
+    client?.socket.destroy();
+    if (browser.exitCode === null && browser.signalCode === null) {
+      const stopped = once(browser, "close");
+      browser.kill();
+      await stopped;
+    }
+    preview.close();
+  }
 }
+console.log(outcome);

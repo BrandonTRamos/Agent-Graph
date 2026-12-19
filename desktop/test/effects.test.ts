@@ -281,3 +281,184 @@ test("Inspector opens only canonical, visible Actions runs through the native sh
   ]);
   assert.match(document.body.textContent, /Opened Actions run/);
 });
+
+test("a pinned Attempt survives Watch updates and yields when restricted", async (t) => {
+  const render = mount(t);
+  globalThis.ResizeObserver = class {
+    observe() {}
+    disconnect() {}
+  };
+  const { default: Inspector } = await vite.ssrLoadModule("/src/Inspector.tsx");
+  const frame = (count, hidden = false) =>
+    render(Inspector, {
+      run: {
+        id: 1,
+        status: "running",
+        steps: [
+          {
+            id: "build",
+            host: "local",
+            attempts: Array.from({ length: count }, (_, i) => ({
+              number: i + 1,
+              startedAt: i + 1,
+              finishedAt: i + 2,
+              output: "result-" + (i + 1),
+              status: "failed",
+              sensitive: hidden && !i,
+            })),
+          },
+        ],
+      },
+      events: [],
+      onSelection() {},
+    });
+  await frame(2);
+  const selected = () =>
+    document.querySelector('button[aria-pressed="true"].btn')?.textContent;
+  assert.equal(selected(), "Attempt 2");
+  await act(() =>
+    Array.from(document.querySelectorAll("button"))
+      .find((b) => b.textContent === "Attempt 1")
+      .click(),
+  );
+  await frame(3);
+  assert.equal(selected(), "Attempt 1");
+  assert.match(document.body.textContent, /result-1/);
+  await frame(3, true);
+  assert.equal(selected(), "Attempt 3");
+  assert.doesNotMatch(document.body.textContent, /result-1|Attempt 1/);
+});
+
+test("Watch rejects stale frames and restricted decisions after a failed request", async (t) => {
+  const render = mount(t);
+  const { useService } = await vite.ssrLoadModule("/src/service.ts");
+  let client, watch;
+  mockIPC((command, args) => {
+    if (command === "watch") {
+      watch = args.updates;
+      return;
+    }
+    if (args.operation.op === "pause") throw new Error("Denied");
+    return { run: { id: 7 } };
+  });
+  function Client() {
+    client = useService();
+    return null;
+  }
+  await render(Client);
+  const run = {
+    id: 7,
+    steps: [{ id: "show" }, { id: "hide", sensitive: true }],
+    authorization: { pending: { stepId: "hide" } },
+    decisions: [{ stepId: "show" }, { stepId: "removed" }, { stepId: "hide" }],
+  };
+  await act(() =>
+    watch.onmessage({
+      cursor: 3,
+      events: [{ seq: 3 }],
+      runs: [run, { id: 8, visibility: "restricted" }],
+    }),
+  );
+  await act(async () => {
+    assert.equal(await client.act({ op: "pause", id: 7 }), undefined);
+  });
+  assert.match(client.error, /Denied/);
+  assert.equal(client.disabled, false);
+  await act(() => watch.onmessage({ cursor: 2, events: [], runs: [] }));
+  assert.equal(client.cursor, 3);
+  assert.deepEqual(client.runs, [
+    {
+      id: 7,
+      steps: [{ id: "show" }],
+      decisions: [{ stepId: "show" }],
+      authorization: undefined,
+    },
+  ]);
+  await act(async () => {
+    assert.equal(await client.act({ op: "cancel", id: 7 }), 7);
+  });
+  assert.equal(client.error, "");
+  await act(() =>
+    watch.onmessage({ cursor: 4, events: [{ seq: 3 }, { seq: 4 }], runs: [] }),
+  );
+  assert.deepEqual(client.events, [{ seq: 3 }, { seq: 4 }]);
+  assert.deepEqual(client.runs, []);
+});
+
+test("notifications withdraw revoked Attempts and mask nested requests before display and native delivery", async (t) => {
+  const render = mount(t);
+  const { Notifications } = await vite.ssrLoadModule("/src/Notifications.tsx");
+  localStorage.notifications = JSON.stringify({
+    '["Local","Workflow"]': { native: true, group: false, muted: [] },
+  });
+  const sent = [];
+  mockIPC((command, payload) => {
+    sent.push([command, payload]);
+    return false;
+  });
+  const frame = (events, restricted = false) =>
+    render(Notifications, {
+      runs: [
+        {
+          id: 1,
+          steps: [
+            {
+              id: "build",
+              attempts: [{ number: 1, sensitive: restricted }, { number: 2 }],
+            },
+          ],
+        },
+      ],
+      events,
+      replaying: false,
+    });
+  await frame([]);
+  const question = {
+    runId: 1,
+    stepId: "build",
+    kind: "sessionWaiting",
+    at: 42,
+  };
+  const events = [
+    { ...question, seq: 1, attempt: 1, message: "withdraw-on-reconnect" },
+    {
+      ...question,
+      seq: 2,
+      attempt: 2,
+      visibility: "restricted",
+      message: "planted-hidden-event",
+    },
+    {
+      ...question,
+      seq: 3,
+      attempt: 2,
+      data: { sensitive: true, request: "planted-hidden-data" },
+      message: "public fallback",
+    },
+    {
+      ...question,
+      seq: 4,
+      attempt: 2,
+      data: { request: "public question GH_TOKEN=planted-private" },
+    },
+  ];
+  await frame(events);
+  const alert = ["notify", { run: 1, category: "Questions" }];
+  assert.deepEqual(sent, [alert, alert, alert]);
+  const toast = document.querySelector('[role="status"]');
+  assert.match(toast.textContent, /public question GH_TOKEN=\[Redacted\]/);
+  window.HTMLDialogElement.prototype.showModal = function () {
+    this.open = true;
+  };
+  await act(() =>
+    document.querySelector('button[aria-label="Notifications"]').click(),
+  );
+  const panel = document.querySelector("dialog");
+  assert.match(panel.textContent, /withdraw-on-reconnect/);
+  assert.doesNotMatch(panel.outerHTML, /planted-/);
+  await frame(events, true);
+  assert.doesNotMatch(panel.outerHTML, /withdraw-on-reconnect|planted-/);
+  assert.match(panel.textContent, /public fallback/);
+  assert.match(panel.textContent, /public question/);
+  assert.equal(sent.length, 3);
+});

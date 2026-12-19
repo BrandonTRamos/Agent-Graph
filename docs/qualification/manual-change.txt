@@ -1,0 +1,79 @@
+full 598460c3e1acf7142eadb7e64bc80987d66f9f01 Run 1 Attempt 1 succeeded 0 1587406 ms
+START delivery
+Finished delivery 74/74 9964ms
+START desktop
+START python
+Finished desktop 97/97 3733ms
+Finished python 12/12 7945ms
+START quality
+Finished quality 32/32 180746ms
+START api
+Finished api 3/3 75795ms
+START service
+Finished service 302/302 148463ms
+START decisions
+Finished decisions 26/26 210170ms
+START fuzz
+Finished fuzz 99/99 21901ms
+START stress
+Finished stress 2/2 23039ms
+START sdk
+Finished sdk 7/7 528853ms
+START release
+Finished release 1/1 223536ms
+START canvas
+Finished canvas 1/1 14888ms
+START installed
+Finished installed 1/1 49065ms
+START visual
+Finished visual 6/6 4594ms
+START benchmark
+Finished benchmark 1/1 76674ms
+{"attempt":1,"iteration":1,"run":1,"step":"test","workflow":"bfd431af2ac6946b1daebe65f593df1de1ce6716af03be6ef4236769e666b420","head":"598460c3e1acf7142eadb7e64bc80987d66f9f01"}
+PASS delivery 74/74 9964ms
+PASS desktop 97/97 3733ms
+PASS python 12/12 7945ms
+PASS quality 32/32 180746ms
+PASS api 3/3 75795ms
+PASS service 302/302 148463ms
+PASS decisions 26/26 210170ms
+PASS fuzz 99/99 21901ms
+Fuzz v1 graph seed=598460c3e1acf7142eadb7e64bc80987d66f9f01 cases=23/23
+Fuzz v1 input seed=598460c3e1acf7142eadb7e64bc80987d66f9f01 cases=30/30
+Fuzz v1 replay seed=598460c3e1acf7142eadb7e64bc80987d66f9f01 cases=20/20
+Fuzz v1 provider seed=598460c3e1acf7142eadb7e64bc80987d66f9f01 cases=26/26
+PASS stress 2/2 23039ms
+Stress seed=fixed peak=29065216/13/2/7825/212992/38176 writers,queue,approve,edit,parallel,cancel-left,late-ack,drain,restart,verify,restart,reconnect 542ms overlap=5 events=45 settled=24453120/10/1/7825/151552/12752 writers,queue,approve,edit,parallel,cancel-left,late-ack,drain,restart,verify,restart,reconnect 778ms overlap=5 events=45 settled=25833472/10/1/7825/184320/25464 writers,queue,approve,edit,parallel,cancel-left,late-ack,drain,restart,verify,restart,reconnect 970ms overlap=5 events=45 settled=26329088/10/1/7825/212992/38176 node scripts/feature-tests.mjs --local stress fixed
+Stress seed=598460c3e1acf7142eadb7e64bc80987d66f9f01 peak=29118464/15/2/7825/217088/38176 writers,approve,queue,parallel,edit,cancel-left,late-ack,drain,restart,verify,restart,reconnect 526ms overlap=5 events=45 settled=24449024/10/1/7825/151552/12752 writers,edit,parallel,approve,queue,cancel-left,late-ack,drain,restart,verify,restart,reconnect 795ms overlap=5 events=45 settled=25591808/10/1/7825/188416/25464 writers,parallel,edit,queue,approve,cancel-right,late-ack,drain,restart,verify,restart,reconnect 909ms overlap=5 events=45 settled=26148864/10/1/7825/217088/38176 node scripts/feature-tests.mjs --local stress generated
+PASS sdk 7/7 528853ms
+PASS canvas 1/1 14888ms
+PASS installed 1/1 49065ms
+PASS visual 6/6 4594ms
+PASS benchmark 1/1 76674ms
+Desktop startupMs=812.9,820.0,820.5,819.0,814.9 pssMB=178.61 rssMB=291.15 cpuPercent=0.133 pan=1021/1027@204.04 zoom=843/866@168.50 inputMsMedianP95Max=14.00,26.00,32.00 steps=500 streams=20 events=2260 eventsPerSec=99.8,99.8,102.0,99.9 seconds=74.22 miss=none
+Verified 891e3c294a89c0bcb1f1e297707a4f92b92c302e25b3bd9247a7e7b47459e294
+delivery e0de1290b9b770c04d36463c6a99c2d625dfcfdf Run 2 Attempt 1 failed 42 20923 ms
+START delivery
+Finished delivery 74/75 9945ms
+{"attempt":1,"iteration":1,"run":2,"step":"test","workflow":"bfd431af2ac6946b1daebe65f593df1de1ce6716af03be6ef4236769e666b420","head":"e0de1290b9b770c04d36463c6a99c2d625dfcfdf"}
+FAIL delivery 74/75 9945ms
+REPAIR delivery assertion=995d1c83af699843 replay=995d1c83af699843 node scripts/feature-tests.mjs --local delivery 995d1c83af699843
+NOT RUN desktop
+NOT RUN python
+NOT RUN quality
+NOT RUN api
+NOT RUN service
+NOT RUN decisions
+NOT RUN fuzz
+NOT RUN stress
+NOT RUN sdk
+NOT RUN canvas
+NOT RUN installed
+NOT RUN visual
+NOT RUN benchmark
+Verified e6bede117ef0229672634d5f3ded1a376557b945f12725c512d94d2159b7f621
+no-sdk-tool c25ba1a510ab1d049b2f1b547df70bed52ef5ec3 Run 3 Attempt 1 failed 78 6081 ms
+SETUP Restage and verify the private offline Linux image and project SDK.
+no-driver c25ba1a510ab1d049b2f1b547df70bed52ef5ec3 Run 4 Attempt 1 failed 78 6710 ms
+SETUP Restage and verify the private offline Linux image and project SDK.
+PASS earlier Runs unchanged after new commits and Workflow edit

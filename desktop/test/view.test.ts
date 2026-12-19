@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 import { present } from "../src/canvas/presentation.ts";
-import { initialView } from "../src/canvas/view.ts";
+import { fitView, initialView } from "../src/canvas/view.ts";
 import type { Definition } from "../src/editor/definition.ts";
 
 const fixture = (name: string): Definition =>
@@ -32,4 +32,14 @@ test("a wide graph opens readable with its start in view", () => {
     const right = view.x + (start.x + start.width) * view.zoom;
     assert.ok(left >= 15 && right <= width - 15, width + ": start in view");
   }
+});
+
+test("Fit centers negative bounds and clamps zoom at both extremes", () => {
+  const picture = {
+    ...present(fixture("parallel-beside-step")),
+    bounds: { x: -100, y: -50, width: 200, height: 100 },
+  };
+  assert.deepEqual(fitView(picture, 230, 224), { zoom: 1, x: 115, y: 112 });
+  assert.deepEqual(fitView(picture, 0, 0), { zoom: 0.2, x: 0, y: 0 });
+  assert.deepEqual(fitView(picture, 800, 600), { zoom: 1.13, x: 400, y: 300 });
 });

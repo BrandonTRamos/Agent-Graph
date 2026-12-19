@@ -16,6 +16,10 @@ In Workflow JSON, a Developer Command can declare `"disposableOutputs": ["target
 
 To pass a string reference as data, enable **Resolve string references in AG_ variables** on a Read-only or Developer Step. For example, set `"resolveEnvironment": true` and `"environment": {"AG_HEAD": "{{ steps.implement.outputs.head }}"}` inside `command`. Each mapped value must be a complete string reference. The service validates availability, resolves it once and records the result in the Attempt’s resources. Arguments remain literal. Quote variables in shell scripts. The [repair example](reviews.md#repair-until-approved) deliberately runs the supplied build and test strings as shell programs, so only map trusted command inputs there.
 
+With resolution enabled, the literal `AG_TEST_CONTEXT=service-v1` requests [Run and Attempt correlation](feature-tests.md#command-interface-for-suite-authors). The Attempt records the JSON string sent to the Command. With resolution disabled the value stays literal. A reference whose result happens to be `service-v1` is also plain data.
+
+The service reserves `agent-graph-offline-tests` for the [isolated Linux test Command](offline-tests.md#command-contract-for-integration). Its resources show the read-only input, Linux image and project SDK, combined receipt pin, loopback network, nested user namespaces and resource limits. A missing pin cannot start the launcher. Parallel writer validation cannot use this command or its probe, including when resuming a Run saved by an older service.
+
 ## Example Step
 
 This example requires a committed `src/test.c` with a C entry point. The generated binary remains in the private Workspace.
