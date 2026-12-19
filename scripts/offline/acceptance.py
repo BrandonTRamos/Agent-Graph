@@ -224,7 +224,7 @@ time.sleep(120)'
     head = commit()
 
     async def worker():
-        # Exercise cancellation through the same stream supervisor as delivery.
+        # Exercise cancellation through the same stream supervisor as Full verification.
         run = await start(['agent-graph-offline-tests'], {**env, 'AG_HEAD': head})
         return run, await active(run)
 
@@ -305,11 +305,16 @@ async def manual(mode):
         run_id = reply['run']['id']
         attempt = 1 if retry is None else 2
         approved = set()
+        progress = ''
         async with connection() as ws:
             await ws.send(json.dumps(dict(op='watch', after=0)))
             async for frame in ws:
                 message = json.loads(frame)
                 run = next(r for r in message['runs'] if r['id'] == run_id)
+                for event in message['events']:
+                    if (event.get('runId') == run_id and event.get('stepId') == 'test'
+                            and event.get('attempt') == attempt and event['kind'] == 'commandOutput'):
+                        progress += event.get('stdout', '')
                 decision = run['authorization'].get('pending')
                 if decision and decision['id'] not in approved:
                     approved.add(decision['id'])
@@ -326,6 +331,7 @@ async def manual(mode):
             else:
                 raise AssertionError('Watch closed')
         assert approved
+        assert run['snapshot']['definition'] == definition
         assert run['workspace']['base'] == head == git('rev-parse', 'HEAD')
         assert draft.read_text() == 'keep' and git('status', '--porcelain') == '?? unrelated-draft'
         assert not list((state / 'sessions').glob('*'))
@@ -333,6 +339,8 @@ async def manual(mode):
         attempts = run['steps'][1]['attempts']
         assert len(attempts) == attempt
         result = attempts[-1]['outputs']
+        assert 'planted-private' not in str(result)
+        assert progress == result['stdout']
         lines = result['stdout'].splitlines()
         print(fault, head, 'Run', run_id, 'Attempt', attempt, run['status'], result['exitCode'],
               result['durationMs'], 'ms', flush=True)
@@ -346,6 +354,7 @@ async def manual(mode):
         if code == 78:
             assert not any(line.startswith(('Verified ', 'REPAIR ')) for line in lines)
         else:
+            assert 'START delivery' in lines
             context = json.loads(next(line for line in lines if line.startswith('{')))
             assert context == dict(head=head, run=run_id, attempt=attempt, iteration=1,
                                    step='test', workflow=run['snapshot']['revision'])
