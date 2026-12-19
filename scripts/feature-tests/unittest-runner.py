@@ -20,10 +20,10 @@ class Results(unittest.TestResult):
         rows.append((test.id(), "passed"))
 
     def addFailure(self, test, err):
-        rows.append((test.id(), "failed"))
+        self.addError(test, err)
 
     def addError(self, test, err):
-        # Only a completed test body can establish a product failure. A
+        # Only an exception inside the test can establish a product failure. A
         # fixture, missing dependency or failed child process is inconclusive.
         _, error, trace = err
         method = getattr(test, getattr(test, "_testMethodName", ""), None)
@@ -32,7 +32,7 @@ class Results(unittest.TestResult):
                 or not isinstance(error, Exception)
                 or not any(frame.f_code is code for frame, _ in traceback.walk_tb(trace))):
             return super().addError(test, err)
-        self.addFailure(test, err)
+        rows.append((test.id(), "failed"))
 
     def addSkip(self, test, reason):
         rows.append((test.id(), "skipped"))

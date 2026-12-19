@@ -1490,6 +1490,11 @@ async fn full_verification_needs_human_approval_and_fails_without_the_image() {
         ("/command/cwd", json!("src")),
         ("/command/resolveEnvironment", json!(false)),
         ("/command/environment/AG_TEST_CONTEXT", json!("forged")),
+        (
+            "/command/environment/AG_TEST_INVENTORY",
+            json!("A".repeat(64)),
+        ),
+        ("/command/environment/AG_TEST_GROUPS", json!("api,api")),
         ("/command/environment", json!({})),
         ("/command/disposableOutputs", json!(["target/quality"])),
     ] {

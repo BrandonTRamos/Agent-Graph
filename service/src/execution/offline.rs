@@ -7,7 +7,7 @@ use crate::{execution, workspace::Workspace};
 use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     io,
     os::fd::AsRawFd,
     path::{Component, Path, PathBuf},
@@ -38,13 +38,15 @@ pub(crate) fn validate(profile: &Value, config: &Value) -> Result<()> {
         "Expected a commit or resolved AG_HEAD reference"
     );
     if !probe {
+        let mut seen = BTreeSet::new();
         let groups = env["AG_TEST_GROUPS"].as_str().unwrap_or_default();
         ensure!(
             config["resolveEnvironment"] == true
                 && env["AG_TEST_CONTEXT"] == "service-v1"
                 && hash(env["AG_TEST_INVENTORY"].as_str().unwrap_or_default(), 64)
                 && groups.split(',').all(|name| (1..=32).contains(&name.len())
-                    && name.bytes().all(|b| b.is_ascii_lowercase())),
+                    && name.bytes().all(|b| b.is_ascii_lowercase())
+                    && seen.insert(name)),
             "Expected service-v1 context resolution, group names and inventory pin"
         );
     }

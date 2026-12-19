@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -441,6 +441,16 @@ test("each fast Node file must finish real tests before Rust runs", (t) => {
     git(dir, "commit", "-qm", "fixture");
     const env = { ...process.env, AG_HEAD: git(dir, "rev-parse", "HEAD") };
     delete env.NODE_TEST_CONTEXT;
+    if (body === pass) {
+      // An engine that dies before emitting a verdict cannot request repair.
+      const node = join(dir, ".git/node");
+      writeFileSync(node, "#!/bin/sh\nexit 1\n");
+      chmodSync(node, 0o700);
+      const broken = spawnSync("sh", ["-ec", script], {
+        cwd: dir, env: { ...env, PATH: join(dir, ".git") + ":" + env.PATH },
+      });
+      assert.equal(broken.status, 78);
+    }
     const result = spawnSync("sh", ["-ec", script], { cwd: dir, env, encoding: "utf8" });
     assert.equal(result.status, status, body + result.stderr);
     assert.equal(result.stdout.includes("reached-rust"), status === 0);

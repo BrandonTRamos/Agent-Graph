@@ -730,11 +730,13 @@ test("Python test body errors request repair while missing prerequisites stop ve
   const { write, commit, run } = project(t);
   write("scripts/test-inventory.json", JSON.stringify({ python: ["test_case.Check.test_case"] }));
   for (const [body, expected] of [
+    ['self.fail("planted-private")', 42],
     ['raise KeyError("planted-private")', 42],
     ['raise TypeError("planted-private")', 42],
     ['raise ValueError("planted-private")', 42],
     ['raise FileNotFoundError("tool")', 78],
     ['import missing_dependency_for_fixture', 78],
+    ['pass\n def setUp(self): self.fail()', 78],
     ['pass\n def setUp(self): raise TypeError("broken setup")', 78],
     ['pass\n def tearDown(self): raise ValueError("broken teardown")', 78],
     ['pass', 0],
