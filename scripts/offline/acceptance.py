@@ -280,9 +280,107 @@ async def benchmark():
     print('PASS benchmark Command retention', env['AG_HEAD'], flush=True)
 
 
+async def manual(mode):
+    """Run the shipped definition, with controlled candidate commits only in negative probes."""
+    source = dict(file='full-verification.workflow.json', project=str(repo))
+    loaded = await request(dict(op='loadWorkflow', source=source))
+    definition = loaded['definition']
+    assert definition['name'] == 'Full verification'
+    groups = list(json.loads((repo / 'scripts/test-inventory.json').read_bytes()))
+    assert len(groups) == 14
+    draft = repo / 'unrelated-draft'
+    draft.write_text('keep')
+    proofs = set()
+
+    def git(*args):
+        return subprocess.check_output(['git', '-C', repo, '-c', 'user.name=Test',
+                                        '-c', 'user.email=test@example.org', *args], text=True).strip()
+
+    async def exercise(fault, code, retry=None):
+        head = git('rev-parse', 'HEAD')
+        if retry is None:
+            reply = await request(dict(op='startWorkflow', source=source, revision=loaded['revision'], inputs={}))
+        else:
+            reply = await request(dict(op='retry', id=retry))
+        run_id = reply['run']['id']
+        attempt = 1 if retry is None else 2
+        approved = set()
+        async with connection() as ws:
+            await ws.send(json.dumps(dict(op='watch', after=0)))
+            async for frame in ws:
+                message = json.loads(frame)
+                run = next(r for r in message['runs'] if r['id'] == run_id)
+                decision = run['authorization'].get('pending')
+                if decision and decision['id'] not in approved:
+                    approved.add(decision['id'])
+                    if decision['kind'] == 'gate':
+                        assert run['steps'][0]['attempts'][0]['outputs']['stdout'] == head
+                        assert len(run['steps'][1]['attempts']) == attempt - 1
+                    else:
+                        assert decision['kind'] == 'start'
+                    approved_run = await request(dict(op='decide', id=run_id, decision=decision['id'],
+                                                      approve=True, reason='Disposable manual verification'))
+                    assert 'run' in approved_run
+                if run.get('finishedAt'):
+                    break
+            else:
+                raise AssertionError('Watch closed')
+        assert approved
+        assert run['workspace']['base'] == head == git('rev-parse', 'HEAD')
+        assert draft.read_text() == 'keep' and git('status', '--porcelain') == '?? unrelated-draft'
+        assert not list((state / 'sessions').glob('*'))
+        assert [s['id'] for s in run['steps']] == ['checkout', 'test']
+        attempts = run['steps'][1]['attempts']
+        assert len(attempts) == attempt
+        result = attempts[-1]['outputs']
+        lines = result['stdout'].splitlines()
+        print(fault, head, 'Run', run_id, 'Attempt', attempt, run['status'], result['exitCode'],
+              result['durationMs'], 'ms', flush=True)
+        for line in lines:
+            if not line.startswith('Pixels-v1 '):
+                print(line, flush=True)
+        assert result['exitCode'] == code and not result['timedOut']
+        assert run['status'] == ('succeeded' if code == 0 else 'failed')
+        replay = await request(dict(op='watch', after=0))
+        assert next(r for r in replay['runs'] if r['id'] == run_id) == run
+        if code == 78:
+            assert not any(line.startswith(('Verified ', 'REPAIR ')) for line in lines)
+        else:
+            context = json.loads(next(line for line in lines if line.startswith('{')))
+            assert context == dict(head=head, run=run_id, attempt=attempt, iteration=1,
+                                   step='test', workflow=run['snapshot']['revision'])
+            assert lines[-1].startswith('Verified ') and lines[-1] not in proofs
+            proofs.add(lines[-1])
+            count = groups.index(fault) if code else len(groups)
+            assert [line.split()[1] for line in lines if line.startswith('PASS ')] == groups[:count]
+            assert [line[8:] for line in lines if line.startswith('NOT RUN ')] == groups[count + 1:]
+            if code:
+                assert any(line.startswith('REPAIR ' + fault + ' ') and 'node scripts/' in line for line in lines)
+        return run_id
+
+    if mode == 'manual':
+        await exercise('full', 0)
+    elif mode == 'manual-failure':
+        (repo / 'scripts/candidate.test.mjs').write_text(
+            'import test from "node:test"; test("candidate",()=>{throw Error("planted-private")});')
+        commit()
+        await exercise('delivery', 42)
+    else:
+        (repo / 'scripts/offline/run.sh').write_text('exec node service/tests/fixtures/campaign.mjs\n')
+        git('commit', '-am', 'Controlled suite results')
+        for fault in [*groups, 'missing', 'skip', 'stale', 'duplicate', 'malformed', 'signal', 'dirty', 'move', 'pass']:
+            git('commit', '--allow-empty', '-m', fault)
+            code = 42 if fault in groups else 0 if fault == 'pass' else 78
+            run_id = await exercise(fault, code)
+            if fault == 'delivery':
+                await exercise(fault, code, retry=run_id)
+
+
 async def prove():
     head = subprocess.check_output(['git', '-C', repo, 'rev-parse', 'HEAD'], text=True).strip()
     await request(dict(op='registerProject', path=str(repo)))
+    if os.getenv('PROBE_ONLY') in ('manual', 'manual-failure', 'manual-matrix'):
+        return await manual(os.environ['PROBE_ONLY'])
     if os.getenv('PROBE_ONLY') == 'visual':
         return await visual()
     if os.getenv('PROBE_ONLY') == 'benchmark':
@@ -334,7 +432,7 @@ if __name__ == '__main__':
         subprocess.run(['git', '-C', repo, 'remote', 'remove', 'origin'], check=True)
         service = launch()
         try:
-            asyncio.run(asyncio.wait_for(prove(), 3600))
+            asyncio.run(asyncio.wait_for(prove(), 15000 if os.getenv('PROBE_ONLY') == 'manual' else 3600))
         finally:
             service.kill()
             service.wait()

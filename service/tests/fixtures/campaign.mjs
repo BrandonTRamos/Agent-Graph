@@ -1,4 +1,4 @@
-// Controlled report producer for the external route matrix only. The simulator
+// Controlled report producer for the manual Workflow matrix only. The simulator
 // commits a different run.sh in its disposable base. No switch in the released
 // runner selects these samples. These are protocol tests, never qualification.
 import { createHash, randomUUID } from "node:crypto";
@@ -14,7 +14,7 @@ if (
   git("log", "-1", "--format=%s", "--", "scripts/offline/run.sh") !==
   "Controlled suite results"
 )
-  throw Error("Run through the disposable delivery exercise");
+  throw Error("Run through the disposable manual exercise");
 const fault = git("log", "-1", "--format=%s").split(" ")[0];
 const digest = (text) => createHash("sha256").update(text).digest("hex");
 const read = (path) => JSON.parse(readFileSync(path));
