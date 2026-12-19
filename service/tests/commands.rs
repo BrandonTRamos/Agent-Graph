@@ -1444,3 +1444,73 @@ mod quality_sdk;
 mod boundaries;
 #[path = "commands/project_sdk.rs"]
 mod project_sdk;
+
+#[tokio::test]
+async fn full_verification_needs_human_approval_and_fails_without_the_image() {
+    let f = Fixture::new().await;
+    let dir = f.repo.path().join(".agent-graph/workflows");
+    fs::create_dir_all(&dir).unwrap();
+    for name in [
+        "implement-feature.workflow.json",
+        "full-verification.workflow.json",
+    ] {
+        fs::copy(
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../.agent-graph/workflows")
+                .join(name),
+            dir.join(name),
+        )
+        .unwrap();
+    }
+    git(&f.repo, &["add", "."]);
+    git(&f.repo, &["commit", "-m", "Workflow definitions"]);
+    let head = git(&f.repo, &["rev-parse", "HEAD"]);
+    let draft = f.repo.path().join("src/test.c");
+    fs::write(&draft, "uncommitted").unwrap();
+    let library = request(&f.state, json!({"op":"listWorkflows"})).await;
+    let files = library["workflows"].as_array().unwrap();
+    assert_eq!(files.len(), 2);
+    let manual = files
+        .iter()
+        .find(|w| w["name"] == "Full verification")
+        .unwrap();
+    assert_eq!(manual["inputCount"], 0);
+    assert_eq!(manual["scope"], "project");
+    let start = request(
+        &f.state,
+        json!({"op":"startWorkflow","source":manual["source"],"inputs":{}}),
+    )
+    .await;
+    assert_eq!(
+        start["run"]["authorization"]["pending"]["kind"], "start",
+        "{start}"
+    );
+    approve(&f.state, &start["run"]).await;
+    let mut watch = f.watch().await;
+    loop {
+        let frame = receive(&mut watch).await;
+        let run = &frame["runs"][0];
+        if run["status"] == "running" {
+            continue;
+        }
+        assert_eq!(
+            run["steps"][0]["attempts"][0]["outputs"]["stdout"], head,
+            "{run}"
+        );
+        assert_eq!(run["authorization"]["pending"]["kind"], "gate", "{run}");
+        assert_eq!(run["steps"][1]["attempts"], json!([]));
+        approve(&f.state, run).await;
+        break;
+    }
+    let failed = f.done().await;
+    assert_eq!(failed["status"], "failed", "{failed}");
+    assert!(
+        failed["steps"][1]["attempts"][0]["error"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("offline test image and SDK"),
+        "{failed}"
+    );
+    assert_eq!(git(&f.repo, &["rev-parse", "HEAD"]), head);
+    assert_eq!(fs::read_to_string(draft).unwrap(), "uncommitted");
+}

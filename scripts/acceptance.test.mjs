@@ -29,9 +29,9 @@ const scenarios = {
     "decisions/fault/service-route",
   ],
   A03: [
-    "github#implement::candidate_evidence_gates_review_and_repeats_through_ci",
+    "github#implement::quick_test_failure_then_review_and_ci_fixes_recheck_each_commit",
     "repair#a_test_that_changes_head_cannot_release_a_candidate_for_review_or_delivery",
-    "delivery/scripts/delivery.test.mjs#Run tests requires the isolated Command before either reviewer",
+    "delivery/scripts/delivery.test.mjs#Run tests keeps delivery and desktop regressions independent of the offline image",
     "repair#duplicate_exports_require_a_passing_rebuild_and_two_new_approvals",
     "sdk/service/test/github#implement::offline_repair_reviews_and_publishes_only_the_checked_fix",
     "sdk/service/test/github#implement::offline_unverifiable_candidate_stops_without_review_or_publication",
@@ -72,6 +72,8 @@ const scenarios = {
     "projects#legacy_session_expiry_requires_unique_ownership_and_an_old_enough_directory",
   ],
   A08: [
+    "commands#full_verification_needs_human_approval_and_fails_without_the_image",
+    "delivery/scripts/feature-tests.test.mjs#Full verification alone pins every reviewed group and inventory digest",
     "commands#boundaries::concurrent_projects_keep_distinct_sdks_git_and_cancelled_work",
     "commands#boundaries::only_verified_outputs_are_disposable_after_merge",
     "decisions/fault/boundary-classification",

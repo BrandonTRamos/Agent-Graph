@@ -388,16 +388,43 @@ test("an overlong discovery stream is bounded and never promoted to evidence", (
   assert.ok(result.output.length < 1000);
 });
 
-test("the frozen Run tests Command pins every reviewed group and inventory digest", () => {
+test("Full verification alone pins every reviewed group and inventory digest", async () => {
   const workflow = JSON.parse(
     readFileSync(
-      ".agent-graph/workflows/implement-feature.workflow.json",
+      ".agent-graph/workflows/full-verification.workflow.json",
       "utf8",
     ),
   );
-  const command = workflow.steps
-    .find((s) => s.id === "deliver")
-    .loop.steps.find((s) => s.id === "test").command;
+  const { groups } = await import("./feature-tests/suites.mjs");
+  assert.equal(workflow.name, "Full verification");
+  assert.deepEqual(workflow.inputs.properties, {});
+  assert.deepEqual(workflow.triggers ?? [], []);
+  assert.deepEqual(
+    workflow.steps.map((s) => [s.id, s.profile]),
+    [
+      ["checkout", "readOnly"],
+      ["test", "developer"],
+    ],
+  );
+  const { command, approval, next } = workflow.steps[1];
+  assert.ok(approval);
+  assert.equal(next, undefined);
+  assert.deepEqual(command.argv, ["agent-graph-offline-tests"]);
+  assert.equal(command.cwd, ".");
+  assert.equal(command.disposableOutputs, undefined);
+  assert.equal(command.resolveEnvironment, true);
+  assert.equal(
+    command.environment.AG_HEAD,
+    "{{ steps.checkout.outputs.stdout }}",
+  );
+  assert.deepEqual(
+    command.environment.AG_TEST_GROUPS.split(","),
+    Object.keys(groups),
+  );
+  assert.ok(
+    command.timeoutSeconds >=
+      Object.values(groups).reduce((a, b) => a + b) + 1200,
+  );
   const inventory = readFileSync("scripts/test-inventory.json");
   assert.equal(command.environment.AG_TEST_CONTEXT, "service-v1");
   assert.equal(
