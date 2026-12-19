@@ -7,6 +7,7 @@ import json
 import fcntl
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -280,17 +281,52 @@ async def benchmark():
     print('PASS benchmark Command retention', env['AG_HEAD'], flush=True)
 
 
+def check_progress(lines, groups):
+    """Compare the real Command's live order and costs with its verified totals."""
+    order = groups.copy()
+    order.insert(order.index('canvas'), 'release')
+    assert [line[6:] for line in lines if line.startswith('START ')] == order
+    active = set()
+    for line in lines:
+        if line.startswith('START '):
+            name = line[6:]
+            assert not active or (name == 'python' and active == {'desktop'}), line
+            active.add(name)
+        elif line.startswith('Finished '):
+            _, name, counts, duration = line.split()
+            assert name in active and re.fullmatch(r'[1-9]\d*ms', duration), line
+            active.remove(name)
+            passed, total = map(int, counts.split('/'))
+            assert passed == total > 0, line
+            if name == 'release':
+                assert counts == '1/1'
+            else:
+                assert f'PASS {name} {counts} {duration}' in lines, line
+    assert not active
+    assert any(line.startswith('Desktop startupMs=') and line.endswith('miss=none') for line in lines)
+
+
 async def manual(mode):
     """Run the shipped definition, with controlled candidate commits only in negative probes."""
     source = dict(file='full-verification.workflow.json', project=str(repo))
     loaded = await request(dict(op='loadWorkflow', source=source))
     definition = loaded['definition']
     assert definition['name'] == 'Full verification'
-    groups = list(json.loads((repo / 'scripts/test-inventory.json').read_bytes()))
-    assert len(groups) == 14
+    assert not definition.get('triggers')
+    checkout, test = definition['steps']
+    assert test.get('approval'), 'Missing manual approval'
+    assert checkout['profile'] == 'readOnly' and test['profile'] == 'developer'
+    assert test['command']['argv'] == ['agent-graph-offline-tests']
+    groups = ('delivery desktop python quality api service decisions fuzz stress sdk '
+              'canvas installed visual benchmark').split()
+    inventory = (repo / 'scripts/test-inventory.json').read_bytes()
+    env = test['command']['environment']
+    assert list(json.loads(inventory)) == groups == env['AG_TEST_GROUPS'].split(',')
+    assert hashlib.sha256(inventory).hexdigest() == env['AG_TEST_INVENTORY']
     draft = repo / 'unrelated-draft'
     draft.write_text('keep')
     proofs = set()
+    history = {}
 
     def git(*args):
         return subprocess.check_output(['git', '-C', repo, '-c', 'user.name=Test',
@@ -305,6 +341,7 @@ async def manual(mode):
         run_id = reply['run']['id']
         attempt = 1 if retry is None else 2
         approved = set()
+        gates = 0
         progress = ''
         async with connection() as ws:
             await ws.send(json.dumps(dict(op='watch', after=0)))
@@ -312,6 +349,7 @@ async def manual(mode):
                 message = json.loads(frame)
                 run = next(r for r in message['runs'] if r['id'] == run_id)
                 for event in message['events']:
+                    assert event['kind'] != 'sessionStarted'
                     if (event.get('runId') == run_id and event.get('stepId') == 'test'
                             and event.get('attempt') == attempt and event['kind'] == 'commandOutput'):
                         progress += event.get('stdout', '')
@@ -319,6 +357,7 @@ async def manual(mode):
                 if decision and decision['id'] not in approved:
                     approved.add(decision['id'])
                     if decision['kind'] == 'gate':
+                        gates += 1
                         assert run['steps'][0]['attempts'][0]['outputs']['stdout'] == head
                         assert len(run['steps'][1]['attempts']) == attempt - 1
                     else:
@@ -330,7 +369,8 @@ async def manual(mode):
                     break
             else:
                 raise AssertionError('Watch closed')
-        assert approved
+        assert gates == 1, 'Expected one manual approval per Attempt'
+        assert run['workspace']['mode'] == 'isolated' and not run['authorization']['fullAccess']
         assert run['snapshot']['definition'] == definition
         assert run['workspace']['base'] == head == git('rev-parse', 'HEAD')
         assert draft.read_text() == 'keep' and git('status', '--porcelain') == '?? unrelated-draft'
@@ -338,6 +378,9 @@ async def manual(mode):
         assert [s['id'] for s in run['steps']] == ['checkout', 'test']
         attempts = run['steps'][1]['attempts']
         assert len(attempts) == attempt
+        for step in run['steps']:
+            resources = step['attempts'][-1]['resources']
+            assert not resources['credentials'] and not resources['network']
         result = attempts[-1]['outputs']
         assert 'planted-private' not in str(result)
         assert progress == result['stdout']
@@ -350,31 +393,54 @@ async def manual(mode):
         assert result['exitCode'] == code and not result['timedOut']
         assert run['status'] == ('succeeded' if code == 0 else 'failed')
         replay = await request(dict(op='watch', after=0))
-        assert next(r for r in replay['runs'] if r['id'] == run_id) == run
+        history[run_id] = run
+        assert {r['id']: r for r in replay['runs']} == history
         if code == 78:
             assert not any(line.startswith(('Verified ', 'REPAIR ')) for line in lines)
+            if fault in ('no-sdk-tool', 'no-driver'):
+                assert lines == ['SETUP Restage and verify the private offline Linux image and project SDK.']
         else:
             assert 'START delivery' in lines
             context = json.loads(next(line for line in lines if line.startswith('{')))
             assert context == dict(head=head, run=run_id, attempt=attempt, iteration=1,
                                    step='test', workflow=run['snapshot']['revision'])
-            assert lines[-1].startswith('Verified ') and lines[-1] not in proofs
+            assert re.fullmatch(r'Verified [0-9a-f]{64}', lines[-1]) and lines[-1] not in proofs
             proofs.add(lines[-1])
             count = groups.index(fault) if code else len(groups)
             assert [line.split()[1] for line in lines if line.startswith('PASS ')] == groups[:count]
             assert [line[8:] for line in lines if line.startswith('NOT RUN ')] == groups[count + 1:]
+            if fault == 'full':
+                check_progress(lines, groups)
             if code:
                 assert any(line.startswith('REPAIR ' + fault + ' ') and 'node scripts/' in line for line in lines)
         return run_id
 
-    if mode == 'manual':
+    if mode in ('manual', 'manual-change'):
         await exercise('full', 0)
-    elif mode == 'manual-failure':
+    if mode in ('manual-failure', 'manual-change'):
         (repo / 'scripts/candidate.test.mjs').write_text(
             'import test from "node:test"; test("candidate",()=>{throw Error("planted-private")});')
         commit()
         await exercise('delivery', 42)
-    else:
+    if mode == 'manual-change':
+        git('revert', '--no-edit', 'HEAD')
+        # Damage only disposable inputs. Keep the approved receipt fixed.
+        for fault, path in [('no-sdk-tool', state / 'developer-sdk-project/bin/clippy-driver'),
+                            ('no-driver', root / 'image/usr/bin/WebKitWebDriver')]:
+            saved = root / path.name
+            path.rename(saved)
+            try:
+                await exercise(fault, 78)
+            finally:
+                saved.rename(path)
+        edited = dict(definition, name='Later edit')
+        reply = await request(dict(op='saveWorkflow', source=source, definition=edited,
+                                   revision=loaded['revision']))
+        assert reply['revision'] != loaded['revision']
+        replay = await request(dict(op='watch', after=0))
+        assert len(history) == 4 and {r['id']: r for r in replay['runs']} == history
+        print('PASS earlier Runs unchanged after new commits and Workflow edit', flush=True)
+    elif mode == 'manual-matrix':
         (repo / 'scripts/offline/run.sh').write_text('exec node service/tests/fixtures/campaign.mjs\n')
         git('commit', '-am', 'Controlled suite results')
         for fault in [*groups, 'missing', 'skip', 'stale', 'duplicate', 'malformed', 'signal', 'dirty', 'move', 'pass']:
@@ -388,7 +454,7 @@ async def manual(mode):
 async def prove():
     head = subprocess.check_output(['git', '-C', repo, 'rev-parse', 'HEAD'], text=True).strip()
     await request(dict(op='registerProject', path=str(repo)))
-    if os.getenv('PROBE_ONLY') in ('manual', 'manual-failure', 'manual-matrix'):
+    if os.getenv('PROBE_ONLY') in ('manual', 'manual-change', 'manual-failure', 'manual-matrix'):
         return await manual(os.environ['PROBE_ONLY'])
     if os.getenv('PROBE_ONLY') == 'visual':
         return await visual()
@@ -413,7 +479,7 @@ def launch():
         'PATH': '/usr/bin:/bin', 'GH_TOKEN': 'synthetic',
         'AGENT_GRAPH_DEVELOPER_TOOLS': 'gcc,sdk', 'AGENT_GRAPH_SDK_LARGE_BUILDS': '1',
         'AGENT_GRAPH_PROJECT_SDKS': json.dumps({str(repo): 'project'}),
-        'AGENT_GRAPH_OFFLINE_TESTS': json.dumps({str(repo): sys.argv[2:]}),
+        'AGENT_GRAPH_OFFLINE_TESTS': json.dumps({str(repo): [str(image), sys.argv[3]]}),
     })
     assert service.stdout.readline().startswith(b'Ready')
     return service
@@ -435,13 +501,17 @@ if __name__ == '__main__':
         repo = root / 'source'
         state.mkdir(parents=True)
         shutil.copytree(sys.argv[1], state / 'developer-sdk-project', symlinks=True)
+        image = Path(sys.argv[2])
+        if os.getenv('PROBE_ONLY') == 'manual-change':
+            image = shutil.copytree(image, root / 'image', symlinks=True)
         (state / 'developer-sdk-other').mkdir()
         (root / 'private').touch()
         subprocess.run(['git', 'clone', '-q', '--no-local', '--template=', '.', repo], check=True)
         subprocess.run(['git', '-C', repo, 'remote', 'remove', 'origin'], check=True)
         service = launch()
         try:
-            asyncio.run(asyncio.wait_for(prove(), 15000 if os.getenv('PROBE_ONLY') == 'manual' else 3600))
+            long_run = os.getenv('PROBE_ONLY') in ('manual', 'manual-change')
+            asyncio.run(asyncio.wait_for(prove(), 15000 if long_run else 3600))
         finally:
             service.kill()
             service.wait()

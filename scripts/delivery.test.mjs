@@ -355,7 +355,7 @@ test("Run tests keeps delivery and desktop regressions independent of the offlin
   assert.deepEqual(all.filter(s => s.next?.some(r => r.to === "review")).map(s => s.id), ["test"]);
 });
 
-test("Rust units require complete nonempty service and API results before review", () => {
+test("Rust units require complete nonempty service and API results before review", (t) => {
   const command = step("test").command;
   assert.deepEqual(command.disposableOutputs, ["target/quality"]);
   assert.equal(command.environment.CARGO_TARGET_DIR, "/workspace/target/quality");
@@ -389,9 +389,18 @@ test("Rust units require complete nonempty service and API results before review
       });
     };
     assert.equal(run(api + service).status, 0);
-    const failure = run(report("api", true) + service, 101);
+    const assertion = "tests::replies_distinguish_empty_results_service_errors_and_invalid_json";
+    const failure = run(report(assertion, true) + service, 101);
     assert.equal(failure.status, 1);
-    assert.match(failure.stderr, /FAIL Rust.*api/);
+    assert.ok(failure.stderr.includes("FAIL Rust units: " + assertion));
+    const { feedback } = pr({
+      qualityCode: 0, qualityOut: "5/5 checks passed",
+      buildCode: 0, buildOut: "bundle succeeded",
+      testCode: failure.status, testOut: "TAP version 13\nok 1 - passed", testErr: failure.stderr,
+    });
+    assert.equal(feedback, "test failed (exit 1)\n" + failure.stderr);
+    assert.ok(Buffer.byteLength(feedback) <= 4096);
+    t.diagnostic(`Rust repair feedback ${Buffer.byteLength(feedback)} bytes`);
     for (const [log, exit] of [
       ["", 0], [api, 0], [api + service, 101], [api + service, 143],
       [report("api", true) + service, 0], ["compile failed", 101],
