@@ -264,10 +264,10 @@ if __name__ == "__main__":
             from benchmark import benchmark
             benchmark(Path(directory))
             print("Installed benchmark passed")
-        elif sys.argv[1:] == ["--visual"] or (len(sys.argv) == 3 and sys.argv[1] == "--visual-proposals"):
+        elif sys.argv[1:] == ["--visual"] or (len(sys.argv) >= 3 and sys.argv[1] == "--visual-proposals"):
             from visual.capture import Gallery, Setup
             try:
-                gallery = Gallery(Path(sys.argv[2]) if len(sys.argv) == 3 else None)
+                gallery = Gallery(Path(sys.argv[2]) if len(sys.argv) >= 3 else None, sys.argv[3:])
                 smoke(Path(directory), visual=gallery)
                 gallery.finish()
             except Setup as error:

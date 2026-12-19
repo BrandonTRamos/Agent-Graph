@@ -97,7 +97,25 @@ check(
   ),
   "connections",
 );
+function reasonFits() {
+  const input = document.querySelector('.approval input[name="decisionReason"]');
+  const label = input?.labels?.[0];
+  if (!visible(label) || !visible(input) || label.textContent.trim() !== "Reason")
+    return false;
+  const range = document.createRange();
+  range.selectNodeContents(label);
+  range.setEndBefore(input);
+  const lines = [...range.getClientRects()].filter((r) => r.width > 0);
+  const box = label.getBoundingClientRect();
+  return (
+    lines.length === 1 &&
+    lines[0].left >= box.left &&
+    lines[0].right <= input.getBoundingClientRect().left &&
+    label.scrollWidth <= label.clientWidth
+  );
+}
 check(
+  (name !== "gate" || reasonFits()) &&
   all(".cv-card:not([data-clipped]) .cv-copy b, .cv-label, .cv-tag").every(
     (e) =>
       visible(e) &&

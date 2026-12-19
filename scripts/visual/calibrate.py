@@ -17,6 +17,7 @@ FAULTS = {
     "focus": ("gate", 'document.activeElement.style.outline="none"'),
     "connections": ("edit", 'document.querySelector(".cv-route").remove()'),
     "overlap": ("edit", 'document.querySelector("[data-card=tests]").style.transform="translateY(-90px)"'),
+    "reason": ("gate", 'const e=document.querySelector(".approval .row label");e.style.whiteSpace="normal";e.querySelector("input").style.flex="0 1 100%"'),
     "labels": ("edit", 'document.querySelector(".cv-copy b").style.width="5px"'),
     "controls": ("edit", 'document.querySelector(".cv-body").setAttribute("aria-hidden","true")'),
     "obscured": ("gate", 'const b=document.querySelector(".approval .primary").getBoundingClientRect();const o=document.createElement("div");o.style.cssText="position:fixed;z-index:9999;width:40px;height:40px;left:"+b.left+"px;top:"+b.top+"px";document.body.append(o)'),
@@ -90,7 +91,7 @@ def trial(image, target, fault):
         print(group["durationMs"], [(f["name"], f["changed"], f["errors"]) for f in frames],flush=True)
         if fault:
             name, _ = FAULTS[fault]
-            check = {"obscured":"approval","connections":"edges"}.get(fault, fault)
+            check = {"reason":"labels","obscured":"approval","connections":"edges"}.get(fault, fault)
             frame = next(f for f in frames if f["name"]==name)
             assert check in frame["errors"]
             if fault in ("rail","approval","theme","reviewers"):

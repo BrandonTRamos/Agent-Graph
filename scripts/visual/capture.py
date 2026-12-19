@@ -45,19 +45,23 @@ def history():
         for kind, data in [("reviewerStarted", dict(prompt="Inspect")), ("agentMessage", dict(text=message))]:
             events.append(event(len(events)+1, "assess", kind, kind=kind, runId=192,
                                 callPath=path, reviewerIndex=index, data=data))
-    failed = run(184, "Relay", "Prevent duplicate exports", "failed", [
-        step("Implement fix", "succeeded"),
-        step("Run tests", "failed", reason="Concurrent requests failed",
-             routing="Exit code 1 routes back to Implement fix", finishedAt=1797500003000)])
     events.extend([event(6, "Implement fix", "Saved fix", kind="stepSucceeded"),
                    event(7, "Run tests", "Running tests", kind="stepStarted"),
                    event(8, "Run tests", "Concurrent requests", exitCode=1,
                          stderr="FAIL tests/export.test.ts:42\nExpected jobs.length to be 1\nReceived 2")])
+    saved, started, ended = (item["at"] for item in events[-3:])
+    failed = run(184, "Relay", "Prevent duplicate exports", "failed", [
+        step("Implement fix", "succeeded", finishedAt=saved),
+        step("Run tests", "failed", reason="Concurrent requests failed",
+             routing="Exit code 1 routes back to Implement fix", finishedAt=ended)])
+    failed["steps"][1]["attempts"][0]["startedAt"] = started
+    failed["finishedAt"] = ended
     return dict(cursor=8, runs=[large, gate, review, failed], events=events)
 
 
 class Gallery:
-    def __init__(self, output):
+    def __init__(self, output, selected=()):
+        self.selected = selected
         prerequisites()
         self.output = output
         self.frames = []
@@ -75,7 +79,7 @@ class Gallery:
             raise Setup("scale")
         actual = rgb(png, size)
         geometry = app.evaluate((HERE / "geometry.js").read_text(), name)
-        if self.output:
+        if self.output and (not self.selected or name in self.selected):
             (self.output / (name+".png")).write_bytes(png)
             print("Proposal", name, geometry["errors"], flush=True)
             return
@@ -152,5 +156,5 @@ class Gallery:
     def finish(self):
         if not self.output:
             print("Visual", json.dumps(self.frames))
-            if any(f["errors"] or f["changed"] for f in self.frames):
-                sys.exit(1)
+        if any(f["errors"] or f["changed"] for f in self.frames):
+            sys.exit(1)

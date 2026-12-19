@@ -17,12 +17,14 @@
   flex-wrap: wrap;
 }
 .approval .row label {
+  white-space: nowrap;
   flex: 1;
   display: flex;
   gap: 6px;
   align-items: center;
 }
 .approval input:not([type="checkbox"]) {
+  flex: 1;
   width: 100%;
   min-width: 120px;
 }
