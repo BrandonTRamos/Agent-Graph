@@ -360,6 +360,11 @@ test("Rust units require complete nonempty service and API results before review
   assert.deepEqual(command.disposableOutputs, ["target/quality"]);
   assert.equal(command.environment.CARGO_TARGET_DIR, "/workspace/target/quality");
   const script = command.argv[2];
+  // Switching native dependency discovery between Clippy and tests
+  // invalidates Cargo's aws-lc-sys build and all its dependents.
+  const pkgConfig = "export PKG_CONFIG_LIBDIR=/sdk/pkgconfig";
+  assert.ok(readFileSync("scripts/quality-offline", "utf8").includes(pkgConfig));
+  assert.ok(script.split("cargo test --offline")[0].includes(pkgConfig));
   assert.match(script, /cargo test --offline --locked -p agent-graph-service -p agent-graph-api --lib --bin agent-graph-service --no-fail-fast/);
   const folder = mkdtempSync(join(tmpdir(), "units-"));
   try {
