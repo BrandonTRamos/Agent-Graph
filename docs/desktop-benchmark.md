@@ -1,4 +1,4 @@
-# Linux desktop benchmark for Implement feature
+# Linux desktop benchmark for Full verification
 
 The [benchmark](../scripts/benchmark.py) runs the installed WebKitGTK client against a disposable service and a simulated Watch producer. The [budget evaluator](../scripts/feature-tests/benchmark.mjs) checks every observation. The same code runs at standalone measurement, suite ingestion and report verification. A terminal line alone cannot certify a benchmark.
 
@@ -86,4 +86,4 @@ Distribution trials 1 and 3 and diagnostic softpipe trial 1 returned 78. Distrib
 
 After merging integration through `aac72f1`, revision `8aea934` passed 48 focused contracts in 6.894 s, 68 delivery tests in 9.387 s and Workflow validation. The release workspace and automation rebuilds took 27.43 s and 19.24 s. The committed staged probe on disposable fixture `4454ce9` verified the same result after teardown. It took 84.563 s including 76.624 s in the benchmark. Launches took 832.3, 825.8, 832.7, 835.0 and 837.6 ms. Idle use was 192.91 MB PSS, 319.49 MB summed RSS and 0.100% CPU. Pan changed 960 of 973 frames (191.88 fps) and zoom changed 757 of 780 (151.31 fps). Input median, p95 and maximum were 14, 23 and 29 ms. The primary measurement windows received 99.8, 99.9, 96.1 and 99.7 events/s and the client verified 2,260 events.
 
-These focused Commands do not certify ten staged-image trials, the complete delivery Workflow or other hardware.
+These focused Commands do not certify ten staged-image trials, the complete Full verification Workflow or other hardware.

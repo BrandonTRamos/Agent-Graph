@@ -206,7 +206,7 @@ The Run retains the short report. Its scratch path expires at Command teardown. 
 
 ### Reproduce without live providers or publication
 
-Use a trusted clean commit and the verified SDK above. Keep the dedicated test target directory stable throughout the run. Build once before taking measurements. The tests start the debug service with disposable configuration, use scripted providers, a local bare repository and a loopback GitHub simulator. The opt-in tests copy the SDK and fetch local HEAD into each Project. These nested SDK cases substitute a bounded desktop and delivery Command for the full campaign. Exercise the [outer Run](feature-tests.md#delivery-exercise) separately. No installed state or real grant is required.
+Use a trusted clean commit and the verified SDK above. Keep the dedicated test target directory stable throughout the run. Build once before taking measurements. The tests start the debug service with disposable configuration, use scripted providers, a local bare repository and a loopback GitHub simulator. The opt-in tests copy the SDK and fetch local HEAD into each Project. These cases use the shipped quality, build and quick test Commands without the offline test image. Exercise [Full verification](feature-tests.md#manual-workflow-exercise) separately. No installed state or real grant is required.
 
 ```sh
 set -eu

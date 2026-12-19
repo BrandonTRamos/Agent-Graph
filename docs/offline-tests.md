@@ -1,6 +1,6 @@
 # Offline Linux test Command
 
-Use this environment only for the Agent Graph repository on a disposable Linux test Host. Run the acceptance exercise below before enabling the Workflow. No production accounts or display are required. The existing Developer Command remains the path for quality, bundling and supported fast checks. The Host must explicitly opt this Project into a second, fixed test entry point. A Workflow cannot specify a Host executable, mount, SDK, display, network or image.
+Use this environment only for the Agent Graph repository on a disposable Linux test Host. Run the acceptance exercise below before using [Full verification](workflows.md#full-verification). No production accounts or display are required. The existing Developer Command remains the path for quality, bundling and supported fast checks. The Host must explicitly opt this Project into a second, fixed test entry point. A Workflow cannot specify a Host executable, mount, SDK, display, network or image.
 
 ## Prepare public inputs
 
@@ -60,7 +60,7 @@ pin=$(python3 -IB scripts/offline/qualify-mesa.py "$sdk" "$llvm_archive" "$drive
 
 ## Command contract for integration
 
-Use a Developer Command with `argv: ["agent-graph-offline-tests"]`, `cwd: "."`, no disposableOutputs and the four [frozen evidence parameters](feature-tests.md#command-interface-for-suite-authors) AG_HEAD, AG_TEST_CONTEXT, AG_TEST_GROUPS and AG_TEST_INVENTORY. Keep the inventory digest and names in the Snapshot. The shipped Run tests Step allows 14,400 seconds, including setup and teardown. Reserve 1,200 seconds for the separate probe.
+Use a Developer Command with `argv: ["agent-graph-offline-tests"]`, `cwd: "."`, no disposableOutputs and the four [frozen evidence parameters](feature-tests.md#command-interface-for-suite-authors) AG_HEAD, AG_TEST_CONTEXT, AG_TEST_GROUPS and AG_TEST_INVENTORY. Keep the inventory digest and names in the Snapshot. The Full verification Run tests Step allows 14,400 seconds, including setup and teardown. Reserve 1,200 seconds for the separate probe.
 
 In the **test service environment only**, select `AGENT_GRAPH_DEVELOPER_TOOLS=gcc,sdk`, `AGENT_GRAPH_SDK_LARGE_BUILDS=1`, and use [per-project SDK mapping](commands.md#select-an-sdk-per-project). Set `AGENT_GRAPH_OFFLINE_TESTS` to a JSON map from the same canonical registered checkout to a pair containing the absolute image directory and its lowercase SHA-256 pin. For example, `{"/srv/test/Agent-Graph":["/srv/test-images/linux-v1","<64 hex digits>"]}`. The default SDK cannot opt in. The public acceptance harness configures this itself without changing any Host settings.
 
@@ -68,9 +68,9 @@ The fixed launcher checks the pin before running candidate code. It creates a fr
 
 A transient user scope caps each invocation at eight CPUs, 32 GiB resident memory, zero swap and 2048 tasks. The launcher checks the effective limits. Scratch is a 24 GiB tmpfs with a 1 GiB individual file limit. New Commands pay for a new build. Warm measurements reuse only the current candidate's temporary target. The image, registered project's SDK and private Workspace are read-only. A clean Git clone of the reported commit has no remote. All mutable caches, databases, build products, sockets and reports live inside the namespace. The service's existing cancellation, pidfd and restart barriers cover the namespace. There is no writable Host output directory to sweep.
 
-[run.sh](../scripts/offline/run.sh) prepares the toolchain, release binaries and AGENT_GRAPH_QUALITY_SDK. Register downstream suites in the [existing adapters](../scripts/feature-tests/suites.mjs). The nested simulated delivery fixture substitutes only the test invocation with bounded delivery and desktop regressions when it sees the reserved Command. The [outer delivery exercise](feature-tests.md#delivery-exercise) runs separately. Only the external test process selects it. The image receives no selector.
+[run.sh](../scripts/offline/run.sh) prepares the toolchain, release binaries and AGENT_GRAPH_QUALITY_SDK. Register downstream suites in the [existing adapters](../scripts/feature-tests/suites.mjs). The SDK group exercises the shipped quick delivery path. Only [the manual Workflow exercise](feature-tests.md#manual-workflow-exercise) requests all groups. The isolated runner receives no exercise selector.
 
-The suite runner's `--isolated` mode saves the discovery plan separately. Before teardown the embedded launcher checks the inventory, clean checkout, digest, context, plan and report and emits bounded summaries. Require exit 0 plus verified evidence for advancement. Exit 42 carries REPAIR lines for confirmed failures. Setup failures, missing prerequisites, signals, timeouts, absent reports and other exits stop. The candidate still controls its own tests and can falsify evidence. Review those sources. Neither the pin nor the report is an attestation of test quality.
+The suite runner's `--isolated` mode saves the discovery plan separately. Before teardown the embedded launcher checks the inventory, clean checkout, digest, context, plan and report and emits bounded summaries. Only exit 0 with complete verified evidence succeeds. Exit 42 carries REPAIR lines for confirmed failures. Setup failures, missing prerequisites, signals, timeouts, absent reports and other exits stop. The candidate still controls its own tests and can falsify evidence. Review those sources. Neither the pin nor the report is an attestation of test quality.
 
 For the [benchmark retention exercise](desktop-benchmark.md#verify-a-staged-image), set `PROBE_ONLY=benchmark` and point `CARGO_TARGET_DIR` at the release builds. Run alone under the qualification lock. The fixture selects only benchmark, retains setup and the transition to exclusive measurement, and reads the verified summary again after teardown.
 
@@ -90,7 +90,7 @@ Measured on a shared x86-64 Linux Host with disposable state. Timings include ot
 | `63293ca` | Combined harness | Developer 38.272 s with 94/94 desktop checks in 3.739 s. No-op rejected (78) in 7.437 s. Python 12/12 in 8.249 s, 15.050 s for the Command. Concurrent endpoints, cancellation, restart and retained draft passed. Missing tool rejected (78) in 6.304 s. |
 | `63293ca` | Evidence checks | 22/22 contract tests passed inside the staged filesystem after including rustdoc. Bounded service fixture on this base returned 42, 78 and 0 respectively in 14.434, 13.861 and 14.245 s. The failing assertion emitted only a replay command. |
 
-These probes do not certify the entire suite inventory, establish benchmark compliance or substitute for the final simulated delivery exercise.
+These probes do not certify the entire suite inventory, establish benchmark compliance or substitute for a full manual Run.
 
 ## Softpipe staging and requalification
 
@@ -102,4 +102,4 @@ Inside the new image, the dynamic loader's `--list` resolved all five libraries 
 
 The [replacement image exercise](visual-tests.md#compare-a-replacement-linux-image) used `80f9712`, its unchanged inventory and references, and the same prebuilt release and SDK as the original comparison. All ten independent clean trials passed 6/6 with zero changed pixels in 4.533–4.790 seconds of suite time each. All ten product faults returned 42 with the original changed-pixel counts, including both DOM-only faults. Wrong scale, missing reference, missing font and blank capture each returned 78. In the reserved Command, shifted-rail fixture `0cf95d8` returned 42 with 1,139 changed pixels in 19.036 seconds. A new Watch connection recovered the saved comparison after teardown. Corrected fixture `8bbc483` passed 6/6 in 15.517 seconds. The full exercise took 355.483 seconds including the shared lock queue. No references or thresholds changed.
 
-These checks cover provisioning and focused regressions. The benchmark, cold candidate build and full delivery Workflow require separate qualification.
+These checks cover provisioning and focused regressions. The benchmark, cold candidate build and Full verification Workflow require separate qualification.

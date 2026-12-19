@@ -1,4 +1,4 @@
-# Desktop journeys for Implement feature
+# Desktop journeys for Full verification
 
 The frozen [candidate inventory](feature-tests.md) requires two distinct, stateful journeys. The Firefox preview cannot satisfy installed evidence. Each process owns one case. Its identity includes its ordered checkpoints. A zero exit needs each checkpoint exactly once, in order, and the terminal pass line after cleanup. An assertion after readiness returns a failed case with the next expected checkpoint and replay ID. The checkpoint identifies the interval, which may contain several interactions. An unavailable driver, missing readiness, malformed output, interruption or timeout stops verification. The runner discards raw logs. Candidate-controlled assertions and markers still need code review.
 

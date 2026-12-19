@@ -25,7 +25,7 @@ The desktop size is 1120 × 864. Pin CSS and PNG dimensions, scale 1, UTC, C.UTF
 
 ## Inspect a failure
 
-The private report holds per-frame counts and assertion codes. The first failing frame also contributes one 96 × 64 RGB comparison centered on the first changed pixel, clamped to the viewport. For geometry-only failures with identical pixels, the center crop and an empty difference are expected. The isolated launcher retains the frame name, crop origin and two fixed-size hexadecimal RGB crops in one Pixels-v1 record in Command stdout. No arbitrary file, path, PNG metadata, DOM or browser logs are exported. The Workflow removes the record from repair feedback. Use only synthetic inputs. The candidate controls the harness, so review it as code.
+The private report holds per-frame counts and assertion codes. The first failing frame also contributes one 96 × 64 RGB comparison centered on the first changed pixel, clamped to the viewport. For geometry-only failures with identical pixels, the center crop and an empty difference are expected. The isolated launcher retains the frame name, crop origin and two fixed-size hexadecimal RGB crops in one Pixels-v1 record in Command stdout. No arbitrary file, path, PNG metadata, DOM or browser logs are exported. Full verification keeps this evidence in the Attempt and sends nothing to an agent. Use only synthetic inputs. The candidate controls the harness, so review it as code.
 
 Save the Attempt's stdout as plain text, or use the local log. Run the following with a new output directory after the original environment has gone away.
 
@@ -79,7 +79,7 @@ The original blank fault hid the body with CSS but left the modal rendering unch
 
 At `19512db`, the blank capture, wrong scale, missing reference and missing font each stopped with 78 and its own expected setup code (2.507, 23.443, 0.096 and 0.556 seconds respectively including namespace startup). The scale fault exposed slow shutdown during a failed Watch measurement. The fixture now closes the client before the Watch server on every exit. Delivery passed 58/58 including A01–A13 in 8.950 s at `a177430`. The service validated the Workflow.
 
-The reserved Command exercise at `19512db` used the same prebuilt release in two new disposable commits. Shifted fixture `bc14265` failed with 42 after 4.825 s of suite time (12.266 s Command). Saved comparison reconstruction passed after teardown. Corrected fixture `2c25a63` passed 6/6 with no crop in 4.785 s (12.828 s Command). This exercise isolates the visual group and omits compilation inside the Command. It does not certify the complete Implement feature Workflow, a cold build or the performance benchmark.
+The reserved Command exercise at `19512db` used the same prebuilt release in two new disposable commits. Shifted fixture `bc14265` failed with 42 after 4.825 s of suite time (12.266 s Command). Saved comparison reconstruction passed after teardown. Corrected fixture `2c25a63` passed 6/6 with no crop in 4.785 s (12.828 s Command). This exercise isolates the visual group and omits compilation inside the Command. It does not certify the complete Full verification Workflow, a cold build or the performance benchmark.
 
 ## Compare a replacement Linux image
 

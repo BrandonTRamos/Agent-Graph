@@ -1,6 +1,6 @@
-# Critical decisions in Implement feature
+# Critical decisions in Full verification
 
-The [candidate runner](feature-tests.md) discovers the ordinary API, service and desktop tests. The separate `decisions` group verifies that changing the answer breaks the named test and checks the coverage of the unmodified candidate. Its 26 shards have a shared 1,200 second ceiling. They are pinned in the same inventory as the ordinary groups. The Workflow Command integration belongs to #100.
+The [candidate runner](feature-tests.md) discovers the ordinary API, service and desktop tests. The separate `decisions` group verifies that changing the answer breaks the named test and checks the coverage of the unmodified candidate. Its 26 shards have a shared 1,200 second ceiling. They are pinned in the same inventory as the ordinary groups.
 
 ## Reproduce
 
