@@ -139,6 +139,8 @@ The runner checks clean Git status including untracked files and the reported SH
 
 ## Manual Workflow exercise
 
+See the [Linux qualification record](qualification/README.md) for both complete Runs, per-group timings, resource measurements, negative controls and the independent ten-trial series.
+
 After Read commit and human approval, Run tests builds a fresh locked frontend in its private clone. The groups run in table order. Desktop and Python run concurrently with separate scratch and settle before the next group. The service, shared API and SDK use one test build. SDK cases run serially. The first graphical group triggers one native release build and one automation build with a combined 1,200-second limit. No other suite runs during benchmark. The whole Command has 14,400 seconds, with [Host resource limits](offline-tests.md#command-contract-for-integration). No build products cross the namespace boundary.
 
 The Attempt streams START and completion counts. Only the second verification of the saved report can return 0 or 42. A failed batch must include complete results for every started group and explicitly name the remaining suffix as NOT RUN. The launcher checks the clean private clone and original Workspace on both sides of the run. The launcher looks up reviewed identities in the frozen minimum and uses a hash selector for new assertions. Run history retains the verified digest, group counts, durations, seeds and any visual comparison. Setup, cancellation, invalid evidence and unsupported exits stop without a review or repair call.
@@ -152,6 +154,7 @@ PROBE_ONLY=manual python3 -IB scripts/offline/acceptance.py \
 ```
 
 - `manual` requires a verified pass of the real suite on the original commit. The harness allows 15,000 seconds for setup, the Command and teardown.
+- `manual-change` starts with the same full pass, then checks a new broken commit, two damaged disposable inputs and a later Workflow edit against saved history. It requires an extra private copy of the Linux image.
 - `manual-failure` commits a failing delivery assertion in the clone, requires exit 42, a replay command and 13 unexecuted groups.
 - `manual-matrix` substitutes controlled reports only in the clone. Each group fails independently. Retry must produce a new proof on the same commit. Missing, skipped, stale, duplicate, malformed, interrupted, dirty and moved results must stop without a verified digest. A complete controlled report checks success routing. These protocol fixtures cannot qualify a revision.
 - The [fast delivery simulations](quality.md#delivery-verification) separately exercise bounded repair, review, CI, four-pass exhaustion and simulated publication without an offline test image.
