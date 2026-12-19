@@ -23,6 +23,7 @@ const scenarios = {
     installedJourney,
   ],
   A02: [
+    installedJourney,
     visual("edit"),
     "mcp#competing_editors_preserve_the_running_route_and_watch_agrees_after_restart",
     "mcp#validation_requires_authoring_and_identifies_bad_references_without_writing",
@@ -50,6 +51,7 @@ const scenarios = {
     "commands#sandbox_verifies_large_npm_trees_and_sweeps_only_after_merge",
   ],
   A05: [
+    installedJourney,
     visual("reviews"),
     "reviews#overlapping_fresh_read_only_sessions_return_attributed_split_decision",
     "reviews#moving_candidate_during_review_blocks_approval_and_new_head_needs_fresh_sessions",

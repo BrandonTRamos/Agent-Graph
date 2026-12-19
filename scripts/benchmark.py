@@ -10,7 +10,7 @@ import time
 
 from websockets import unix_serve
 
-from desktop_driver import Desktop, eventually
+from desktop_driver import Desktop, children, eventually
 from monitor import event, run, step
 
 
@@ -23,13 +23,6 @@ def resources(pid):
     return dict(pid=pid, start=int(fields[19]), threads=int(fields[17]),
                 fds=len(os.listdir(proc / "fd")), name=(proc / "comm").read_text().strip(),
                 ticks=int(fields[11]) + int(fields[12]), **memory)
-
-
-def children(pid):
-    for file in Path(f"/proc/{pid}/task").glob("*/children"):
-        for child in file.read_text().split():
-            yield int(child)
-            yield from children(child)
 
 
 def client(driver):

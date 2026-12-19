@@ -354,6 +354,10 @@ fn walk<'a>(
                 "Step {id}: local execution recovery requires an isolated Command Step"
             );
         }
+        if crate::execution::offline::reserved(&step["command"]) {
+            crate::execution::offline::validate(&step["profile"], &step["command"])
+                .with_context(|| format!("Step {id}: invalid reserved offline Command"))?;
+        }
         if step["command"]["resolveEnvironment"] == true {
             ensure!(
                 matches!(step["profile"].as_str(), Some("developer" | "readOnly")),

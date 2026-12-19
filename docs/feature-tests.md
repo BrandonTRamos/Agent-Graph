@@ -72,7 +72,7 @@ The table assigns checks to [A01–A13](acceptance.md). Live results remain sepa
 | A09 | recovery#lost_write_response_reuses_confirmed_result_even_after_second_crash and scripts#restart_after_accepted_write_only_checks_status_and_pauses_on_wrong_revision check reconciliation. | Partial. VM reboot and systemd linger are live only. |
 | A10 | agents#writers::restart_retains_interrupted_writer_and_retries_only_unfinished_work and runs#parallel::cap_and_join_survive_restarts_and_reverse_completion check isolation, restart and concurrency. | Full offline |
 | A11 | triggers#incoming_triggers_obey_every_policy_while_a_matching_run_awaits_approval and github#repository_trigger_obeys_every_policy_while_a_matching_run_awaits_approval exercise overlap. | Full offline with simulated repository events |
-| A12 | The visual group checks the large graph, failed assertion and Replay. monitor.exercise_terminal and replay.exercise_replay check failure text, historical visibility and reconnect. | Full offline with scripted Watch |
+| A12 | The visual group checks the large graph, failed assertion and Replay. The installed benchmark verifies event delivery and Replay on a 500-Step graph. monitor.exercise_terminal and replay.exercise_replay check failure text, historical visibility and reconnect. | Full offline with scripted Watch |
 | A13 | github#a_rate_limited_write_waits_for_reset_and_renews_the_gate, github#github_read_pauses_for_sign_in_then_observes_server_reset and replay.notifications exercise recovery and alerts. | Partial. Provider accounts and graphical notification shell are live only. |
 
 ## Functional service and delivery (#93)

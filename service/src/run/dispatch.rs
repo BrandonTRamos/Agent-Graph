@@ -509,6 +509,9 @@ impl Service {
         }
         anyhow::ensure!(kind == StepKind::Command, "Unsupported worker Step");
         let mut command = step["command"].clone();
+        if execution::offline::reserved(&command) {
+            execution::offline::validate(&step["profile"], &command)?;
+        }
         if command["resolveEnvironment"] == true {
             let env = &attempt
                 .resources
@@ -523,21 +526,6 @@ impl Service {
             );
             execution::reject_credentials(env)?;
             command["environment"] = env.clone();
-        }
-        // Opt-in correlation for Command evidence. Use the same Attempt as
-        // streamed output and the root Snapshot, even in an inline Loop.
-        if command["environment"]["AG_TEST_CONTEXT"] == "service-v1" {
-            let event = run.work_event("commandOutput", 0);
-            let active = event["callPath"]
-                .as_array()
-                .and_then(|path| path.last())
-                .unwrap_or(&event);
-            let context = json!({
-                "workflow":run.snapshot.as_ref().context("Missing Run Snapshot")?.revision,
-                "run":id, "iteration":active["iteration"].as_u64().unwrap_or(1),
-                "step":active["stepId"], "attempt":active["attempt"]
-            });
-            command["environment"]["AG_TEST_CONTEXT"] = json!(context.to_string());
         }
         execution::run(
             ws,

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -37,12 +37,12 @@ const commit = (dir, name) => {
 const work = {
   quality: "scripts/quality-offline",
   build: "npm --prefix desktop run bundle",
-  test: "node --test scripts/delivery.test.mjs desktop/test/*.test.ts",
+  test: step("test").command.argv[2].match(/# Node tests[^]*?\nNODE\n/)[0],
 };
 const guard = (id, dir, env, replacement = ":") => {
   const script = step(id).command.argv[2];
   assert.ok(script.includes(work[id]));
-  return spawnSync("sh", ["-ec", script.replace(work[id], replacement).replace(/  # Rust units[^]*?  guard\nfi/, "  :\nfi")], {
+  return spawnSync("sh", ["-ec", script.replace(work[id], id === "test" ? replacement + " || code=$?\n" : replacement).replace(/  # Rust units[^]*?  guard\nfi/, "  :\nfi")], {
     cwd: dir,
     env: { ...process.env, ...env },
   }).status;
@@ -376,7 +376,7 @@ test("Rust units require complete nonempty service and API results before review
     const api = report("api");
     const service = report("service");
     const run = (stdout, exit = 0, mutate = ":") => {
-      const simulated = script.replace(work.test, ":")
+      const simulated = script.replace(work.test, ":\n")
         .replace(/# Rust units[^]*?# Verify Rust results/,
           `printf '%s' "$REPORT" > /tmp/units.out
           ${mutate}
@@ -390,13 +390,15 @@ test("Rust units require complete nonempty service and API results before review
     };
     assert.equal(run(api + service).status, 0);
     const assertion = "tests::replies_distinguish_empty_results_service_errors_and_invalid_json";
-    const failure = run(report(assertion, true) + service, 101);
+    const captured = "failures:\n\n---- " + assertion + " stdout ----\n" +
+      "running 99 tests\ntest fake ... ok\n" + api + "\nfailures:\n    " + assertion + "\n\n";
+    const failure = run(report(assertion, true).replace("test result:", captured + "test result:") + service, 101);
     assert.equal(failure.status, 1);
     assert.ok(failure.stderr.includes("FAIL Rust units: " + assertion));
     const { feedback } = pr({
       qualityCode: 0, qualityOut: "5/5 checks passed",
       buildCode: 0, buildOut: "bundle succeeded",
-      testCode: failure.status, testOut: "TAP version 13\nok 1 - passed", testErr: failure.stderr,
+      testCode: failure.status, testOut: "TAP version 13\nok 1 - passed", testErr: "warning before failure\n" + failure.stderr,
     });
     assert.equal(feedback, "test failed (exit 1)\n" + failure.stderr);
     assert.ok(Buffer.byteLength(feedback) <= 4096);
@@ -404,6 +406,7 @@ test("Rust units require complete nonempty service and API results before review
     for (const [log, exit] of [
       ["", 0], [api, 0], [api + service, 101], [api + service, 143],
       [report("api", true) + service, 0], ["compile failed", 101],
+      [api + service.replace("test service", "test extra ... ok\ntest service"), 0],
       [api + service.replace("0 ignored", "1 ignored"), 0],
       [api + service.replace("1 passed", "0 passed"), 0],
       [api + service.replace("service ... ok", "service ... ignored"), 0],
@@ -412,5 +415,39 @@ test("Rust units require complete nonempty service and API results before review
     assert.equal(run(api + service, 0, "echo dirty > extra").status, 2);
   } finally {
     rmSync(folder, { recursive: true, force: true });
+  }
+});
+
+test("each fast Node file must finish real tests before Rust runs", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "quick-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  git(dir, "init", "-q", "-b", "main");
+  mkdirSync(join(dir, "desktop/test"), { recursive: true });
+  mkdirSync(join(dir, "scripts"));
+  const pass = 'test("pass", () => console.log("passing-log"));';
+  const write = (name, body) =>
+    writeFileSync(join(dir, name), 'import test from "node:test";' + body);
+  write("scripts/delivery.test.mjs", pass);
+  const script = step("test").command.argv[2].split("# Rust units")[0] +
+    'echo reached-rust\nfi\nexit "$code"';
+  for (const [body, status] of [
+    ["", 78], ['test.skip("skip",()=>{})', 78], ['test.todo("later")', 78],
+    ['process.exit(0)', 78], ['process.kill(process.pid,"SIGTERM")', 78],
+    [pass + pass, 78],
+    ['test("bad",()=>{throw Error("failure")})', 1], [pass, 0],
+  ]) {
+    write("desktop/test/quick.test.ts", body);
+    git(dir, "add", ".");
+    git(dir, "commit", "-qm", "fixture");
+    const env = { ...process.env, AG_HEAD: git(dir, "rev-parse", "HEAD") };
+    delete env.NODE_TEST_CONTEXT;
+    const result = spawnSync("sh", ["-ec", script], { cwd: dir, env, encoding: "utf8" });
+    assert.equal(result.status, status, body + result.stderr);
+    assert.equal(result.stdout.includes("reached-rust"), status === 0);
+    if (status === 1) {
+      const { feedback } = pr({ testCode: 1, testOut: result.stdout, testErr: result.stderr });
+      assert.match(feedback, /bad/);
+      assert.doesNotMatch(feedback, /passing-log/);
+    }
   }
 });

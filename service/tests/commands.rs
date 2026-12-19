@@ -510,12 +510,22 @@ async fn test_command_can_bind_results_to_the_frozen_run_and_each_iteration() {
     let f = Fixture::new().await;
     let mut check = step(r#"echo "$AG_TEST_CONTEXT""#);
     check["command"]["environment"]["AG_TEST_CONTEXT"] = json!("service-v1");
+    let mut literal = check.clone();
+    literal["id"] = json!("literal");
+    literal["next"] = json!([{"to":"check"}]);
+    check["command"]["resolveEnvironment"] = json!(true);
     check["next"] = json!([{"to":"repeat","when":{"ref":"loop.index","equals":1}}]);
-    run_loop(&f, json!([check])).await;
+    run_loop(&f, json!([literal, check])).await;
     let run = f.done().await;
     assert_eq!(run["status"], "succeeded", "{run}");
     for i in 1..=2 {
-        let attempt = &run["steps"][0]["iterations"][i - 1]["steps"][0]["attempts"][0];
+        let steps = &run["steps"][0]["iterations"][i - 1]["steps"];
+        assert_eq!(steps[0]["attempts"][0]["outputs"]["stdout"], "service-v1\n");
+        let attempt = &steps[1]["attempts"][0];
+        assert_eq!(
+            attempt["resources"]["environment"]["AG_TEST_CONTEXT"],
+            attempt["outputs"]["stdout"].as_str().unwrap().trim()
+        );
         let context: Value =
             serde_json::from_str(attempt["outputs"]["stdout"].as_str().unwrap()).unwrap();
         assert_eq!(
@@ -1467,6 +1477,37 @@ async fn full_verification_needs_human_approval_and_fails_without_the_image() {
     let head = git(&f.repo, &["rev-parse", "HEAD"]);
     let draft = f.repo.path().join("src/test.c");
     fs::write(&draft, "uncommitted").unwrap();
+    let definition: Value =
+        serde_json::from_slice(&fs::read(dir.join("full-verification.workflow.json")).unwrap())
+            .unwrap();
+    for (path, value) in [
+        ("/profile", json!("fullAccess")),
+        ("/profile", json!("readOnly")),
+        (
+            "/command/argv",
+            json!(["agent-graph-offline-tests", "extra"]),
+        ),
+        ("/command/cwd", json!("src")),
+        ("/command/resolveEnvironment", json!(false)),
+        ("/command/environment/AG_TEST_CONTEXT", json!("forged")),
+        ("/command/environment", json!({})),
+        ("/command/disposableOutputs", json!(["target/quality"])),
+    ] {
+        let mut invalid = definition.clone();
+        if path == "/command/disposableOutputs" {
+            invalid["steps"][1]["command"]["disposableOutputs"] = value;
+        } else {
+            *invalid["steps"][1].pointer_mut(path).unwrap() = value;
+        }
+        let reply = request(
+            &f.state,
+            json!({"op":"saveWorkflow",
+            "source":{"file":"invalid.workflow.json","project":f.repo.path()},
+            "definition":invalid}),
+        )
+        .await;
+        assert!(reply["error"].is_string(), "{path}: {reply}");
+    }
     let library = request(&f.state, json!({"op":"listWorkflows"})).await;
     let files = library["workflows"].as_array().unwrap();
     assert_eq!(files.len(), 2);
@@ -1511,6 +1552,10 @@ async fn full_verification_needs_human_approval_and_fails_without_the_image() {
             .contains("offline test image and SDK"),
         "{failed}"
     );
+    let resources = &failed["steps"][1]["attempts"][0]["resources"];
+    assert_eq!(resources["workspace"], "readOnly");
+    assert_eq!(resources["network"], "loopback");
+    assert_eq!(resources["limits"]["tasks"], 2048);
     assert_eq!(git(&f.repo, &["rev-parse", "HEAD"]), head);
     assert_eq!(fs::read_to_string(draft).unwrap(), "uncommitted");
 }

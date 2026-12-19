@@ -6,16 +6,22 @@ export LD_LIBRARY_PATH=/sdk/lib
 mkdir "$HOME"
 for i in llvm-cov llvm-profdata; do "$i" --version | grep -q 'LLVM version 23.1.5-rust-1.100.1-stable'; done
 test "$(node --version)" = v22.24.0
+# Scope Git restrictions to launcher operations. Nested tests use private remotes.
+safe_git() {
+  protocol=$1
+  shift
+  GIT_NO_REPLACE_OBJECTS=1 GIT_ALLOW_PROTOCOL="$protocol" git -c core.hooksPath=/dev/null -c core.fsmonitor=false "$@"
+}
 clean() {
-  test "$(git -C "$1" rev-parse HEAD)" = "$AG_HEAD"
-  state=$(git -C "$1" --no-optional-locks status --porcelain=v2 --branch --untracked-files=all)
+  test "$(safe_git "" -C "$1" rev-parse HEAD)" = "$AG_HEAD"
+  state=$(safe_git "" -C "$1" --no-optional-locks status --porcelain=v2 --branch --untracked-files=all)
   test -z "$(printf '%s\n' "$state" | grep -v '^# ' || :)"
 }
 clean /input
 source_before=$state
-git clone --quiet --no-local --template= /input /tmp/repo
+safe_git file clone --quiet --no-local --template= /input /tmp/repo
 cd /tmp/repo
-git remote remove origin
+safe_git "" remote remove origin
 clean .
 before=$state
 if test "${AG_ISOLATION_PROBE-}" = 1; then

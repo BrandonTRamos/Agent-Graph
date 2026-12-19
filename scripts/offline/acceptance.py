@@ -37,7 +37,8 @@ async def start(argv, env=None):
     source = dict(file=uuid.uuid4().hex + '.workflow.json', project=str(repo))
     empty = dict(type='object', properties={})
     step = dict(id='test', profile='developer', command=dict(
-        argv=argv, cwd='.', environment=env or {}, timeoutSeconds=1200))
+        argv=argv, cwd='.', environment=env or {}, timeoutSeconds=1200,
+        resolveEnvironment='AG_TEST_CONTEXT' in (env or {})))
     props = dict(stdout='string', stderr='string', exitCode='integer', durationMs='integer', timedOut='boolean')
     step['outputs'] = dict(type='object', properties={k: dict(type=v) for k, v in props.items()}, required=list(props))
     workflow = dict(version=1, name='Offline proof', inputs=empty, steps=[step])
@@ -378,9 +379,17 @@ async def manual(mode):
         assert [s['id'] for s in run['steps']] == ['checkout', 'test']
         attempts = run['steps'][1]['attempts']
         assert len(attempts) == attempt
-        for step in run['steps']:
-            resources = step['attempts'][-1]['resources']
-            assert not resources['credentials'] and not resources['network']
+        checkout_policy = run['steps'][0]['attempts'][0]['resources']
+        assert not checkout_policy['credentials'] and not checkout_policy['network']
+        policy = attempts[-1]['resources']
+        assert policy['workspace'] == 'readOnly' and policy['network'] == 'loopback'
+        assert policy['nestedUserNamespaces'] and not policy['credentials']
+        assert policy['tools'] == ['offlineLinux', 'sdk'] and policy['imageSdkSha256'] == sys.argv[3]
+        assert policy['limits'] == dict(cpus=8, memoryBytes=32 << 30, swapBytes=0,
+                                        tasks=2048, scratchBytes=24 << 30, fileBytes=1 << 30, openFiles=4096)
+        assert policy['environment']['AG_HEAD'] == head
+        assert json.loads(policy['environment']['AG_TEST_CONTEXT']) == dict(
+            run=run_id, attempt=attempt, iteration=1, step='test', workflow=run['snapshot']['revision'])
         result = attempts[-1]['outputs']
         assert 'planted-private' not in str(result)
         assert progress == result['stdout']
@@ -454,18 +463,12 @@ async def manual(mode):
 async def prove():
     head = subprocess.check_output(['git', '-C', repo, 'rev-parse', 'HEAD'], text=True).strip()
     await request(dict(op='registerProject', path=str(repo)))
-    if os.getenv('PROBE_ONLY') in ('manual', 'manual-change', 'manual-failure', 'manual-matrix'):
-        return await manual(os.environ['PROBE_ONLY'])
-    if os.getenv('PROBE_ONLY') == 'visual':
-        return await visual()
-    if os.getenv('PROBE_ONLY') == 'benchmark':
-        return await benchmark()
-    if os.getenv('PROBE_ONLY') == 'verdicts':
-        return await verdicts()
-    if os.getenv('PROBE_ONLY') == 'developer':
-        return await developer()
-    if os.getenv('PROBE_ONLY') == 'lifecycle':
-        return await lifecycle()
+    mode = os.getenv('PROBE_ONLY')
+    if mode in ('manual', 'manual-change', 'manual-failure', 'manual-matrix'):
+        return await manual(mode)
+    if mode:
+        return await {'visual': visual, 'benchmark': benchmark, 'verdicts': verdicts,
+                      'developer': developer, 'lifecycle': lifecycle, 'settings': settings}[mode]()
     result = await finished(await start(['agent-graph-offline-tests', 'probe'], dict(AG_HEAD=head)))
     assert result['exitCode'] == 0 and 'Isolation probe complete' in result['stdout']
     await developer()
@@ -473,13 +476,40 @@ async def prove():
     await lifecycle()
 
 
-def launch():
+async def settings():
+    """Malformed Host settings must fail before receipt hashing or candidate code."""
+    global service
+    head = subprocess.check_output(['git', '-C', repo, 'rev-parse', 'HEAD'], text=True).strip()
+    normal = {str(repo): [str(image), sys.argv[3]]}
+    for pins, large in [
+        ({str(repo): [str(image), 'A' * 64]}, '1'),
+        ({str(repo): [str(image / '..' / image.name), sys.argv[3]]}, '1'),
+        ({**normal, 'relative': normal[str(repo)]}, '1'),
+        ({**normal, '/other': ['relative', sys.argv[3]]}, '1'),
+        (normal, '0'),
+    ]:
+        service.kill()
+        service.wait()
+        service = launch(pins, large)
+        run_id = await start(['agent-graph-offline-tests', 'probe'], dict(AG_HEAD=head))
+        async with connection() as ws:
+            await ws.send(json.dumps(dict(op='watch', after=0)))
+            async for frame in ws:
+                run = next(r for r in json.loads(frame)['runs'] if r['id'] == run_id)
+                if run.get('finishedAt'):
+                    break
+        attempt = run['steps'][0]['attempts'][0]
+        assert 'outputs' not in attempt and 'Configure the project-specific offline' in attempt['error']
+    print('PASS invalid settings stopped before launch')
+
+
+def launch(pins=None, large='1'):
     service = subprocess.Popen([root / 'agent-graph-service'], stdout=subprocess.PIPE, env={
         'XDG_STATE_HOME': str(state.parent), 'XDG_CONFIG_HOME': str(root), 'HOME': str(root),
         'PATH': '/usr/bin:/bin', 'GH_TOKEN': 'synthetic',
-        'AGENT_GRAPH_DEVELOPER_TOOLS': 'gcc,sdk', 'AGENT_GRAPH_SDK_LARGE_BUILDS': '1',
+        'AGENT_GRAPH_DEVELOPER_TOOLS': 'gcc,sdk', 'AGENT_GRAPH_SDK_LARGE_BUILDS': large,
         'AGENT_GRAPH_PROJECT_SDKS': json.dumps({str(repo): 'project'}),
-        'AGENT_GRAPH_OFFLINE_TESTS': json.dumps({str(repo): [str(image), sys.argv[3]]}),
+        'AGENT_GRAPH_OFFLINE_TESTS': json.dumps(pins or {str(repo): [str(image), sys.argv[3]]}),
     })
     assert service.stdout.readline().startswith(b'Ready')
     return service

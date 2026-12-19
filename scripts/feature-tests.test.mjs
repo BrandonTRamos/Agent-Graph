@@ -503,6 +503,9 @@ test("decision probes reject missing or skipped cases and detect surviving fault
   );
   mkdirSync(join(cwd, "desktop/src/canvas"), { recursive: true });
   write("desktop/src/canvas/view.ts", "export const MIN_ZOOM = 0.2;");
+  write(".gitignore", "desktop/node_modules/\n");
+  mkdirSync(join(cwd, "desktop/node_modules"));
+  write("desktop/node_modules/sentinel", "original");
   const name = "Fit centers negative bounds and clamps zoom at both extremes";
   const probe = (code) => {
     write(
@@ -517,9 +520,14 @@ test("decision probes reject missing or skipped cases and detect surviving fault
   assert.equal(probe(`test.skip("${name}",()=>{})`).status, 78);
   assert.equal(probe(`test("${name}",()=>assert.ok(MIN_ZOOM > 0))`).status, 42);
   assert.equal(
-    probe(`test("${name}",()=>assert.equal(MIN_ZOOM,0.2))`).status,
+    probe(`import {writeFileSync} from "node:fs";
+      test("${name}",()=>{
+        writeFileSync("desktop/node_modules/sentinel","changed");
+        assert.equal(MIN_ZOOM,0.2);
+      })`).status,
     0,
   );
+  assert.equal(readFileSync(join(cwd, "desktop/node_modules/sentinel"), "utf8"), "original");
 });
 
 test("desktop coverage counts both outcomes and keeps unloaded TSX in scope", async () => {
@@ -716,4 +724,25 @@ test("a repeated minimum identity cannot stand in for two reviewed assertions", 
   const result = run({ AG_TEST_INVENTORY: createHash("sha256").update(inventory).digest("hex") });
   assert.equal(result.status, 78, result.output);
   assert.match(result.output, /inventory/);
+});
+
+test("Python test body errors request repair while missing prerequisites stop verification", (t) => {
+  const { write, commit, run } = project(t);
+  write("scripts/test-inventory.json", JSON.stringify({ python: ["test_case.Check.test_case"] }));
+  for (const [body, expected] of [
+    ['raise KeyError("planted-private")', 42],
+    ['raise TypeError("planted-private")', 42],
+    ['raise ValueError("planted-private")', 42],
+    ['raise FileNotFoundError("tool")', 78],
+    ['import missing_dependency_for_fixture', 78],
+    ['pass\n def setUp(self): raise TypeError("broken setup")', 78],
+    ['pass\n def tearDown(self): raise ValueError("broken teardown")', 78],
+    ['pass', 0],
+  ]) {
+    write("scripts/test_case.py", "import unittest\nclass Check(unittest.TestCase):\n def test_case(self): " + body + "\n");
+    commit();
+    const { output, status } = run({}, ["--local", "python"]);
+    assert.equal(status, expected, output);
+    assert.equal(output.includes("REPAIR python"), expected === 42);
+  }
 });

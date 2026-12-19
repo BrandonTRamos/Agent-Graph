@@ -37,7 +37,7 @@ export function verifiedBenchmark(group) {
   return group.failed.length === Number(failures.length > 0);
 }
 
-function count(n, min = 0) {
+function safeInteger(n, min = 0) {
   ok(Number.isSafeInteger(n) && n >= min);
   return n;
 }
@@ -46,9 +46,9 @@ function tree(rows) {
   const total = { Pss: 0, Rss: 0, ticks: 0, fds: 0, threads: 0 };
   const members = [];
   for (const row of rows) {
-    members.push([count(row.pid, 1), count(row.start, 1), row.name]);
+    members.push([safeInteger(row.pid, 1), safeInteger(row.start, 1), row.name]);
     for (const key of Object.keys(total))
-      total[key] += count(row[key], key === "ticks" ? 0 : 1);
+      total[key] += safeInteger(row[key], key === "ticks" ? 0 : 1);
     ok(row.Pss <= row.Rss);
   }
   ok(new Set(rows.map((r) => r.pid)).size === rows.length);
@@ -83,10 +83,10 @@ export function evaluate(m) {
   ok(m.idle.length === 7 && m.idle[0].at === 0);
   const samples = m.idle.map(({ at, client, service }, i) => {
     ok(Number.isFinite(at) && service.name === "agent-graph-ser");
-    ok(count(service.pid, 1) === m.idle[0].service.pid);
-    ok(count(service.start, 1) === m.idle[0].service.start);
-    ok(count(service.Rss, 1) >= count(service.Pss, 1));
-    count(service.ticks);
+    ok(safeInteger(service.pid, 1) === m.idle[0].service.pid);
+    ok(safeInteger(service.start, 1) === m.idle[0].service.start);
+    ok(safeInteger(service.Rss, 1) >= safeInteger(service.Pss, 1));
+    safeInteger(service.ticks);
     ok(!client.some((r) => r.pid === service.pid));
     if (i) {
       const interval = at - m.idle[i - 1].at;
@@ -106,7 +106,7 @@ export function evaluate(m) {
   const rss = mean("Rss");
   const cpu =
     (100 * (samples.at(-1).ticks - samples[0].ticks)) /
-    count(m.hz, 1) /
+    safeInteger(m.hz, 1) /
     m.idle.at(-1).at;
   check("memory", pss < 200);
   check("cpu", cpu < 1);
@@ -146,7 +146,7 @@ export function evaluate(m) {
   ];
   const rates = windows.map(({ duration, streams, batches }, i) => {
     ok(Number.isFinite(duration) && duration >= ([5, 5, 2.9, 3][i] ?? 0.7));
-    ok(streams === 20 && Math.abs(count(batches, 3) - duration * 5) <= 1.1);
+    ok(streams === 20 && Math.abs(safeInteger(batches, 3) - duration * 5) <= 1.1);
     return (streams * batches) / duration;
   });
   let previous = 0;
@@ -155,14 +155,14 @@ export function evaluate(m) {
       ? c.input.batches
       : windows.slice(0, 5).reduce((n, w) => n + w.batches, 0);
     ok(
-      count(c.delivered) % 20 === 0 && c.delivered - previous >= required * 20,
+      safeInteger(c.delivered) % 20 === 0 && c.delivered - previous >= required * 20,
     );
     ok(typeof c.complete === "boolean");
     previous = c.delivered;
   }
   check(
     "events",
-    m.cycles.every((c) => count(c.replay) === c.delivered && c.complete),
+    m.cycles.every((c) => safeInteger(c.replay) === c.delivered && c.complete),
   );
   // A single recording must describe only the probe that produced it.
   function windowFields(window, ...fields) {
@@ -172,7 +172,7 @@ export function evaluate(m) {
     );
   }
   windowFields(m.redraw, "cards");
-  check("redraw", count(m.redraw.cards) === 0);
+  check("redraw", safeInteger(m.redraw.cards) === 0);
   const fps = {};
   for (const mode of ["pan", "zoom"]) {
     const { frames, changes, elapsed } = m[mode];
@@ -181,7 +181,7 @@ export function evaluate(m) {
     ok(
       Number.isFinite(elapsed) &&
         elapsed >= 5000 &&
-        count(changes) <= count(frames, 1),
+        safeInteger(changes) <= safeInteger(frames, 1),
     );
     ok(Math.abs(m[mode].duration * 1000 - elapsed) < 250);
     fps[mode] = (changes * 1000) / elapsed;
@@ -202,6 +202,7 @@ export function evaluate(m) {
   }
   latency(m.latency, 30);
   for (const c of m.cycles) latency(c.input, 8);
+  ok(inputs.length === 70);
   inputs.sort((a, b) => a - b);
   const maximum = inputs.at(-1);
   check("input", maximum < 100);

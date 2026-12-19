@@ -13,12 +13,14 @@ import { git, nodeSuite } from "./suites.mjs";
 // Count source statement starts before either Node strips types or Vite
 // transforms JSX. One line can have several statements. A hit on any counts.
 // Wrap predicates as values (including undefined), evaluating each only once.
+const SITES_PER_KIND = 500_000;
+const SITES_PER_FILE = 2 * SITES_PER_KIND;
 export function instrument(file, source, sites) {
   const tree = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true);
   assert.equal(tree.parseDiagnostics.length, 0);
   const lines = new Map(),
     branches = [];
-  const offset = sites.size * 1_000_000;
+  const offset = sites.size * SITES_PER_FILE;
   sites.set(file, { lines, branches });
   const edits = new Map();
   function add(position, text) {
@@ -26,7 +28,7 @@ export function instrument(file, source, sites) {
   }
   function line(node) {
     const number = tree.getLineAndCharacterOfPosition(node.getStart()).line;
-    assert.ok(number < 500_000);
+    assert.ok(number < SITES_PER_KIND);
     lines.set(number, offset + number);
     return "globalThis.__agHit(" + (offset + number) + ")";
   }
@@ -70,8 +72,8 @@ export function instrument(file, source, sites) {
           ? node.expression
           : undefined;
     if (condition) {
-      const id = offset + 500_000 + branches.length;
-      assert.ok(id + 1 < offset + 1_000_000);
+      const id = offset + SITES_PER_KIND + branches.length;
+      assert.ok(id + 1 < offset + SITES_PER_FILE);
       branches.push(id, id + 1);
       add(condition.getStart(), "globalThis.__agHit(" + id + ",(");
     }
@@ -102,6 +104,14 @@ const tracked = () => git("ls-files", "-z").split("\0").filter(Boolean);
 export async function desktop(cwd, check) {
   const sites = new Map();
   const files = tracked();
+  const tests = files.filter((f) =>
+    /^desktop\/.*\.(test|spec)\.[cm]?[jt]s$/.test(f),
+  );
+  const shards = await nodeSuite(tests, (argv) => {
+    if (argv.includes("--test"))
+      argv.splice(1, 0, "--import", join(import.meta.dirname, "capture.mjs"));
+    return check(argv, cwd).stdout;
+  });
   for (const file of files.filter((f) => /^desktop\/src\/.*\.tsx?$/.test(f))) {
     const path = join(cwd, file);
     assert.equal(realpathSync(path), path);
@@ -110,14 +120,6 @@ export async function desktop(cwd, check) {
   const dir = join(cwd, "hits");
   mkdirSync(dir);
   process.env.AG_HITS = dir;
-  const tests = files.filter((f) =>
-    /^desktop\/.*\.(test|spec)\.[cm]?[jt]s$/.test(f),
-  );
-  const shards = await nodeSuite(tests, (argv) => {
-    if (argv.includes("--test"))
-      argv.splice(1, 0, "--import", join(import.meta.dirname, "capture.mjs"));
-    return check(argv, argv.includes("--test") ? cwd : process.cwd()).stdout;
-  });
   for (const shard of shards) {
     const rows = await shard.run();
     assert.deepEqual(rows.map(([id]) => id).sort(), shard.ids.sort());

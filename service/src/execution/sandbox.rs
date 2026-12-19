@@ -1,4 +1,6 @@
 use super::profile::ExecutionProfile;
+#[path = "offline.rs"]
+pub(crate) mod offline;
 use crate::workspace::Workspace;
 use anyhow::{Context, Result, ensure};
 use serde_json::Value;
@@ -177,8 +179,8 @@ fn tools(cmd: &mut Command, names: &[&str]) -> Result<()> {
 }
 
 pub(super) fn spawn(ws: &Workspace, profile: &Value, config: &Value) -> Result<super::Guard> {
-    if config["argv"][0] == "agent-graph-offline-tests" {
-        return isolated_tests(ws, profile, config);
+    if offline::reserved(config) {
+        return offline::spawn(ws, profile, config);
     }
     spawn_with_pack(ws, profile, config, None)
 }
@@ -364,18 +366,10 @@ fn spawn_command(
         // A dedicated Host export only. Never execute SDK binaries (even
         // through the loader) outside the sandbox or mount the parent state.
         let sdk = if verifier_sdk == Some(true) || developer && selected.contains(&"sdk") {
-            use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
             selected.retain(|name| *name != "sdk");
-            let dir = File::options()
-                .read(true)
-                .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW)
-                .open(sdk_directory(&ws.source)?)
-                .context("Cannot open Host Developer SDK. Check the project mapping and export.")?;
-            let meta = dir.metadata()?;
-            ensure!(
-                meta.uid() == unsafe { libc::geteuid() } && meta.mode() & 0o077 == 0,
-                "Expected private Host Developer SDK"
-            );
+            let dir = private_directory(&sdk_directory(&ws.source)?).context(
+                "Cannot open private Host Developer SDK. Check the project mapping and export.",
+            )?;
             fds.push(dir.as_raw_fd());
             cmd.args([
                 "--ro-bind-fd",
@@ -505,8 +499,12 @@ fn spawn_command(
         cmd.arg(arg.as_str().unwrap());
     }
     let sdk = mounts.as_ref().is_some_and(|(_, _, sdk)| sdk.is_some());
-    let large_build = sdk && std::env::var("AGENT_GRAPH_SDK_LARGE_BUILDS").as_deref() == Ok("1");
-    let child = launch(cmd, fds, large_build, false)?;
+    let limits = if sdk && large_builds_enabled() {
+        LaunchLimits::LargeBuild
+    } else {
+        LaunchLimits::Standard
+    };
+    let child = launch(cmd, fds, limits)?;
     drop(mounts);
     Ok(super::Guard {
         child,
@@ -515,12 +513,20 @@ fn spawn_command(
     })
 }
 
-fn launch(
-    mut cmd: Command,
-    fds: Vec<i32>,
-    large_build: bool,
-    isolated: bool,
-) -> Result<std::process::Child> {
+fn large_builds_enabled() -> bool {
+    std::env::var("AGENT_GRAPH_SDK_LARGE_BUILDS").as_deref() == Ok("1")
+}
+
+#[derive(PartialEq)]
+enum LaunchLimits {
+    Standard,
+    LargeBuild,
+    TestScope,
+}
+
+fn launch(mut cmd: Command, fds: Vec<i32>, limits: LaunchLimits) -> Result<std::process::Child> {
+    let large_build = limits != LaunchLimits::Standard;
+    let test_scope = limits == LaunchLimits::TestScope;
     let coordinator = std::process::id() as libc::pid_t;
     // Only async-signal-safe system calls between fork and exec. Bubblewrap
     // consumes the explicitly passed descriptors and closes other inherited descriptors.
@@ -528,7 +534,7 @@ fn launch(
         cmd.pre_exec(move || {
             // Cover scope creation and receipt verification before bwrap
             // installs its own parent-death handler and namespace record.
-            if isolated
+            if test_scope
                 && (libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL, 0, 0, 0) < 0
                     || libc::getppid() != coordinator)
             {
@@ -550,12 +556,12 @@ fn launch(
                 ),
                 (
                     libc::RLIMIT_FSIZE,
-                    if isolated { 1 << 30 } else { 256 << 20 },
+                    if test_scope { 1 << 30 } else { 256 << 20 },
                 ),
                 (libc::RLIMIT_CORE, 0),
             ] {
                 // WebKit reserves a large sparse address space. The test scope limits resident memory.
-                if isolated && resource == libc::RLIMIT_AS {
+                if test_scope && resource == libc::RLIMIT_AS {
                     continue;
                 }
                 if libc::setrlimit(
@@ -662,159 +668,19 @@ pub(super) fn script(
     ]);
     let mut fds = vec![lifetime.as_raw_fd()];
     fds.extend(files.iter().map(AsRawFd::as_raw_fd));
-    Ok((launch(cmd, fds, false, false)?, reaped))
+    Ok((launch(cmd, fds, LaunchLimits::Standard)?, reaped))
 }
 
-// This reserved Command has no Host argv or filesystem parameters. It runs
-// only for a Host-pinned source, image and exact project SDK pair.
-fn isolated_tests(ws: &Workspace, profile: &Value, config: &Value) -> Result<super::Guard> {
+fn private_directory(path: &Path) -> Result<File> {
     use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
-    let probe = config["argv"] == serde_json::json!(["agent-graph-offline-tests", "probe"]);
-    let setup = "SETUP Configure the project-specific offline test image and SDK";
+    let dir = File::options()
+        .read(true)
+        .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW)
+        .open(path)?;
+    let meta = dir.metadata()?;
     ensure!(
-        profile == "developer"
-            && (probe || config["argv"] == serde_json::json!(["agent-graph-offline-tests"]))
-            && config.get("cwd").is_none_or(|cwd| cwd == ".")
-            && config.get("disposableOutputs").is_none(),
-        "SETUP Invalid offline test Command"
+        meta.uid() == unsafe { libc::geteuid() } && meta.mode() & 0o077 == 0,
+        "Expected private directory"
     );
-    let policy = super::ensure_enforceable(profile)?;
-    ensure!(
-        policy["tools"]
-            .as_array()
-            .is_some_and(|tools| tools.iter().any(|t| t == "sdk")),
-        "{setup}"
-    );
-    let pins: BTreeMap<PathBuf, (PathBuf, String)> =
-        serde_json::from_str(&std::env::var("AGENT_GRAPH_OFFLINE_TESTS").context(setup)?)
-            .context(setup)?;
-    let (path, pin) = pins.get(&ws.source).context(setup)?;
-    ensure!(
-        path.is_absolute() && pin.len() == 64 && pin.bytes().all(|b| b.is_ascii_hexdigit()),
-        "{setup}"
-    );
-    let private = |path: &Path| -> Result<File> {
-        let dir = File::options()
-            .read(true)
-            .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW)
-            .open(path)
-            .context(setup)?;
-        let meta = dir.metadata()?;
-        ensure!(
-            meta.uid() == unsafe { libc::geteuid() } && meta.mode() & 0o077 == 0,
-            "{setup}"
-        );
-        Ok(dir)
-    };
-    let image = private(path)?;
-    let export = sdk_directory(&ws.source)?;
-    ensure!(
-        export.file_name().is_some_and(|n| n != "developer-sdk"),
-        "{setup}"
-    );
-    let sdk = private(&export)?;
-    let workspace = ws.open_for_step(false)?;
-    let info = super::teardown::record()?;
-    let (reaped, lifetime) = io::pipe()?;
-    let filter = syscall_filter(true, false, Boundary::TestLinux)?;
-    let mut cmd = Command::new("/usr/bin/systemd-run");
-    cmd.env_clear()
-        .env("PATH", "/usr/bin")
-        .env(
-            "XDG_RUNTIME_DIR",
-            format!("/run/user/{}", unsafe { libc::geteuid() }),
-        )
-        .args([
-            "--user",
-            "--quiet",
-            "--scope",
-            "-p",
-            "CPUQuota=800%",
-            "-p",
-            "TasksMax=2048",
-            "-p",
-            "MemoryMax=32G",
-            "-p",
-            "MemorySwapMax=0",
-            "/usr/bin/python3",
-            "-IS",
-            "-c",
-            include_str!("offline.py"),
-            pin,
-            &image.as_raw_fd().to_string(),
-            &sdk.as_raw_fd().to_string(),
-            "--unshare-user",
-            "--unshare-all",
-            "--cap-drop",
-            "ALL",
-            "--new-session",
-            "--die-with-parent",
-            "--info-fd",
-            &info.as_raw_fd().to_string(),
-            "--sync-fd",
-            &lifetime.as_raw_fd().to_string(),
-            "--ro-bind-fd",
-            &image.as_raw_fd().to_string(),
-            "/",
-            "--ro-bind-fd",
-            &sdk.as_raw_fd().to_string(),
-            "/sdk",
-            "--ro-bind-fd",
-            &workspace.as_raw_fd().to_string(),
-            "/input",
-            "--proc",
-            "/proc",
-            "--dev",
-            "/dev",
-            "--size",
-            "25769803776",
-            "--tmpfs",
-            "/tmp",
-            "--hostname",
-            "offline",
-            "--clearenv",
-            "--chdir",
-            "/tmp",
-            "--seccomp",
-            &filter.as_raw_fd().to_string(),
-            "--setenv",
-            "HOME",
-            "/tmp/home",
-            "--setenv",
-            "PATH",
-            "/sdk/bin:/usr/bin:/bin",
-        ]);
-    let env = config["environment"].as_object().context(setup)?;
-    ensure!(
-        env.contains_key("AG_HEAD") && env.len() == if probe { 1 } else { 4 },
-        "SETUP Missing offline test binding"
-    );
-    if probe {
-        cmd.args(["--setenv", "AG_ISOLATION_PROBE", "1"]);
-    }
-    for (key, value) in env {
-        ensure!(
-            matches!(
-                key.as_str(),
-                "AG_HEAD" | "AG_TEST_CONTEXT" | "AG_TEST_INVENTORY" | "AG_TEST_GROUPS"
-            ),
-            "SETUP Unexpected offline test parameter"
-        );
-        cmd.args(["--setenv", key, value.as_str().context(setup)?]);
-    }
-    cmd.args(["--", "/bin/sh", "-ec", include_str!("offline.sh")]);
-    let fds = vec![
-        image.as_raw_fd(),
-        sdk.as_raw_fd(),
-        workspace.as_raw_fd(),
-        info.as_raw_fd(),
-        lifetime.as_raw_fd(),
-        filter.as_raw_fd(),
-    ];
-    let child = launch(cmd, fds, true, true)?;
-    Ok(super::Guard {
-        child,
-        reaped,
-        info: Some(info),
-    })
+    Ok(dir)
 }

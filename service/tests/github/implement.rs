@@ -154,15 +154,13 @@ fn simulate_checks(def: &mut Value) {
     *check = json!(guard);
     for (id, command) in [
         ("build", "npm --prefix desktop run bundle"),
-        (
-            "test",
-            "node --test scripts/delivery.test.mjs desktop/test/*.test.ts",
-        ),
+        ("test", "# Node tests"),
     ] {
         let script = &mut body(def, id)["command"]["argv"][2];
         let source = script.as_str().unwrap();
         let source = if id == "test" {
-            source.split_once("# Rust units").unwrap().0.to_owned() + ":\nfi\nexit \"$code\""
+            source.split_once("# Node tests").unwrap().0.to_owned()
+                + "# Node tests || code=$?\nguard\nexit \"$code\""
         } else {
             source.to_owned()
         };
@@ -479,7 +477,11 @@ async fn offline_repair_reviews_and_publishes_only_the_checked_fix() {
         "{feedback}"
     );
     assert!(feedback.contains("cargo test --offline --locked"));
-    assert!(feedback.len() <= 4096 && !feedback.contains("TAP version"));
+    assert!(
+        feedback.len() <= 4096
+            && !feedback.contains("TAP version")
+            && !feedback.contains("PASS Node tests")
+    );
     assert!(
         d.attempt(2, "implement")["prompt"]
             .as_str()

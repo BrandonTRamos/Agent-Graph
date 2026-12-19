@@ -7,11 +7,14 @@ import {
   mkdtempSync,
   realpathSync,
   readFileSync,
-  symlinkSync,
+  cpSync,
+  rmSync,
+  readlinkSync,
+  lstatSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { join, resolve, isAbsolute } from "node:path";
 
 const unit = "workflow::decisions::";
 const service = ["--bin", "agent-graph-service"];
@@ -302,20 +305,36 @@ function sensitive(cwd, [file, before, after, target, name]) {
   return !survived && corrected;
 }
 
+function copyDependencies(cwd) {
+  const modules = resolve("desktop/node_modules");
+  assert.equal(realpathSync(modules), modules);
+  const destination = join(cwd, "desktop/node_modules");
+  assert.equal(realpathSync(join(cwd, "desktop")), join(cwd, "desktop"));
+  cpSync(modules, destination, {
+    recursive: true, verbatimSymlinks: true, force: false, errorOnExist: true,
+    filter(path) {
+      if (lstatSync(path).isSymbolicLink()) {
+        assert.ok(!isAbsolute(readlinkSync(path)) && realpathSync(path).startsWith(modules + "/"));
+      }
+      return true;
+    },
+  });
+}
+
 if (import.meta.main) {
+  let cwd;
   try {
     const [key, token] = process.argv.slice(2);
-    assert.match(token, /^[0-9a-f-]{36}$/);
-    const cwd = realpathSync(mkdtempSync(join(tmpdir(), "copy-")));
+    if (token) assert.match(token, /^[0-9a-f-]{36}$/);
+    cwd = realpathSync(mkdtempSync(join(tmpdir(), "copy-")));
     check(["git", "checkout-index", "--all", "--prefix=" + cwd + "/"]);
     process.env.CARGO_BUILD_JOBS ??= "6";
-    symlinkSync(
-      resolve("desktop/node_modules"),
-      join(cwd, "desktop/node_modules"),
-    );
-    process.env.CARGO_TARGET_DIR = join(tmpdir(), token);
     const id = identities.get(key);
     assert.ok(id);
+    if (key === "desktop" || typeof probes[key]?.[3] === "string") copyDependencies(cwd);
+    // Only the group runner owns a shared target. Standalone probes leave
+    // their target in the per-shard directory disposed below.
+    process.env.CARGO_TARGET_DIR = token ? join(tmpdir(), token) : join(cwd, "target");
     let passed, measurements;
     if (Object.hasOwn(probes, key)) {
       passed = sensitive(cwd, probes[key]);
@@ -337,6 +356,8 @@ if (import.meta.main) {
     process.exitCode = passed ? 0 : 1;
   } catch {
     process.exitCode = 78;
+  } finally {
+    if (cwd) rmSync(cwd, { recursive: true, force: true });
   }
 }
 

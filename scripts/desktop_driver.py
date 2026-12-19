@@ -1,6 +1,7 @@
 """WebKitGTK driver for the installed desktop exercises."""
 import json
 import os
+from pathlib import Path
 from select import poll, POLLIN
 import time
 from urllib import request, error
@@ -9,6 +10,13 @@ from urllib import request, error
 # WebDriver special key values.
 TAB, ENTER, ESCAPE, SHIFT, CTRL = "\ue004", "\ue007", "\ue00c", "\ue008", "\ue009"
 ALT, UP, RIGHT, DOWN = "\ue00a", "\ue013", "\ue014", "\ue015"
+
+
+def children(pid):
+    for file in Path(f"/proc/{pid}/task").glob("*/children"):
+        for child in file.read_text().split():
+            yield int(child)
+            yield from children(child)
 
 
 def eventually(check, seconds=10):
@@ -71,7 +79,6 @@ class Desktop:
         try:
             try:
                 if self.driver_pid:
-                    from benchmark import children
                     for pid in children(self.driver_pid):
                         try:
                             handle = os.pidfd_open(pid)

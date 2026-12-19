@@ -121,38 +121,35 @@ export async function discover(group, command, head) {
   if (Object.hasOwn(programs, group)) {
     const [argv, marker] = programs[group];
     const steps = checkpoints[group];
-    const id = argv.slice(1).join(" ") + (steps ? "#" + steps.join("+") : "");
+    const id = argv.slice(1).join(" ") + "#" + steps.join("+");
     if (!git("ls-files", "--error-unmatch", "--", argv[1])) throw Error();
     return [
       {
         ids: [id],
         async run() {
-          const output = await command(argv, steps ? [0, 1] : [0]);
+          const output = await command(argv, [0, 1]);
           const lines = output.trimEnd().split("\n");
           const end = lines.pop();
           if (lines.includes(marker)) throw Error();
-          if (steps) {
-            const seen = lines.filter((line) => line.startsWith("Journey "));
-            if (
-              seen.some(
-                (line, i) =>
-                  i >= steps.length || line !== "Journey " + steps[i],
-              )
+          const seen = lines.filter((line) => line.startsWith("Journey "));
+          if (
+            seen.some(
+              (line, i) =>
+                i >= steps.length || line !== "Journey " + steps[i],
             )
-              throw Error();
-            if (
-              end === "Journey assertion failed" &&
-              seen.length >= (group === "installed" ? 2 : 1)
-            ) {
-              this.interaction = steps[seen.length] ?? "teardown";
-              return [[id, "failed"]];
-            }
-            if (seen.length !== steps.length || end !== marker)
-              throw Object.assign(Error(), {
-                incomplete: steps[seen.length] ?? "teardown",
-              });
+          )
+            throw Error();
+          if (
+            end === "Journey assertion failed" &&
+            seen.length >= (group === "installed" ? 2 : 1)
+          ) {
+            this.interaction = steps[seen.length] ?? "teardown";
+            return [[id, "failed"]];
           }
-          if (end !== marker) throw Error();
+          if (seen.length !== steps.length || end !== marker)
+            throw Object.assign(Error(), {
+              incomplete: steps[seen.length] ?? "teardown",
+            });
           return [[id, "passed"]];
         },
       },

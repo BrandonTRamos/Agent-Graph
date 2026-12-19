@@ -67,7 +67,8 @@ def build_mesa(inputs):
         mesa_sources(inputs, sources)
         runtime.mkdir()
         subprocess.run([
-            '/usr/bin/bwrap', '--unshare-all', '--die-with-parent', '--new-session',
+            '/usr/bin/bwrap', '--unshare-user', '--unshare-all', '--die-with-parent', '--new-session',
+            '--cap-drop', 'ALL', '--disable-userns', '--assert-userns-disabled',
             '--ro-bind', '/usr', '/usr', '--symlink', 'usr/bin', '/bin',
             '--symlink', 'usr/lib', '/lib', '--symlink', 'usr/lib64', '/lib64',
             '--ro-bind', '/etc/alternatives', '/etc/alternatives',
