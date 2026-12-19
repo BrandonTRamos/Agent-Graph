@@ -216,7 +216,9 @@ cargo test --offline --locked -p agent-graph-service -p agent-graph-api \
 
 In the Developer sandbox the Step uses fresh Cargo configuration from the read-only SDK and declares the same fingerprinted `target/quality` directory as Check quality. Only the Run's private Workspace can reuse the build. The command selects the service binary and shared API library explicitly. It leaves integration tests and the separate generated campaigns to Full verification. The service's ordinary parser test runs without its fuzz input mode.
 
-The frozen Command checks two nonempty libtest summaries against the individual result rows and Cargo exit. A failed assertion with complete results sends up to six failing names and a rerun command through the existing bounded repair route. Missing, skipped, filtered, incomplete or conflicting results and build or setup errors stop before review. Each later pass checks its own commit afresh.
+The frozen Command uses Node’s test runner events. Every selected file must report real tests. Unique result rows, per-file totals and the final summary must agree. Empty files, skipped tests, todo cases, cancellations and missing summaries stop execution. A confirmed failure sends at most six file and test names and the rerun command. Passing test logs stay out of repair feedback.
+
+The Rust check compares two nonempty libtest summaries against the individual result rows and Cargo exit. It reads the announced number of rows before any captured failure output and resumes at the failure index. A failed assertion with complete results sends up to six failing names and a rerun command through the existing bounded repair route. Missing, skipped, filtered, incomplete or conflicting results and build or setup errors stop before review. Each later pass checks its own commit afresh.
 
 ### Reproduce without live providers or publication
 

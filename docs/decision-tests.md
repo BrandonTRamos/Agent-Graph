@@ -19,6 +19,8 @@ node scripts/feature-tests.mjs --local decisions coverage/rust
 
 For another single fault, replace `approval` with the first column below. The [probe list](../scripts/feature-tests/decisions.mjs) gives the exact source substitutions, test targets and full names. Each probe checks out tracked files into new private scratch, applies exactly one substitution, requires that exact case to fail an assertion and reruns it after restoring the original source. A passing faulty version or a failed correction is a failed decision check. An unmatched edit, compiler error, missing case, skip, process error or non-assertion panic cannot stand in for the required evidence. A production refactor that moves a decision must update its substitution in the same review.
 
+Each shard removes its source copy on exit. Desktop probes copy the installed dependencies into scratch and run discovery and execution in that copy. Rust probes reuse a group-owned target until group teardown. Use the runner for cleanup on interruption. A worker killed with SIGKILL cannot run its own cleanup handler.
+
 The runner collects only the outcome of each pair. Raw diagnostics stay private. The two coverage shards write their measured counts into `groups[].coverage` in the protected report. To compare actual counts with the [reviewed baseline](../scripts/feature-tests/coverage.json), use the Evidence path from the full local group.
 
 ```sh

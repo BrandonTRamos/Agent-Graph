@@ -16,7 +16,7 @@ Use a private directory outside the checkout. A replay prefix selects the whole 
 | --- | --- |
 | Edit | Load the [gallery Workflow](design/workflow-editor.workflow.json) as a Global Workflow in a disposable service. Select Run tests. Check the Loop return rail, fork, labels and connections. Never run the Workflow. |
 | Large | After stopping that service, launch against a private Watch socket. Inspect 500 Steps and a deliberately overlong name. Require the full accessible name and description. |
-| Gate | Switch to light theme at 712 × 811. Type a reason and tab through Reject to Approve. Require enabled, named, unobscured buttons and visible keyboard focus. No decision is submitted. |
+| Gate | Switch to light theme at 712 × 811. Type a reason and tab through Reject to Approve. Require a single visible line for Reason, enabled, named, unobscured buttons and visible keyboard focus. No decision is submitted. |
 | Reviews | Keep the light theme. Require both independently named review controls and both current actions. |
 | Failure | Return to charcoal. Check the failed Step, assertion text and diagnostic output. |
 | Replay | Step back before the failure. Check event navigation and absence of the future diagnostic. |
@@ -39,7 +39,13 @@ Open expected.ppm, actual.ppm and difference.ppm. Red marks differing pixels. Th
 
 References in [webkit-v1](../scripts/visual/webkit-v1) are proposed review assets. Accept them only through explicit maintainer review of the images, assertions, [inventory](../scripts/test-inventory.json) and Workflow digest together. No command grants approval. Verification does not generate, overwrite or update references.
 
-For a planned change, run `sh scripts/smoke.sh --visual-proposals "$private/new-gallery"` separately on the intended source in the pinned environment. Use an absent directory outside the checkout. Compare each proposal against the previous image, design and affected user actions. Resolve unexpected differences before selecting individual replacements. Document the reason and source revision. Use a new version for incompatible fixture or renderer changes. Each identity includes the actual PNG SHA-256, so replacing a file alone stops the group. Review the discovery diff and update both pins as described in [Candidate test evidence](feature-tests.md). Start a fresh Run. A previous Run retains its frozen digest.
+For a planned change, run `sh scripts/smoke.sh --visual-proposals "$private/new-gallery"` separately on the intended source in the pinned environment. Use an absent directory outside the checkout. Append frame names to propose only those frames. The other frames must still match their references and pass geometry checks. Compare each proposal against the previous image, design and affected user actions. Resolve unexpected differences before selecting individual replacements. Document the reason and source revision. Use a new version for incompatible fixture or renderer changes. Each identity includes the actual PNG SHA-256, so replacing a file alone stops the group. Review the discovery diff and update both pins as described in [Candidate test evidence](feature-tests.md). Start a fresh Run. A previous Run retains its frozen digest.
+
+## Gate and Failure review
+
+At `6da0568`, the installed client was rebuilt with the locked frontend and both release builds. The combined Linux image and SDK receipt was `e2a67c5faee55ab77698063cc9442c7a82fcf82938d0ebc276d8083f4bc4550c`. The separate command `sh scripts/smoke.sh --visual-proposals "$private/new-gallery" gate failure` produced just two proposals. The remaining four views matched their original references. Both proposals were inspected at native size. Gate keeps Reason on one line with the input and both actions visible at 712 × 811. Failure now shows the test starting at 09:33:27 and ending at 09:33:28, consistent with both Activity rows and the one-second duration. Replay remains at the earlier event.
+
+The new geometry check detected the old wrapping with zero pixel differences against the previous reference. At `4c23463`, ten independent clean calibrations matched all six frames exactly (4.553–4.818 seconds per suite). All eleven injected regressions returned 42. Restoring the broken Reason layout alone changed 22,269 pixels and failed the labels check. Blank, wrong scale, missing font and missing reference each stopped with 78. The reserved Command detected a shifted rail, retained its comparison after teardown and passed all six frames on the corrected fixture. These are proposals for independent review.
 
 ## Calibration and sensitivity
 
