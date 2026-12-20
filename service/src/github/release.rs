@@ -406,4 +406,49 @@ mod tests {
         jobs[0]["steps"] = json!([{"name":"Upload to TestFlight","conclusion":"success"}]);
         assert_eq!(testflight(&jobs, "a", 7), "uploaded");
     }
+
+    #[test]
+    fn release_binding_rejects_invalid_region_app_branch_and_workflow_before_io() {
+        let valid = json!({"region":"us-east-1","appId":"d123","branch":"release/main","workflow":"build.yml"});
+        for (field, value) in [
+            ("region", "US East"),
+            ("appId", "--other"),
+            ("branch", "-main"),
+            ("workflow", "../build.yml"),
+        ] {
+            let mut config = valid.clone();
+            config[field] = json!(value);
+            let mut github = Github {
+                grant: serde_json::from_value(
+                    json!({"project":"/repo","repository":"test/demo","release":config}),
+                )
+                .unwrap(),
+                api: String::new(),
+                http: ureq::Agent::new_with_defaults(),
+            };
+            assert!(github.release().is_err(), "{field}");
+            github.grant.release = Some(serde_json::from_value(valid.clone()).unwrap());
+            assert_eq!(github.release().unwrap().branch, "release/main");
+            github.grant.release = None;
+            assert!(github.release().is_err());
+        }
+    }
+
+    #[test]
+    fn testflight_needs_successful_upload_evidence_for_the_exact_run_and_revision() {
+        let job = json!({"name":"Sign and upload","head_sha":"abc","run_id":7,"conclusion":"success",
+            "steps":[{"name":"Upload to TestFlight","conclusion":"success"}]});
+        assert_eq!(testflight(std::slice::from_ref(&job), "abc", 7), "uploaded");
+        for (pointer, value) in [
+            ("/head_sha", json!("other")),
+            ("/run_id", json!(8)),
+            ("/conclusion", json!("failure")),
+            ("/steps/0/conclusion", json!("skipped")),
+            ("/steps/0/name", json!("Archive")),
+        ] {
+            let mut other = job.clone();
+            *other.pointer_mut(pointer).unwrap() = value;
+            assert_eq!(testflight(&[other], "abc", 7), "unconfirmed", "{pointer}");
+        }
+    }
 }

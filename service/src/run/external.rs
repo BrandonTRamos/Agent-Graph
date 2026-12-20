@@ -182,3 +182,74 @@ impl External {
         anyhow::bail!("Adapter unavailable")
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn ambiguous_write_requires_verification_even_after_a_malformed_success() {
+        let mut write = External::new(Kind::Write);
+        let schema = json!({"type":"integer"});
+        let malformed = || Ok(Completion::Output(json!("invalid")));
+        assert!(write.outcome(malformed(), &schema).is_none());
+        assert!(
+            write
+                .outcome(Err(Failure::Network.into()), &schema)
+                .is_none()
+        );
+        assert!(
+            write
+                .outcome(Err(Failure::Absent.into()), &schema)
+                .is_none()
+        );
+        write.action = Action::Verify;
+        for result in [malformed(), Err(Failure::Network.into())] {
+            let err = write.outcome(result, &schema).unwrap().err().unwrap();
+            assert!(matches!(
+                err.downcast_ref::<Failure>(),
+                Some(Failure::Unknown)
+            ));
+        }
+        let absent = write
+            .outcome(Err(Failure::Absent.into()), &schema)
+            .unwrap()
+            .err()
+            .unwrap();
+        assert!(matches!(
+            absent.downcast_ref::<Failure>(),
+            Some(Failure::Absent)
+        ));
+        assert!(
+            matches!(write.outcome(Ok(Completion::Output(json!(7))),&schema),Some(Ok(Completion::Output(n))) if n==7)
+        );
+    }
+
+    #[test]
+    fn session_transport_failures_reattach_once_but_refusals_do_not() {
+        let mut session = External::new(Kind::Session);
+        let classify = |op: &External, failure: Failure| {
+            op.outcome(Err(failure.into()), &Value::Null)
+                .map(|result| result.err().unwrap().downcast::<Failure>().unwrap())
+        };
+        assert!(classify(&session, Failure::Network).is_none());
+        assert!(matches!(
+            classify(&session, Failure::Authentication),
+            Some(Failure::Authentication)
+        ));
+        assert!(matches!(
+            classify(&session, Failure::RateLimit { reset_at: 100 }),
+            Some(Failure::RateLimit { reset_at: 100 })
+        ));
+        session.action = Action::Reattach;
+        assert!(matches!(
+            classify(&session, Failure::Network),
+            Some(Failure::Unsupported)
+        ));
+        assert!(matches!(
+            classify(&session, Failure::InvalidOutput),
+            Some(Failure::InvalidOutput)
+        ));
+    }
+}

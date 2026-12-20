@@ -394,3 +394,155 @@ impl Grant {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use agent_graph_api::Source;
+
+    fn source() -> Source {
+        Source {
+            project: None,
+            file: "build.workflow.json".into(),
+        }
+    }
+
+    fn issue(store: &mut Store, label: &str, author: bool, level: Level) -> Result<Grant> {
+        let key = serde_json::to_string(&source())?;
+        let reply = store.access(
+            &key,
+            Operation::Grant {
+                source: source(),
+                label: label.into(),
+                author,
+                level,
+            },
+        )?;
+        let token = reply["token"].as_str().unwrap();
+        assert!(!reply["grants"].to_string().contains(token));
+        store.grant(&digest(token.as_bytes()))
+    }
+
+    #[test]
+    fn authoring_and_run_levels_are_independent_and_source_scoped() {
+        let mut store = Store::open(":memory:".as_ref()).unwrap();
+        let start =
+            serde_json::from_value(json!({"op":"startWorkflow","source":source(),"inputs":{}}))
+                .unwrap();
+        let load = Operation::LoadWorkflow { source: source() };
+        for author in [false, true] {
+            for level in [Level::None, Level::Observe, Level::Operate, Level::Override] {
+                let observe = level >= Level::Observe;
+                let operate = level >= Level::Operate;
+                let result = issue(&mut store, "builder", author, level);
+                if !author && !observe {
+                    assert!(result.is_err());
+                    continue;
+                }
+                let grant = result.unwrap();
+                assert_eq!(store.watch(0, Some(&grant.digest)).is_ok(), observe);
+                assert_eq!(grant.can_operate(), operate);
+                assert_eq!(grant.authorize(&grant.source, &start).is_ok(), operate);
+                assert_eq!(grant.authorize(&grant.source, &load).is_ok(), author);
+                for op in [&start, &load] {
+                    assert!(grant.authorize("other", op).is_err());
+                }
+                assert!(
+                    grant
+                        .authorize(&grant.source, &Operation::Projects)
+                        .is_err()
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn replacement_revocation_and_reimport_invalidate_old_credentials() {
+        let mut store = Store::open(":memory:".as_ref()).unwrap();
+        let first = issue(&mut store, "ci.1", false, Level::Override).unwrap();
+        let key = &first.source;
+        for bad in ["", "two words", "é", &"x".repeat(65)] {
+            assert!(issue(&mut store, bad, true, Level::Observe).is_err());
+            assert!(store.grant(&first.digest).is_ok());
+        }
+        let second = issue(&mut store, "ci.1", false, Level::Observe).unwrap();
+        assert!(store.grant(&first.digest).is_err());
+        assert!(!second.can_operate());
+        let sibling = issue(&mut store, &"x".repeat(64), false, Level::Operate).unwrap();
+        store
+            .access(
+                key,
+                Operation::Revoke {
+                    source: source(),
+                    label: "ci.1".into(),
+                },
+            )
+            .unwrap();
+        assert!(store.grant(&second.digest).is_err());
+        assert!(store.grant(&sibling.digest).is_ok());
+        store
+            .access(key, Operation::Reimport { source: source() })
+            .unwrap();
+        assert!(store.grant(&sibling.digest).is_err());
+        let fresh = issue(&mut store, "ci.1", false, Level::Override).unwrap();
+        assert_eq!(fresh.generation, first.generation + 1);
+    }
+
+    #[test]
+    fn override_and_watch_require_both_source_and_generation() {
+        let mut store = Store::open(":memory:".as_ref()).unwrap();
+        let grant = issue(&mut store, "owner", false, Level::Override).unwrap();
+        let operator = issue(&mut store, "runner", false, Level::Operate).unwrap();
+        for (id, file, generation) in [
+            (1, "build.workflow.json", 0),
+            (2, "other.workflow.json", 0),
+            (3, "build.workflow.json", 1),
+        ] {
+            let mut src = source();
+            src.file = file.into();
+            let snap = crate::workflow::Snapshot {
+                source: src,
+                definition: json!({"steps":[]}),
+                inputs: json!({}),
+                files: Default::default(),
+                children: Default::default(),
+                revision: "test".into(),
+            };
+            let mut run = crate::Run::start(id, "host".into(), 100, 1);
+            run.authorization = Some(crate::approval::Authorization::new(
+                &snap,
+                Policy::reset(generation),
+                &Actor::Human,
+            ));
+            run.snapshot = Some(snap);
+            let tx = store.transaction().unwrap();
+            tx.execute(
+                "INSERT INTO runs(id,state) VALUES (?,?)",
+                (id, json!(run).to_string()),
+            )
+            .unwrap();
+            Store::append_event(&tx, &json!({"runId":id})).unwrap();
+            Store::append_event(&tx,&json!({"request":{"source":run.snapshot.as_ref().unwrap().source,"generation":generation}})).unwrap();
+            tx.commit().unwrap();
+            assert_eq!(grant.require_override(&store, id).is_ok(), id == 1);
+            assert!(operator.require_override(&store, id).is_err());
+        }
+        let frame = store.watch(0, Some(&grant.digest)).unwrap();
+        assert_eq!(frame["runs"].as_array().unwrap().len(), 1);
+        assert_eq!(frame["runs"][0]["id"], 1);
+        assert_eq!(
+            frame["events"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|e| e["seq"].as_i64().unwrap())
+                .collect::<Vec<_>>(),
+            [1, 2]
+        );
+        assert_eq!(frame["cursor"], 6);
+        assert_eq!(
+            store.watch(6, Some(&grant.digest)).unwrap()["events"],
+            json!([])
+        );
+    }
+}

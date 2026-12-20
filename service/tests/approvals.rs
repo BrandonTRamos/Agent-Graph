@@ -512,3 +512,72 @@ async fn local_starts_skip_every_run_review_but_never_decide_or_select_a_workspa
     let _local = launch_unprivileged(&state);
     assert!(request(&state, decide(&full["run"], true)).await["error"].is_string());
 }
+
+#[tokio::test]
+async fn rejected_start_requires_a_new_decision_and_cannot_be_remembered() {
+    let state = TempDir::new().unwrap();
+    let _service = launch(&state);
+    create(&state, definition()).await;
+    let first = request(&state, start()).await;
+    let run = &first["run"];
+    let mut invalid = decide(run, true);
+    invalid["remember"] = json!(true);
+    assert!(
+        request(&state, invalid).await["error"]
+            .as_str()
+            .unwrap()
+            .contains("Only Full access")
+    );
+    let rejected = request(&state, decide(run, false)).await;
+    assert_eq!(rejected["run"]["status"], "failed");
+    let retry = request(&state, json!({"op":"retry","id":run["id"]})).await;
+    assert_eq!(retry["run"]["status"], "paused", "{retry}");
+    let pending = &retry["run"]["authorization"]["pending"];
+    assert_eq!(pending["kind"], "start");
+    assert_eq!(
+        pending["changes"],
+        run["authorization"]["pending"]["changes"]
+    );
+    assert_ne!(pending["id"], run["authorization"]["pending"]["id"]);
+    assert!(request(&state, decide(run, true)).await["error"].is_string());
+    assert_eq!(
+        request(&state, decide(&retry["run"], true)).await["run"]["status"],
+        "succeeded"
+    );
+}
+
+#[tokio::test]
+async fn global_observer_cannot_enumerate_projects_or_change_notification_policy() {
+    let state = TempDir::new().unwrap();
+    let _service = launch(&state);
+    create(&state, definition()).await;
+    let token = grant(&state, "observer", false, "observe").await;
+    assert_eq!(
+        agent(&state, &token, json!({"op":"projects"})).await,
+        json!({"projects":[]})
+    );
+    let run = request(&state, start()).await;
+    let change = json!({"op":"setNotifications","id":run["run"]["id"],"native":true,"group":false,"muted":["unknown"]});
+    assert!(
+        agent(&state, &token, change.clone()).await["error"]
+            .as_str()
+            .unwrap()
+            .contains("desktop")
+    );
+    assert_eq!(
+        request(&state, change).await["error"],
+        "Invalid notification category"
+    );
+}
+
+#[tokio::test]
+async fn tokenless_peer_can_read_schema_but_cannot_elevate_through_a_desktop_symlink() {
+    let state = TempDir::new().unwrap();
+    let _service = launch_configured(&state, None, false, |cmd| {
+        let link = std::path::Path::new(cmd.get_program()).with_file_name("agent-graph");
+        std::fs::remove_file(&link).unwrap();
+        std::os::unix::fs::symlink(std::env::current_exe().unwrap(), link).unwrap();
+    });
+    assert!(request(&state, json!({"op":"workflowSchema"})).await["$defs"].is_object());
+    assert!(request(&state, json!({"op":"watch","after":0})).await["error"].is_string());
+}

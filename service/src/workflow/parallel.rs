@@ -117,3 +117,37 @@ pub fn agents(step: &Value) -> impl Iterator<Item = &Value> {
         .flat_map(|path| path["steps"].as_array().into_iter().flatten())
         .filter(|s| s.get("agent").is_some())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn multiple_milestones_on_one_producer_are_distinct_but_repeated_pairs_are_invalid() {
+        let config = json!({"collection":"{{inputs.items}}","steps":[{"milestone":"built"},{"milestone":"tested"}]});
+        let mut items = [
+            json!({"id":"ship","dependsOn":[{"branchId":"build","milestone":"built"},{"branchId":"build","milestone":"tested"}]}),
+            json!({"id":"build"}),
+        ];
+        let plan = dependencies(&config, &items).unwrap();
+        assert_eq!(plan[0].len(), 2);
+        assert!(plan[1].is_empty());
+        items[0]["dependsOn"][1]["milestone"] = json!("built");
+        assert!(
+            dependencies(&config, &items)
+                .err()
+                .unwrap()
+                .to_string()
+                .contains("duplicate dependency")
+        );
+        items[1]["id"] = json!(42);
+        assert!(
+            dependencies(&config, &items)
+                .err()
+                .unwrap()
+                .to_string()
+                .contains("item 1")
+        );
+    }
+}

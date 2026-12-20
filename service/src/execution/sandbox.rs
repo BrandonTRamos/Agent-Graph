@@ -684,3 +684,148 @@ fn private_directory(path: &Path) -> Result<File> {
     );
     Ok(dir)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Read;
+
+    // Evaluate the actual classic BPF emitted by the sandbox without imposing
+    // a process-wide filter on the test runner. Fail on any unknown opcode.
+    fn verdict(mut file: File, nr: i64, args: [i32; 2], arch: u32) -> u32 {
+        let mut code = Vec::new();
+        file.read_to_end(&mut code).unwrap();
+        let mut pc = 0;
+        let mut acc = 0;
+        loop {
+            let ins = &code[pc..pc + 8];
+            let k = u32::from_ne_bytes(ins[4..].try_into().unwrap());
+            pc += 8;
+            let jump = match u16::from_ne_bytes([ins[0], ins[1]]) {
+                0x20 => {
+                    acc = match k {
+                        0 => nr as u32,
+                        4 => arch,
+                        16 => args[0] as u32,
+                        24 => args[1] as u32,
+                        _ => panic!("unexpected load {k}"),
+                    };
+                    continue;
+                }
+                0x54 => {
+                    acc &= k;
+                    continue;
+                }
+                0x15 => acc == k,
+                0x35 => acc >= k,
+                0x45 => acc & k != 0,
+                6 => return k,
+                op => panic!("unexpected instruction {op}"),
+            };
+            pc += 8 * usize::from(ins[if jump { 2 } else { 3 }]);
+        }
+    }
+    const ARCH: u32 = 0xc000003e;
+    const DENY: u32 = libc::SECCOMP_RET_ERRNO | libc::EPERM as u32;
+    const ALLOW: u32 = libc::SECCOMP_RET_ALLOW;
+
+    #[test]
+    fn restricted_policy_separates_threads_children_and_alternate_abis() {
+        let check = |children, threads, nr, flags| {
+            verdict(filter(children, threads).unwrap(), nr, [flags, 0], ARCH)
+        };
+        assert_eq!(
+            verdict(filter(true, true).unwrap(), libc::SYS_read, [0, 0], 0),
+            libc::SECCOMP_RET_KILL_PROCESS
+        );
+        assert_eq!(
+            check(true, true, 0x40000000, 0),
+            libc::SECCOMP_RET_KILL_PROCESS
+        );
+        for children in [false, true] {
+            for threads in [false, true] {
+                assert_eq!(check(children, threads, libc::SYS_read, 0), ALLOW);
+                for nr in [
+                    libc::SYS_ptrace,
+                    libc::SYS_socket,
+                    libc::SYS_mount,
+                    libc::SYS_connect,
+                    libc::SYS_io_uring_setup,
+                ] {
+                    assert_eq!(check(children, threads, nr, 0), DENY, "{nr}");
+                }
+                assert_eq!(
+                    check(children, threads, libc::SYS_clone, libc::CLONE_THREAD),
+                    if children || threads { ALLOW } else { DENY }
+                );
+                assert_eq!(
+                    check(children, threads, libc::SYS_clone3, 0),
+                    if children {
+                        ALLOW
+                    } else {
+                        libc::SECCOMP_RET_ERRNO | libc::ENOSYS as u32
+                    }
+                );
+                for nr in [libc::SYS_fork, libc::SYS_vfork, libc::SYS_clone] {
+                    assert_eq!(
+                        check(children, threads, nr, 0),
+                        if children { ALLOW } else { DENY }
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn sdk_socket_pairs_and_test_network_exceptions_are_narrow() {
+        let sdk = |nr, family, kind| {
+            verdict(
+                syscall_filter(true, false, Boundary::DeveloperSdk).unwrap(),
+                nr,
+                [family, kind],
+                ARCH,
+            )
+        };
+        for kind in [libc::SOCK_STREAM, libc::SOCK_SEQPACKET | libc::SOCK_CLOEXEC] {
+            assert_eq!(sdk(libc::SYS_socketpair, libc::AF_UNIX, kind), ALLOW);
+            assert_eq!(sdk(libc::SYS_socketpair, libc::AF_INET, kind), DENY);
+            assert_eq!(sdk(libc::SYS_socket, libc::AF_UNIX, kind), DENY);
+        }
+        assert_eq!(
+            sdk(libc::SYS_socketpair, libc::AF_UNIX, libc::SOCK_DGRAM),
+            DENY
+        );
+        for family in [
+            libc::AF_UNIX,
+            libc::AF_INET,
+            libc::AF_INET6,
+            libc::AF_NETLINK,
+            libc::AF_VSOCK,
+        ] {
+            let policy = syscall_filter(true, false, Boundary::TestLinux).unwrap();
+            assert_eq!(
+                verdict(policy, libc::SYS_socket, [family, 0], ARCH),
+                if family == libc::AF_VSOCK {
+                    DENY
+                } else {
+                    ALLOW
+                }
+            );
+        }
+    }
+
+    #[test]
+    fn private_directory_rejects_shared_permissions_and_symlinks() {
+        use std::os::unix::fs::{PermissionsExt, symlink};
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("sdk");
+        std::fs::create_dir(&path).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o750)).unwrap();
+        assert!(private_directory(&path).is_err());
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700)).unwrap();
+        private_directory(&path).unwrap();
+        let link = root.path().join("link");
+        symlink(path, &link).unwrap();
+        assert!(private_directory(&link).is_err());
+    }
+}

@@ -398,3 +398,131 @@ mod tests {
         assert_eq!(super::logic(def("One")), super::logic(def("Two")));
     }
 }
+
+#[cfg(test)]
+mod scope_tests {
+    use super::*;
+
+    fn snapshot() -> Snapshot {
+        Snapshot {
+            source: agent_graph_api::Source {
+                project: None,
+                file: "build.workflow.json".into(),
+            },
+            definition: json!({"steps":[{"id":"build","profile":"fullAccess","approval":"Ready?"}]}),
+            inputs: json!({}),
+            files: Default::default(),
+            children: Default::default(),
+            revision: String::new(),
+        }
+    }
+
+    #[test]
+    fn withdrawing_start_restores_the_same_changes_but_never_reuses_the_decision() {
+        let snapshot = snapshot();
+        let mut run = Run::start(7, "host".into(), 0, 1);
+        run.authorization = Some(Authorization::new(
+            &snapshot,
+            Policy::reset(4),
+            &crate::authority::Actor::Human,
+        ));
+        let mut events = vec![];
+        run.request_approval(1, &mut events);
+        let auth = run.authorization.as_mut().unwrap();
+        let pending = auth.pending.as_ref().unwrap();
+        let id = pending.id.clone();
+        let changes = pending.changes.clone();
+        assert!(!changes.is_empty());
+        auth.withdraw();
+        assert!(auth.pending.is_none());
+        // A second cancellation cannot erase the changes awaiting review.
+        auth.withdraw();
+        assert_eq!(auth.changes.as_ref(), Some(&changes));
+        run.request_approval(2, &mut events);
+        let replacement = run
+            .authorization
+            .as_ref()
+            .unwrap()
+            .pending
+            .as_ref()
+            .unwrap();
+        assert_ne!(replacement.id, id);
+        assert_eq!(replacement.changes, changes);
+    }
+
+    #[test]
+    fn a_new_pass_requires_fresh_permissions_and_identifies_the_reviewed_call() {
+        let snapshot = snapshot();
+        let mut parent =
+            Authorization::new(&snapshot, Policy::reset(4), &crate::authority::Actor::Human);
+        parent.full_access = true;
+        parent.gate_passed = true;
+        parent.sequence = 3;
+        let step = &snapshot.definition["steps"][0];
+        let mut pass = parent.pass(&Policy::reset(4));
+        assert!(!pass.allows_full_access());
+        assert_eq!(pass.generation, 4);
+        assert!(pass.changes.is_none());
+        assert!(pass.blocks_step(7, step, None));
+        assert_eq!(pass.sequence, 4);
+        let mut gate = pass.pending.take().unwrap();
+        assert!(gate.kind == DecisionKind::Gate);
+        gate.step_id = "build".into();
+        pass.identify(&mut gate, &snapshot);
+        assert_eq!(gate.source, Some(json!(snapshot.source)));
+        assert_eq!(
+            gate.call,
+            Some(json!({"stepId":"build","trust":"onChange","revision":parent.revision}))
+        );
+        pass.gate_passed = true;
+        assert!(pass.blocks_step(7, step, None));
+        assert!(pass.pending.take().unwrap().kind == DecisionKind::FullAccess);
+        pass.full_access = true;
+        assert!(!pass.blocks_step(7, step, None));
+        assert!(pass.blocks_step(7, step, None));
+        assert!(pass.pending.as_ref().unwrap().kind == DecisionKind::Gate);
+        pass.withdraw();
+        assert!(pass.pending.is_none());
+        assert!(pass.changes.is_none());
+        assert!(pass.blocks_step(7, step, None));
+    }
+
+    #[test]
+    fn remembered_access_is_revision_bound_and_suspended_during_a_gate() {
+        let mut snapshot = snapshot();
+        let policy = || Policy {
+            full_access: Some(revision(snapshot.execution().to_string().as_bytes())),
+            ..Default::default()
+        };
+        let remembered = policy();
+        let mut auth = Authorization::new(&snapshot, policy(), &crate::authority::Actor::Human);
+        assert!(auth.allows_full_access());
+        assert!(auth.blocks_step(1, &snapshot.definition["steps"][0], None));
+        assert!(!auth.allows_full_access());
+        assert!(auth.pending.as_ref().unwrap().kind == DecisionKind::Gate);
+        snapshot
+            .files
+            .insert("instructions.md".into(), "changed".into());
+        let auth = Authorization::new(&snapshot, remembered, &crate::authority::Actor::Human);
+        assert!(!auth.allows_full_access());
+    }
+
+    #[test]
+    fn approval_diff_escapes_paths_and_preserves_null_additions_and_deletions() {
+        let mut changes = vec![];
+        diff(
+            "",
+            Some(&json!({"a~/b":[null,2]})),
+            Some(&json!({"a~/b":[3],"new":null})),
+            &mut changes,
+        );
+        assert_eq!(
+            json!(changes),
+            json!([
+                {"path":"/a~0~1b/0","before":null,"after":3},
+                {"path":"/a~0~1b/1","before":2},
+                {"path":"/new","after":null}
+            ])
+        );
+    }
+}
