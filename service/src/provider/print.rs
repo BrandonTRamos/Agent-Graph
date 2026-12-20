@@ -556,3 +556,88 @@ pub(crate) fn result_frame(frame: &Value) -> bool {
         _ => false,
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn claude_init_requires_tool_and_server_restrictions_together() {
+        let init = json!({"type":"system","subtype":"init","session_id":"s",
+            "tools":["StructuredOutput"],"mcp_servers":[]});
+        assert!(matches!(claude_event(&init), Ok(Event::Start("s", _))));
+        for (key, value) in [
+            ("tools", json!(["StructuredOutput", "Bash"])),
+            ("tools", Value::Null),
+            ("mcp_servers", json!([{"name":"extra"}])),
+            ("mcp_servers", Value::Null),
+        ] {
+            let mut unsafe_init = init.clone();
+            unsafe_init[key] = value;
+            assert!(claude_event(&unsafe_init).is_err(), "{unsafe_init}");
+        }
+    }
+
+    #[test]
+    fn claude_checks_every_content_block_for_native_tools() {
+        let mut frame = json!({"type":"assistant","session_id":"s","message":{"content":[
+            {"type":"text","text":"working"},
+            {"type":"tool_use","name":"StructuredOutput"}
+        ]}});
+        assert!(matches!(claude_event(&frame), Ok(Event::Activity("s", _))));
+        frame["message"]["content"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"type":"tool_use","name":"Read"}));
+        assert!(claude_event(&frame).is_err());
+    }
+
+    #[test]
+    fn antigravity_rejects_tools_and_subagents_even_on_response_updates() {
+        let mut frame = json!({"event":"step_update","step_update":{
+            "step_type":"agent_response","conversation_id":"s"
+        }});
+        assert!(matches!(agy_event(&frame), Ok(Event::Activity("s", _))));
+        frame["step_update"]["subagent_info"] = json!({});
+        assert!(agy_event(&frame).is_err());
+        frame["step_update"] = json!({"step_type":"tool","conversation_id":"s"});
+        assert!(agy_event(&frame).is_err());
+    }
+
+    #[test]
+    fn only_machine_readable_errors_trigger_provider_recovery() {
+        for frame in [
+            json!({"error":"authentication_error"}),
+            json!({"error":{"code":"UNAUTHENTICATED"}}),
+        ] {
+            assert!(matches!(
+                provider_error(&frame).downcast_ref::<Failure>(),
+                Some(Failure::Authentication)
+            ));
+        }
+        let limited = json!({"error":{"code":"RESOURCE_EXHAUSTED"}});
+        assert!(matches!(
+            provider_error(&limited).downcast_ref::<Failure>(),
+            Some(Failure::RateLimit { .. })
+        ));
+        let prose =
+            json!({"error":{"message":"authentication_error"},"message":"rate_limit_error"});
+        let error = provider_error(&prose);
+        assert!(error.downcast_ref::<Failure>().is_none());
+        assert!(!error.to_string().contains("authentication_error"));
+    }
+
+    #[test]
+    fn contradictory_claude_result_flags_cannot_release_output() {
+        let mut frame = json!({"type":"result","session_id":"s","subtype":"success",
+            "is_error":false,"structured_output":{"ok":true}});
+        assert!(
+            matches!(claude_event(&frame), Ok(Event::Result("s", output)) if output == &json!({"ok":true}))
+        );
+        frame["is_error"] = json!(true);
+        assert!(claude_event(&frame).is_err());
+        frame["is_error"] = json!(false);
+        frame["subtype"] = json!("error_during_execution");
+        assert!(claude_event(&frame).is_err());
+    }
+}
