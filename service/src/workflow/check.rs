@@ -726,4 +726,42 @@ mod tests {
             );
         }
     }
+
+    #[test]
+    fn nested_loop_replaces_outer_history_and_sessions_but_keeps_workflow_inputs() {
+        let inputs = json!({"properties":{"id":{"type":"integer"}},"required":["id"]});
+        let outer_body = json!([{"id":"parent","outputs":inputs}]);
+        let inner_body = json!([{"id":"child","outputs":inputs}]);
+        let mut fields = Availability::default();
+        fields.declare("inputs", &inputs);
+        let mut outer = fields.pass(&outer_body);
+        outer.sessions.insert("review".into());
+        let inner = outer.pass(&inner_body);
+        assert!(inner.sessions.is_empty());
+        inner.check("{{inputs.id}}", None).unwrap();
+        inner.check("{{loop.index}}", None).unwrap();
+        assert!(
+            inner
+                .check("{{loop.previous.parent.outputs.id ?? 0}}", None)
+                .is_err()
+        );
+        assert!(
+            inner
+                .check("{{loop.previous.child.outputs.id}}", None)
+                .is_err()
+        );
+        inner
+            .check("{{loop.previous.child.outputs.id ?? 0}}", None)
+            .unwrap();
+        let restored = inner.scoped(&outer);
+        assert!(restored.sessions.contains("review"));
+        restored
+            .check("{{loop.previous.parent.outputs.id ?? 0}}", None)
+            .unwrap();
+        assert!(
+            restored
+                .check("{{loop.previous.child.outputs.id ?? 0}}", None)
+                .is_err()
+        );
+    }
 }

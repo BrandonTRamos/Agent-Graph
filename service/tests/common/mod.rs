@@ -62,6 +62,10 @@ pub fn launch_configured(
         command.env("AGENT_GRAPH_TEST_NOW_MS", at.to_string());
     }
     configure(&mut command);
+    // Preserve continuous coverage across fixture env_clear and abrupt shutdown.
+    if let Some(path) = std::env::var_os("LLVM_PROFILE_FILE") {
+        command.env("LLVM_PROFILE_FILE", path);
+    }
     let mut child = command
         .env("XDG_STATE_HOME", state.path())
         .env("XDG_CONFIG_HOME", state.path())

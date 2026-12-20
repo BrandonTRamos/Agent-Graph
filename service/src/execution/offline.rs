@@ -219,3 +219,60 @@ pub(super) fn spawn(ws: &Workspace, profile: &Value, config: &Value) -> Result<e
         info: Some(info),
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn offline_command_accepts_only_the_pinned_context_and_unique_groups() {
+        let profile = json!("developer");
+        let config = json!({"argv":[COMMAND],"resolveEnvironment":true,"environment":{
+            "AG_HEAD":"a".repeat(40),"AG_TEST_INVENTORY":"0".repeat(64),
+            "AG_TEST_GROUPS":"service,api","AG_TEST_CONTEXT":"service-v1"}});
+        validate(&profile, &config).unwrap();
+        assert!(validate(&json!("readOnly"), &config).is_err());
+        assert!(check_integration(&json!({"validation":config})).is_err());
+        for (field, value) in [
+            ("AG_HEAD", "a".repeat(39)),
+            ("AG_HEAD", "A".repeat(40)),
+            ("AG_TEST_INVENTORY", "0".repeat(63)),
+            ("AG_TEST_CONTEXT", "service-v2".into()),
+            ("AG_TEST_GROUPS", "api,api".into()),
+            ("AG_TEST_GROUPS", "api,".into()),
+            ("AG_TEST_GROUPS", "a".repeat(33)),
+            ("AG_TEST_GROUPS", "API".into()),
+            ("PATH", ".".into()),
+        ] {
+            let mut changed = config.clone();
+            changed["environment"][field] = json!(value);
+            assert!(validate(&profile, &changed).is_err(), "{field}={value}");
+        }
+        for (key, value) in [
+            ("resolveEnvironment", json!(false)),
+            ("cwd", json!("subdir")),
+            ("argv", json!([COMMAND, "--extra"])),
+            ("disposableOutputs", json!([])),
+        ] {
+            let mut changed = config.clone();
+            changed[key] = value;
+            assert!(validate(&profile, &changed).is_err(), "{key}");
+        }
+    }
+
+    #[test]
+    fn probe_allows_only_a_head_and_requires_resolution_for_references() {
+        let profile = json!("developer");
+        let mut probe =
+            json!({"argv":[COMMAND,"probe"],"environment":{"AG_HEAD":"{{inputs.head}}"}});
+        assert!(validate(&profile, &probe).is_err());
+        probe["resolveEnvironment"] = json!(true);
+        validate(&profile, &probe).unwrap();
+        probe["environment"]["AG_TEST_GROUPS"] = json!("api");
+        assert!(validate(&profile, &probe).is_err());
+        let policy = resources(None);
+        assert_eq!(policy["workspace"], "readOnly");
+        assert_eq!(policy["credentials"], json!([]));
+        assert_eq!(policy["network"], "loopback");
+        assert!(policy["imageSdkSha256"].is_null());
+    }
+}

@@ -40,6 +40,14 @@ Each row describes the wrong behavior and the assertion that passed after correc
 | service-stale | Accepted approvals after the Workspace head moved | The stale round fails and a new round requires independent, fresh sessions. |
 | service-duplicate | Repeated a POST with an outstanding intent | Exactly one issue creation reaches the simulator across two restarts, and the completed edit survives. |
 | approval | Moving a Step in a Loop changed approval identity | Nested presentation edits preserve identity. A result field named name or layout still invalidates it. The approvals target covers referenced file edits, gates and snapshot reuse. |
+| generation | Inverted the import generation check | A replacement import cannot override a Run from its predecessor. |
+| override | Allowed Operate to override | Only Override on the matching Workflow and generation permits intervention. |
+| scope | Reversed the Workflow key check | Authoring and execution both require the granted source. |
+| fullAccess | Preserved unrestricted access during a gate | A pending decision suspends remembered authorization. |
+| budget | Retained malformed output | Retry and fallback both discard invalid results. |
+| reset | Picked the earlier deadline | Retry waits for both the provider and local delay. |
+| resume | Replayed a saved branch result | Resume validates the durable result without starting another attempt. |
+| socket | Allowed a different socket family | Only local stream and sequenced-packet pairs are accepted by the SDK exception. |
 | retry | Scheduled one extra retry | Budgets 0, 1 and 2 allow exactly that many retries. At 1 ms before each deadline nothing advances. Exhaustion takes the fallback. Recovery covers provider reset, restart and uncertain effects. |
 | review | One approval advanced a split Review Round | The scripted specialized pair requests changes on disagreement. The reviews target also covers stale and partial evidence, adjudication and sequential critique. |
 | cleanup | Stale reviewed head authorized cleanup | Broker evidence must match head, target, repository, action and successful outcome. The projects and Workspace cleanup fixtures cover ownership, dirt, Git locks, retained work and interrupted cleanup. |
@@ -58,7 +66,24 @@ Each row describes the wrong behavior and the assertion that passed after correc
 | request | Accepted a trust field on a Workflow source | Unknown source fields are rejected. Omitted mode defaults to isolated, zero retention survives decoding and an absent revision remains absent. |
 | reply | Returned a service error as data | A private socket pair distinguishes empty success, service error and malformed JSON. The replies target separately rejects invalid authentication headers. |
 
-## Coverage boundary
+## Combined Rust coverage
+
+Use Rust 1.100.1 with the native [Linux prerequisites](linux.md), Node 22.24.0 and the desktop bundle. The full command needs a Linux host that supports the sandbox, local sockets and scripted providers. Run against a trusted checkout.
+
+```sh
+rustup component add llvm-tools-preview
+npm --prefix desktop ci
+npm --prefix desktop run bundle
+python3 scripts/rust_coverage.py
+```
+
+The full command requires at least 90% production line coverage and at least one covered line in every Rust source module. It builds both desktop launchers, the service and MCP with all features, then runs unit and integration tests. The four live account cases and seven staged SDK cases retain their normal ignore flags. LLVM records service hits continuously so killing a test service preserves counters. Each production file and line counts once even when several tests exercise it. Only the two test-only Rust modules are excluded.
+
+The hosted CI command `python3 scripts/rust_coverage.py --hosted` runs workspace unit tests and the hosted integration suites, including recovery. It has a separate 54% floor across the same production sources because it omits suites that need the local sandbox. Both commands require unit tests alone to cover at least 19% of the workspace and every mapped line of the Grant, Authorization and workflow Availability implementations and the recovery module. These checks measure lines. Mutation tests separately check that assertions detect incorrect outcomes.
+
+Run `node scripts/feature-tests/decisions.mjs --rust-units` to repeat the CI mutation checks against the Git index. The runner uses private copies and a temporary Cargo target. The locked crates must already be cached. It requires the named assertion to fail on the changed code and pass on the original code.
+
+## Focused coverage baseline
 
 The baseline stores covered lines and total executable lines, followed for TypeScript by covered and total branch outcomes. Every measured file has its own minimum covered counts. A gain elsewhere cannot offset a loss. Missing entries stop verification. For intentional changes, review the missed decision, update the corresponding probe and tests, then review the baseline change. Absolute floors allow new code to enter the denominator immediately. A same-file gain could hide a different lost path, so the exact fault pairs remain required.
 

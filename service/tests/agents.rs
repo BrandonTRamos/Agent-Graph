@@ -1039,3 +1039,45 @@ async fn transcripts_survive_while_retryable_or_recovered() {
         assert_eq!(history.exists(), case == "recovered");
     }
 }
+
+#[tokio::test]
+async fn installed_but_broken_clients_cannot_claim_readiness_or_expose_account_data() {
+    let state = TempDir::new().unwrap();
+    let home = TempDir::new().unwrap();
+    let bin = home.path().join(".local/bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    // Stand-ins fail every probe, including login checks. Never use the
+    // developer's installation, account files, or subscription.
+    for name in ["codex", "claude", "agy"] {
+        std::fs::copy("/usr/bin/false", bin.join(name)).unwrap();
+    }
+    for (path, data) in [
+        (
+            ".claude/.credentials.json",
+            json!({"claudeAiOauth":{"expiresAt":4102444800000_u64,"accessToken":"fixture-private"},"unrelated":"fixture-private"}),
+        ),
+        (
+            ".gemini/antigravity-cli/antigravity-oauth-token",
+            json!({"access_token":"fixture-private"}),
+        ),
+        (".codex/auth.json", json!({"auth":"fixture-private"})),
+    ] {
+        let file = home.path().join(path);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file, data.to_string()).unwrap();
+    }
+    let _service = launch_configured(&state, None, false, |cmd| {
+        cmd.env_clear()
+            .env("HOME", home.path())
+            .env("PATH", "/usr/bin:/bin");
+    });
+    let reply = request(&state, json!({"op":"providers"})).await;
+    assert!(!reply.to_string().contains("fixture-private"));
+    for name in ["codex", "claude", "agy"] {
+        assert_eq!(reply[name]["installed"], true, "{name}");
+        assert_ne!(reply[name]["signedIn"], true, "{name}");
+        assert_eq!(reply[name]["models"], json!([]), "{name}");
+        assert_eq!(reply[name]["actions"], json!([]), "{name}");
+        assert!(reply[name]["reason"].is_string(), "{name}");
+    }
+}

@@ -352,4 +352,55 @@ mod tests {
         assert!(error.contains("Credential detected"));
         assert!(!error.contains("synthetic-private-value"));
     }
+
+    #[test]
+    fn invalid_event_input_is_a_failed_request_without_retaining_the_payload() {
+        let store = Store::open(":memory:".as_ref()).unwrap();
+        let sub = Subscription {
+            source: Source {
+                project: None,
+                file: "build.workflow.json".into(),
+            },
+            rule: json!({"id":"push","kind":"webhook","inputs":{"data":"{{event.data}}"}}),
+            generation: 0,
+            digest: "fixture".into(),
+            config: String::new(),
+        };
+        for event in [json!({}), json!({"data":{"password":"private-canary"}})] {
+            assert!(sub.deliver(store.db(), 1, &event).unwrap());
+        }
+        let frame = store.snapshot(0).unwrap();
+        assert!(!frame.to_string().contains("private-canary"));
+        assert_eq!(
+            frame["events"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|e| e["request"]["status"].as_str().unwrap())
+                .collect::<Vec<_>>(),
+            ["requested", "failed", "requested", "failed"]
+        );
+        assert_eq!(
+            store
+                .db()
+                .query_row("SELECT count(*) FROM requests", [], |r| r.get::<_, i64>(0))
+                .unwrap(),
+            0
+        );
+    }
+
+    #[test]
+    fn event_fallback_and_literal_must_both_match_the_input_schema() {
+        let mut def = json!({"inputs":{"properties":{"id":{"type":"integer","minimum":1}}},"triggers":[{"id":"push","inputs":{}}]});
+        for (value, valid) in [
+            (json!(0), false),
+            (json!(1), true),
+            (json!("{{event.id ?? 0}}"), false),
+            (json!("{{event.id ?? 1}}"), true),
+            (json!("{{event..id}}"), false),
+        ] {
+            def["triggers"][0]["inputs"]["id"] = value.clone();
+            assert_eq!(validate(&def).is_ok(), valid, "{value}");
+        }
+    }
 }

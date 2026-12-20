@@ -372,3 +372,74 @@ impl Branch {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cancellation_resumes_saved_results_but_restarts_unfinished_work() {
+        let items = [
+            json!({"id":"saved","steps":[{"id":"write"}]}),
+            json!({"id":"pending","steps":[{"id":"edit"}]}),
+        ];
+        for (policy, retry, resume) in [
+            ("pauseAll", false, true),
+            ("failFast", false, false),
+            ("continueIndependent", true, true),
+        ] {
+            let mut batch = Batch::new(
+                &json!({"concurrency":2,"failurePolicy":policy}),
+                "host",
+                &items,
+                vec![vec![], vec![]],
+            );
+            for (branch, item) in batch.branches.iter_mut().zip(&items) {
+                branch.start(&item["steps"][0], &mut json!({}), 10).unwrap();
+            }
+            let saved = json!({"head":"committed"});
+            batch.branches[0].steps[0].attempts[0].outputs = Some(saved.clone());
+            batch.dispatch = true;
+            let mut events = vec![];
+            batch.cancel(50, &json!({"runId":2}), &mut events);
+            assert!(!batch.dispatch);
+            assert_eq!(events.len(), 2);
+            assert_eq!(events[0]["branchId"], "saved");
+            assert_eq!(events[1]["branchStepId"], "edit");
+            assert!(batch.join().is_err());
+            batch.recover(retry);
+            let a = &batch.branches[0].steps[0].attempts[0];
+            assert_eq!(a.outputs.as_ref(), Some(&saved));
+            assert_eq!(a.finished_at, if resume { None } else { Some(50) });
+            assert_eq!(a.status == Status::Running, resume);
+            assert_eq!(batch.branches[0].status == BranchState::Running, resume);
+            assert_eq!(batch.branches[1].status == BranchState::Ready, resume);
+            assert!(batch.join().is_err());
+        }
+    }
+
+    #[test]
+    fn branch_prompt_sees_only_its_own_prior_outputs_and_attempt_number() {
+        let items = [
+            json!({"id":"a","steps":[{"id":"first"},{"id":"second","prompt":"{{path.first.outputs.n}}/{{branch.id}}/{{branch.attempt}}"}]}),
+        ];
+        let mut batch = Batch::new(&json!({"concurrency":1}), "host", &items, vec![vec![]]);
+        let branch = &mut batch.branches[0];
+        let mut context = json!({"path":{"sibling":{"outputs":{"n":99}}}});
+        branch
+            .start(&items[0]["steps"][0], &mut context, 1)
+            .unwrap();
+        branch.steps[0].attempts[0].outputs = Some(json!({"n":7}));
+        branch.current = 1;
+        for n in 1..=2 {
+            branch
+                .start(&items[0]["steps"][1], &mut context, 2)
+                .unwrap();
+            assert!(context["path"].get("sibling").is_none());
+            assert_eq!(
+                branch.steps[1].attempts[n - 1].prompt,
+                Some(format!("7/a/{n}"))
+            );
+        }
+    }
+}

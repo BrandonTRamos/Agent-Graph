@@ -181,6 +181,62 @@ const probes = {
     "overlapping_fresh_read_only_sessions_return_attributed_split_decision",
   ],
 
+  generation: [
+    "service/src/authority.rs",
+    "a.generation == self.generation",
+    "a.generation != self.generation",
+    service,
+    "authority::tests::override_and_watch_require_both_source_and_generation",
+  ],
+  override: [
+    "service/src/authority.rs",
+    "self.level >= Level::Override",
+    "self.level >= Level::Operate",
+    service,
+    "authority::tests::override_and_watch_require_both_source_and_generation",
+  ],
+  scope: [
+    "service/src/authority.rs",
+    "self.source == key",
+    "self.source != key",
+    service,
+    "authority::tests::authoring_and_run_levels_are_independent_and_source_scoped",
+  ],
+  fullAccess: [
+    "service/src/approval.rs",
+    "self.full_access && self.pending.is_none()",
+    "self.full_access",
+    service,
+    "approval::scope_tests::remembered_access_is_revision_bound_and_suspended_during_a_gate",
+  ],
+  budget: [
+    "service/src/run/recovery.rs",
+    "attempt.outputs = None;",
+    "let _ = &attempt.outputs;",
+    service,
+    "run::recovery::tests::malformed_results_are_discarded_before_retry_or_fallback",
+  ],
+  reset: [
+    "service/src/run/recovery.rs",
+    ".max(reset_at.unwrap_or(0))",
+    ".min(reset_at.unwrap_or(0))",
+    service,
+    "run::recovery::tests::retry_waits_for_both_provider_reset_and_local_delay",
+  ],
+  resume: [
+    "service/src/run/parallel.rs",
+    "&& attempt.outputs.is_some()",
+    "&& attempt.outputs.is_none()",
+    service,
+    "run::parallel::tests::cancellation_resumes_saved_results_but_restarts_unfinished_work",
+  ],
+  socket: [
+    "service/src/execution/sandbox.rs",
+    "0x15, 0, 5, libc::AF_UNIX",
+    "0x15, 0, 5, libc::AF_INET",
+    service,
+    "execution::sandbox::tests::sdk_socket_pairs_and_test_network_exceptions_are_narrow",
+  ],
   layout: [
     "desktop/src/canvas/view.ts",
     "MIN_ZOOM = 0.2",
@@ -321,7 +377,26 @@ function copyDependencies(cwd) {
   });
 }
 
-if (import.meta.main) {
+// CI can run the service unit fault pairs without a nested sandbox or a WebView.
+// Share only compiled dependencies. Each probe checks out its own source copy.
+if (import.meta.main && process.argv[2] === "--rust-units") {
+  const token = randomUUID();
+  const scratch = mkdtempSync(join(tmpdir(), "rust-faults-"));
+  try {
+    for (const [key, probe] of Object.entries(probes)) {
+      if (probe[3] !== service) continue;
+      console.log("Checking mutation", key);
+      const result = spawnSync(process.execPath, [import.meta.filename, key, token], {
+        encoding: "utf8",
+        env: { ...process.env, TMPDIR: scratch },
+      });
+      assert.equal(result.status, 0);
+      assert.deepEqual(JSON.parse(result.stdout), { id: "fault/" + key, status: "passed" });
+    }
+  } finally {
+    rmSync(scratch, { recursive: true, force: true });
+  }
+} else if (import.meta.main) {
   let cwd;
   try {
     const [key, token] = process.argv.slice(2);
