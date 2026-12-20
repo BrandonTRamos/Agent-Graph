@@ -300,3 +300,56 @@ pub(crate) fn workflow_finished(db: &Connection, run: &crate::Run) -> Result<()>
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn filters_require_all_fields_and_distinguish_missing_from_null() {
+        let rule = json!({"filter":{"items.0.id":7,"deleted":null},"inputs":{"id":"{{event.items.0.id}}"}});
+        for event in [
+            json!({"items":[{"id":7}]}),
+            json!({"items":[{"id":"7"}],"deleted":null}),
+            json!({"items":[],"deleted":null}),
+        ] {
+            assert_eq!(map(&rule, &event).unwrap(), None, "{event}");
+        }
+        let event = json!({"items":[{"id":7}],"deleted":null});
+        assert_eq!(map(&rule, &event).unwrap(), Some(json!({"id":7})));
+    }
+
+    #[test]
+    fn filtered_events_skip_missing_input_errors() {
+        let rule = json!({"filter":{"merged":true},"inputs":{"branch":"{{event.head.ref}}"}});
+        assert_eq!(map(&rule, &json!({"merged":false})).unwrap(), None);
+        let error = map(&rule, &json!({"merged":true})).unwrap_err();
+        assert!(error.to_string().contains("Missing event field"));
+    }
+
+    #[test]
+    fn mapping_preserves_present_values_and_uses_typed_defaults_for_missing_indices() {
+        let rule = json!({"inputs":{
+            "first":"{{event.items.0 ?? 1}}",
+            "second":"{{event.items.1 ?? true}}",
+            "third":"{{event.items.2 ?? [1,2]}}",
+            "label":"fixed"
+        }});
+        let event = json!({"items":[null,false]});
+        assert_eq!(
+            map(&rule, &event).unwrap(),
+            Some(json!({
+                "first":null,"second":false,"third":[1,2],"label":"fixed"
+            }))
+        );
+    }
+
+    #[test]
+    fn mapped_nested_credentials_are_rejected_without_echoing_the_value() {
+        let rule = json!({"inputs":{"data":"{{event.payload}}"}});
+        let event = json!({"payload":[{"password":"synthetic-private-value"}]});
+        let error = map(&rule, &event).unwrap_err().to_string();
+        assert!(error.contains("Credential detected"));
+        assert!(!error.contains("synthetic-private-value"));
+    }
+}

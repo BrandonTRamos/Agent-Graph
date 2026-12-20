@@ -648,3 +648,82 @@ fn check_path<'a>(branch: &'a Value, label: &str, mut fields: Availability<'a>) 
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn join_waits_for_both_paths_and_keeps_only_shared_guarantees() {
+        let shared = json!({"properties":{"id":{"type":"integer"}},"required":["id"]});
+        let branch = json!({"properties":{"note":{"type":"string"}},"required":["note"]});
+        let mut common = Availability::default();
+        common.declare("inputs", &shared);
+        common.sessions.insert("shared".into());
+        let mut left = common.clone();
+        left.declare("left", &branch);
+        left.sessions.insert("left".into());
+        let mut right = common;
+        right.declare("right", &branch);
+
+        let mut slot = None;
+        let mut incoming = 2;
+        let mut ready = VecDeque::new();
+        left.arrive(&mut slot, &mut incoming, 7, &mut ready);
+        assert!(ready.is_empty());
+        right.arrive(&mut slot, &mut incoming, 7, &mut ready);
+        assert_eq!(ready, [7]);
+        let joined = slot.unwrap();
+        assert_eq!(joined.sessions, HashSet::from(["shared".into()]));
+        joined.check("{{inputs.id}}", None).unwrap();
+        for path in ["left.note", "right.note"] {
+            assert!(joined.check(&format!("{{{{{path}}}}}"), None).is_err());
+            joined
+                .check(&format!(r#"{{{{{path} ?? ""}}}}"#), None)
+                .unwrap();
+        }
+    }
+
+    #[test]
+    fn unreachable_path_cannot_add_fields_or_weaken_guarantees_in_either_order() {
+        let schema = json!({"properties":{"id":{"type":"integer"}},"required":["id"]});
+        let mut live = Availability::default();
+        live.declare("live", &schema);
+        live.sessions.insert("active".into());
+        let mut dead = Availability {
+            unreachable: true,
+            ..Default::default()
+        };
+        dead.declare("dead", &schema);
+        for (mut first, second) in [(live.clone(), dead.clone()), (dead, live)] {
+            first.merge(second);
+            assert!(!first.unreachable);
+            assert!(first.sessions.contains("active"));
+            first.check("{{live.id}}", None).unwrap();
+            assert!(first.check("{{dead.id ?? 0}}", None).is_err());
+        }
+    }
+
+    #[test]
+    fn integer_to_number_fallback_must_satisfy_both_schemas() {
+        let source = json!({"properties":{"count":{"type":"integer","minimum":1}}});
+        let target = json!({"type":"number","maximum":5});
+        let mut fields = Availability::default();
+        fields.declare("inputs", &source);
+        for (value, valid) in [
+            ("0", false),
+            ("1", true),
+            ("2.5", false),
+            ("5", true),
+            ("6", false),
+        ] {
+            let reference = format!("{{{{inputs.count ?? {value}}}}}");
+            assert_eq!(
+                fields.check(&reference, Some(&target)).is_ok(),
+                valid,
+                "{reference}"
+            );
+        }
+    }
+}

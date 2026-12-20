@@ -557,3 +557,40 @@ pub(super) fn condition<'a>(
     };
     (actual, value, matched)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn condition_records_missing_actual_separately_from_fallback() {
+        let rule = json!({"ref":"inputs.enabled","fallback":true,"equals":true});
+        let missing = json!({"inputs":{}});
+        assert_eq!(condition(&missing, &rule), (None, Some(&json!(true)), true));
+        let disabled = json!({"inputs":{"enabled":false}});
+        let actual = &disabled["inputs"]["enabled"];
+        assert_eq!(
+            condition(&disabled, &rule),
+            (Some(actual), Some(actual), false)
+        );
+    }
+
+    #[test]
+    fn existence_checks_presence_even_for_false_and_zero() {
+        let rule = json!({"ref":"inputs.value","exists":true});
+        assert!(!condition(&json!({"inputs":{}}), &rule).2);
+        for value in [json!(false), json!(0), json!("")] {
+            assert!(condition(&json!({"inputs":{"value":value}}), &rule).2);
+        }
+    }
+
+    #[test]
+    fn prompt_renders_json_once_without_expanding_references_in_input_text() {
+        let context = json!({"inputs":{"label":"{{inputs.other}}","other":"hidden","ids":[2,3]}});
+        let text = r#"{{inputs.label}}:{{inputs.ids}}/{{inputs.missing ?? "n/a"}}"#;
+        assert_eq!(
+            render_prompt(text, &context).unwrap(),
+            "{{inputs.other}}:[2,3]/n/a"
+        );
+    }
+}
