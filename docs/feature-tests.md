@@ -34,7 +34,7 @@ The baseline at `d8e8927` had 282 service integration cases. Hosted Linux select
 | Group | Cases | Limit (s) | Discovery and environment |
 | --- | ---: | ---: | --- |
 | delivery | 76 | 120 | Node test modules outside desktop except quality, including delivery assertions, evidence contracts and the A01–A13 mapping checks. The latter need Python, offline Cargo and Git. |
-| desktop | 97 | 120 | Eight Node TypeScript files, including Vite, JSDOM and mocked IPC. Use the locked desktop install. |
+| desktop | 104 | 120 | Eight Node TypeScript files, including Vite, JSDOM and mocked IPC. Use the locked desktop install. |
 | python | 12 | 60 | Python unittest discovery under scripts and service/tests. Three simulator evidence tests and nine workspace_artifacts cleanup tests. |
 | quality | 32 | 900 | Node quality tests including imported desktop and Rust registrations. Needs the full offline quality toolchain. |
 | api | 3 | 900 | Cargo shared client and replies. The first Rust group covers the offline build for all three Rust groups. |
