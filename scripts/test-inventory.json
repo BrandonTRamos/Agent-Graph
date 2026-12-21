@@ -78,6 +78,15 @@
     "scripts/visual.test.mjs#visual evidence requires each measured frame and blocks unexplained differences"
   ],
   "desktop": [
+    "desktop/test/approvalWords.test.ts#Full access says how far it reaches",
+    "desktop/test/approvalWords.test.ts#a change names the Step and setting with exact values",
+    "desktop/test/approvalWords.test.ts#a change without plain wording keeps its path and exact values",
+    "desktop/test/approvalWords.test.ts#a first revision and an unchanged one are explained",
+    "desktop/test/approvalWords.test.ts#a gate names its Step and covers only this Attempt",
+    "desktop/test/approvalWords.test.ts#a gate on a Full access Step leaves that decision open",
+    "desktop/test/approvalWords.test.ts#a shifted Step list never credits one Step with another's change",
+    "desktop/test/approvalWords.test.ts#approving a start states what this Trust Level remembers",
+    "desktop/test/approvalWords.test.ts#credentials are masked in changes and Step names",
     "desktop/test/definition.test.ts#a fallback to a removed Step follows it onward",
     "desktop/test/definition.test.ts#a path takes Steps in order and keeps returning its result",
     "desktop/test/definition.test.ts#connect adds a default route only where the engine accepts one",
@@ -96,10 +105,17 @@
     "desktop/test/effects.test.ts#Watch rejects stale frames and restricted decisions after a failed request",
     "desktop/test/effects.test.ts#a Watch frame keeps cleanup confirmation until Workspace state changes",
     "desktop/test/effects.test.ts#a pinned Attempt survives Watch updates and yields when restricted",
+    "desktop/test/effects.test.ts#an empty reason sends nothing and moves focus to the field",
+    "desktop/test/effects.test.ts#dashboard rows are announced with their Run, status and progress",
+    "desktop/test/effects.test.ts#each status has its own icon shape",
+    "desktop/test/effects.test.ts#every stopped status is announced once",
+    "desktop/test/effects.test.ts#graph cards and Loop tags are announced with the status they show",
     "desktop/test/effects.test.ts#native alerts group new events, skip history and stay silent across Replay",
     "desktop/test/effects.test.ts#notifications withdraw revoked Attempts and mask nested requests before display and native delivery",
+    "desktop/test/effects.test.ts#only status changes and new decisions on the open Run are announced",
     "desktop/test/effects.test.ts#opening Runs adds each tab once and leaves closed tabs closed",
     "desktop/test/effects.test.ts#the shared client wraps a desktop operation in the act command",
+    "desktop/test/effects.test.ts#timeline entries are never announced as they arrive",
     "desktop/test/evidence.test.ts#Replay drops withdrawn history while retaining public siblings and masking nested evidence",
     "desktop/test/evidence.test.ts#Replay requires a visible matching completion before revealing a result",
     "desktop/test/evidence.test.ts#a reconnect hides only the restricted Attempt in the matching Iteration",
@@ -126,6 +142,7 @@
     "desktop/test/presentation.test.ts#a Loop's limit fallback leaves its rail",
     "desktop/test/presentation.test.ts#a Step name too long for any card is marked for its full text",
     "desktop/test/presentation.test.ts#a return reaches its rail through free space",
+    "desktop/test/presentation.test.ts#cards come in reading order: rows from the top, each from the left",
     "desktop/test/presentation.test.ts#desktop/test/fixtures/adjudicated.workflow.json reads cleanly",
     "desktop/test/presentation.test.ts#desktop/test/fixtures/branch-and-join.workflow.json reads cleanly",
     "desktop/test/presentation.test.ts#desktop/test/fixtures/ci-in-progress.workflow.json reads cleanly",
@@ -742,11 +759,11 @@
   ],
   "visual": [
     "webkit-v1/edit@9103b9c9421bfc18c5f0f87903c2e2c7e29c07cfe6df73f506f0c18eb408d5c9",
-    "webkit-v1/failure@bd8ceeceae37959ad21874fc28ef83588d464a88c75a789dd590b61c71c5d50f",
-    "webkit-v1/gate@0fa3cd3a170568576d4a0eb2619733e1f8278332f4000c9112b49695661ed255",
-    "webkit-v1/large@7c5e0b26b1d6708f8be025df9d33b31f1a2e436ffced2d56037570aa03482705",
-    "webkit-v1/replay@f9f017b46e613f88beb4614872cfac06529d9f983df41dec20267fcbe794e887",
-    "webkit-v1/reviews@bbb8cec4eb32e31ab20b39709ce0b4e72df9ee768ff981b4543df13cb9ebc1a2"
+    "webkit-v1/failure@3b41991559e1a249a7927bc457c8a8b1776f24237a2cb609e52c56d9e8d24090",
+    "webkit-v1/gate@40e5984e48a07ac40945eebb53507b3efd9a17f93d0fdc7f6c180c8c0e83ceff",
+    "webkit-v1/large@fd2fd2f36cf1d9628ceb5974592c3c7e992eafd29efbc5fd24ed7f34f0c67631",
+    "webkit-v1/replay@6755efce97f50c7706e37323d56b3c1215f67acc85a1c29dd469a7af89ce2cad",
+    "webkit-v1/reviews@207e3728569a14d9b4c24031949130bd6e0a8faac39642b40e8ab504d275afc7"
   ],
   "benchmark": [
     "scripts/smoke.sh --benchmark#startup+idle+pan+zoom+input+redraw+cycles+replay"

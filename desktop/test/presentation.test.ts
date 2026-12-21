@@ -356,6 +356,29 @@ function cards(picture: Picture, id: string) {
   return picture.cards.find((c) => c.id === id)!.title;
 }
 
+test("cards come in reading order: rows from the top, each from the left", () => {
+  const ids = (file: string) => present(load(file)).cards.map((c) => c.id);
+  assert.deepEqual(ids(fixture), [
+    ":start",
+    "implement",
+    "tests",
+    "review:reviewer:0",
+    "review:reviewer:1",
+    "review",
+    "open",
+  ]);
+  for (const file of [...files, ...fixtures]) {
+    const { cards } = present(load(file));
+    cards.slice(1).forEach((card, i) => {
+      const before = cards[i];
+      assert.ok(
+        before.y < card.y || (before.y === card.y && before.x < card.x),
+        `${file}: ${before.id} reads before ${card.id}`,
+      );
+    });
+  }
+});
+
 test("the delivery Workflow is one column and one return rail", () => {
   const definition = load(
     ".agent-graph/workflows/implement-feature.workflow.json",

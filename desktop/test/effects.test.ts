@@ -7,6 +7,8 @@ import { JSDOM } from "jsdom";
 import { act, createElement as h } from "react";
 import { createRoot } from "react-dom/client";
 import { createServer } from "vite";
+import { readFileSync } from "node:fs";
+import { Recorder, reviewRunning, splitVerdict } from "./runs.ts";
 
 // Load the real TSX with the same JSX transform and CSS imports as the desktop.
 const vite = await createServer({
@@ -36,6 +38,45 @@ function mount(t) {
   return async (component, props) => {
     await act(() => root.render(h(component, props)));
   };
+}
+
+// What a screen reader says for a control named by its content.
+function spoken(node) {
+  if (node.nodeType === 3) return node.data;
+  if (node.getAttribute("aria-hidden") === "true") return "";
+  return (
+    node.getAttribute("aria-label") ??
+    Array.from(node.childNodes, spoken).join("")
+  );
+}
+const name = (node) => spoken(node).replace(/\s+/g, " ").trim();
+const names = (selector) =>
+  Array.from(document.querySelectorAll(selector), name);
+
+const story = () => ({
+  definition: JSON.parse(
+    readFileSync(
+      new URL(
+        "../../docs/design/workflow-editor.workflow.json",
+        import.meta.url,
+      ),
+    ),
+  ),
+});
+
+async function openRun(t) {
+  const render = mount(t);
+  Object.defineProperties(window.HTMLElement.prototype, {
+    clientWidth: { value: 800 },
+    clientHeight: { value: 600 },
+  });
+  globalThis.ResizeObserver = class {
+    observe() {}
+    disconnect() {}
+  };
+  const { default: Inspector } = await vite.ssrLoadModule("/src/Inspector.tsx");
+  return ({ run, events }) =>
+    render(Inspector, { run, events, onSelection() {} });
 }
 
 test("opening Runs adds each tab once and leaves closed tabs closed", async (t) => {
@@ -461,4 +502,229 @@ test("notifications withdraw revoked Attempts and mask nested requests before di
   assert.match(panel.textContent, /public fallback/);
   assert.match(panel.textContent, /public question/);
   assert.equal(sent.length, 3);
+});
+
+test("an empty reason sends nothing and moves focus to the field", async (t) => {
+  const render = mount(t);
+  const { Approval } = await vite.ssrLoadModule("/src/Approval.tsx");
+  const sent = [];
+  // React looks for this event API on a focused input when it loads
+  // before the document does.
+  window.HTMLElement.prototype.attachEvent = () => {};
+  window.HTMLElement.prototype.detachEvent = () => {};
+  const frame = (kind, disabled = false) =>
+    render(Approval, {
+      disabled,
+      act: (operation) => sent.push(operation),
+      run: {
+        id: 7,
+        title: "Ship export retry fix",
+        steps: [],
+        authorization: {
+          trust: "trusted",
+          revision: "a".repeat(64),
+          pending: { id: "7-1", kind, stepId: "ship", detail: "", changes: [] },
+        },
+      },
+    });
+  const button = (text) =>
+    Array.from(document.querySelectorAll("button")).find(
+      (b) => b.textContent === text,
+    );
+  const remember = () => document.querySelector("[type=checkbox]");
+
+  await frame("gate", true);
+  assert.ok(button("Approve and continue").disabled);
+  assert.ok(button("Reject and stop").disabled);
+  await frame("gate");
+  assert.equal(remember(), null);
+  await act(() => button("Reject and stop").click());
+  const field = document.querySelector("[name=decisionReason]");
+  assert.deepEqual(sent, []);
+  assert.equal(document.activeElement, field);
+  assert.equal(field.getAttribute("aria-invalid"), "true");
+  const described = () =>
+    document.getElementById(field.getAttribute("aria-describedby")).textContent;
+  assert.match(described(), /Enter a reason/);
+
+  await frame("fullAccess");
+  assert.ok(remember());
+  await act(() => button("Allow Full access").click());
+  assert.deepEqual(sent, []);
+});
+
+test("graph cards and Loop tags are announced with the status they show", async (t) => {
+  const show = await openRun(t);
+  await show(reviewRunning(story()));
+  assert.deepEqual(names(".cv-body"), [
+    "Issue selected",
+    "Implement fix Claude · Sonnet 4.5 Succeeded",
+    "Run tests npm test · 8s Succeeded",
+    "Codex review Running",
+    "Claude review Running",
+    "Evaluate reviews Unanimous · 0 of 2 Waiting",
+    "Open pull request GitHub · main · Waiting",
+  ]);
+  assert.deepEqual(names(".cv-tag"), ["Fix · 1/5"]);
+
+  await show(splitVerdict(story()));
+  assert.deepEqual(names(".cv-tag"), ["Fix · 2/5"]);
+  await act(() => document.querySelector(".cv-tag").click());
+  await act(() =>
+    Array.from(document.querySelectorAll(".passes button"))[1].click(),
+  );
+  assert.deepEqual(names(".cv-tag"), ["Fix · 2/5 · Pass 1"]);
+  assert.deepEqual(names('[data-card^="review"] .cv-body'), [
+    "Codex review Changes requested",
+    "Claude review Approved",
+    "Evaluate reviews Changes requested",
+  ]);
+});
+
+test("every stopped status is announced once", async (t) => {
+  const show = await openRun(t);
+  const run = (status, step) => ({
+    run: {
+      id: 1,
+      status,
+      steps: [
+        {
+          id: "build",
+          host: "local",
+          attempts: [step],
+          next: [{ to: "ship" }],
+        },
+        { id: "ship", host: "local", attempts: [] },
+      ],
+    },
+    events: [],
+  });
+  const attempt = (status) => ({
+    number: 1,
+    status,
+    startedAt: 1000,
+    finishedAt: 4000,
+  });
+  const cards = async (status, step) => {
+    await show(run(status, attempt(step)));
+    return names(".cv-body").slice(1);
+  };
+  assert.deepEqual(await cards("failed", "failed"), [
+    "Build Failed · 3s",
+    "Ship Skipped",
+  ]);
+  assert.deepEqual(await cards("cancelled", "cancelled"), [
+    "Build Cancelled",
+    "Ship Cancelled",
+  ]);
+  assert.deepEqual(await cards("paused", "paused"), [
+    "Build Paused",
+    "Ship Waiting",
+  ]);
+});
+
+test("dashboard rows are announced with their Run, status and progress", async (t) => {
+  const render = mount(t);
+  const { Dashboard } = await vite.ssrLoadModule("/src/Dashboard.tsx");
+  const { run } = reviewRunning(story());
+  const failed = { ...run, id: 7, title: "Upgrade", status: "failed" };
+  const gate = {
+    ...run,
+    id: 8,
+    status: "paused",
+    decisions: [{ stepId: "open", title: "Approve the change" }],
+  };
+  await render(Dashboard, {
+    view: "Dashboard",
+    runs: [run, failed, gate],
+    open() {},
+  });
+  const rows = names(".summary");
+  assert.match(
+    rows[0],
+    /^Approve the change Relay · #8 · Issue to PR Paused Review /,
+  );
+  assert.match(
+    rows[1],
+    /^Prevent duplicate exports Relay · #184 · Issue to PR 0 \/ 1 steps Running /,
+  );
+  assert.match(rows[2], /^Upgrade Relay · #7 · Issue to PR Failed /);
+});
+
+test("each status has its own icon shape", async (t) => {
+  const render = mount(t);
+  const { Status } = await vite.ssrLoadModule("/src/presentation.tsx");
+  const statuses = [
+    "running",
+    "succeeded",
+    "failed",
+    "waiting",
+    "paused",
+    "skipped",
+    "cancelled",
+  ];
+  const shapes = new Set();
+  for (const value of statuses) {
+    await render(Status, { value });
+    shapes.add(document.querySelector(".status svg path").getAttribute("d"));
+    assert.equal(names(".status")[0].toLowerCase(), value);
+  }
+  assert.equal(shapes.size, statuses.length);
+});
+
+test("only status changes and new decisions on the open Run are announced", async (t) => {
+  const render = mount(t);
+  const { Announcer } = await vite.ssrLoadModule("/src/Announcer.tsx");
+  const { run } = splitVerdict(story());
+  const said = async (changes, replaying = false) => {
+    await render(Announcer, { run: { ...run, ...changes }, replaying });
+    const regions = document.querySelectorAll("[aria-live=polite]");
+    assert.equal(regions.length, 1);
+    return regions[0].textContent;
+  };
+  // Opening a Run is not news, and neither is another Watch frame.
+  assert.equal(await said({}), "");
+  assert.equal(await said({ steps: [] }), "");
+  const pending = (id) => ({
+    status: "paused",
+    authorization: { pending: { id, kind: "start", stepId: "fix" } },
+  });
+  assert.equal(await said(pending("a")), "Status: Paused. Review execution");
+  const first = document.querySelector("[aria-live] > *");
+  assert.equal(await said(pending("b")), "Review execution");
+  // The same words again are a new node, so they are read again.
+  assert.notEqual(document.querySelector("[aria-live] > *"), first);
+  assert.equal(
+    await said({
+      status: "paused",
+      loopPause: { id: "c", stepId: "fix", limit: 5 },
+    }),
+    "Loop limit reached",
+  );
+  // Replay is silent. A change missed meanwhile is told on the way back.
+  assert.equal(await said({ status: "running" }, true), "");
+  assert.equal(await said({ status: "succeeded" }, true), "");
+  assert.equal(await said({ status: "succeeded" }), "Status: Succeeded");
+});
+
+test("timeline entries are never announced as they arrive", async (t) => {
+  const show = await openRun(t);
+  const record = new Recorder(9, "Export", {
+    definition: {
+      name: "Build",
+      steps: [{ id: "build", command: { argv: ["make"] } }],
+    },
+  });
+  record.start("build");
+  await show(record);
+  record.message(["build"], "Compiling", {
+    error: "Lost the cache",
+    timedOut: true,
+  });
+  await show(record);
+  assert.match(document.body.textContent, /Lost the cache/);
+  assert.equal(
+    document.querySelector("[aria-live],[role=alert],[role=status],[role=log]"),
+    null,
+  );
 });

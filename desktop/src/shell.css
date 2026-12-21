@@ -75,8 +75,13 @@
   width: 11px;
   height: 11px;
 }
+/* One line at every width; the Run tabs scroll to make room. */
 footer {
   padding-block: 5px;
+  white-space: nowrap;
+}
+footer > :is(dialog, .toast) {
+  white-space: normal;
 }
 .grip {
   flex: none;

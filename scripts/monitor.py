@@ -77,6 +77,13 @@ async def monitor(app, socket_path):
                                 "Prevent duplicate exports", "Failed", "Relay")
         assert secret not in app.evaluate("return document.body.innerHTML")
         app.legible()
+        rows = app.names(".summary")
+        for row, start in zip(rows, [
+                "Approve production deploy FilmHub · #183 · Issue to PR Paused Review ",
+                "Fix duplicate exports Relay · #185 · Issue to PR 1 / 4 steps Running ",
+                "Route tests Relay · #186 · Issue to PR Succeeded ",
+                "Prevent duplicate exports Relay · #184 · Issue to PR Failed "], strict=True):
+            assert row.startswith(start), rows
         app.click("Prevent duplicate exports")
         app.expect("Implement fix", "Run tests", "Concurrent requests failed",
                    "Exit code 1 routes back to Implement fix", "tests/export.test.ts:42",
@@ -228,8 +235,74 @@ async def monitor(app, socket_path):
         opened = socket_path.parents[3] / "opened-url"
         app.expect("Opened Actions run")
         assert opened.read_text() == url
-        await exercise_reviews(app, ws, runs, 318)
+        await exercise_announcements(app, ws, runs)
+        await exercise_reviews(app, ws, runs, 322)
         app.close()
+
+
+async def exercise_announcements(app, ws, runs):
+    """What a screen reader hears of the open Run: names, then news."""
+    app.click("Dashboard")
+    secret = "NEVER_ANNOUNCE_THIS"
+    ended = dict(finishedAt=START + 3000)
+    steps = [step("Build", "succeeded", **ended), step("Lint", "failed", **ended),
+             step("Scan", "cancelled", **ended), dict(id="Notify", status="skipped", host="linux-01", attempts=[]),
+             step("Ship", "paused"), step("Verify", "running"), dict(id="Report", host="linux-01", attempts=[]),
+             dict(id=secret, visibility="restricted", host="linux-01", attempts=[])]
+    ship = run(196, "Relay", "Announce release", "running", steps)
+    runs.insert(0, ship)
+
+    async def send(seq, step_id, message, **details):
+        news = event(seq, step_id, message, runId=196, **details)
+        await ws.send(json.dumps(dict(cursor=seq, runs=runs, events=[news])))
+
+    def quiet():
+        # Only failures of a control the reader used may interrupt.
+        return app.evaluate("""return !document.querySelector(
+            'aside [role=alert], aside [role=status], aside [aria-live]')""")
+
+    await send(319, "Build", "Build finished")
+    await asyncio.to_thread(app.expect, "Announce release")
+    app.click("Announce release")
+    app.expect("Run #196")
+    assert app.names(".cv-body") == [
+        "Manual start", "Build 3s Succeeded", "Lint Failed · 3s", "Scan Cancelled", "Notify Skipped",
+        "Ship Paused", "Verify Running", "Report Waiting"], app.names(".cv-body")
+    shapes = app.evaluate("""return [...document.querySelectorAll('.cv-card .cv-mark path')]
+        .map(path => path.getAttribute('d'))""")
+    assert len(shapes) == len(set(shapes)) == 7, shapes
+    assert app.announced() == ""
+
+    # A live entry, even a failed one, is no news.
+    await send(320, "Verify", "Checking the release", error="Probe refused")
+    app.click("Verify")
+    await asyncio.to_thread(app.expect, "Probe refused")
+    assert app.announced() == "" and quiet()
+
+    ship["status"] = "paused"
+    ship["authorization"] = dict(trust="onChange", revision="e" * 64, pending=dict(
+        kind="gate", stepId="Report", id="report-1", detail="Send the report",
+        source=dict(file="release.workflow.json"), changes=[]))
+    ship["decisions"] = [dict(stepId="Report", title=secret, visibility="restricted")]
+    await send(321, "Verify", "Release checked")
+    await asyncio.to_thread(app.expect, "Let Report proceed?")
+    assert app.announced() == "Status: Paused. Review gate · Report", app.announced()
+
+    # Neither scrubbing nor a change that arrives meanwhile speaks in Replay.
+    app.click("Replay")
+    app.click("Previous event")
+    app.expect("2 / 3")
+    assert app.announced() == "" and quiet()
+    ship.update(status="cancelled", authorization=None, decisions=[], finishedAt=START + 5000)
+    await send(322, "Verify", "Release stopped")
+    await asyncio.to_thread(app.expect, "2 / 4")
+    app.click("Next event")
+    app.expect("3 / 4")
+    assert app.announced() == ""
+    app.click("Live")
+    app.expect("Cancelled")
+    assert app.announced() == "Status: Cancelled", app.announced()
+    assert secret not in app.evaluate("return document.documentElement.outerHTML")
 
 
 async def exercise_session(app, ws, runs, connections):
@@ -250,7 +323,7 @@ async def exercise_session(app, ws, runs, connections):
     await asyncio.to_thread(app.expect, "Session actions")
     app.click("Notifications")
     assert "Which module?" in app.text(), app.text()
-    app.click("Which module?")
+    app.click_xpath("//dialog[@open]//button[contains(.,'Which module?')]")
     app.expect("Run #189", "Which module?", "Reply", "Interrupt")
     app.legible()
     app.click("Bottom panel")

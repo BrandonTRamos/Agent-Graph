@@ -9,24 +9,64 @@
   background: var(--surface);
   border-bottom: 1px solid var(--line);
 }
-.approval h2 svg,
-.approval .row span {
+.approval h2 svg {
   color: var(--gold);
 }
-.approval .row {
-  flex-wrap: wrap;
+.approval .warning {
+  color: var(--ink);
+  border-left: 3px solid var(--red);
+  background: color-mix(in srgb, var(--red) 12%, transparent);
+  padding: 8px 11px;
 }
-.approval .row label {
-  white-space: nowrap;
-  flex: 1;
+.approval dl,
+.approval ul {
+  display: grid;
+  gap: 5px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.approval dl > div {
+  display: grid;
+  grid-template-columns: 125px minmax(0, 1fr);
+  gap: 11px;
+}
+.approval dt {
+  color: var(--sub);
+}
+.approval dd {
+  margin: 0;
+}
+.approval .changes {
+  max-height: 125px;
+  overflow: auto;
+}
+.approval .changes:focus-visible,
+.approval summary:focus-visible {
+  outline: 2px solid var(--violet);
+  outline-offset: 2px;
+}
+.approval li b {
+  margin-right: 11px;
+}
+.approval .remember,
+.approval .reason {
   display: flex;
-  gap: 6px;
   align-items: center;
+  gap: 8px;
 }
-.approval input:not([type="checkbox"]) {
+.approval .reason label {
+  white-space: nowrap;
+}
+.approval .reason input {
   flex: 1;
-  width: 100%;
   min-width: 120px;
+}
+.approval .reason input[aria-invalid="true"] {
+  border-color: var(--red);
+}
+.approval .missing {
+  color: var(--red);
 }
 .approval input[type="checkbox"] {
   width: auto;
@@ -43,15 +83,18 @@
   padding: 8px;
   border-radius: 5px;
 }
-.approval .changes {
-  max-height: 125px;
-  overflow: auto;
-}
 .approval .removed {
   color: var(--red);
 }
 .approval .added {
   color: var(--mint);
+}
+/* Where the inspector stacks under the graph, a decision never squeezes the
+   graph out of a short window. */
+@media (max-width: 650px) {
+  main:has(.approval) :is(.split, .split.sized) {
+    grid-template-rows: minmax(135px, 1fr) minmax(0, 1fr);
+  }
 }
 .workflow-access {
   margin-top: 18px;

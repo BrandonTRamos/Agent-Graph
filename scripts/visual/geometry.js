@@ -100,11 +100,10 @@ check(
 function reasonFits() {
   const input = document.querySelector('.approval input[name="decisionReason"]');
   const label = input?.labels?.[0];
-  if (!visible(label) || !visible(input) || label.textContent.trim() !== "Reason")
+  if (!visible(label) || !visible(input) || label.textContent.trim() !== "Reason (required)")
     return false;
   const range = document.createRange();
   range.selectNodeContents(label);
-  range.setEndBefore(input);
   const lines = [...range.getClientRects()].filter((r) => r.width > 0);
   const box = label.getBoundingClientRect();
   return (
@@ -130,7 +129,7 @@ check(
     return (
       visible(b) &&
       b.tabIndex >= 0 &&
-      b.getAttribute("aria-label")?.trim() &&
+      b.innerText.trim() &&
       !b.closest("[inert],[aria-hidden=true]")
     );
   }),
@@ -149,7 +148,7 @@ if (name === "large") {
   const card = document.querySelector("[data-clipped]");
   const button = card?.querySelector(".cv-body");
   check(
-    button?.getAttribute("aria-label") ===
+    button?.querySelector("b").textContent ===
       "Verify concurrent requests across independent workspaces" &&
       document
         .getElementById(button.getAttribute("aria-describedby"))
@@ -160,8 +159,8 @@ if (name === "large") {
 if (name === "gate") {
   const button = document.querySelector(".approval .primary");
   check(
-    control(button, "Approve") &&
-      control(document.querySelector(".approval .cancel"), "Reject"),
+    control(button, "Approve and continue") &&
+      control(document.querySelector(".approval .cancel"), "Reject and stop"),
     "approval",
   );
   const style = button && getComputedStyle(button);
@@ -179,7 +178,8 @@ if (name === "reviews") {
     reviewers.length === 2 &&
       ["Codex", "Claude Code"].every(
         (id, i) =>
-          control(reviewers[i], "Inspect " + id) &&
+          control(reviewers[i], reviewers[i].innerText.trim()) &&
+          reviewers[i].innerText.startsWith(id) &&
           reviewers[i].innerText.includes(
             ["Tracing the export key", "Auditing concurrent requests"][i],
           ),

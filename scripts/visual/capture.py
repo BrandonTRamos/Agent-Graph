@@ -98,7 +98,7 @@ class Gallery:
         app.expect("Issue to PR", "Edit Workflow")
         app.click("Edit Workflow")
         app.expect("Canvas", "Run tests")
-        app.click("Step tests")
+        app.click_step("tests")
         self.capture(app, "edit", DESKTOP)
 
     async def watch(self, app, path):
@@ -130,10 +130,9 @@ class Gallery:
         app.click("Light theme")
         viewport(app, NARROW)
         app.click("Review gate · Ship")
-        app.expect("Human Approval Gate")
+        app.expect("Let Ship proceed?")
         field = app.element("//input[@name='decisionReason']")
         app.call(field + "/value", {"text":"Reviewed"})
-        app.key(TAB)
         app.key(TAB)
         self.capture(app, "gate", NARROW)
         app.click("Dashboard")

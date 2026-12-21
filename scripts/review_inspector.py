@@ -30,9 +30,13 @@ async def exercise_reviews(app, ws, runs, seq):
                 item("agentMessage", reviewerIndex=1, data=dict(text="Auditing concurrent requests"))])
     await asyncio.to_thread(app.expect, "Independent reviews")
     app.click("Independent reviews")
+    app.expect("Parallel review")
+    names = app.names(".review-card")
+    assert names[0].startswith("Codex Running › Data isolation · codex"), names
+    assert names[1].startswith("Claude Code Running › Concurrency · claude"), names
     app.expect("Parallel review", "e862f10", "Unanimous", "0/2 verdicts", "Tracing the export key",
                "Auditing concurrent requests", "Data isolation", "Concurrency")
-    app.click("Inspect Codex")
+    app.click_xpath("//button[@class='review-card' and .//strong='Codex']")
     app.expect("Tracing the export key")
     assert "Auditing concurrent requests" not in app.text()
     app.click("Prompt")
@@ -43,7 +47,7 @@ async def exercise_reviews(app, ws, runs, seq):
     await send([item("reviewerFinished", reviewerIndex=1, data=dict(report=dict(
         reviewer="Claude Code", verdict="approve", findings=[], rationale="Unique constraint", head=head, base=base)))])
     await asyncio.to_thread(app.expect, "1/2 verdicts", "Approved", "Unique constraint")
-    app.click("Inspect Claude Code")
+    app.click_xpath("//button[@class='review-card' and .//strong='Claude Code']")
     app.expect("Auditing concurrent requests")
     app.click("Findings")
     app.expect("Unique constraint")
@@ -53,7 +57,7 @@ async def exercise_reviews(app, ws, runs, seq):
         reviewer="Codex", verdict="requestChanges", findings=[finding], rationale="Scope the key", head=head, base=base))),
         item("reviewFinished", result=dict(verdict="requestChanges", rationale="Both approvals required"))])
     await asyncio.to_thread(app.expect, "2/2 verdicts", "Changes requested", "Both approvals required")
-    app.click("Inspect Codex")
+    app.click_xpath("//button[@class='review-card' and .//strong='Codex']")
     app.click("Findings")
     app.expect("export.ts:42", "Missing user ID", "high")
     app.click("Both reviews")

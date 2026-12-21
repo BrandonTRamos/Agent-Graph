@@ -261,6 +261,15 @@ section:first-child .count {
   display: block;
   margin-top: 3px;
 }
+/* Text only a screen reader reads. */
+.spoken {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
 .symbol {
   width: 32px;
   height: 32px;
@@ -275,6 +284,11 @@ section:first-child .count {
   color: var(--sub);
   font-size: var(--text-small);
   gap: 6px;
+}
+.status .cv-mark[data-mark] {
+  width: 14px;
+  height: 14px;
+  color: inherit;
 }
 .status i {
   width: 6px;
@@ -292,6 +306,7 @@ section:first-child .count {
 .cancel,
 .failed,
 .offline,
+.error,
 [role="alert"] {
   color: var(--red);
 }
@@ -305,6 +320,7 @@ section:first-child .count {
 }
 footer,
 .notice,
+.error,
 [role="alert"] {
   padding: 10px 18px;
   border-top: 1px solid var(--line);

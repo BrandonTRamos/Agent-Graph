@@ -1999,7 +1999,9 @@ function build(definition: Definition, widths: Widths, wide: Set<string>) {
     sibling,
     cramped,
     picture: {
-      cards,
+      // In reading order: the document, the keyboard and a screen reader
+      // follow it.
+      cards: cards.sort((p, q) => p.y - q.y || p.x - q.x),
       edges,
       tags,
       bounds: {

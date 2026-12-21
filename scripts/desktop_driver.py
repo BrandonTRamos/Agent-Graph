@@ -134,7 +134,27 @@ class Desktop:
         }]})
 
     def click(self, label):
-        self.click_xpath(f"//button[normalize-space(.)='{label}' or @aria-label='{label}']")
+        # Graph cards, dashboard rows and reviewers are named by everything
+        # they show. Find those by title.
+        titled = "contains(@class,'summary') or ancestor::*[contains(@class,'cv-run') or contains(@class,'inspectors')]"
+        self.click_xpath(f"//button[normalize-space(.)='{label}' or @aria-label='{label}' or "
+                         f"({titled}) and .//*[self::b or self::strong][normalize-space(.)='{label}']]")
+
+    def click_step(self, step):
+        """Select a card in the editor by its ID."""
+        self.click_xpath(f"//dialog[@open]//*[@data-card='{step}']/button[contains(@class,'cv-body')]")
+
+    def click_loop(self, step):
+        self.click_xpath(f"//button[@data-loop='{step}']")
+
+    def names(self, selector):
+        """The names WebKit gives assistive technology, in document order."""
+        found = self.call(self.session + "/elements", {"using": "css selector", "value": selector})
+        return [" ".join(self.call(self.session + "/element/" + next(iter(item.values())) + "/computedlabel").split())
+                for item in found]
+
+    def announced(self):
+        return self.evaluate("return document.querySelector('.spoken[aria-live=polite]').textContent")
 
     def click_xpath(self, xpath):
         # Graph fitting and incoming Workspace or review evidence can move
