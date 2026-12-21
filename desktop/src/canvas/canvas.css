@@ -8,6 +8,8 @@
   --cv-mint: #68ddbb;
   --cv-amber: #ffbc79;
   --cv-blue: #87c5ff;
+  /* Outlines of cards and tools: 3:1 or better on the canvas. */
+  --cv-control: #72758a;
 }
 .cv-stage {
   position: relative;
@@ -23,7 +25,7 @@
   user-select: none;
   -webkit-user-select: none;
   font:
-    13px/1.45 -apple-system,
+    var(--text-body) / 1.45 -apple-system,
     BlinkMacSystemFont,
     "Segoe UI",
     Arial,
@@ -97,11 +99,6 @@
     stroke-dashoffset: -18;
   }
 }
-@media (prefers-reduced-motion: reduce) {
-  .cv-route.hot {
-    animation: none;
-  }
-}
 .cv-hit {
   fill: none;
   stroke: transparent;
@@ -121,7 +118,7 @@
   justify-content: center;
   gap: 4px;
   white-space: nowrap;
-  font-size: 10.5px;
+  font-size: var(--text-small);
   font-weight: 500;
   border-radius: 6px;
   box-sizing: border-box;
@@ -137,9 +134,9 @@
 .cv-stage .cv-tag {
   color: var(--cv-amber);
   padding: 3px 7px;
-  border: 1px solid #554032;
+  border: 1px solid #93704f;
   background: #281f1d;
-  font-size: 10.5px;
+  font-size: var(--text-small);
   font-weight: 500;
 }
 .cv-stage .cv-tag[aria-pressed="true"] {
@@ -175,7 +172,7 @@
 }
 .cv-full small {
   color: var(--cv-sub);
-  font-size: 11px;
+  font-size: var(--text-small);
 }
 .cv-card:hover .cv-full,
 .cv-card:focus-within .cv-full {
@@ -190,19 +187,19 @@
   box-sizing: border-box;
   text-align: left;
   padding: 10px 12px;
-  border: 1px solid #393b47;
+  border: 1px solid var(--cv-control);
   border-radius: 11px;
   background: linear-gradient(#20222a, #1c1e25);
   box-shadow: 0 3px 8px #0003;
   cursor: pointer;
 }
 .cv-stage .cv-body:hover {
-  border-color: #77788a;
+  border-color: #a3a6bb;
 }
 .cv-card.stacked .cv-body {
   box-shadow:
     4px 4px 0 -1px var(--cv-bg),
-    4px 4px 0 0 #393b47,
+    4px 4px 0 0 var(--cv-control),
     8px 8px 0 -1px var(--cv-bg),
     8px 8px 0 0 #2d2f3a;
 }
@@ -219,7 +216,7 @@
   justify-content: center;
   gap: 7px;
   background: #162824;
-  border-color: #336154;
+  border-color: #45806f;
   color: #8aebca;
 }
 .cv-card[data-role="start"] .cv-copy {
@@ -251,13 +248,13 @@
 }
 .cv-copy b {
   font-weight: 600;
-  font-size: 13px;
+  font-size: var(--text-body);
   letter-spacing: -0.1px;
 }
-.cv-copy small {
+.cv-stage .cv-copy small {
   margin-top: 2px;
   color: var(--cv-sub);
-  font-size: 11px;
+  font-size: var(--text-small);
 }
 .cv-approval {
   display: flex;
@@ -326,7 +323,7 @@
   align-items: center;
   background: #202129;
   border-radius: 8px;
-  border: 1px solid #373945;
+  border: 1px solid var(--cv-control);
   box-shadow: 0 3px 9px #0002;
   padding: 2px;
   cursor: default;
@@ -368,7 +365,7 @@
   height: 64px;
   padding: 0;
   transform: translateY(-50%);
-  border: 1px solid #373945;
+  border: 1px solid var(--cv-control);
   background: #202129;
   color: var(--cv-ink);
   box-shadow: 0 3px 9px #0004;
@@ -446,7 +443,7 @@
 }
 .cv-zoom .cv-percent {
   padding: 0 6px;
-  font-size: 11px;
+  font-size: var(--text-small);
 }
 
 /* Run state on cards, as in docs/design/step-inspector.html. */
@@ -482,11 +479,11 @@
 .cv-card:is([data-state="waiting"], [data-state="skipped"]) .cv-copy b {
   color: var(--cv-sub);
 }
-.cv-card[data-state="skipped"] .cv-body {
+.cv-card[data-state="skipped"] .cv-icon {
   opacity: 0.6;
 }
 .cv-stage .cv-card[data-state="failed"] .cv-body {
-  border-color: #8e4c45;
+  border-color: #b4675e;
 }
 .cv-stage .cv-card[data-state="running"] .cv-body {
   border-color: #6f5fb3;

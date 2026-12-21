@@ -109,6 +109,16 @@ class Desktop:
             "script": script, "args": args
         })
 
+    def legible(self):
+        """Text size, contrast and outlines on the current page, in both themes."""
+        script = (Path(__file__).parent / "legibility.js").read_text()
+        toggle = "document.documentElement.classList.toggle('light', arguments[0]);"
+        light = self.evaluate("return document.documentElement.classList.contains('light')")
+        for theme in (not light, light):
+            self.evaluate(toggle, theme)
+            problems = self.evaluate(script)
+            assert not problems, problems
+
     def text(self):
         return self.evaluate("return document.body?.innerText || ''")
 

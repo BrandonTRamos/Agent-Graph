@@ -434,10 +434,36 @@ try {
         ...document.querySelectorAll(".cv-label, .cv-tag"),
       ];
       return boxes
-        .filter((b) => b.scrollWidth > b.clientWidth)
-        .map((b) => b.textContent + " " + b.scrollWidth + ">" + b.clientWidth);`);
+        .filter((b) => b.scrollWidth > b.clientWidth || b.scrollHeight > b.clientHeight)
+        .map((b) => b.textContent + " " + b.scrollWidth + "x" + b.scrollHeight + ">" + b.clientWidth + "x" + b.clientHeight);`);
     assert.deepEqual(overflow, [], file + " overflows");
   }
+
+  // Every page reads at 13px or more with AA contrast, and its inputs and
+  // buttons stand out, in both themes. The Run views also hold still, since
+  // this browser asks for reduced motion.
+  const legibility = readFileSync(join(repo, "scripts/legibility.js"), "utf8");
+  for (const page of [
+    "file=workflow-editor&select=implement",
+    "file=workflow-editor&select=tests",
+    "file=workflow-editor&select=review:reviewer:0",
+    "file=workflow-editor&select=fix",
+    "file=workflow-editor&select=open",
+    "file=parallel&select=delivery",
+    "run=review-running&select=review",
+    "run=split-verdict&focus=15",
+    "run=split-verdict&at=13",
+  ]) {
+    await navigate(page);
+    for (const theme of ["dark", "light"]) {
+      await run(
+        `document.documentElement.classList.toggle("light", arguments[0] === "light")`,
+        theme,
+      );
+      assert.deepEqual(await run(legibility), [], `${page} in ${theme}`);
+    }
+  }
+  await navigate("view=canvas&file=long-name");
   const full = await run(`
     const card = document.querySelector(".cv-card[data-clipped]");
     card.querySelector(".cv-body").focus();

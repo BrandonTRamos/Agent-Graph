@@ -7,7 +7,7 @@
   border: 1px solid var(--line);
   border-radius: 9px;
   padding: 3px;
-  font-size: 12px;
+  font-size: var(--text-small);
   color: var(--sub);
 }
 .modes button {
@@ -32,7 +32,7 @@
   background: var(--surface);
   padding: 9px 18px;
   gap: 14px;
-  font-size: 11px;
+  font-size: var(--text-small);
 }
 .scrubber button {
   color: var(--violet);
@@ -109,7 +109,7 @@ footer {
   white-space: pre-wrap;
   overflow: auto;
   overflow-wrap: anywhere;
-  font: 12px/1.6 monospace;
+  font: var(--text-small) / 1.6 monospace;
   padding: 10px 18px;
 }
 .output > div + div {
@@ -129,6 +129,7 @@ footer {
   --surface: white;
   --raised: #eceef6;
   --line: #d6d9e7;
+  --control: #777c94;
   --ink: #20212e;
   --sub: #52576d;
   --quiet: #626882;
@@ -152,11 +153,25 @@ footer {
     pre,
     input,
     select,
+    textarea,
     .btn:not(.primary)
   ) {
   color: var(--ink);
   background: var(--surface);
   border-color: var(--line);
+}
+.light
+  :is(
+    .ed-expression,
+    .editor .ed-inspector input,
+    .editor .ed-inspector select,
+    .editor .ed-inspector textarea,
+    input,
+    select,
+    textarea,
+    .btn:not(.primary)
+  ) {
+  border-color: var(--control);
 }
 .light .ed-card[aria-current="true"],
 .light nav button[aria-current="true"],
@@ -170,9 +185,6 @@ footer {
 .light :is(.canvas, .ed-stage) {
   background: var(--bg) radial-gradient(#daddf0 1px, transparent 1px)
     center/16px 16px;
-}
-.light .lane {
-  border-color: var(--line);
 }
 .light section:first-child .count {
   background: #faebd6;
@@ -199,7 +211,6 @@ footer {
   border: 1px solid var(--line);
   border-radius: 12px;
   box-shadow: 0 12px 28px #08091945;
-  font-size: 13px;
   overflow-wrap: anywhere;
 }
 .alerts {
@@ -261,7 +272,7 @@ footer {
 .reviews button {
   display: block;
   width: 100%;
-  border: 1px solid var(--line);
+  border: 1px solid var(--control);
   background: var(--surface);
   border-radius: 12px;
   padding: 16px;
@@ -313,6 +324,7 @@ footer {
   --sub: #aaaebf;
   --quiet: #9499ac;
   --line: #2d2f3a;
+  --control: #7c8096;
   color: var(--ink);
   background:
     radial-gradient(#2b2d3899 0.85px, transparent 0.95px) center/16px 16px,

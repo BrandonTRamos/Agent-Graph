@@ -56,6 +56,7 @@ def check_approvals(app, home):
     app.click("Trust and grants")
     app.click("Start Workflow")
     app.expect("Execution changes", "First build")
+    app.legible()
     fill("decisionReason", "Accept import")
     app.click("Approve")
     app.expect("Human Approval Gate")

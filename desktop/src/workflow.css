@@ -36,11 +36,12 @@ dialog.workflow {
   width: 100%;
   height: auto;
   padding: 8px;
-  border: 1px solid var(--line, #383a47);
+  border: 1px solid var(--control);
   border-radius: 6px;
   background: var(--raised, #24262f);
   color: inherit;
   font: inherit;
+  font-size: var(--text-body);
 }
 .workflow small {
   color: var(--sub, #aaaebf);
