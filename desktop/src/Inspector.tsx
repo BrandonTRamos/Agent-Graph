@@ -163,9 +163,7 @@ function Scope({
       cards: new Map(picture.cards.map((c) => [c.id, c])),
       defs: new Map(allSteps(definition.steps).map((s) => [s.id, s])),
       // Reading order, for Alt+↑ and Alt+↓.
-      order: picture.cards
-        .filter((c) => c.role !== "start")
-        .sort((p, q) => p.y - q.y || p.x - q.x),
+      order: picture.cards.filter((c) => c.role !== "start"),
     };
     // The Run Snapshot is frozen for this keyed Run. Rebuilding on each
     // Watch frame would invalidate all memoized cards and repeat layout.
@@ -531,6 +529,7 @@ function eventPath(e: Activity, path: string) {
     .join(" › ");
 }
 
+// Live entries arrive in bursts, so none of them is a live region.
 const Event = React.memo(function Event({
   event: e,
   path,
@@ -571,10 +570,10 @@ const Event = React.memo(function Event({
         </p>
       )}
       {e.data !== undefined && <Field value={e.data} />}
-      {e.error && <p role="alert">{redact(e.error)}</p>}
+      {e.error && <p className="error">{redact(e.error)}</p>}
       {e.callPath && <Recovery value={e.recovery} />}
       {e.timedOut && (
-        <p role="alert">
+        <p className="error">
           Command timed out. Inspect the Workspace before retrying.
         </p>
       )}

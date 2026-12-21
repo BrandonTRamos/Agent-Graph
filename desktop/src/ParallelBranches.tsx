@@ -91,7 +91,7 @@ export function ParallelBranches({
           {join.attempts != null && (
             <small>Resolution attempts · {join.attempts}</small>
           )}
-          {join.error && <p role="alert">{redact(join.error)}</p>}
+          {join.error && <p className="error">{redact(join.error)}</p>}
           {join.head && (
             <p>
               Candidate · <code>{redact(join.head)}</code>
@@ -138,7 +138,7 @@ export function ParallelBranches({
                       <div key={attempt.number}>
                         Attempt {attempt.number} · {attempt.status}
                         {attempt.error && (
-                          <p role="alert">{redact(attempt.error)}</p>
+                          <p className="error">{redact(attempt.error)}</p>
                         )}
                         {attempt.outputs != null && (
                           <pre>{evidence(attempt.outputs)}</pre>

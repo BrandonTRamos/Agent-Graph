@@ -136,9 +136,7 @@ export function Passes({
       </div>
       {shown?.reason && <p>{redact(shown.reason)}</p>}
       {loop.paused && !replay && (
-        <p role="status">
-          Paused at the limit. Extend the Loop above to run another pass.
-        </p>
+        <p>Paused at the limit. Extend the Loop above to run another pass.</p>
       )}
     </section>
   );

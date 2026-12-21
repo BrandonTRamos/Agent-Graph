@@ -40,7 +40,8 @@ def exercise_composition(app, home):
     app.expect("Loop limit reached", "The last pass asked for another.", "Extend Loop",
                "Repeat check · 5/5 · Paused")
     # The tag opens the pass picker; the body cards follow the chosen pass.
-    app.click("Loop repeat")
+    app.click_loop("repeat")
+    assert app.names("[data-loop]") == ["Repeat check · 5/5 · Paused"], app.names("[data-loop]")
     app.click("Pass 2 · Routed back")
     app.expect("Repeat check · 5/5 · Pass 2 · Paused", "5 of 5 passes run · 0 left",
                "Pass routed back for another")

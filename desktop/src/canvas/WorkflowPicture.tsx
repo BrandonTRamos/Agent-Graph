@@ -20,7 +20,13 @@ import {
 } from "lucide-react";
 import { Glyph, Return, StatusMark, Tile } from "./icons";
 import type { Card, Edge, Picture, Point, Tag } from "./presentation";
-import { measured, type CardRun, type LoopRun, type RunView } from "./runState";
+import {
+  measured,
+  unsaid,
+  type CardRun,
+  type LoopRun,
+  type RunView,
+} from "./runState";
 import { fitView, initialView, MAX_ZOOM, MIN_ZOOM, type View } from "./view";
 import "./canvas.css";
 
@@ -645,7 +651,6 @@ const TagView = memo(
       <button
         className="cv-tag"
         aria-pressed={selected}
-        aria-label={"Loop " + tag.loop}
         data-loop={tag.loop}
         data-paused={loop?.paused || undefined}
         title={
@@ -731,33 +736,34 @@ const CardView = memo(
       >
         <button
           className="cv-body"
-          aria-label={
-            // A Run names its cards as they read; the editor by Step ID.
-            state
-              ? card.title
-              : (card.role === "reviewer" ? "Reviewer " : "Step ") +
-                (start ? "start" : card.id)
-          }
           aria-pressed={selected}
           aria-describedby={card.clipped ? "full-" + card.id : undefined}
-          title={
-            card.clipped || state
-              ? card.title + (subtitle ? "\n" + subtitle : "")
-              : undefined
-          }
           onClick={() => onSelect(card)}
         >
           {start ? <Glyph icon="start" size={16} /> : <Tile icon={card.icon} />}
-          <span className="cv-copy">
-            <b>{card.title}</b>
-            {subtitle && <small>{subtitle}</small>}
-          </span>
+          {/* The button is named by what it shows. Spaces keep words apart. */}
+          <span
+            className="cv-copy"
+            title={
+              card.clipped || state
+                ? card.title + (subtitle ? "\n" + subtitle : "")
+                : undefined
+            }
+          >
+            <b>{card.title}</b> {subtitle && <small>{subtitle}</small>}
+          </span>{" "}
           {card.approval && (
             <span className="cv-approval" title="Asks for human approval">
-              <ShieldCheck aria-label="Approval required" />
+              <ShieldCheck role="img" aria-label="Approval required" />
             </span>
+          )}{" "}
+          {mark && (
+            <StatusMark
+              mark={mark}
+              // A returned verdict reads in the note.
+              label={mark === "returned" ? undefined : unsaid(state)}
+            />
           )}
-          {mark && <StatusMark mark={mark} />}
         </button>
         {card.clipped && (
           // A name past the width cap reads in full on hover and focus.

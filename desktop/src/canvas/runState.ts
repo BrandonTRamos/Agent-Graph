@@ -402,6 +402,12 @@ export const words: Record<Status, string> = {
   restricted: "Restricted",
 };
 
+// The status its mark stands for, unless the note already says it.
+export const unsaid = ({ status, note }: CardRun) =>
+  note.split(" · ").some((part) => part.startsWith(words[status]))
+    ? undefined
+    : status[0].toUpperCase() + status.slice(1);
+
 // A finished Step tells its duration; any other its state in a word. A
 // failed one says so in words too.
 function timing(status: Status, attempt?: Attempt) {

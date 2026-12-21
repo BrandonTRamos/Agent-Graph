@@ -98,7 +98,7 @@ class Gallery:
         app.expect("Issue to PR", "Edit Workflow")
         app.click("Edit Workflow")
         app.expect("Canvas", "Run tests")
-        app.click("Step tests")
+        app.click_step("tests")
         self.capture(app, "edit", DESKTOP)
 
     async def watch(self, app, path):

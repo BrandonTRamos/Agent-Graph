@@ -44,7 +44,7 @@ async def exercise_replay(app, ws, runs, connect):
     app.expect("Run #188")
     assert "Parallel review" in app.text(), app.text()
     app.expect("Data isolation", "Concurrency", "Unanimous", "0 / 2 verdicts", "e862f10")
-    app.click("Open Codex")
+    app.click_xpath("//*[contains(@class,'reviews')]//button[.//b='Codex']")
     app.expect("Tracing export key", "Future work")
     assert app.evaluate("return !!document.querySelector('[aria-label=\"Split inspector\"]')"), "Missing split"
     app.click("Split inspector")
@@ -199,11 +199,11 @@ async def notifications(app, ws, runs):
     app.click("Notifications")
     app.expect("Questions · 2", "Sign in again", "Try again later", "Check deployment", "Budget exceeded")
     assert "Muted stall" not in app.text() and "Private question" not in app.text()
-    app.click("Which export key?")
+    app.click_xpath("//dialog[@open]//button[contains(.,'Which export key?')]")
     app.expect("Run #188", "Which export key?", "Claude Code")
     assert app.evaluate("return document.querySelector('aside h1').textContent") == "Claude Code"
     app.click("Notifications")
-    app.click("Approve production deploy")
+    app.click_xpath("//dialog[@open]//button[contains(.,'Approve production deploy')]")
     app.expect("Run #183", "Awaiting owner approval")
 
     # A private notification-daemon substitute returns its Open action.

@@ -24,6 +24,7 @@ import {
   projectOf,
   workflowOf,
 } from "./presentation";
+import { Announcer } from "./Announcer";
 import { Dashboard, attentionEntries, type View } from "./Dashboard";
 import "./style.css";
 import { Modes, Scrubber } from "./Replay";
@@ -162,6 +163,7 @@ function App() {
           <Resize {...settings} />
         </>
       )}
+      {live && <Announcer key={live.id} run={live} replaying={replaying} />}
       <main className={!layout.details ? "no-details" : ""}>
         {run && (
           <header>

@@ -87,6 +87,10 @@ At `19512db`, the blank capture, wrong scale, missing reference and missing font
 
 The reserved Command exercise at `19512db` used the same prebuilt release in two new disposable commits. Shifted fixture `bc14265` failed with 42 after 4.825 s of suite time (12.266 s Command). Saved comparison reconstruction passed after teardown. Corrected fixture `2c25a63` passed 6/6 with no crop in 4.785 s (12.828 s Command). This exercise isolates the visual group and omits compilation inside the Command. It does not certify the complete Full verification Workflow, a cold build or the performance benchmark.
 
+## Run status icons for #107
+
+Large, Gate, Reviews, Failure and Replay replace the status dot in the Run header and inspector with the status icon the graph already draws, so no status is told by color alone. Each frame differs from its former reference by 188 to 216 pixels, all inside those two icons. Edit is unchanged. Cards and reviewers are now named by everything they show, so the checks read their visible text instead of an `aria-label`.
+
 ## Compare a replacement Linux image
 
 Keep the source commit, references, inventory, release binaries and SDK fixed for both images. Stage the alternative in a separate private directory per [Offline Linux tests](offline-tests.md). Review its receipt independently. Do not update Host settings, regenerate references, change tolerances or reuse an old receipt for a different tree. Use the original clean checkout from the measurement, a private release target and the matching Node 22.24.0. Set `image`, `sdk`, `pin` (the reviewed combined digest string) and `CARGO_TARGET_DIR` to the inputs for that trial. Repeat this block separately with each image and its corresponding pin.

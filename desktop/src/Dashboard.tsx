@@ -8,6 +8,7 @@ import {
   CodeXml,
 } from "lucide-react";
 import {
+  capitalize,
   reason,
   projectOf,
   workflowOf,
@@ -15,7 +16,7 @@ import {
   Status,
   Time,
 } from "./presentation";
-import { restricted } from "./evidence";
+import { hidden, redact, restricted } from "./evidence";
 import { latest, statusOf as stateOf } from "./canvas/runState";
 import type { Run, Step } from "./service";
 
@@ -27,7 +28,8 @@ interface Entry {
 type Open = (id: number, step?: string) => void;
 
 function stepName(snapshot: Run["snapshot"], id: string) {
-  return snapshot?.definition.steps?.find((step) => step.id === id)?.name || id;
+  const step = snapshot?.definition.steps?.find((step) => step.id === id);
+  return redact((!hidden(step) && step?.name) || id);
 }
 
 function laneTitle(step: Step, snapshot: Run["snapshot"]): string {
@@ -112,7 +114,7 @@ function List({
               (state === "skipped" && run.status === "succeeded")
             );
           }).length;
-          const name = decision?.title ?? title(run);
+          const name = redact(decision?.title ?? title(run));
           const Icon = decision ? ShieldCheck : run.seconds ? Timer : Layers;
           return (
             <div
@@ -121,30 +123,32 @@ function List({
             >
               <button
                 className="summary"
-                aria-label={name}
                 onClick={() => open(run.id, decision?.stepId)}
               >
                 <span className="symbol">
                   <Icon />
                 </span>
                 <span className="copy">
-                  <b>{name}</b>
+                  <b>{name}</b>{" "}
                   <small>
                     {projectOf(run)} · #{run.id} · {workflowOf(run)}
                   </small>
-                </span>
+                </span>{" "}
                 {!decision &&
                   run.status === "running" &&
                   run.steps.length > 0 && (
                     <small className="run-progress">
                       {completed} / {run.steps.length} steps
                     </small>
-                  )}
+                  )}{" "}
                 {decision ? (
-                  <span className="btn">Review</span>
+                  <>
+                    <span className="spoken">{capitalize(run.status)}</span>{" "}
+                    <span className="btn">Review</span>
+                  </>
                 ) : (
                   <Status value={run.status} />
-                )}
+                )}{" "}
                 <Time at={run.finishedAt ?? run.startedAt} />
                 <ChevronRight />
               </button>
@@ -157,7 +161,7 @@ function List({
                       onClick={() => open(run.id, step.id)}
                     >
                       <CodeXml />
-                      <b>{laneTitle(step, run.snapshot)}</b>
+                      <b>{laneTitle(step, run.snapshot)}</b>{" "}
                       <span className="copy">{reason(latest(step))}</span>
                       <AudioLines />
                       <ChevronRight />

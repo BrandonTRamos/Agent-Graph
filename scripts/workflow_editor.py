@@ -66,7 +66,7 @@ def exercise_editor(app, home):
     app.expect("Edit Workflow")
     app.click("Edit Workflow")
     app.expect("Decide")
-    click_label("Step step1")
+    app.click_step("step1")
     app.click("Load Prompt and check impact")
     app.expect("Affected Workflows", "blank.workflow.json")
     fill("stepName", "Check")
@@ -106,7 +106,7 @@ def exercise_editor(app, home):
     app.click("Inputs")
     click_label("Choose ticket variable")
     app.click("inputs.issue integer")
-    click_label("Step step2")
+    app.click_step("step2")
     fill("prompt", "Read {{ steps.missing }}")
     app.click("Validate")
     app.expect("step2.prompt", "steps.missing")
@@ -122,7 +122,7 @@ def exercise_editor(app, home):
 
     # Change an existence guard into a typed condition, then add a default
     # route with the canvas handles. Preserve connection metadata.
-    click_label("Step step1")
+    app.click_step("step1")
     app.click("Routes")
     app.call(app.element("//select[@name='condition-0']/option[@value='equals']") + "/click", {})
     fill("equals-0", "42")
@@ -142,7 +142,7 @@ def exercise_editor(app, home):
 
     # Cards do not move. Dragging one leaves the draft unchanged and the
     # file, including its legacy position and layout, as saved.
-    card = app.element("//dialog//*[@aria-label='Step step1']").split("/")[-1]
+    card = app.element("//dialog//*[@data-card='step1']/button[contains(@class,'cv-body')]").split("/")[-1]
     origin = {"element-6066-11e4-a52e-4f735466cecf": card}
     app.call(app.session + "/actions", {"actions": [{
         "type": "pointer", "id": "mouse", "parameters": {"pointerType": "mouse"},
@@ -171,7 +171,7 @@ def exercise_editor(app, home):
     app.click("Load Workflow")
     app.click("Edit Workflow")
     app.expect("Parallel delivery simulation")
-    click_label("Step delivery")
+    app.click_step("delivery")
     app.expect("Parallel Step", "Step name")
     fill("stepName", "Ship")
     app.click("Save")

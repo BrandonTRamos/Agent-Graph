@@ -96,10 +96,16 @@
     "desktop/test/effects.test.ts#Watch rejects stale frames and restricted decisions after a failed request",
     "desktop/test/effects.test.ts#a Watch frame keeps cleanup confirmation until Workspace state changes",
     "desktop/test/effects.test.ts#a pinned Attempt survives Watch updates and yields when restricted",
+    "desktop/test/effects.test.ts#dashboard rows are announced with their Run, status and progress",
+    "desktop/test/effects.test.ts#each status has its own icon shape",
+    "desktop/test/effects.test.ts#every stopped status is announced once",
+    "desktop/test/effects.test.ts#graph cards and Loop tags are announced with the status they show",
     "desktop/test/effects.test.ts#native alerts group new events, skip history and stay silent across Replay",
     "desktop/test/effects.test.ts#notifications withdraw revoked Attempts and mask nested requests before display and native delivery",
+    "desktop/test/effects.test.ts#only status changes and new decisions on the open Run are announced",
     "desktop/test/effects.test.ts#opening Runs adds each tab once and leaves closed tabs closed",
     "desktop/test/effects.test.ts#the shared client wraps a desktop operation in the act command",
+    "desktop/test/effects.test.ts#timeline entries are never announced as they arrive",
     "desktop/test/evidence.test.ts#Replay drops withdrawn history while retaining public siblings and masking nested evidence",
     "desktop/test/evidence.test.ts#Replay requires a visible matching completion before revealing a result",
     "desktop/test/evidence.test.ts#a reconnect hides only the restricted Attempt in the matching Iteration",
@@ -126,6 +132,7 @@
     "desktop/test/presentation.test.ts#a Loop's limit fallback leaves its rail",
     "desktop/test/presentation.test.ts#a Step name too long for any card is marked for its full text",
     "desktop/test/presentation.test.ts#a return reaches its rail through free space",
+    "desktop/test/presentation.test.ts#cards come in reading order: rows from the top, each from the left",
     "desktop/test/presentation.test.ts#desktop/test/fixtures/adjudicated.workflow.json reads cleanly",
     "desktop/test/presentation.test.ts#desktop/test/fixtures/branch-and-join.workflow.json reads cleanly",
     "desktop/test/presentation.test.ts#desktop/test/fixtures/ci-in-progress.workflow.json reads cleanly",
@@ -742,11 +749,11 @@
   ],
   "visual": [
     "webkit-v1/edit@4f410087577e0748c7a8ef3572a17a25572d4bd87ca471d83618e50d8412a974",
-    "webkit-v1/failure@84b659492bf4616b35a8776bc3457af05728e0da36dcf862fbeda6d49e07a9a1",
-    "webkit-v1/gate@17ff1a8e39a760a4cecf03b967009d296e0eed4749ed3448c6e9cb65a5bdaaff",
-    "webkit-v1/large@c8a7205a9734cab32ecc7e38490c61badf1ef893077d8f0032f718db41c4ac9e",
-    "webkit-v1/replay@9e46d7099069df932fb60b84f8dbb8594e6650687370c5b666897d5e60b3c60f",
-    "webkit-v1/reviews@4bbb7e9409b8506875963dbc35122dfc9bfbf6ff02887b144ca69a4d53cfc885"
+    "webkit-v1/failure@4dd9090cfdd2e91e0c2a55da45fbafc6a6550b86ceca8b6b8361f33b1f5dd155",
+    "webkit-v1/gate@4349d4a11c3136a11e3183c62a940ae884601b993f8c1c3db2f38935e3c5537d",
+    "webkit-v1/large@f1600310d06dcad46b59bcd69e15e670ece077802e3990c796ae36e13436d059",
+    "webkit-v1/replay@319b6dca0d54d17abc3d5cf3e99f4092cb998a7eae9a4f59b35f075912615e4e",
+    "webkit-v1/reviews@6786e494045272d3ff71832a671e727eb74f04f6b0ebe10329226ad6bfb37d2a"
   ],
   "benchmark": [
     "scripts/smoke.sh --benchmark#startup+idle+pan+zoom+input+redraw+cycles+replay"
