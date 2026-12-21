@@ -1,5 +1,6 @@
 // What a pending decision asks and what each choice does, in words. Pure, so
 // the approval panel only lays the result out.
+import { words as spoken } from "./canvas/presentation.ts";
 import { allSteps, findStep, placeOf } from "./editor/definition.ts";
 import type { Step } from "./editor/definition";
 import { evidence, hidden, redact } from "./evidence.ts";
@@ -11,7 +12,9 @@ const stepsOf = (run: Run) =>
   hidden(run.snapshot)
     ? []
     : ((run.snapshot?.definition.steps ?? []) as unknown as Step[]);
-const nameOf = (step: Step | undefined, id: string) => redact(step?.name || id);
+// As the graph names its cards.
+const nameOf = (step: Step | undefined, id: string) =>
+  redact(step?.name || spoken(id));
 
 export function approvalWords(run: Run) {
   const auth = run.authorization;
@@ -143,7 +146,7 @@ export function changeWords(run: Run): ChangeWords[] {
     const { id } = (change.after ?? change.before) as Step;
     return "after" in change
       ? `${nameOf(step, id)}, Step added`
-      : `${redact(id)}, Step removed`;
+      : `${nameOf(undefined, id)}, Step removed`;
   }
 
   return changes.map((change) => ({

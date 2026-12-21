@@ -36,7 +36,7 @@ def check_approvals(app, home):
     app.evaluate("document.querySelector('dialog.workflow').scrollTop = 0")
     app.click("Trust and grants")
     app.click("Start Workflow")
-    app.expect("Let ship proceed?", "Deployment is paused until you decide.", "Deploy build",
+    app.expect("Let Ship proceed?", "Deployment is paused until you decide.", "Deploy build",
                "Lets this Attempt proceed with the requested action.",
                "Stops the Run before the Step starts.")
     assert "Resume to allow" not in app.text() and "Remember Full access" not in app.text()
@@ -44,14 +44,14 @@ def check_approvals(app, home):
     for label in ("Reject and stop", "Approve and continue"):
         app.evaluate("document.activeElement.blur()")
         app.click(label)
-        app.expect("Enter a reason before you approve or reject.", "Let ship proceed?")
+        app.expect("Enter a reason before you approve or reject.", "Let Ship proceed?")
         assert focused(app) == "decisionReason"
     fill("decisionReason", "Wrong build")
     app.expect("Saved in the Run history.")
     app.click("Reject and stop")
     app.expect("Failed", "Rejected", "Wrong build")
     app.click("Retry")
-    app.expect("Let ship proceed?")
+    app.expect("Let Ship proceed?")
     fill("decisionReason", "Verified")
     app.click("Approve and continue")
     app.expect("Succeeded", "Verified")
@@ -72,7 +72,7 @@ def check_approvals(app, home):
     app.expect("First build", "Approve on change", "ship.workflow.json")
     fill("decisionReason", "Accept import")
     app.click("Approve and start")
-    app.expect("Let ship proceed?")
+    app.expect("Let Ship proceed?")
     fill("decisionReason", "Allow build")
     app.click("Approve and continue")
     app.expect("Succeeded", "Allow build")
@@ -92,7 +92,7 @@ def check_approvals(app, home):
 
     # The approved revision goes straight to its gate, as the panel said.
     start("ship.workflow.json")
-    app.expect("Let ship proceed?")
+    app.expect("Let Ship proceed?")
     fill("decisionReason", "Not needed")
     app.click("Reject and stop")
     app.expect("Failed", "Not needed")
@@ -110,7 +110,7 @@ def check_approvals(app, home):
                "Starts this Run only. The next Run will ask again.")
     check_graph_visible(app)
     approve_by_keyboard(app, "Checked by keyboard")
-    app.expect("Let ship proceed?", "Checked by keyboard")
+    app.expect("Let Ship proceed?", "Checked by keyboard")
     fill("decisionReason", "Done")
     app.click("Reject and stop")
     app.expect("Failed", "Done")
@@ -147,7 +147,7 @@ def check_graph_visible(app):
             const panel = document.querySelector('.approval').getBoundingClientRect();
             const graph = document.querySelector('.cv-stage').getBoundingClientRect();
             return graph.top >= panel.bottom && graph.bottom <= innerHeight &&
-                graph.height >= innerHeight * 0.1 && graph.width >= 250;
+                graph.height >= 80 && graph.width >= 250;
         """), (width, height)
     app.call(app.session + "/window/rect", {"width": before["width"], "height": before["height"]})
 
@@ -155,10 +155,10 @@ def check_graph_visible(app):
 def check_full_access(app, folder, start, fill):
     empty = {"type": "object", "properties": {}}
     wide = {"version": 1, "name": "Host check", "inputs": empty, "steps": [
-        {"id": step, "profile": "fullAccess", "outputs": empty, "result": {}}
-        for step in ("first", "second")]}
+        {"id": "first", "profile": "fullAccess", "outputs": empty, "result": {}, "next": [{"to": "second"}]},
+        {"id": "second", "profile": "fullAccess", "outputs": empty, "result": {}}]}
     (folder / "wide.workflow.json").write_text(json.dumps(wide))
-    question = "Allow Full access for first?"
+    question = "Allow Full access for First?"
     start("wide.workflow.json", "trusted")
     app.expect(question, "Full access bypasses Workflow controls.",
                "Lets all Full access Steps in this Run reach files and credentials outside Workflow controls.",

@@ -79,7 +79,7 @@ def before(app):
     app.expect("Run duration threshold reached.")
     app.click("Close notifications")
     app.click("Review gate · review")
-    app.expect("Run #1", "Review this commit", "Let review proceed?")
+    app.expect("Run #1", "Review this commit", "Let Review proceed?")
     fill("decisionReason", "Retry fixture")
     app.click("Approve and continue")
     app.expect("Retry scheduled")
@@ -88,7 +88,7 @@ def before(app):
     app.workflow_action(repo.name, file)
     app.expect("Recovery", "Start Workflow")
     app.click("Start Workflow")
-    app.expect("Run #2", "Review this commit", "Let review proceed?")
+    app.expect("Run #2", "Review this commit", "Let Review proceed?")
     app.close()
     frame = watch(token)
     runs = {r["id"]: r for r in frame["runs"]}
@@ -125,7 +125,7 @@ def after(app):
     assert requested["at"] >= deadline
     print("Retry gate after deadline (ms)", requested["at"] - deadline)
     app.click("Run tab 1")
-    app.expect("Let review proceed?", "Review this commit")
+    app.expect("Let Review proceed?", "Review this commit")
     app.close()
     checkpoint.unlink()
     print("Distinct boot, history preserved, both gates pending after retry", deadline)

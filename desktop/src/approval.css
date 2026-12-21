@@ -2,7 +2,6 @@
   display: grid;
   gap: 9px;
   padding: 14px 22px;
-  /* The graph keeps at least half of a short window. */
   max-height: 45vh;
   flex: none;
   overflow: auto;
@@ -89,6 +88,13 @@
 }
 .approval .added {
   color: var(--mint);
+}
+/* Where the inspector stacks under the graph, a decision never squeezes the
+   graph out of a short window. */
+@media (max-width: 650px) {
+  main:has(.approval) :is(.split, .split.sized) {
+    grid-template-rows: minmax(135px, 1fr) minmax(0, 1fr);
+  }
 }
 .workflow-access {
   margin-top: 18px;

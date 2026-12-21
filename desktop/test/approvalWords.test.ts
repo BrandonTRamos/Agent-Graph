@@ -164,7 +164,7 @@ test("a change names the Step and setting with exact values", () => {
   assert.equal(file.after, undefined);
   assert.equal(
     change({ path: "/definition/steps/3", before: { id: "old" } }).subject,
-    "old, Step removed",
+    "Old, Step removed",
   );
 });
 
@@ -204,7 +204,7 @@ test("a shifted Step list never credits one Step with another's change", () => {
   );
   assert.deepEqual(
     words.map((change) => change.subject),
-    [undefined, undefined, undefined, "prepare, wait in seconds"],
+    [undefined, undefined, undefined, "Prepare, wait in seconds"],
   );
 });
 
