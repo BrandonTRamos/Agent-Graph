@@ -16,7 +16,7 @@ Use a private directory outside the checkout. A replay prefix selects the whole 
 | --- | --- |
 | Edit | Load the [gallery Workflow](design/workflow-editor.workflow.json) as a Global Workflow in a disposable service. Select Run tests. Check the Loop return rail, fork, labels and connections. Never run the Workflow. |
 | Large | After stopping that service, launch against a private Watch socket. Inspect 500 Steps and a deliberately overlong name. Require the full accessible name and description. |
-| Gate | Switch to light theme at 712 × 811. Type a reason and tab through Reject to Approve. Require a single visible line for Reason, enabled, named, unobscured buttons and visible keyboard focus. No decision is submitted. |
+| Gate | Switch to light theme at 712 × 811. Type a reason and tab to Approve and continue. Require a single visible line for Reason (required), enabled, named, unobscured buttons and visible keyboard focus. No decision is submitted. |
 | Reviews | Keep the light theme. Require both independently named review controls and both current actions. |
 | Failure | Return to charcoal. Check the failed Step, assertion text and diagnostic output. |
 | Replay | Step back before the failure. Check event navigation and absence of the future diagnostic. |

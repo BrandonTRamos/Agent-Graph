@@ -42,9 +42,9 @@ def exercise_github(app, home):
     assert call(home, token, "validateWorkflow", {"source": source, "definition": example})["valid"]
     app.click("Trust and grants")
     app.click("Start Workflow")
-    app.expect("Review execution")
+    app.expect("Approve this Workflow?")
     app.call(app.element("//input[@name='decisionReason']") + "/value", {"text": "Verify missing access"})
-    app.click("Approve")
+    app.click("Approve and start")
     app.expect("Failed", "github.json")
     run = call(home, token, "watch", {"after": 0})["runs"][0]
     assert "github.json" in run["steps"][0]["attempts"][0]["error"]

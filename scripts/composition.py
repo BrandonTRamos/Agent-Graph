@@ -34,9 +34,9 @@ def exercise_composition(app, home):
     app.expect("Repeat")
     app.click("Test run")
     app.click("Start Workflow")
-    app.expect("Review execution")
+    app.expect("Approve this Workflow?")
     fill("decisionReason", "Review the Workflow")
-    app.click("Approve")
+    app.click("Approve and start")
     app.expect("Loop limit reached", "The last pass asked for another.", "Extend Loop",
                "Repeat check · 5/5 · Paused")
     # The tag opens the pass picker; the body cards follow the chosen pass.

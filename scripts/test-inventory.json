@@ -78,6 +78,15 @@
     "scripts/visual.test.mjs#visual evidence requires each measured frame and blocks unexplained differences"
   ],
   "desktop": [
+    "desktop/test/approvalWords.test.ts#Full access says how far it reaches",
+    "desktop/test/approvalWords.test.ts#a change names the Step and setting with exact values",
+    "desktop/test/approvalWords.test.ts#a change without plain wording keeps its path and exact values",
+    "desktop/test/approvalWords.test.ts#a first revision and an unchanged one are explained",
+    "desktop/test/approvalWords.test.ts#a gate names its Step and covers only this Attempt",
+    "desktop/test/approvalWords.test.ts#a gate on a Full access Step leaves that decision open",
+    "desktop/test/approvalWords.test.ts#a shifted Step list never credits one Step with another's change",
+    "desktop/test/approvalWords.test.ts#approving a start states what this Trust Level remembers",
+    "desktop/test/approvalWords.test.ts#credentials are masked in changes and Step names",
     "desktop/test/definition.test.ts#a fallback to a removed Step follows it onward",
     "desktop/test/definition.test.ts#a path takes Steps in order and keeps returning its result",
     "desktop/test/definition.test.ts#connect adds a default route only where the engine accepts one",
@@ -96,6 +105,7 @@
     "desktop/test/effects.test.ts#Watch rejects stale frames and restricted decisions after a failed request",
     "desktop/test/effects.test.ts#a Watch frame keeps cleanup confirmation until Workspace state changes",
     "desktop/test/effects.test.ts#a pinned Attempt survives Watch updates and yields when restricted",
+    "desktop/test/effects.test.ts#an empty reason sends nothing and moves focus to the field",
     "desktop/test/effects.test.ts#native alerts group new events, skip history and stay silent across Replay",
     "desktop/test/effects.test.ts#notifications withdraw revoked Attempts and mask nested requests before display and native delivery",
     "desktop/test/effects.test.ts#opening Runs adds each tab once and leaves closed tabs closed",
