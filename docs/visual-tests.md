@@ -91,6 +91,10 @@ The reserved Command exercise at `19512db` used the same prebuilt release in two
 
 Large, Gate, Reviews, Failure and Replay replace the status dot in the Run header and inspector with the status icon the graph already draws, so no status is told by color alone. Each frame differs from its former reference by 188 to 216 pixels, all inside those two icons. Edit is unchanged. Cards and reviewers are now named by everything they show, so the checks read their visible text instead of an `aria-label`.
 
+## 24-pixel targets for #108
+
+All six frames change. Icon buttons grow to 24 × 24 pixels, which moves the Run title and inspector status by 8 pixels and widens the footer's Run tabs. The footer is one pixel taller, so the fitted graph shifts by a pixel or less. The Loop tag is 24 pixels tall and the Replay bar grows with its arrows. The Replay arrows now meet the same size check as other controls.
+
 ## Compare a replacement Linux image
 
 Keep the source commit, references, inventory, release binaries and SDK fixed for both images. Stage the alternative in a separate private directory per [Offline Linux tests](offline-tests.md). Review its receipt independently. Do not update Host settings, regenerate references, change tolerances or reuse an old receipt for a different tree. Use the original clean checkout from the measurement, a private release target and the matching Node 22.24.0. Set `image`, `sdk`, `pin` (the reviewed combined digest string) and `CARGO_TARGET_DIR` to the inputs for that trial. Repeat this block separately with each image and its corresponding pin.

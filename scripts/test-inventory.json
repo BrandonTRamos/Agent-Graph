@@ -748,12 +748,12 @@
     "scripts/smoke.sh#production+ready+keyboard+save+reopen+reconnect+gate+conflict+connect+correction+mcp+disconnected+watch+replay+layout+notifications+review"
   ],
   "visual": [
-    "webkit-v1/edit@4f410087577e0748c7a8ef3572a17a25572d4bd87ca471d83618e50d8412a974",
-    "webkit-v1/failure@4dd9090cfdd2e91e0c2a55da45fbafc6a6550b86ceca8b6b8361f33b1f5dd155",
-    "webkit-v1/gate@4349d4a11c3136a11e3183c62a940ae884601b993f8c1c3db2f38935e3c5537d",
-    "webkit-v1/large@f1600310d06dcad46b59bcd69e15e670ece077802e3990c796ae36e13436d059",
-    "webkit-v1/replay@319b6dca0d54d17abc3d5cf3e99f4092cb998a7eae9a4f59b35f075912615e4e",
-    "webkit-v1/reviews@6786e494045272d3ff71832a671e727eb74f04f6b0ebe10329226ad6bfb37d2a"
+    "webkit-v1/edit@f7d14d46fe490a9b3bf248e015725f4adfd1232ea64c2921f1f7997837bba9b6",
+    "webkit-v1/failure@08fed1daa0c3a4b15a16b93868223acf253abc051f78b3e8caa804ab5d0d8189",
+    "webkit-v1/gate@1ae487c179ce513563710267666818ce067d04f96f22dac9140fb005480cc4bb",
+    "webkit-v1/large@cb606e281cdcbb2f5bc1ef452978f0003dfdb81ce495a4206bd62f40e025a898",
+    "webkit-v1/replay@da07d18acd98c92277d09e20d219934f6fcd9d8c58a0975996e25a9d63483c48",
+    "webkit-v1/reviews@1b02ded58017922d22a1d3ca6035654c73a455ee2c197cd719b11faea12adc26"
   ],
   "benchmark": [
     "scripts/smoke.sh --benchmark#startup+idle+pan+zoom+input+redraw+cycles+replay"
