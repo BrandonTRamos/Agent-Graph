@@ -81,11 +81,10 @@ check(
 function reasonFits() {
   const input = document.querySelector('.approval input[name="decisionReason"]');
   const label = input?.labels?.[0];
-  if (!visible(label) || !visible(input) || label.textContent.trim() !== "Reason")
+  if (!visible(label) || !visible(input) || label.textContent.trim() !== "Reason (required)")
     return false;
   const range = document.createRange();
   range.selectNodeContents(label);
-  range.setEndBefore(input);
   const lines = [...range.getClientRects()].filter((r) => r.width > 0);
   const box = label.getBoundingClientRect();
   return (
@@ -141,8 +140,8 @@ if (name === "large") {
 if (name === "gate") {
   const button = document.querySelector(".approval .primary");
   check(
-    control(button, "Approve") &&
-      control(document.querySelector(".approval .cancel"), "Reject"),
+    control(button, "Approve and continue") &&
+      control(document.querySelector(".approval .cancel"), "Reject and stop"),
     "approval",
   );
   const style = button && getComputedStyle(button);

@@ -79,7 +79,7 @@ The following start policies apply to desktop starts and automatic Triggers. In 
 
 A Step can specify `"approval": "Publish the verified build"`. Only reaching that Step requests a Human Approval Gate. Approval covers the pending Attempt. A retry that would start the Step again needs a fresh decision. The optional `"profile": "fullAccess"` requests separate authorization before starting a Step, even under Trusted. It applies to that Run unless remembered for the exact execution revision. Unrestricted host access can expose credentials and bypass Workflow controls.
 
-Open **Needs attention** or **Inbox** to review a decision. Check the source, Step, inputs, frozen content and any execution changes. Enter a reason and choose **Approve** or **Reject**. Rejection fails the Run before that Step starts. Activity retains the actor, time, decision, outcome and reason. Cancelling withdraws a pending decision. Resume cannot satisfy it. Approval always executes the frozen snapshot, even if the files have since changed.
+Open **Needs attention** or **Inbox** to review a decision. The panel names the paused Run, what changed and what each choice does. **Technical details** holds the source, Step ID, revision, inputs and frozen files. Enter a reason, then approve or reject. Rejection fails the Run before that Step starts. Activity retains the actor, time, decision, outcome and reason. Cancelling withdraws a pending decision. Resume cannot satisfy it. Approval always executes the frozen snapshot, even if the files have since changed.
 
 ### Agent credentials
 

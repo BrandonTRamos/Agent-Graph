@@ -298,7 +298,7 @@ async def exercise_announcements(app, ws, runs):
         source=dict(file="release.workflow.json"), changes=[]))
     ship["decisions"] = [dict(stepId="Report", title=secret, visibility="restricted")]
     await send(321, "Verify", "Release checked")
-    await asyncio.to_thread(app.expect, "Human Approval Gate")
+    await asyncio.to_thread(app.expect, "Let Report proceed?")
     assert app.announced() == "Status: Paused. Review gate · Report", app.announced()
 
     # Neither scrubbing nor a change that arrives meanwhile speaks in Replay.

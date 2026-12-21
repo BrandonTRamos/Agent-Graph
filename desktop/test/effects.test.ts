@@ -504,6 +504,55 @@ test("notifications withdraw revoked Attempts and mask nested requests before di
   assert.equal(sent.length, 3);
 });
 
+test("an empty reason sends nothing and moves focus to the field", async (t) => {
+  const render = mount(t);
+  const { Approval } = await vite.ssrLoadModule("/src/Approval.tsx");
+  const sent = [];
+  // React looks for this event API on a focused input when it loads
+  // before the document does.
+  window.HTMLElement.prototype.attachEvent = () => {};
+  window.HTMLElement.prototype.detachEvent = () => {};
+  const frame = (kind, disabled = false) =>
+    render(Approval, {
+      disabled,
+      act: (operation) => sent.push(operation),
+      run: {
+        id: 7,
+        title: "Ship export retry fix",
+        steps: [],
+        authorization: {
+          trust: "trusted",
+          revision: "a".repeat(64),
+          pending: { id: "7-1", kind, stepId: "ship", detail: "", changes: [] },
+        },
+      },
+    });
+  const button = (text) =>
+    Array.from(document.querySelectorAll("button")).find(
+      (b) => b.textContent === text,
+    );
+  const remember = () => document.querySelector("[type=checkbox]");
+
+  await frame("gate", true);
+  assert.ok(button("Approve and continue").disabled);
+  assert.ok(button("Reject and stop").disabled);
+  await frame("gate");
+  assert.equal(remember(), null);
+  await act(() => button("Reject and stop").click());
+  const field = document.querySelector("[name=decisionReason]");
+  assert.deepEqual(sent, []);
+  assert.equal(document.activeElement, field);
+  assert.equal(field.getAttribute("aria-invalid"), "true");
+  const described = () =>
+    document.getElementById(field.getAttribute("aria-describedby")).textContent;
+  assert.match(described(), /Enter a reason/);
+
+  await frame("fullAccess");
+  assert.ok(remember());
+  await act(() => button("Allow Full access").click());
+  assert.deepEqual(sent, []);
+});
+
 test("graph cards and Loop tags are announced with the status they show", async (t) => {
   const show = await openRun(t);
   await show(reviewRunning(story()));
