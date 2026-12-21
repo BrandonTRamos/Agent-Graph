@@ -4,3 +4,4 @@ desktop/dist/
 desktop/src-tauri/gen/
 
 __pycache__/
+/graphify-out/
