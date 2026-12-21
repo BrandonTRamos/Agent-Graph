@@ -10,6 +10,7 @@ from urllib import request, error
 # WebDriver special key values.
 TAB, ENTER, ESCAPE, SHIFT, CTRL = "\ue004", "\ue007", "\ue00c", "\ue008", "\ue009"
 ALT, UP, RIGHT, DOWN = "\ue00a", "\ue013", "\ue014", "\ue015"
+LEFT, HOME, END = "\ue012", "\ue011", "\ue010"
 
 
 def children(pid):
@@ -141,7 +142,7 @@ class Desktop:
                 // A pending Save or Reload makes the whole editor inert,
                 // including buttons which remain visible and enabled.
                 if (target.matches(':disabled') || target.closest('[inert]')) return null;
-                if (target.matches('.review-card, .approval button, .workflow-card button')) {
+                if (target.matches('.round button, .approval button, .workflow-card button')) {
                     target.scrollIntoView({block: 'center', inline: 'nearest'});
                 } else if (!target.closest('.cv-stage')) return true;
                 // The canvas pans a focused card or Loop tag into view.

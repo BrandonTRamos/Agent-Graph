@@ -2,7 +2,8 @@
 import asyncio
 import json
 from replay import exercise_replay
-from desktop_driver import ALT, DOWN, ESCAPE, RIGHT
+from desktop_driver import ALT, DOWN, ESCAPE, RIGHT, UP
+from keyboard import exercise_tabs, walk_focus
 
 from websockets import unix_serve
 
@@ -76,6 +77,7 @@ async def monitor(app, socket_path):
         await asyncio.to_thread(app.expect, "Needs attention", "Active runs", "Recent runs",
                                 "Prevent duplicate exports", "Failed", "Relay")
         assert secret not in app.evaluate("return document.body.innerHTML")
+        walk_focus(app)
         app.click("Prevent duplicate exports")
         app.expect("Implement fix", "Run tests", "Concurrent requests failed",
                    "Exit code 1 routes back to Implement fix", "tests/export.test.ts:42",
@@ -106,7 +108,7 @@ async def monitor(app, socket_path):
         app.click("Iteration 1 · Attempt 1")
         app.expect("Review interrupted", "Inspect file 41", "Iteration 1")
         app.click("Stop following")
-        pane = "const list = document.querySelector('[aria-label=Timeline]');"
+        pane = "const list = document.querySelector('aside [role=tabpanel]');"
         assert app.evaluate(pane + "list.scrollTop = 75; return list.scrollTop") == 75
         await ws.close()
         app.expect("Offline")
@@ -163,16 +165,30 @@ async def monitor(app, socket_path):
         app.expect("Skipped", "steps.Check.outputs.passed", "false", "→ Repair")
         app.click("Publish")
         app.expect("Check selected Repair", "Skipped", "No activity recorded")
+        exercise_tabs(app, "aside", ["Activity", "Data", "Changes", "Details"])
+        assert app.evaluate("""
+            const follow = [...document.querySelectorAll('aside .tabs button')].find(b => b.innerText === 'Stop following');
+            return follow.role !== 'tab' && !follow.closest('[role=tablist]');
+        """)
+        heading = "return document.querySelector('aside h1').textContent"
+        app.key(ALT, UP)
+        assert app.evaluate(heading) == "Check"
+        app.key(ALT, DOWN)
+        assert app.evaluate(heading) == "Publish"
         app.key(ALT, DOWN)
         app.expect("Host · linux-01")
         assert app.evaluate("return document.querySelector('aside h1').textContent") == "Repair"
         divider = "const divider=document.querySelector('[role=separator]');"
         # Until resized, the stylesheet splits the view; a resize is kept.
-        assert app.evaluate(divider + "return divider.getAttribute('aria-valuenow')") is None
+        initial = int(app.evaluate(divider + "return divider.getAttribute('aria-valuenow')"))
+        assert abs(initial - app.evaluate("""
+            const split = document.querySelector('.split');
+            return 100 * split.firstElementChild.getBoundingClientRect().width / split.clientWidth;
+        """)) <= 1, initial
         app.click_xpath("//*[@role='separator']")
         app.key(RIGHT)
         resized = app.evaluate(divider + "return divider.getAttribute('aria-valuenow')")
-        assert resized and 30 <= int(resized) <= 65, resized
+        assert int(resized) == min(65, initial + 2), (initial, resized)
         app.key(ESCAPE)
         app.expect("Dashboard")
         app.click("Route tests")

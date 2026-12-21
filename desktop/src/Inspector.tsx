@@ -4,12 +4,14 @@ import { reviews } from "./review";
 import { SessionControls } from "./Session";
 import { Columns2, X } from "lucide-react";
 import { sessions, Reviews } from "./Reviews";
+import { Tabs, tabPanel } from "./Tabs";
 import { Iterations, Passes } from "./Iterations";
 import { ParallelBranches } from "./ParallelBranches";
 import React, {
   useState,
   useEffect,
   useEffectEvent,
+  useId,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -265,13 +267,25 @@ function Scope({
     () => Number(localStorage.getItem("run-graph-width")) || undefined,
   );
   const splitRef = React.useRef<HTMLDivElement>(null);
+  // The share on screen, which the divider reports and resizes from. The
+  // stylesheet also keeps a chosen width within what the window can hold.
+  const [share, measure] = useState<number>();
+  function measured() {
+    const { firstElementChild, clientWidth } = splitRef.current!;
+    const graph = (firstElementChild as HTMLElement).offsetWidth;
+    const percent = clientWidth ? Math.round((100 * graph) / clientWidth) : 44;
+    return Math.min(65, Math.max(30, percent));
+  }
+  useLayoutEffect(() => {
+    const update = () => measure(measured());
+    update();
+    const observer = new ResizeObserver(update);
+    observer.observe(splitRef.current!);
+    observer.observe(splitRef.current!.firstElementChild!);
+    return () => observer.disconnect();
+  }, []);
   function resize(change: (current: number) => number) {
-    const canvas = splitRef.current?.firstElementChild;
-    const whole = splitRef.current?.clientWidth;
-    const current =
-      width ??
-      (canvas && whole ? Math.round((100 * canvas.clientWidth) / whole) : 44);
-    const next = Math.min(65, Math.max(30, change(current)));
+    const next = Math.min(65, Math.max(30, change(measured())));
     localStorage.setItem("run-graph-width", String(next));
     setWidth(next);
   }
@@ -428,7 +442,7 @@ function Scope({
           className="divider"
           aria-label="Execution panel width"
           aria-orientation="vertical"
-          aria-valuenow={width}
+          aria-valuenow={share}
           aria-valuemin={30}
           aria-valuemax={65}
           title="Drag or use ← and → to resize"
@@ -733,6 +747,7 @@ function Panel({
         (e.kind === "workspaceChanges" && (e.callPath?.length || e.branchId))),
   );
   const timeline = useRef<HTMLDivElement>(null);
+  const tabsId = useId();
   const id = attempt && attemptId(attempt);
   useLayoutEffect(() => {
     if (tab === "Activity" && following && timeline.current)
@@ -833,15 +848,13 @@ function Panel({
           (!attempt && skipReason(scope, step, events, root, siblings))}
       </div>
       <div className="tabs row">
-        {panelTabs.map((name) => (
-          <button
-            aria-pressed={tab === name}
-            key={name}
-            onClick={() => show(name)}
-          >
-            {name}
-          </button>
-        ))}
+        <Tabs
+          id={tabsId}
+          label={title}
+          names={panelTabs}
+          selected={tab}
+          select={show}
+        />
         {tab === "Activity" && (
           <button
             className="follow"
@@ -858,8 +871,8 @@ function Panel({
         key={id}
         hidden={tab !== "Activity"}
         className="content"
-        aria-label="Timeline"
         ref={timeline}
+        {...tabPanel(tabsId, "Activity")}
       >
         {stream.map((e) => (
           <Event key={e.seq} event={e} path={title} />
@@ -880,7 +893,7 @@ function Panel({
         )}
       </div>
       {tab === "Reviews" && (
-        <>
+        <div className="content review-rounds" {...tabPanel(tabsId, tab)}>
           {branches.size > 1 && (
             <label>
               Review branch
@@ -910,13 +923,15 @@ function Panel({
               attempt?.status === "running"
             }
           />
-        </>
+        </div>
       )}
       {tab === "Branches" && batch && (
-        <ParallelBranches batch={batch} status={root.status} open={path} />
+        <div className="branches" {...tabPanel(tabsId, tab)}>
+          <ParallelBranches batch={batch} status={root.status} open={path} />
+        </div>
       )}
       {tab !== "Activity" && tab !== "Reviews" && tab !== "Branches" && (
-        <div key={tab} className="content">
+        <div key={tab} className="content" {...tabPanel(tabsId, tab)}>
           {tab === "Iterations" && (
             <Iterations
               step={step}

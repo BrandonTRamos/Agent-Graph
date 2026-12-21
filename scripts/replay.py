@@ -2,6 +2,7 @@
 import asyncio
 import json
 from desktop_driver import CTRL, UP
+from keyboard import exercise_tabs, walk_focus
 
 
 async def exercise_replay(app, ws, runs, connect):
@@ -48,7 +49,7 @@ async def exercise_replay(app, ws, runs, connect):
     assert app.evaluate("return !!document.querySelector('[aria-label=\"Split inspector\"]')"), "Missing split"
     app.click("Split inspector")
     app.expect("Tracing export key", "Checking concurrent requests")
-    assert app.evaluate("return document.querySelectorAll('aside [aria-label=Timeline]').length") == 2
+    assert app.evaluate("return document.querySelectorAll('aside [role=tabpanel]').length") == 2
     app.click("Close split")
     app.click("Both reviews")
     app.expect("Checking concurrent requests")
@@ -144,6 +145,8 @@ async def layout(app, runs, connect, graph, position):
     app.expect("Future failure")
     app.click("Terminal")
     app.expect("tests/export.test.ts:42")
+    exercise_tabs(app, ".bottom", ["Terminal", "Logs", "Diagnostics"])
+    walk_focus(app)
     divider = "const bar=document.querySelector('[aria-label=\"Panel height\"]');"
     height = app.evaluate(divider + "return bar.getAttribute('aria-valuenow')")
     app.click_xpath("//*[@aria-label='Panel height']")

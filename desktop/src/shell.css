@@ -35,6 +35,7 @@
   font-size: 11px;
 }
 .scrubber button {
+  justify-content: center;
   color: var(--violet);
 }
 .scrubber input {
@@ -79,6 +80,7 @@ footer {
   padding-block: 5px;
 }
 .grip {
+  position: relative;
   flex: none;
   width: 7px;
   margin-inline: -3.5px;
@@ -92,10 +94,25 @@ footer {
   margin: -3.5px 0;
   cursor: row-resize;
 }
-.grip:hover,
-.grip:focus-visible {
+/* A wider target than the visible line. The sidebar's extends over the
+   page margin, clear of its own buttons. */
+.grip::before {
+  content: "";
+  position: absolute;
+  inset: 0 -17px 0 0;
+}
+.grip.horizontal::before {
+  inset: -8.5px 0;
+}
+.bottom .tabs {
+  padding-top: 8px;
+}
+.grip:hover {
   background: var(--violet);
   opacity: 0.5;
+}
+.grip:focus-visible {
+  background: var(--violet);
 }
 .bottom {
   border-top: 1px solid var(--line);
@@ -160,7 +177,7 @@ footer {
 }
 .light .ed-card[aria-current="true"],
 .light nav button[aria-current="true"],
-.light .btn[aria-pressed="true"],
+.light .btn:is([aria-pressed="true"], [aria-selected="true"]),
 .light .ed-switch button[aria-pressed="true"],
 .light .symbol {
   background: #ece7fc;

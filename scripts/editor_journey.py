@@ -3,6 +3,7 @@ import json
 from pathlib import Path
 
 from desktop_driver import CTRL, ENTER, ESCAPE, SHIFT, TAB, eventually
+from keyboard import exercise_tabs, walk_focus
 from mcp_smoke import call
 
 
@@ -65,6 +66,8 @@ def exercise_save(app, home):
     app.click("Edit Workflow")
     app.expect("Canvas", "Run tests")
     app.click("Step tests")
+    exercise_tabs(app, ".ed-inspector", ["Setup", "Routes"])
+    walk_focus(app)
     app.click("Wait")
     app.expect("Wait Step", "Unsaved changes")
     app.key(CTRL, "z")
