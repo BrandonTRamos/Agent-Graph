@@ -14,7 +14,7 @@ const stepsOf = (run: Run) =>
     : ((run.snapshot?.definition.steps ?? []) as unknown as Step[]);
 // As the graph names its cards.
 const nameOf = (step: Step | undefined, id: string) =>
-  redact(step?.name || spoken(id));
+  redact((!hidden(step) && step?.name) || spoken(id));
 
 export function approvalWords(run: Run) {
   const auth = run.authorization;

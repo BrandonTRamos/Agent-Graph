@@ -79,7 +79,7 @@ export function Approval({
           <Icon aria-hidden />
           {words.question}
         </h2>
-        <p>{title(run)} is paused until you decide.</p>
+        <p>{redact(title(run))} is paused until you decide.</p>
       </div>
       {full && (
         <p className="warning">
@@ -148,7 +148,7 @@ export function Approval({
             setMissing(false);
           }}
         />
-        <small id={id + "hint"} className={missing ? "error" : undefined}>
+        <small id={id + "hint"} className={missing ? "missing" : undefined}>
           {missing
             ? "Enter a reason before you approve or reject."
             : "Saved in the Run history."}

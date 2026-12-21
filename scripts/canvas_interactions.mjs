@@ -153,6 +153,7 @@ try {
     await client.send("WebDriver:ReleaseActions");
   }
   const label = (name) => `[aria-label="${name}"]`;
+  const card = (id) => `[data-card="${id}"] .cv-body`;
   const button = (text) =>
     run(
       `const b = [...document.querySelectorAll("button")].find((b) => b.textContent.trim() === arguments[0]);
@@ -203,20 +204,20 @@ try {
   assert.deepEqual(offsets, []);
 
   // Select cards, a reviewer and the Loop tag.
-  await click(label("Step tests"));
+  await click(card("tests"));
   assert.match(await inspector(), /Command Step/);
-  await click(label("Reviewer review:reviewer:1"));
+  await click(card("review:reviewer:1"));
   assert.match(
     await inspector(),
     /Reviewer.*Provider.*Model.*Effort.*Focus.*Execution profile/s,
   );
-  await click(label("Loop fix"));
+  await click('[data-loop="fix"]');
   assert.match(await inspector(), /Loop Step.*Maximum Iterations.*At limit/s);
-  await click(label("Step review"));
+  await click(card("review"));
   assert.match(await inspector(), /Decision rule/);
 
   // Add after a card inside the Loop: it takes over the default route.
-  await click(label("Step tests"));
+  await click(card("tests"));
   await button("Wait");
   let state = steps(await draft());
   const added = Object.keys(state).find((id) => !(id in steps(original)));
@@ -235,7 +236,7 @@ try {
   assert.ok(added in steps(await draft()));
 
   // Delete keeps the path whole.
-  await click(label("Step " + added));
+  await click(card(added));
   await click(label("Remove Step"));
   assert.deepEqual(await draft(), original);
 
@@ -289,10 +290,10 @@ try {
     );
   const reviewerCards = () =>
     run(`return document.querySelectorAll('[data-role="reviewer"]').length`);
-  await click(label("Step review"));
+  await click(card("review"));
   await strategy("adjudicated");
   assert.equal(await reviewerCards(), 3);
-  await click(label("Reviewer review:reviewer:2"));
+  await click(card("review:reviewer:2"));
   // The rule needs every reviewer, so none can be removed.
   assert.equal(
     await run(
@@ -324,7 +325,7 @@ try {
   assert.deepEqual(await draft(), original);
 
   // Validate, then save an edit. Every field the edit did not touch is kept.
-  await click(label("Step open"));
+  await click(card("open"));
   await run(`
     const input = document.querySelector('input[name="stepName"]');
     const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set;
@@ -371,7 +372,7 @@ try {
 
   // A nested Loop's fallback is chosen from the Steps beside it.
   await navigate("file=nested-loops");
-  await click(label("Loop Inner"));
+  await click('[data-loop="Inner"]');
   assert.deepEqual(
     await run(`const s = document.querySelector('select[name="loopFallback"]');
       return [s.value, [...s.options].map((o) => o.value)]`),
@@ -380,7 +381,7 @@ try {
 
   // A path card of a Parallel shows its own Step and adds into its path.
   await navigate("file=parallel");
-  await click(label("Step delivery:item:merge"));
+  await click(card("delivery:item:merge"));
   assert.match(await inspector(), /Wait Step.*Deliver tickets · each item/s);
   assert.equal(
     await run(`return document.querySelector('input[name="stepName"]').value`),
@@ -408,7 +409,7 @@ try {
   ]);
   assert.match(await inspector(), /Wait Step.*each item/s);
   // A Step another reads stays.
-  await click(label("Step delivery:item:implement"));
+  await click(card("delivery:item:implement"));
   await click(label("Remove Step"));
   assert.match(
     await run(`return document.querySelector(".ed-foot").textContent`),
@@ -477,7 +478,7 @@ try {
         inside: library.getBoundingClientRect().right <= document.querySelector(".ed-canvas").getBoundingClientRect().right,
       };`);
   assert.deepEqual(await narrow(), { rows: 1, library: "none", inside: true });
-  await click(label("Step tests"));
+  await click(card("tests"));
   await button("Add step");
   assert.equal((await narrow()).library, "block");
   await button("Wait");

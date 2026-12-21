@@ -1,4 +1,5 @@
 import { redact, restricted } from "./evidence";
+import { marks, StatusMark } from "./canvas/icons";
 import type { Run, Attempt } from "./service";
 export const capitalize = (value: string) =>
   value[0].toUpperCase() + value.slice(1);
@@ -44,7 +45,7 @@ export function Recovery({ value }: { value?: Attempt["recovery"] }) {
 export function Status({ value }: { value: string }) {
   return (
     <span className={"status " + value}>
-      <i />
+      {value in marks ? <StatusMark mark={value} /> : <i />}
       {capitalize(value)}
     </span>
   );

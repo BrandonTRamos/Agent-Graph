@@ -67,14 +67,14 @@ def exercise_commands(app, home):
     app.expect("Succeeded", "Repeat build · 2/2")
     assert "planted-canary" not in app.text()
     # The Loop tag picks the pass its body cards show.
-    app.click("Loop repeat")
+    app.click_loop("repeat")
     app.expect("Pass 1 · Routed back", "Pass 2 · Ended", "Pass ended without routing back")
     app.click("Pass 1 · Routed back")
     app.expect("Repeat build · 2/2 · Pass 1", "Pass routed back for another")
     card = f"//*[@data-card='{step['id']}']/button[contains(@class, 'cv-body')]"
     app.click_xpath(card)
     app.expect(step["id"], "stdout", "verified", "[Redacted]", "Exit code 0")
-    app.click("Loop repeat")
+    app.click_loop("repeat")
     app.click("Pass 2 · Ended")
     app.click_xpath(card)
     app.expect("Repeat build · 2/2", step["id"], "Exit code 0", "verified", "diagnostic")

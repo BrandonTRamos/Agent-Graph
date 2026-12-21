@@ -65,7 +65,7 @@
 .approval .reason input[aria-invalid="true"] {
   border-color: var(--red);
 }
-.approval .error {
+.approval .missing {
   color: var(--red);
 }
 .approval input[type="checkbox"] {

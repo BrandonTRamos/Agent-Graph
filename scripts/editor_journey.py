@@ -64,7 +64,7 @@ def exercise_save(app, home):
     app.click("Trust and grants")
     app.click("Edit Workflow")
     app.expect("Canvas", "Run tests")
-    app.click("Step tests")
+    app.click_step("tests")
     app.click("Wait")
     app.expect("Wait Step", "Unsaved changes")
     app.key(CTRL, "z")
@@ -78,7 +78,7 @@ def exercise_save(app, home):
     app.click("JSON")
     assert json.loads(app.evaluate("return document.querySelector('.ed-source').textContent")) == expected
     app.click("Canvas")
-    app.click("Step open")
+    app.click_step("open")
     assert app.evaluate("""
         const card = document.querySelector('[data-card=open][aria-current=true] .cv-body');
         return card && getComputedStyle(card).boxShadow !== 'none' && card.getClientRects().length;
