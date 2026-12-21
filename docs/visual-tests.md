@@ -47,6 +47,10 @@ At `6da0568`, the installed client was rebuilt with the locked frontend and both
 
 The new geometry check detected the old wrapping with zero pixel differences against the previous reference. At `4c23463`, ten independent clean calibrations matched all six frames exactly (4.553–4.818 seconds per suite). All eleven injected regressions returned 42. Restoring the broken Reason layout alone changed 22,269 pixels and failed the labels check. Blank, wrong scale, missing font and missing reference each stopped with 78. The reserved Command detected a shifted rail, retained its comparison after teardown and passed all six frames on the corrected fixture. These are proposals for independent review.
 
+## Text size and contrast review
+
+[Issue #109](https://github.com/BrandonTRamos/Agent-Graph/issues/109) raises body text to 15 px, sets a 13 px minimum and outlines inputs, buttons and cards at 3:1 contrast or better. That intentionally changes all six frames. Before the change, the pinned image matched all six previous references with zero changed pixels. Each proposal was compared with its predecessor at native size. Larger text, wider and taller cards, stronger outlines and the resulting reflow are the only differences. Edit opens at 107% instead of 113% to fit the taller graph, which moves the return rail's left edge from 609.7 to 614.1 px. The other geometry checks are unchanged. These are proposals for independent review.
+
 ## Calibration and sensitivity
 
 On trusted source with a private target containing the two release builds, run these maintainer exercises with exclusive access to the machine. The diagnostics create a new clone, namespace, home, X server, bus, service and driver for every trial. The build target and image are read-only. Each invocation stops on the first unexpected outcome. These measurements do not qualify a Workflow Attempt.
