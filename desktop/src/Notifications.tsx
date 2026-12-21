@@ -231,7 +231,15 @@ export function Notifications({
         {visible.length || ""}
       </button>
       {latest && (
-        <div className="toast" role="status">
+        <div
+          className="toast"
+          // The Announcer already tells the open Run's decisions.
+          role={
+            latest.run.id === active?.id && latest.category === "decisions"
+              ? undefined
+              : "status"
+          }
+        >
           <button onClick={() => visit(latest)}>
             #{latest.run.id} · {latest.text}
           </button>
@@ -361,14 +369,10 @@ export function Notifications({
                     {workflowOf(group[0].run)} #{group[0].run.id}
                   </summary>
                   {group.map((a) => (
-                    <button
-                      key={a.id}
-                      aria-label={a.text}
-                      onClick={() => visit(a)}
-                    >
+                    <button key={a.id} onClick={() => visit(a)}>
                       <span className="copy">
                         {a.step} · {a.text}
-                      </span>
+                      </span>{" "}
                       {a.event && <Time at={a.event.at} />}
                     </button>
                   ))}

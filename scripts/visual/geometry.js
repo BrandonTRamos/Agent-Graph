@@ -130,7 +130,7 @@ check(
     return (
       visible(b) &&
       b.tabIndex >= 0 &&
-      b.getAttribute("aria-label")?.trim() &&
+      b.innerText.trim() &&
       !b.closest("[inert],[aria-hidden=true]")
     );
   }),
@@ -149,7 +149,7 @@ if (name === "large") {
   const card = document.querySelector("[data-clipped]");
   const button = card?.querySelector(".cv-body");
   check(
-    button?.getAttribute("aria-label") ===
+    button?.querySelector("b").textContent ===
       "Verify concurrent requests across independent workspaces" &&
       document
         .getElementById(button.getAttribute("aria-describedby"))
@@ -179,7 +179,8 @@ if (name === "reviews") {
     reviewers.length === 2 &&
       ["Codex", "Claude Code"].every(
         (id, i) =>
-          control(reviewers[i], "Inspect " + id) &&
+          control(reviewers[i], reviewers[i].innerText.trim()) &&
+          reviewers[i].innerText.startsWith(id) &&
           reviewers[i].innerText.includes(
             ["Tracing the export key", "Auditing concurrent requests"][i],
           ),

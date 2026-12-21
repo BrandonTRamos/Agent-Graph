@@ -151,7 +151,6 @@ export function ReviewRound({
         rows.map((r) => (
           <button
             key={r.id}
-            aria-label={"Inspect " + redact(r.id)}
             className="review-card"
             onClick={() => {
               select(start.seq);
@@ -160,14 +159,14 @@ export function ReviewRound({
             }}
           >
             <span className="row">
-              <strong className="copy">{redact(r.id)}</strong>
+              <strong className="copy">{redact(r.id)}</strong>{" "}
               <span className={r.report?.verdict}>
                 {progress(r, projection.finished)} ›
               </span>
-            </span>
+            </span>{" "}
             <small>
               {redact([r.area, r.provider, r.model, r.effort].join(" · "))}
-            </small>
+            </small>{" "}
             <span className="review-action">
               {r.last && <Time at={r.last.at} />}{" "}
               {redact(

@@ -54,18 +54,14 @@ export function Reviews({
       </div>
       <div className="content reviews">
         {lanes.map(({ start, latest, verdict }) => (
-          <button
-            key={start.stepId}
-            aria-label={"Open " + start.stepId}
-            onClick={() => select(start.stepId)}
-          >
+          <button key={start.stepId} onClick={() => select(start.stepId)}>
             <div className="row">
               <CodeXml />
-              <b className="copy">{redact(start.stepId)}</b>
+              <b className="copy">{redact(start.stepId)}</b>{" "}
               {redact(verdict ?? "Pending")}
               <ChevronRight />
-            </div>
-            <small>{redact(start.specialty ?? "")}</small>
+            </div>{" "}
+            <small>{redact(start.specialty ?? "")}</small>{" "}
             <p>
               <Time at={latest.at} /> {redact(latest.message ?? latest.kind)}
             </p>
