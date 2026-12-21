@@ -14,7 +14,7 @@ import {
 } from "lucide-react";
 import { useService, type Run, type Activity, type Action } from "./service";
 import { WorkflowsView } from "./WorkflowsView";
-import { Projects, WorkspacePanel, useProjects, projectName } from "./Projects";
+import { Projects, WorkspacePanel, useProjects } from "./Projects";
 import { WorkflowForm, type EditorHandle } from "./WorkflowForm";
 import {
   Status,
@@ -30,6 +30,7 @@ import "./style.css";
 import { Modes, Scrubber } from "./Replay";
 import { atEvent } from "./replayState";
 import { restricted, visibleActivity } from "./evidence";
+import { projectLabels } from "./words";
 import "./shell.css";
 import { Bottom, Tools, useLayout, Resize } from "./Layout";
 
@@ -62,11 +63,10 @@ function App() {
   const projects = [
     ...new Set([...registry.list.map((p) => p.path), ...runs.map(projectOf)]),
   ].sort();
-  const names = projects.map(projectName);
+  const labels = projectLabels(projects);
   const label = (path: string) => {
     if (view === "Workflows" && path === "Local") return "Global";
-    const name = projectName(path);
-    return names.indexOf(name) === names.lastIndexOf(name) ? name : path;
+    return labels.get(path) ?? path;
   };
   const visible = runs.filter((r) => !project || projectOf(r) === project);
   const live = runs.find((r) => r.id === selected?.id);
@@ -307,7 +307,13 @@ function App() {
             }}
           />
         ) : (
-          <Dashboard view={view} runs={visible} open={open} />
+          <Dashboard
+            view={view}
+            runs={visible}
+            events={events}
+            labels={labels}
+            open={open}
+          />
         )}
         {layout.bottom && run && (
           <Bottom key={run.id} {...settings} events={visibleEvents} />

@@ -141,7 +141,6 @@ footer {
 .light
   :is(
     .ed-card,
-    .expanded,
     .ed-tools,
     .ed-switch,
     .ed-source,
@@ -170,9 +169,6 @@ footer {
 .light :is(.canvas, .ed-stage) {
   background: var(--bg) radial-gradient(#daddf0 1px, transparent 1px)
     center/16px 16px;
-}
-.light .lane {
-  border-color: var(--line);
 }
 .light section:first-child .count {
   background: #faebd6;

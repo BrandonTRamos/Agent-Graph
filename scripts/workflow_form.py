@@ -38,7 +38,7 @@ def exercise_workflow_form(app, home):
     app.expect("Review execution", "Approve on change", "release.workflow.json")
     app.click("Workflows")
     app.click("Dashboard")
-    app.click("Review execution")
+    app.click("Release checklist")
     app.expect("Execution changes", "prepare", "Reason")
     fill("decisionReason", "Release inputs checked")
     app.click("Approve")

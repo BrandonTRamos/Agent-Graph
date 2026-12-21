@@ -1,24 +1,17 @@
-import React from "react";
-import {
-  ChevronRight,
-  Layers,
-  Timer,
-  ShieldCheck,
-  AudioLines,
-  CodeXml,
-} from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
+import { ChevronRight, Layers, Timer, ShieldCheck } from "lucide-react";
 import {
   capitalize,
-  reason,
   projectOf,
   workflowOf,
   title,
   Status,
   Time,
 } from "./presentation";
-import { hidden, redact, restricted } from "./evidence";
-import { latest, statusOf as stateOf } from "./canvas/runState";
-import type { Run, Step } from "./service";
+import { redact } from "./evidence";
+import { useSummary } from "./useSummary";
+import { question } from "./words";
+import type { Activity, Run } from "./service";
 
 export type View = "Dashboard" | "Workflows" | "Inbox" | "Runs" | "Projects";
 interface Entry {
@@ -27,65 +20,90 @@ interface Entry {
 }
 type Open = (id: number, step?: string) => void;
 
-function stepName(snapshot: Run["snapshot"], id: string) {
-  const step = snapshot?.definition.steps?.find((step) => step.id === id);
-  return redact((!hidden(step) && step?.name) || id);
-}
-
-function laneTitle(step: Step, snapshot: Run["snapshot"]): string {
-  const name = stepName(snapshot, step.id);
-  const iterations = step.iterations ?? [];
-  const child = iterations.at(-1);
-  if (!child || restricted(child)) return name;
-
-  const pass = name + " · Pass " + iterations.length;
-  const inner =
-    child.steps.find(
-      (s) => !restricted(s) && stateOf(child, s) === "running",
-    ) ?? child.steps[child.current ?? 0];
-  if (!inner || restricted(inner)) return pass;
-  const attempt = inner.attempts.at(-1);
-  if (attempt && restricted(attempt)) return pass;
-  return (
-    pass +
-    " · " +
-    laneTitle(inner, child.snapshot ?? snapshot?.children?.[step.id])
-  );
-}
-
 export function attentionEntries(runs: Run[]) {
-  return runs.flatMap<Entry>((run) =>
-    run.authorization?.pending
-      ? [
-          {
-            run,
-            decision: {
-              title:
-                run.authorization.pending.kind === "start"
-                  ? "Review execution"
-                  : run.authorization.pending.kind === "fullAccess"
-                    ? "Authorize Full access"
-                    : "Review gate · " +
-                      stepName(run.snapshot, run.authorization.pending.stepId),
-              stepId: run.authorization.pending.stepId,
-            },
-          },
-        ]
+  return runs.flatMap<Entry>((run) => {
+    const { stepId } = run.authorization?.pending ?? {};
+    const asked = question(run);
+    return stepId && asked
+      ? [{ run, decision: { title: asked, stepId } }]
       : run.decisions?.length
         ? run.decisions.map((decision) => ({ run, decision }))
         : run.status === "paused"
           ? [{ run }]
-          : [],
+          : [];
+  });
+}
+
+// The time now, kept fresh enough to count minutes.
+function useNow() {
+  const [now, tick] = useState(() => Date.now());
+  useEffect(() => {
+    const timer = setInterval(() => tick(Date.now()), 30_000);
+    return () => clearInterval(timer);
+  }, []);
+  return now;
+}
+
+const none: Activity[] = [];
+
+function Row({
+  run,
+  decision,
+  events,
+  project,
+  now,
+  open,
+}: Entry & { events: Activity[]; project: string; now: number; open: Open }) {
+  const { activity, pass, progress } = useSummary(run, events);
+  const Icon = decision ? ShieldCheck : run.seconds ? Timer : Layers;
+  return (
+    <button className="summary" onClick={() => open(run.id, decision?.stepId)}>
+      <span className="symbol">
+        <Icon />
+      </span>
+      <span className="copy">
+        <b>{redact(title(run))}</b>{" "}
+        <span className="activity">
+          {decision ? redact(decision.title) : activity}
+        </span>{" "}
+        {pass && <small>{pass}</small>}{" "}
+        <small title={redact(projectOf(run))}>
+          {redact(project)} · #{run.id} · {redact(workflowOf(run))}
+        </small>
+      </span>{" "}
+      {decision ? (
+        <>
+          <span className="spoken">{capitalize(run.status)}</span>{" "}
+          <span className="btn">Review</span>
+        </>
+      ) : (
+        <Status value={run.status} />
+      )}{" "}
+      <span className="facts">
+        {progress && <small>{progress}</small>}{" "}
+        {run.finishedAt != null ? (
+          <Time at={run.finishedAt} now={now} />
+        ) : (
+          <small>
+            Started <Time at={run.startedAt} now={now} />
+          </small>
+        )}
+      </span>
+      <ChevronRight />
+    </button>
   );
 }
 
 function List({
   label,
   entries,
-  open,
+  ...row
 }: {
   label: string;
   entries: Entry[];
+  events: Map<number, Activity[]>;
+  labels: Map<string, string>;
+  now: number;
   open: Open;
 }) {
   return (
@@ -101,77 +119,17 @@ function List({
               : "No " + label.toLowerCase()}
           </p>
         )}
-        {entries.map(({ run, decision }) => {
-          const active = run.steps.filter(
-            (step) => stateOf(run, step) === "running",
-          );
-          // Steps a successful Run passed by count as done; a failed Run's
-          // unreached Steps do not.
-          const completed = run.steps.filter((step) => {
-            const state = stateOf(run, step);
-            return (
-              state === "succeeded" ||
-              (state === "skipped" && run.status === "succeeded")
-            );
-          }).length;
-          const name = redact(decision?.title ?? title(run));
-          const Icon = decision ? ShieldCheck : run.seconds ? Timer : Layers;
-          return (
-            <div
-              className={active.length > 1 ? "entry expanded" : "entry"}
-              key={JSON.stringify([run.id, decision])}
-            >
-              <button
-                className="summary"
-                onClick={() => open(run.id, decision?.stepId)}
-              >
-                <span className="symbol">
-                  <Icon />
-                </span>
-                <span className="copy">
-                  <b>{name}</b>{" "}
-                  <small>
-                    {projectOf(run)} · #{run.id} · {workflowOf(run)}
-                  </small>
-                </span>{" "}
-                {!decision &&
-                  run.status === "running" &&
-                  run.steps.length > 0 && (
-                    <small className="run-progress">
-                      {completed} / {run.steps.length} steps
-                    </small>
-                  )}{" "}
-                {decision ? (
-                  <>
-                    <span className="spoken">{capitalize(run.status)}</span>{" "}
-                    <span className="btn">Review</span>
-                  </>
-                ) : (
-                  <Status value={run.status} />
-                )}{" "}
-                <Time at={run.finishedAt ?? run.startedAt} />
-                <ChevronRight />
-              </button>
-              {!decision && active.length > 0 && (
-                <div className="lanes">
-                  {active.map((step) => (
-                    <button
-                      key={step.id}
-                      className="lane"
-                      onClick={() => open(run.id, step.id)}
-                    >
-                      <CodeXml />
-                      <b>{laneTitle(step, run.snapshot)}</b>{" "}
-                      <span className="copy">{reason(latest(step))}</span>
-                      <AudioLines />
-                      <ChevronRight />
-                    </button>
-                  ))}
-                </div>
-              )}
-            </div>
-          );
-        })}
+        {entries.map(({ run, decision }) => (
+          <Row
+            key={JSON.stringify([run.id, decision])}
+            run={run}
+            decision={decision}
+            events={row.events.get(run.id) ?? none}
+            project={row.labels.get(projectOf(run)) ?? projectOf(run)}
+            now={row.now}
+            open={row.open}
+          />
+        ))}
       </div>
     </section>
   );
@@ -180,12 +138,28 @@ function List({
 export function Dashboard({
   view,
   runs,
+  events,
+  labels,
   open,
 }: {
   view: View;
   runs: Run[];
+  events: Activity[];
+  // A short name for each project path.
+  labels: Map<string, string>;
   open: Open;
 }) {
+  const now = useNow();
+  const byRun = useMemo(() => {
+    const byRun = new Map<number, Activity[]>();
+    for (const e of events) {
+      const own = byRun.get(e.runId);
+      if (own) own.push(e);
+      else byRun.set(e.runId, [e]);
+    }
+    return byRun;
+  }, [events]);
+  const row = { events: byRun, labels, now, open };
   const decisions = attentionEntries(runs);
   const entries = runs.map((run) => ({ run }));
   const recent = entries.filter(
@@ -199,7 +173,7 @@ export function Dashboard({
   return (
     <div className="dashboard">
       {view !== "Runs" && (
-        <List label="Needs attention" entries={decisions} open={open} />
+        <List label="Needs attention" entries={decisions} {...row} />
       )}
       {view === "Dashboard" && (
         <>
@@ -208,13 +182,13 @@ export function Dashboard({
             entries={entries.filter(({ run }) =>
               ["running", "waiting"].includes(run.status),
             )}
-            open={open}
+            {...row}
           />
-          <List label="Recent runs" entries={recent} open={open} />
+          <List label="Recent runs" entries={recent} {...row} />
         </>
       )}
       {view === "Runs" && (
-        <List label="Run history" entries={entries} open={open} />
+        <List label="Run history" entries={entries} {...row} />
       )}
     </div>
   );

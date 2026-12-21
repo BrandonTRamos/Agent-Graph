@@ -448,6 +448,65 @@ type Batch = NonNullable<Step["parallel"]> & {
 // A Step its Run has not reached: waiting, or skipped once the Run ended.
 const unreached = (scope: Run) => statusOf(scope, undefined);
 
+// The Steps beside each Step that route to it.
+export type Sources = Map<string, StepDef[]>;
+export function sourcesOf(steps: StepDef[], sources: Sources = new Map()) {
+  for (const s of steps) sources.set(s.id, []);
+  for (const s of steps) {
+    // A pass routing back to its Loop is not what the Loop waits for.
+    for (const to of new Set(routesOf(s).map((hop) => hop.to)))
+      if (steps.some((other) => other.id === to)) sources.get(to)!.push(s);
+    sourcesOf(s.loop?.steps ?? [], sources);
+  }
+  return sources;
+}
+
+// What a Step the Run has not reached waits for: the reason on record, or the
+// unfinished Steps that route to it. The first Step of a Loop Body waits for
+// what its Loop does. Undefined when the Run does not tell.
+export function waitingFor(
+  run: Run,
+  sources: Sources,
+  loops: string[],
+  id: string,
+  passes: Passes,
+): string | undefined {
+  const { scope, step } = locate(run, loops, id, passes);
+  const recorded = latest(step)?.reason ?? step?.reason;
+  if (recorded) return redact(recorded);
+  const before = sources.get(id) ?? [];
+  if (!before.length)
+    return loops.length
+      ? waitingFor(run, sources, loops.slice(0, -1), loops.at(-1)!, passes)
+      : run.steps[0]?.id === id
+        ? waits.start
+        : undefined;
+  const names = before
+    .filter(({ id }) => {
+      const source = scope.steps.find((s) => s.id === id);
+      // The Run lists every Step outside a Loop. One missing was withheld.
+      if (source ? restricted(source) : !loops.length) return false;
+      return ["waiting", "running", "paused"].includes(statusOf(scope, source));
+    })
+    .map((s) => s.name || s.id);
+  return names.length ? "Waiting for " + names.join(" or ") : undefined;
+}
+
+// What a reviewer that has not started waits for in a running Review Round.
+function reviewerWait(
+  round: ReturnType<typeof project>,
+  index: number,
+  titleOf: (index: number) => string | undefined,
+) {
+  const reported = (i: number) =>
+    round.rows.some((r) => r.index === i && r.report);
+  if (index === 2 && !(reported(0) && reported(1)))
+    return "Waiting for both reviews";
+  const before = round.round.strategy.startsWith("sequential") && index > 0;
+  const title = before && !reported(index - 1) && titleOf(index - 1);
+  return title ? "Waiting for " + title : waits.start;
+}
+
 // Why a path has not started: the milestone it waits for, or a free slot.
 export function pathWait(
   branch: Branch,
@@ -464,12 +523,19 @@ export function pathWait(
         : waits.start;
 }
 
-function pathCard(card: Card, scope: Run, run: Run, owner?: Step): CardRun {
+function pathCard(
+  card: Card,
+  scope: Run,
+  run: Run,
+  owner?: Step,
+  wait: string = words.waiting,
+): CardRun {
+  const say = (status: Status) => (status === "waiting" ? wait : words[status]);
   const batch = owner?.parallel as Batch | undefined;
   if (!batch || restricted(batch)) {
     const own = statusOf(scope, owner);
     const status = own === "running" ? "waiting" : own;
-    return { status, note: words[status] };
+    return { status, note: say(status) };
   }
   const branches = (batch.branches as Branch[]).filter(
     (b) => !restricted(b as Visibility),
@@ -495,7 +561,7 @@ function pathCard(card: Card, scope: Run, run: Run, owner?: Step): CardRun {
     const branch = branches.find((b) => b.id === card.branch);
     if (branch) return one(branch);
     const status = unreached(scope);
-    return { status, note: words[status] };
+    return { status, note: say(status) };
   }
   // One card stands for every item: count them.
   const all = branches.map(one);
@@ -517,7 +583,7 @@ function pathCard(card: Card, scope: Run, run: Run, owner?: Step): CardRun {
   return {
     status,
     note: !all.length
-      ? words[status]
+      ? say(status)
       : batch.partial
         ? done + " done"
         : done + " of " + all.length + " done",
@@ -552,7 +618,7 @@ function olderSteps(run: Run) {
 }
 
 // The approval the Run waits on: the last request no decision answered.
-function awaiting(events: Activity[]) {
+export function awaiting(events: Activity[]) {
   let pending: Activity | undefined;
   for (const e of events) {
     if (restricted(e)) continue;
@@ -594,6 +660,9 @@ export function overlay(
   synthetic = false,
 ): RunView {
   const defs = new Map(allSteps(definition.steps).map((s) => [s.id, s]));
+  const sources = sourcesOf(definition.steps);
+  // Drawing Steps in order is a guess: only recorded routes tell what waits.
+  const routed = !synthetic || run.steps.some((s) => s.next?.length);
   const older = olderSteps(run);
   const cards: Record<string, CardRun> = {};
   const places = new Map<string, Place>();
@@ -676,6 +745,10 @@ export function overlay(
     const attempt = latest(step);
     const status = statusOf(place.scope, step);
     const def = defs.get(card.step);
+    const wait =
+      status === "waiting" && (routed || step?.reason || attempt?.reason)
+        ? waitingFor(run, sources, card.loops, card.step, passes)
+        : undefined;
     let facts = synthetic ? "" : (older.get(card.step) ?? card.subtitle);
     // A Loop stored before bodies were inline draws as one card.
     if (facts === "Loop" && step?.iterations?.length) {
@@ -683,7 +756,7 @@ export function overlay(
       facts = n + (n === 1 ? " pass" : " passes");
     }
     if (card.role === "path") {
-      cards[card.id] = pathCard(card, place.scope, run, step);
+      cards[card.id] = pathCard(card, place.scope, run, step, wait);
       continue;
     }
     if (card.role === "reviewer" || (card.role === "decision" && def?.review)) {
@@ -707,8 +780,18 @@ export function overlay(
             : row && !round!.finished && status === "running"
               ? row.timeline.length
                 ? { status: "running", note: words.running }
-                : { status: "waiting", note: words.waiting }
-              : { status: waits, note: words[waits] };
+                : {
+                    status: "waiting",
+                    note: reviewerWait(
+                      round!,
+                      row.index,
+                      (i) =>
+                        picture.cards.find(
+                          (c) => c.step === card.step && c.reviewer === i,
+                        )?.title,
+                    ),
+                  }
+              : { status: waits, note: wait ?? words[waits] };
         continue;
       }
       const received = round
@@ -729,7 +812,8 @@ export function overlay(
           note: line(
             card,
             rule,
-            received + (waits === "waiting" ? "" : " · " + words[waits]),
+            received +
+              (waits === "waiting" ? " reviews" : " · " + words[waits]),
             true,
           ),
         };
@@ -737,7 +821,12 @@ export function overlay(
       }
       cards[card.id] = {
         status: waits,
-        note: line(card, facts, timing(waits, attempt), stopped(waits)),
+        note: line(
+          card,
+          facts,
+          wait ?? timing(waits, attempt),
+          !!wait || stopped(waits),
+        ),
       };
       continue;
     }
@@ -788,7 +877,12 @@ export function overlay(
           }
         : {
             status,
-            note: line(card, facts, timing(status, attempt), stopped(status)),
+            note: line(
+              card,
+              facts,
+              wait ?? timing(status, attempt),
+              !!wait || stopped(status),
+            ),
           };
   }
 

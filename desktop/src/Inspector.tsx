@@ -35,11 +35,14 @@ import {
   passEvents,
   runDefinition,
   shownPasses,
+  sourcesOf,
   statusOf,
+  waitingFor,
   type LoopRun,
   type Passes as Chosen,
   type Place,
 } from "./canvas/runState";
+import { describe, progress } from "./words";
 
 type InspectorProps = {
   run: Run;
@@ -77,6 +80,7 @@ function skipReason(
   events: Activity[],
   root: Run,
   siblings: StepDef[],
+  wait = "Waiting to start",
 ) {
   if (step.attempts.length) return "Restricted";
   const upstream = siblings.filter(
@@ -109,9 +113,7 @@ function skipReason(
     return "Skipped. No active path reached this Step.";
   if (root.seconds && step.id === "report")
     return "Waiting for the timer to finish.";
-  return upstream.length
-    ? "Waiting for " + upstream.map((s) => s.name || s.id).join(", ")
-    : "Waiting to start";
+  return wait;
 }
 
 // The card an event belongs to: a reviewer, a Parallel path or a Step. A
@@ -187,6 +189,18 @@ function Scope({
   const view = useMemo(
     () => overlay(picture, definition, root, events, passes, synthetic),
     [picture, definition, root, events, passes, synthetic],
+  );
+  // The Run's own words read its latest passes, whichever pass is on screen.
+  const latestView = useMemo(
+    () =>
+      Object.keys(passes).length
+        ? overlay(picture, definition, root, events, {}, synthetic)
+        : view,
+    [picture, definition, root, events, passes, synthetic, view],
+  );
+  const words = useMemo(
+    () => describe(root, events, { definition, picture, view: latestView }),
+    [root, events, definition, picture, latestView],
   );
   const firstCard = () => {
     const pending = root.authorization?.pending?.stepId;
@@ -294,7 +308,14 @@ function Scope({
       enclosing.length && defs.get(enclosing.at(-1)!)?.loop?.steps
         ? defs.get(enclosing.at(-1)!)!.loop!.steps
         : definition.steps;
-    return { key, card, loop, id, place, def, siblings };
+    const wait = waitingFor(
+      root,
+      sourcesOf(definition.steps),
+      enclosing,
+      id,
+      passes,
+    );
+    return { key, card, loop, id, place, def, siblings, wait };
   }
   const main = target(selected);
   const secondary = pinned && pinned !== selected ? target(pinned) : undefined;
@@ -316,6 +337,7 @@ function Scope({
       }
       def={t.def}
       siblings={t.siblings}
+      wait={t.wait}
       title={t.card?.title ?? t.def?.name ?? humanize(t.id)}
       facts={
         synthetic
@@ -363,6 +385,9 @@ function Scope({
   const pausedFor = pauseReason(root);
   return (
     <>
+      <p className="run-activity">
+        {words.activity} {words.pass && <small>{words.pass}</small>}
+      </p>
       {root.decisions
         ?.filter((d) => !restricted(d) && d.stepId === main.id)
         .map((d) => (
@@ -408,7 +433,7 @@ function Scope({
               Execution
             </h3>
             <small>
-              {view.complete} / {view.total} complete
+              {progress(root, { definition, synthetic }, latestView)}
             </small>
           </div>
           <WorkflowPicture
@@ -609,6 +634,8 @@ interface PanelProps {
   step: Step;
   def?: StepDef;
   siblings: StepDef[];
+  // What the Step waits for before it can start.
+  wait?: string;
   title: string;
   facts?: string;
   events: Activity[];
@@ -635,6 +662,7 @@ function Panel({
   step,
   def,
   siblings,
+  wait,
   title,
   facts,
   events,
@@ -829,7 +857,7 @@ function Panel({
         <Recovery value={attempt?.recovery} />
         {reason(attempt) ??
           (step.reason && redact(step.reason)) ??
-          (!attempt && skipReason(scope, step, events, root, siblings))}
+          (!attempt && skipReason(scope, step, events, root, siblings, wait))}
       </div>
       <div className="tabs row">
         {panelTabs.map((name) => (

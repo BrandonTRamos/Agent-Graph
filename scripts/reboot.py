@@ -78,7 +78,7 @@ def before(app):
     app.click("Notifications")
     app.expect("Run duration threshold reached.")
     app.click("Close notifications")
-    app.click("Review gate · review")
+    app.click("Recovery")
     app.expect("Run #1", "Review this commit", "Human Approval Gate")
     fill("decisionReason", "Retry fixture")
     app.click("Approve")

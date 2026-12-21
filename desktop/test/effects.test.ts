@@ -513,8 +513,8 @@ test("graph cards and Loop tags are announced with the status they show", async 
     "Run tests npm test · 8s Succeeded",
     "Codex review Running",
     "Claude review Running",
-    "Evaluate reviews Unanimous · 0 of 2 Waiting",
-    "Open pull request GitHub · main · Waiting",
+    "Evaluate reviews 0 of 2 reviews Waiting",
+    "Open pull request Waiting for Evaluate reviews",
   ]);
   assert.deepEqual(names(".cv-tag"), ["Fix · 1/5"]);
 
@@ -570,15 +570,24 @@ test("every stopped status is announced once", async (t) => {
   ]);
   assert.deepEqual(await cards("paused", "paused"), [
     "Build Paused",
-    "Ship Waiting",
+    "Ship Waiting for Build",
   ]);
 });
 
 test("dashboard rows are announced with their Run, status and progress", async (t) => {
   const render = mount(t);
   const { Dashboard } = await vite.ssrLoadModule("/src/Dashboard.tsx");
-  const { run } = reviewRunning(story());
-  const failed = { ...run, id: 7, title: "Upgrade", status: "failed" };
+  const { run, events } = reviewRunning(story());
+  const now = Date.now();
+  run.startedAt = now - 60_000;
+  const failed = {
+    ...run,
+    id: 7,
+    title: "Upgrade",
+    status: "failed",
+    project: "/work/hub",
+    finishedAt: now,
+  };
   const gate = {
     ...run,
     id: 8,
@@ -588,18 +597,31 @@ test("dashboard rows are announced with their Run, status and progress", async (
   await render(Dashboard, {
     view: "Dashboard",
     runs: [run, failed, gate],
+    events,
+    labels: new Map([["/work/hub", "hub"]]),
     open() {},
   });
   const rows = names(".summary");
   assert.match(
     rows[0],
-    /^Approve the change Relay · #8 · Issue to PR Paused Review /,
+    /^Prevent duplicate exports Approve the change Relay · #8 · Issue to PR Paused Review /,
   );
   assert.match(
     rows[1],
-    /^Prevent duplicate exports Relay · #184 · Issue to PR 0 \/ 1 steps Running /,
+    /^Prevent duplicate exports Codex and Claude are reviewing the fix\. Relay · #184 · Issue to PR Running 2 of 6 steps done Started 1 min ago$/,
   );
-  assert.match(rows[2], /^Upgrade Relay · #7 · Issue to PR Failed /);
+  assert.match(rows[2], /^Upgrade .+ hub · #7 · Issue to PR Failed just now$/);
+  // The full path and the exact time stay on demand.
+  assert.ok(document.querySelector('[title="/work/hub"]'));
+  assert.match(document.querySelector("time").title, /\d:\d\d:\d\d/);
+  // The Run page tells the same sentence and the same progress.
+  const show = await openRun(t);
+  await show({ run, events });
+  assert.match(
+    document.querySelector(".run-activity").textContent,
+    /^Codex and Claude are reviewing the fix\./,
+  );
+  assert.match(document.body.textContent, /2 of 6 steps done/);
 });
 
 test("each status has its own icon shape", async (t) => {
@@ -640,9 +662,15 @@ test("only status changes and new decisions on the open Run are announced", asyn
     status: "paused",
     authorization: { pending: { id, kind: "start", stepId: "fix" } },
   });
-  assert.equal(await said(pending("a")), "Status: Paused. Review execution");
+  assert.equal(
+    await said(pending("a")),
+    "Status: Paused. Waiting for your approval to start this Run.",
+  );
   const first = document.querySelector("[aria-live] > *");
-  assert.equal(await said(pending("b")), "Review execution");
+  assert.equal(
+    await said(pending("b")),
+    "Waiting for your approval to start this Run.",
+  );
   // The same words again are a new node, so they are read again.
   assert.notEqual(document.querySelector("[aria-live] > *"), first);
   assert.equal(
@@ -678,4 +706,28 @@ test("timeline entries are never announced as they arrive", async (t) => {
     document.querySelector("[aria-live],[role=alert],[role=status],[role=log]"),
     null,
   );
+});
+
+test("a dashboard row follows its Run across Watch frames", async (t) => {
+  const render = mount(t);
+  const { Dashboard } = await vite.ssrLoadModule("/src/Dashboard.tsx");
+  const { run, events } = splitVerdict(story());
+  const show = async (changes, shown = events) => {
+    await render(Dashboard, {
+      view: "Runs",
+      labels: new Map(),
+      open() {},
+      // Every frame sends every Run anew.
+      runs: [structuredClone({ ...run, ...changes })],
+      events: [...shown],
+    });
+    return document.querySelector(".activity").textContent;
+  };
+  assert.equal(await show({}), "Running Implement fix.");
+  assert.equal(await show({}), "Running Implement fix.");
+  assert.equal(await show({ status: "paused" }), "Paused at Implement fix.");
+  // A Step withdrawn on reconnect takes its name with it, with no new event.
+  const withdrawn = structuredClone(run.steps);
+  withdrawn[0].iterations[1].steps[0].visibility = "restricted";
+  assert.equal(await show({ steps: withdrawn }), "Running Fix.");
 });

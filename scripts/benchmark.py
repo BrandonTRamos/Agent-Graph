@@ -227,7 +227,7 @@ async def stress(app, driver, path, record):
             try:
                 await asyncio.to_thread(app.expect, "Stream load")
                 await asyncio.to_thread(app.click, "Stream load")
-                await asyncio.to_thread(app.expect, "500 complete", "Update 0/", "Agent 0")
+                await asyncio.to_thread(app.expect, "0 steps done", "Update 0/", "Agent 0")
                 await asyncio.to_thread(eventually, lambda: app.evaluate(
                     "return !!document.querySelector('[data-card] .cv-body')"))
                 cycle = await asyncio.to_thread(app.evaluate, GRAPH)
