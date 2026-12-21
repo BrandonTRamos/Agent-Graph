@@ -35,9 +35,9 @@ def exercise_typescript(app, home):
     assert step["outputs"]["properties"]["answer"]["type"] == "integer"
     app.click("Test run")
     app.click("Start Workflow")
-    app.expect("Review execution")
+    app.expect("Approve this Workflow?")
     app.call(app.element("//input[@name='decisionReason']") + "/value", {"text": "Disposable computation"})
-    app.click("Approve")
+    app.click("Approve and start")
     app.expect("Succeeded", "TypeScript finished")
     app.click("Data")
     app.expect("Count", "21", "Answer", "42")

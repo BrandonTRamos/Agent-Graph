@@ -10,7 +10,7 @@ import {
 } from "./presentation";
 import { redact } from "./evidence";
 import { useSummary } from "./useSummary";
-import { question } from "./words";
+import { deciding, question } from "./words";
 import type { Activity, Run } from "./service";
 
 export type View = "Dashboard" | "Workflows" | "Inbox" | "Runs" | "Projects";
@@ -64,7 +64,7 @@ function Row({
       <span className="copy">
         <b>{redact(title(run))}</b>{" "}
         <span className="activity">
-          {decision ? redact(decision.title) : activity}
+          {decision ? deciding(decision.title) : activity}
         </span>{" "}
         {pass && <small>{pass}</small>}{" "}
         <small title={redact(projectOf(run))}>

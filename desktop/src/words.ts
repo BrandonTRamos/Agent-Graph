@@ -3,6 +3,7 @@
 // and the visible event prefix, so the dashboard, the Run page and Replay
 // tell the same story, and nothing a reader may not see reaches a sentence.
 // Where the Run did not record a detail, the sentence leaves it out.
+import { approvalWords } from "./approvalWords.ts";
 import { allSteps } from "./editor/definition.ts";
 import type { Definition, Step as StepDef } from "./editor/definition";
 import { hidden, redact, restricted, visibleActivity } from "./evidence.ts";
@@ -116,33 +117,37 @@ const namesOf = (definition: Definition) =>
   new Map(allSteps(definition.steps).map((s) => [s.id, s]));
 type Names = Map<string, StepDef>;
 
-// What a paused Run asks a person to decide.
-export function question(
-  run: Run,
-  events: Activity[] = [],
-  known?: Names,
-): string | undefined {
-  const pending = run.authorization?.pending;
-  const asked = pending && !restricted(pending) ? pending : undefined;
-  // Replay knows only the request.
-  const event =
-    !asked && run.status === "paused" ? awaiting(events) : undefined;
-  if (!asked && !event) return;
-  const kind = asked?.kind ?? event!.scope;
-  const names = known ?? namesOf(runDefinition(run).definition);
-  const step =
-    names.get(asked ? (asked.call?.stepId ?? "") : eventPlace(event!).step) ??
-    names.get((asked ?? event!).stepId);
-  if (kind === "start") return "Waiting for your approval to start this Run.";
-  if (kind === "fullAccess")
-    return step
-      ? `Waiting for you to allow Full access so ${step.name} can start.`
-      : "Waiting for you to allow Full access.";
-  const what = step
-    ? "Waiting for your approval before " + step.name
-    : "Waiting for your approval";
-  return asked?.detail ? what + ": " + brief(asked.detail) : what + ".";
+// The question a paused Run asks, as its approval panel words it.
+export function question(run: Run, events: Activity[] = []) {
+  if (run.authorization?.pending && restricted(run.authorization.pending))
+    return;
+  let asking = run;
+  if (!run.authorization?.pending) {
+    // Replay knows only the request.
+    const event = run.status === "paused" ? awaiting(events) : undefined;
+    if (!event) return;
+    const call = event.callPath?.at(-1);
+    asking = {
+      ...run,
+      authorization: {
+        pending: { kind: event.scope ?? "gate", stepId: event.stepId, call },
+      } as unknown as Run["authorization"],
+    };
+    asking.authorization!.pending!.changes = [];
+  }
+  const { stepId, call } = asking.authorization!.pending!;
+  const id = call?.stepId ?? stepId;
+  // A Step the snapshot withholds is not named by its ID either.
+  const steps = (run.snapshot?.definition.steps ?? []) as unknown as StepDef[];
+  if (
+    allSteps(steps).some((s) => s.id === id) &&
+    !namesOf(runDefinition(run).definition).has(id)
+  )
+    return "Approve or reject?";
+  return approvalWords(asking)?.question;
 }
+export const deciding = (what: string) =>
+  "Waiting for your decision: " + brief(what);
 
 // A Step where the Run stands, in the latest pass of each Loop around it.
 interface At {
@@ -257,10 +262,9 @@ const lastFailed = (run: Run, names: Names): At | undefined =>
   )[0];
 
 function paused(run: Run, events: Activity[], names: Names) {
-  const asked = question(run, events, names);
-  if (asked) return asked;
-  const decision = run.decisions?.find((d) => !restricted(d));
-  if (decision) return "Waiting for your decision: " + brief(decision.title);
+  const asked =
+    question(run, events) ?? run.decisions?.find((d) => !restricted(d))?.title;
+  if (asked) return deciding(asked);
   const limit = run.loopPause;
   if (limit) {
     const loop = names.get(limit.stepId)?.name ?? "A Loop";

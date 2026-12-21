@@ -157,13 +157,12 @@ test("a pending decision says what is being decided", () => {
   const gate = frame("gate");
   assert.equal(
     say(gate).activity,
-    "Waiting for your approval before Check: Check this pass.",
+    "Waiting for your decision: Let Check proceed?",
   );
   assert.match(say(gate).pass!, /^Repeat · Pass 2 of 5\./);
-  // Replay has the request, not its details.
   assert.equal(
     replay(gate).activity,
-    "Waiting for your approval before Check.",
+    "Waiting for your decision: Let Check proceed?",
   );
   const ask = (kind: string, detail = "") =>
     say({
@@ -175,11 +174,21 @@ test("a pending decision says what is being decided", () => {
         } as never,
       },
     }).activity;
-  assert.equal(ask("start"), "Waiting for your approval to start this Run.");
+  assert.equal(ask("start"), "Waiting for your decision: Start this Run?");
   assert.equal(
     ask("fullAccess"),
-    "Waiting for you to allow Full access so Repeat can start.",
+    "Waiting for your decision: Allow Full access for Repeat?",
   );
+  // A Step the snapshot withholds is not named.
+  const withheld = structuredClone(gate);
+  Object.assign(withheld.run.snapshot!.definition.steps![0], {
+    visibility: "restricted",
+  });
+  for (const words of [say(withheld), replay(withheld)])
+    assert.equal(
+      words.activity,
+      "Waiting for your decision: Approve or reject?",
+    );
 });
 
 test("a Loop at its limit says so", () => {
@@ -244,7 +253,11 @@ test("older Runs without a complete definition count what is done", () => {
   const legacy = load("service/tests/fixtures/legacy-runs.json");
   for (const { id, state } of legacy.runs) {
     const events = legacy.events.filter((e: Activity) => e.runId === id);
-    assert.match(say({ run: state, events }).activity, /^[A-Z].*\.$/, "" + id);
+    assert.match(
+      say({ run: state, events }).activity,
+      /^[A-Z].*[.?]$/,
+      "" + id,
+    );
   }
 });
 

@@ -212,11 +212,12 @@ def exercise_editor(app, home):
     fill("issue", "9")
     app.call(app.element("//select[@name='approved']/option[@value='true']") + "/click", {})
     app.click("Start Workflow")
-    app.expect("Scoped decision", "Paused", "Review execution", "Approve on change",
-               str(project), example.name, "Execution changes",
+    app.expect("Scoped decision", "Paused", "Approve this Workflow?", "first revision",
                "Waiting for human approval")
+    app.click_xpath("//section[@class='approval']//summary")
+    app.expect("Approve on change", str(project), example.name)
     assert "Route selected" not in app.text()
     reason = app.element("//input[@name='decisionReason']")
     app.call(reason + "/value", {"text": "Reviewed saved graph"})
-    app.click("Approve")
+    app.click("Approve and start")
     app.expect("Scoped decision", "Reviewed saved graph", "Route selected", "→ ready", "Succeeded")

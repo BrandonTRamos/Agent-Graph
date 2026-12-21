@@ -78,7 +78,7 @@ async def monitor(app, socket_path):
         assert secret not in app.evaluate("return document.body.innerHTML")
         rows = app.names(".summary")
         for row, start in zip(rows, [
-                "Deploy & verify Approve production deploy FilmHub · #183 · Issue to PR Paused Review Started ",
+                "Deploy & verify Waiting for your decision: Approve production deploy. FilmHub · #183 · Issue to PR Paused Review Started ",
                 "Fix duplicate exports Running Codex and Claude Code. Relay · #185 · Issue to PR Running 1 step done Started ",
                 "Route tests Finished. Relay · #186 · Issue to PR Succeeded ",
                 "Prevent duplicate exports Stopped at Run tests. Concurrent requests failed. Relay · #184 · Issue to PR Failed "], strict=True):
@@ -284,9 +284,8 @@ async def exercise_announcements(app, ws, runs):
         source=dict(file="release.workflow.json"), changes=[]))
     ship["decisions"] = [dict(stepId="Report", title=secret, visibility="restricted")]
     await send(321, "Verify", "Release checked")
-    await asyncio.to_thread(app.expect, "Human Approval Gate")
-    assert app.announced() == (
-        "Status: Paused. Waiting for your approval before Report: Send the report."), app.announced()
+    await asyncio.to_thread(app.expect, "Let Report proceed?", "Waiting for your decision")
+    assert app.announced() == "Status: Paused. Let Report proceed?", app.announced()
 
     # Neither scrubbing nor a change that arrives meanwhile speaks in Replay.
     app.click("Replay")

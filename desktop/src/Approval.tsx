@@ -1,6 +1,8 @@
-import { useState } from "react";
-import { ShieldCheck } from "lucide-react";
+import { useId, useRef, useState } from "react";
+import { ShieldAlert, ShieldCheck } from "lucide-react";
 import { evidence, redact } from "./evidence";
+import { approvalWords, changeWords, type ChangeWords } from "./approvalWords";
+import { title } from "./presentation";
 import type { Run, DecisionAction } from "./service";
 import "./approval.css";
 
@@ -9,6 +11,28 @@ export const trustNames = {
   everyRun: "Approve every run",
   trusted: "Trusted",
 };
+
+function Change({ change }: { change: ChangeWords }) {
+  const { path, subject, before, after } = change;
+  const short = [before, after].every(
+    (value) => !value || (value.length <= 60 && !value.includes("\n")),
+  );
+  return (
+    <li>
+      {subject ? <b title={path}>{subject}</b> : <code>{path}</code>}
+      {subject && short ? (
+        <span>
+          {before ?? "Not set"} → {after ?? "Not set"}
+        </span>
+      ) : (
+        <>
+          {before !== undefined && <pre className="removed">− {before}</pre>}
+          {after !== undefined && <pre className="added">+ {after}</pre>}
+        </>
+      )}
+    </li>
+  );
+}
 
 export function Approval({
   run,
@@ -20,88 +44,87 @@ export function Approval({
   act: (operation: DecisionAction) => Promise<number | undefined>;
 }) {
   const [reason, setReason] = useState("");
+  const [missing, setMissing] = useState(false);
   const [remember, setRemember] = useState(false);
+  const field = useRef<HTMLInputElement>(null);
+  const id = useId();
   const auth = run.authorization;
   const pending = auth?.pending;
-  if (!auth || !pending) return null;
+  const words = approvalWords(run);
+  if (!auth || !pending || !words) return null;
   const source = pending.source ?? run.snapshot?.source;
   const scope = pending.call ?? auth;
   const full = pending.kind === "fullAccess";
-  const start = pending.kind === "start";
-  const decide = (approve: boolean) =>
+  const changes = words.explanation ? [] : changeWords(run);
+  const Icon = full ? ShieldAlert : ShieldCheck;
+  function decide(approve: boolean) {
+    if (!reason.trim()) {
+      setMissing(true);
+      field.current?.focus();
+      return;
+    }
     act({
       op: "decide",
       id: run.id,
-      decision: pending.id,
+      decision: pending!.id,
       approve,
       reason: reason.trim(),
       remember: approve && full && remember,
     });
+  }
   return (
-    <section className="approval" aria-label="Pending decision">
-      <div className="row">
-        <h2>
-          <ShieldCheck />
-          {start
-            ? "Review execution"
-            : full
-              ? "Authorize Full access"
-              : "Human Approval Gate"}
+    <section className="approval" aria-labelledby={id + "question"}>
+      <div>
+        <h2 id={id + "question"}>
+          <Icon aria-hidden />
+          {words.question}
         </h2>
-        <span>{trustNames[scope.trust]}</span>
+        <p>{redact(title(run))} is paused until you decide.</p>
       </div>
-      <small>
-        {source?.project ?? "Global"} / {source?.file} · {pending.stepId} ·{" "}
-        <code title={scope.revision}>{scope.revision.slice(0, 12)}</code>
-      </small>
-      {pending.call && (
-        <p>
-          Iteration {pending.call.iteration} · {pending.call.stepId}
-          {/* An inline Loop pass has no inputs of its own. */}
-          {pending.call.inputs != null &&
-            ` · Inputs ${evidence(pending.call.inputs)}`}
+      {full && (
+        <p className="warning">
+          <b>Full access bypasses Workflow controls.</b> It can read, change or
+          expose any file or credential this account can reach.
         </p>
       )}
-      <p>
-        {start ? (
-          scope.trust === "everyRun" ? (
-            "Approve this Run only."
-          ) : (
-            "Allow this execution revision to run again without a start review."
-          )
-        ) : full ? (
-          "All Full access Steps in this Run can reach host files and credentials outside Workflow controls."
-        ) : (
-          <>
-            Allow this Attempt to proceed. The Workflow requests “
-            {redact(pending.detail)}”.
-          </>
-        )}{" "}
-        Rejection stops this Run before the Step starts.
-      </p>
-      {start && (
-        <div className="changes">
-          <b>Execution changes</b>
-          {!pending.changes.length && <p>No changes since approval.</p>}
-          {pending.changes.map((change) => (
-            <div key={change.path}>
-              <code>{change.path || "Initial revision"}</code>
-              {"before" in change && (
-                <pre className="removed">− {evidence(change.before)}</pre>
+      <dl>
+        {pending.kind === "gate" && (
+          <div>
+            <dt>Requested action</dt>
+            <dd>{redact(pending.detail)}</dd>
+          </div>
+        )}
+        {pending.kind === "start" && (
+          <div>
+            <dt>What changed</dt>
+            <dd>
+              {words.explanation}
+              {changes.length > 0 && (
+                <ul
+                  className="changes"
+                  aria-label="What changed"
+                  // Keyboard users scroll a long list from here.
+                  tabIndex={0}
+                >
+                  {changes.map((change) => (
+                    <Change key={change.path} change={change} />
+                  ))}
+                </ul>
               )}
-              {"after" in change && (
-                <pre className="added">+ {evidence(change.after)}</pre>
-              )}
-            </div>
-          ))}
+            </dd>
+          </div>
+        )}
+        <div>
+          <dt>Approve</dt>
+          <dd>{words.approving}</dd>
         </div>
-      )}
-      <details>
-        <summary>Run inputs and frozen files</summary>
-        <pre>{evidence(run.snapshot)}</pre>
-      </details>
+        <div>
+          <dt>Reject</dt>
+          <dd>{words.rejecting}</dd>
+        </div>
+      </dl>
       {full && (
-        <label>
+        <label className="remember">
           <input
             type="checkbox"
             checked={remember}
@@ -110,31 +133,81 @@ export function Approval({
           Remember Full access for this exact revision
         </label>
       )}
+      <div className="reason">
+        <label htmlFor={id + "reason"}>Reason (required)</label>
+        <input
+          id={id + "reason"}
+          ref={field}
+          name="decisionReason"
+          value={reason}
+          required
+          aria-invalid={missing}
+          aria-describedby={id + "hint"}
+          onChange={(e) => {
+            setReason(e.target.value);
+            setMissing(false);
+          }}
+        />
+        <small id={id + "hint"} className={missing ? "missing" : undefined}>
+          {missing
+            ? "Enter a reason before you approve or reject."
+            : "Saved in the Run history."}
+        </small>
+      </div>
       <div className="row">
-        <label>
-          Reason{" "}
-          <input
-            name="decisionReason"
-            value={reason}
-            onChange={(e) => setReason(e.target.value)}
-            placeholder="Explain your decision"
-          />
-        </label>
-        <button
-          className="btn cancel"
-          disabled={disabled || !reason.trim()}
-          onClick={() => decide(false)}
-        >
-          Reject
-        </button>
         <button
           className="btn primary"
-          disabled={disabled || !reason.trim()}
+          disabled={disabled}
           onClick={() => decide(true)}
         >
-          {full ? "Allow Full access" : "Approve"}
+          {words.approve}
+        </button>
+        <button
+          className="btn cancel"
+          disabled={disabled}
+          onClick={() => decide(false)}
+        >
+          {words.reject}
         </button>
       </div>
+      <details>
+        <summary>Technical details</summary>
+        <dl>
+          <div>
+            <dt>Source</dt>
+            <dd>
+              {source?.project ?? "Global"} / {source?.file}
+            </dd>
+          </div>
+          <div>
+            <dt>Step ID</dt>
+            <dd>
+              <code>{pending.call?.stepId ?? pending.stepId}</code>
+              {pending.call &&
+                ` in ${pending.stepId}, Iteration ${pending.call.iteration}`}
+            </dd>
+          </div>
+          <div>
+            <dt>Revision</dt>
+            <dd>
+              <code>{scope.revision}</code>
+            </dd>
+          </div>
+          <div>
+            <dt>Trust Level</dt>
+            <dd>{trustNames[scope.trust]}</dd>
+          </div>
+        </dl>
+        {/* An inline Loop pass has no inputs of its own. */}
+        {pending.call?.inputs != null && (
+          <>
+            <h3>Pass inputs</h3>
+            <pre>{evidence(pending.call.inputs)}</pre>
+          </>
+        )}
+        <h3>Run inputs and frozen files</h3>
+        <pre>{evidence(run.snapshot)}</pre>
+      </details>
     </section>
   );
 }

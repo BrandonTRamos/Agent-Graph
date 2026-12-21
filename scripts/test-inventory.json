@@ -78,6 +78,15 @@
     "scripts/visual.test.mjs#visual evidence requires each measured frame and blocks unexplained differences"
   ],
   "desktop": [
+    "desktop/test/approvalWords.test.ts#Full access says how far it reaches",
+    "desktop/test/approvalWords.test.ts#a change names the Step and setting with exact values",
+    "desktop/test/approvalWords.test.ts#a change without plain wording keeps its path and exact values",
+    "desktop/test/approvalWords.test.ts#a first revision and an unchanged one are explained",
+    "desktop/test/approvalWords.test.ts#a gate names its Step and covers only this Attempt",
+    "desktop/test/approvalWords.test.ts#a gate on a Full access Step leaves that decision open",
+    "desktop/test/approvalWords.test.ts#a shifted Step list never credits one Step with another's change",
+    "desktop/test/approvalWords.test.ts#approving a start states what this Trust Level remembers",
+    "desktop/test/approvalWords.test.ts#credentials are masked in changes and Step names",
     "desktop/test/definition.test.ts#a fallback to a removed Step follows it onward",
     "desktop/test/definition.test.ts#a path takes Steps in order and keeps returning its result",
     "desktop/test/definition.test.ts#connect adds a default route only where the engine accepts one",
@@ -96,6 +105,7 @@
     "desktop/test/effects.test.ts#Watch rejects stale frames and restricted decisions after a failed request",
     "desktop/test/effects.test.ts#a Watch frame keeps cleanup confirmation until Workspace state changes",
     "desktop/test/effects.test.ts#a pinned Attempt survives Watch updates and yields when restricted",
+    "desktop/test/effects.test.ts#an empty reason sends nothing and moves focus to the field",
     "desktop/test/effects.test.ts#dashboard rows are announced with their Run, status and progress",
     "desktop/test/effects.test.ts#each status has its own icon shape",
     "desktop/test/effects.test.ts#every stopped status is announced once",
@@ -750,7 +760,7 @@
   "visual": [
     "webkit-v1/edit@4f410087577e0748c7a8ef3572a17a25572d4bd87ca471d83618e50d8412a974",
     "webkit-v1/failure@4dd9090cfdd2e91e0c2a55da45fbafc6a6550b86ceca8b6b8361f33b1f5dd155",
-    "webkit-v1/gate@4349d4a11c3136a11e3183c62a940ae884601b993f8c1c3db2f38935e3c5537d",
+    "webkit-v1/gate@e952cf796f7732f9abe29001fa40e4fef50287d30e186c3d61fbe9a4941044b2",
     "webkit-v1/large@f1600310d06dcad46b59bcd69e15e670ece077802e3990c796ae36e13436d059",
     "webkit-v1/replay@319b6dca0d54d17abc3d5cf3e99f4092cb998a7eae9a4f59b35f075912615e4e",
     "webkit-v1/reviews@6786e494045272d3ff71832a671e727eb74f04f6b0ebe10329226ad6bfb37d2a"
