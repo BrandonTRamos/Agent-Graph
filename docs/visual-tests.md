@@ -141,3 +141,7 @@ Gate shows the new approval panel: the question, the paused Run, the requested a
 ## Run sentences (#113)
 
 Large, Reviews, Failure and Replay gain a line under the Run header that says what the Run is doing or where it stopped, so the graph and inspector start lower by its height. Gate omits the line because its decision panel already asks the question. In all five, the count above the graph reads "steps done". These synthetic Runs have no frozen Workflow, so the count has no total. Edit is unchanged.
+
+## What happens next (#114)
+
+Failure's "Next Step" heading reads "What happens next". Only the heading's pixels differ, 1,083 in all. The other five frames match their references: their Steps have no frozen routes and no route on record, so the section stays out.

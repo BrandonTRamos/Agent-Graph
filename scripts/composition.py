@@ -40,7 +40,7 @@ def exercise_composition(app, home):
     app.expect("Loop limit reached", "The last pass asked for another.", "Extend Loop",
                "Repeat check · 5/5 · Paused")
     # A finished Step tells the route it took and what the Loop does at its limit.
-    app.click_step("check")
+    app.click("Check pass")
     app.expect("WHAT HAPPENS NEXT", "The Run pauses at the limit of 5 passes until you extend it or cancel",
                "No condition matched")
     # The tag opens the pass picker; the body cards follow the chosen pass.
@@ -55,5 +55,5 @@ def exercise_composition(app, home):
     app.click("Pass 6 · Ended")
     app.expect("Repeat check · 6/6", "6 of", "Pass ended without routing back",
                "WHAT HAPPENS NEXT", "The Run ends")
-    app.click_step("check")
+    app.click("Check pass")
     app.expect("Went to Finish")
