@@ -13,11 +13,13 @@ import {
   restricted,
   visibleActivity,
 } from "./evidence.ts";
+import { reviewerCount } from "./editor/reviewers.ts";
 import { project, reviews } from "./review.ts";
 import {
   awaiting,
   duration,
   eventPlace,
+  guessed,
   latest,
   locate,
   overlay,
@@ -70,6 +72,8 @@ export function draw(run: Run, kept?: Drawing): Drawing {
 
 // Something in the Run is withheld from the reader, so no total is honest.
 function withheld(run: Run): boolean {
+  const defs = (run.snapshot?.definition.steps ?? []) as unknown as StepDef[];
+  if (allSteps(defs).some(hidden)) return true;
   return run.steps.some(
     (s) =>
       restricted(s) ||
@@ -84,15 +88,11 @@ function withheld(run: Run): boolean {
 // how far the Run has come.
 export function progress(
   run: Run,
-  { definition, synthetic }: Pick<Drawing, "definition" | "synthetic">,
+  { synthetic }: Pick<Drawing, "synthetic">,
   view: RunView,
 ) {
-  const known =
-    !synthetic &&
-    !withheld(run) &&
-    // Watch drops a restricted Step from the Run, not from its snapshot.
-    definition.steps.every((d) => run.steps.some((s) => s.id === d.id));
-  if (known) return `${view.complete} of ${view.total} steps done`;
+  if (!synthetic && !withheld(run))
+    return `${view.complete} of ${view.total} steps done`;
   return view.complete + (view.complete === 1 ? " step done" : " steps done");
 }
 
@@ -128,8 +128,6 @@ type Names = Map<string, StepDef>;
 
 // The question a paused Run asks, as its approval panel words it.
 export function question(run: Run, events: Activity[] = []) {
-  if (run.authorization?.pending && restricted(run.authorization.pending))
-    return;
   let asking = run;
   if (!run.authorization?.pending) {
     // Replay knows only the request.
@@ -144,15 +142,6 @@ export function question(run: Run, events: Activity[] = []) {
     };
     asking.authorization!.pending!.changes = [];
   }
-  const { stepId, call } = asking.authorization!.pending!;
-  const id = call?.stepId ?? stepId;
-  // A Step the snapshot withholds is not named by its ID either.
-  const steps = (run.snapshot?.definition.steps ?? []) as unknown as StepDef[];
-  if (
-    allSteps(steps).some((s) => s.id === id) &&
-    !namesOf(runDefinition(run).definition).has(id)
-  )
-    return "Approve or reject?";
   return approvalWords(asking)?.question;
 }
 export const deciding = (what: string) =>
@@ -271,8 +260,7 @@ const lastFailed = (run: Run, names: Names): At | undefined =>
   )[0];
 
 function paused(run: Run, events: Activity[], names: Names) {
-  const asked =
-    question(run, events) ?? run.decisions?.find((d) => !restricted(d))?.title;
+  const asked = question(run, events) ?? run.decisions?.[0]?.title;
   if (asked) return deciding(asked);
   const limit = run.loopPause;
   if (limit) {
@@ -452,9 +440,7 @@ const approval = (def: StepDef, { when }: Way) =>
 function verdictWords({ review }: StepDef, approved: boolean) {
   // A third reviewer decides alone.
   const both =
-    ["unanimous", "sequential"].includes(review!.strategy) &&
-    Array.isArray(review!.reviewers) &&
-    review!.reviewers.length === 2;
+    Array.isArray(review!.reviewers) && reviewerCount(review!.strategy) === 2;
   if (approved) return both ? "Both approve" : "Approved";
   return both ? "Either asks for changes" : "Changes requested";
 }
@@ -504,20 +490,7 @@ function roads(
   const loopsOf = (id: string) =>
     (placeOf(definition.steps, id)?.loops ?? []).map((loop) => loop.id);
 
-  const nameOf: NameOf = (id) => {
-    const loops = loopsOf(id);
-    if (loops.some((loop) => !nameOf(loop))) return;
-    // Every Run or pass that may list the Step.
-    let scopes = [run];
-    for (const loop of loops)
-      scopes = scopes.flatMap(
-        (scope) => scope.steps.find((s) => s.id === loop)?.iterations ?? [],
-      );
-    const listed = scopes.flatMap((s) => s.steps.filter((s) => s.id === id));
-    // The Run lists every Step outside a Loop. One missing was withheld.
-    if (listed.some(restricted) || (!loops.length && !listed.length)) return;
-    return defs.get(id)?.name;
-  };
+  const nameOf: NameOf = (id) => defs.get(id)?.name;
 
   // Every way out of a Step, in the order the service tries them.
   const waysOf = (id: string): Way[] => {
@@ -633,8 +606,7 @@ export function whatNext(
   const last = attempt === latest(step);
   if (!last || ["cancelled", "restricted"].includes(statusOf(scope, step)))
     return;
-  // Steps drawn in their listed order tell no routes.
-  if (drawing.synthetic && !run.steps.some((s) => s.next?.length)) return;
+  if (guessed(run, drawing.synthetic)) return;
   if (attempt?.status === "succeeded" && ways.length === 1 && !ways[0].to)
     return { taken: road.say(undefined, loops) };
   if (attempt?.status === "failed" && run.status === "failed")
@@ -708,17 +680,11 @@ export interface Summary extends RunWords {
 }
 
 export function summarize(
-  source: Run,
+  run: Run,
   stream: Activity[],
   kept?: Drawing,
 ): Summary {
-  if (restricted(source)) return { activity: "Restricted" };
-  const events = visibleActivity(source, stream);
-  const run = {
-    ...source,
-    steps: source.steps.filter((s) => !restricted(s)),
-    snapshot: hidden(source.snapshot) ? undefined : source.snapshot,
-  };
+  const events = visibleActivity(run, stream);
   // A Run that ended shows no progress, so its picture is never drawn.
   if (!going(run)) return describe(run, events);
   const drawing = draw(run, kept);

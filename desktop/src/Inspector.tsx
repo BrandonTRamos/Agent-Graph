@@ -31,28 +31,22 @@ import { labels } from "./activity";
 import { HumanData as Field, humanize, RawData } from "./HumanData";
 import { allSteps, type Step as StepDef } from "./editor/definition";
 import { WorkflowPicture } from "./canvas/WorkflowPicture";
-import {
-  present,
-  routesOf,
-  subtitleOf,
-  type Card,
-} from "./canvas/presentation";
+import { routesOf, subtitleOf, type Card } from "./canvas/presentation";
 import {
   eventPlace,
   latest,
   locate,
   overlay,
   passEvents,
-  runDefinition,
+  recordedSources,
   shownPasses,
-  sourcesOf,
   statusOf,
   waitingFor,
   type LoopRun,
   type Passes as Chosen,
   type Place,
 } from "./canvas/runState";
-import { describe, progress, whatNext, type Next } from "./words";
+import { describe, draw, progress, whatNext, type Next } from "./words";
 
 type InspectorProps = {
   run: Run;
@@ -63,19 +57,7 @@ type InspectorProps = {
 };
 
 export default function Inspector(props: InspectorProps) {
-  if (restricted(props.run)) return <p className="empty">Restricted</p>;
-  const run = props.run;
-  return (
-    <Scope
-      key={run.id}
-      {...props}
-      run={{
-        ...run,
-        steps: run.steps.filter((s) => !restricted(s)),
-        snapshot: hidden(run.snapshot) ? undefined : run.snapshot,
-      }}
-    />
-  );
+  return <Scope key={props.run.id} {...props} />;
 }
 
 export function pauseReason(root: Run) {
@@ -160,25 +142,23 @@ function Scope({
 }: InspectorProps) {
   // The picture depends only on the definition, so a new Watch frame or a
   // Replay step redraws state, never the layout.
-  const shape = JSON.stringify(
-    root.snapshot?.definition ?? root.steps.map((s) => [s.id, s.name, s.next]),
-  );
-  const { definition, synthetic, picture, cards, defs, order } = useMemo(() => {
-    const { definition, synthetic } = runDefinition(root);
-    const picture = present(definition);
-    return {
-      definition,
-      synthetic,
-      picture,
+  const [kept, keep] = useState(() => draw(root));
+  const drawing = draw(root, kept);
+  if (drawing !== kept) keep(drawing);
+  const { definition, synthetic, picture } = drawing;
+  const { cards, defs, order } = useMemo(
+    () => ({
       cards: new Map(picture.cards.map((c) => [c.id, c])),
       defs: new Map(allSteps(definition.steps).map((s) => [s.id, s])),
       // Reading order, for Alt+↑ and Alt+↓.
       order: picture.cards.filter((c) => c.role !== "start"),
-    };
-    // The Run Snapshot is frozen for this keyed Run. Rebuilding on each
-    // Watch frame would invalidate all memoized cards and repeat layout.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [shape]);
+    }),
+    [definition, picture],
+  );
+  const sources = useMemo(
+    () => recordedSources(root, { definition, synthetic }),
+    [root, definition, synthetic],
+  );
   const loops = useMemo(
     () => new Set(picture.tags.map((t) => t.loop)),
     [picture],
@@ -330,12 +310,8 @@ function Scope({
       enclosing.length && defs.get(enclosing.at(-1)!)?.loop?.steps
         ? defs.get(enclosing.at(-1)!)!.loop!.steps
         : definition.steps;
-    const wait = waitingFor(
-      root,
-      sourcesOf(definition.steps),
-      enclosing,
-      id,
-      (loops, id) => locate(root, loops, id, passes),
+    const wait = waitingFor(root, sources, enclosing, id, (loops, id) =>
+      locate(root, loops, id, passes),
     );
     return { key, card, loop, id, place, def, siblings, wait };
   }
@@ -377,9 +353,7 @@ function Scope({
       }
       branch={t.card?.branch}
       loop={t.loop ? view.loops[t.loop] : undefined}
-      next={(attempt) =>
-        whatNext(root, events, { definition, synthetic }, t.id, passes, attempt)
-      }
+      next={(attempt) => whatNext(root, events, drawing, t.id, passes, attempt)}
       status={view.cards[t.key]?.status}
       choosePass={(pass) => {
         // No pass follows the latest.
@@ -417,7 +391,7 @@ function Scope({
         </p>
       )}
       {root.decisions
-        ?.filter((d) => !restricted(d) && d.stepId === main.id)
+        ?.filter((d) => d.stepId === main.id)
         .map((d) => (
           <p key={redact(d.title)} className="notice">
             {redact(d.title)}
@@ -460,9 +434,7 @@ function Scope({
             <h3 className="copy" title="Alt + ↑ or ↓ to switch Steps">
               Execution
             </h3>
-            <small>
-              {progress(root, { definition, synthetic }, latestView)}
-            </small>
+            <small>{progress(root, drawing, latestView)}</small>
           </div>
           <WorkflowPicture
             picture={picture}
@@ -896,8 +868,8 @@ function Panel({
   }, [id, following, entries.length, tab]);
   const planned = def?.review?.reviewers;
   const judge = projection
-    ? judged(projection.round)
-    : Array.isArray(planned) && planned.length === 3;
+    ? judged(projection.round.reviewers)
+    : judged(planned);
   const back = judge ? "All reviews" : "Both reviews";
   const pickers = (
     <>
@@ -987,11 +959,11 @@ function Panel({
           </>
         ) : (
           <>
-            <div className="row">
-              {facts && <span className="kind-badge">{facts}</span>}
-              <code className="step-id">{redact(step.id)}</code>
-              <small>Host · {redact(step.host)}</small>
-            </div>
+            {facts && (
+              <div className="row">
+                <span className="kind-badge">{facts}</span>
+              </div>
+            )}
             {description && <p>{redact(description)}</p>}
           </>
         )}

@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { restricted, type Visibility } from "./evidence";
+import { restricted, visibleRun, type Visibility } from "./evidence";
 import { invoke, Channel } from "@tauri-apps/api/core";
 
 type Status =
@@ -380,29 +380,7 @@ export function useService() {
         after = snapshot.cursor;
         setState((previous) => ({
           ...snapshot,
-          runs: snapshot.runs
-            .filter((run) => !restricted(run))
-            .map((run) => ({
-              ...run,
-              authorization:
-                run.authorization?.pending &&
-                (restricted(run.authorization.pending) ||
-                  !run.steps.some(
-                    (step) =>
-                      step.id === run.authorization?.pending?.stepId &&
-                      !restricted(step),
-                  ))
-                  ? undefined
-                  : run.authorization,
-              steps: run.steps.filter((step) => !restricted(step)),
-              decisions: run.decisions?.filter(
-                (decision) =>
-                  !restricted(decision) &&
-                  run.steps.some(
-                    (step) => step.id === decision.stepId && !restricted(step),
-                  ),
-              ),
-            })),
+          runs: snapshot.runs.filter((run) => !restricted(run)).map(visibleRun),
           events: [...previous.events, ...events],
         }));
         setConnected(true);

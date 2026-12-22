@@ -11,6 +11,7 @@ import {
   runDefinition,
   type Passes,
 } from "../src/canvas/runState.ts";
+import { visibleRun } from "../src/evidence.ts";
 import { atEvent } from "../src/replayState.ts";
 import type { Activity, Run } from "../src/service";
 import { Recorder, reviewRunning, splitVerdict } from "./runs.ts";
@@ -316,7 +317,9 @@ test("waiting cards say what they wait for", () => {
   bypass.run.steps.find((s: { id: string }) => s.id === "mid").visibility =
     "restricted";
   bypass.run.steps.find((s: { id: string }) => s.id === "end").attempts = [];
-  assert.doesNotMatch(view(bypass.run, []).cards.end.note, /Mid/);
+  const { cards } = view(visibleRun(bypass.run), []);
+  assert.doesNotMatch(cards.end.note, /Mid/);
+  assert.equal(cards.mid, undefined);
 });
 
 test("a Run that ended skips the Steps it never reached", () => {

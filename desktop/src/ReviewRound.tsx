@@ -111,7 +111,7 @@ export function ReviewRound({
 
 export function ReviewRule({ projection }: { projection: Projection }) {
   const { round, rows, result, recovery, start } = projection;
-  const judge = judged(round);
+  const judge = judged(round.reviewers);
   return (
     <div className="review-rule">
       <strong>

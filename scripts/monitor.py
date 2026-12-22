@@ -188,8 +188,7 @@ async def monitor(app, socket_path):
         app.key(ALT, DOWN)
         assert app.evaluate(heading) == "Publish"
         app.key(ALT, DOWN)
-        app.expect("Host · linux-01")
-        assert app.evaluate("return document.querySelector('aside h1').textContent") == "Repair"
+        assert app.evaluate(heading) == "Repair"
         divider = "const divider=document.querySelector('[role=separator]');"
         # Until resized, the stylesheet splits the view; a resize is kept.
         initial = int(app.evaluate(divider + "return divider.getAttribute('aria-valuenow')"))
@@ -340,7 +339,7 @@ async def exercise_session(app, ws, runs, connections):
               activity(283, "sessionWaiting", waiting)]
     await ws.send(json.dumps(dict(cursor=283, runs=runs, events=events)))
     await asyncio.to_thread(app.expect, "Session actions")
-    app.click("Notifications")
+    app.click_xpath("//button[@title='Notifications']")
     assert "Which module?" in app.text(), app.text()
     app.click_xpath("//dialog[@open]//button[contains(.,'Which module?')]")
     app.expect("Run #189", "Which module?", "Reply", "Interrupt")

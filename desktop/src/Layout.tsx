@@ -128,7 +128,7 @@ export function Tools({
             run && (
               <div key={id} className="row">
                 <button
-                  aria-label={"Run tab " + id}
+                  aria-label={"Run tab #" + id}
                   title={title(run)}
                   aria-current={active === id}
                   onClick={() => open(id)}

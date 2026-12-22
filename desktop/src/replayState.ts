@@ -26,10 +26,6 @@ const integrationPhase = new Map([
   ["integrated", "integrated"],
 ]);
 
-// What is withheld from the reader now stays withheld in Replay.
-const withheld = (step: Step) =>
-  restricted(step) ? { visibility: "restricted" as const } : {};
-
 // Watch sends the *latest* Run beside an append-only history. Never spread a
 // live Run, Step or Attempt into Replay. Even equal timestamps can span several
 // decisions. Only the ordered prefix can establish a transition.
@@ -63,7 +59,6 @@ export function atEvent(source: Run, events: Activity[]): Run {
       next: step.next,
       position: step.position,
       attempts: [],
-      ...withheld(step),
     })),
   };
   const steps = new Map(run.steps.map((s) => [s.id, s]));
@@ -162,11 +157,7 @@ export function atEvent(source: Run, events: Activity[]): Run {
         : e.iteration,
     );
     for (const call of e.callPath ?? []) {
-      const known = recorded?.iterations?.[call.iteration - 1]?.steps ?? [];
       const child = pass(current, call.iteration, parent, e.at);
-      for (const s of known)
-        if (restricted(s))
-          Object.assign(findStep(child.steps, s.id, s.host), withheld(s));
       // A retried pass runs again.
       if (e.kind === "stepStarted" && child.status !== "running") {
         child.status = "running";
@@ -239,7 +230,7 @@ export function atEvent(source: Run, events: Activity[]): Run {
       const batch = (current.parallel ??= paths(
         definitions.get(current.id),
         e.callPath?.length ? undefined : frozen?.inputs,
-        recorded?.parallel?.concurrency,
+        recorded?.parallel,
         coordinator,
       ));
       let branch = batch.branches.find((b) => b.id === e.branchId);
@@ -440,7 +431,7 @@ function stop(run: Run, status: Run["status"], at: number) {
 function paths(
   def: StepDef | undefined,
   inputs: unknown,
-  concurrency: number | undefined,
+  recorded: Step["parallel"],
   host: string,
 ): NonNullable<Step["parallel"]> {
   const config = (def?.parallel ?? {}) as {
@@ -450,7 +441,7 @@ function paths(
     branches?: { id?: unknown; dependsOn?: unknown; steps?: StepDef[] }[];
   };
   const batch: NonNullable<Step["parallel"]> = {
-    concurrency: concurrency ?? config.concurrency ?? 0,
+    concurrency: recorded?.concurrency ?? config.concurrency ?? 0,
     branches: [],
   };
   let items: unknown = config.branches;
@@ -476,7 +467,6 @@ function paths(
       (item) =>
         item &&
         typeof item === "object" &&
-        !hidden(item) &&
         typeof (item as { id?: unknown }).id === "string",
     );
   if (!known) return { ...batch, partial: true };
@@ -494,13 +484,24 @@ function paths(
       )
       .map(({ branchId, milestone }) => ({ branchId, milestone }));
     const inner = config.collection !== undefined ? config.steps : item.steps;
+    // What is withheld from the reader now stays withheld in Replay.
+    const known = recorded?.branches.find((b) => b.id === item.id);
+    const mark = (value: unknown) =>
+      hidden(value) ? { visibility: "restricted" as const } : {};
     batch.branches.push({
       id: item.id,
       status: waitingFor.length ? "blocked" : "ready",
       current: 0,
       milestones: [],
       waitingFor,
-      steps: (inner ?? []).map((s) => ({ id: s.id, host, attempts: [] })),
+      steps: (inner ?? []).map((s) => ({
+        id: s.id,
+        host,
+        attempts: [],
+        ...mark(s),
+      })),
+      ...mark(item),
+      ...mark(known),
     });
   }
   return batch;

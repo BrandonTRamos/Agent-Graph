@@ -201,7 +201,7 @@ footer > :is(dialog, .toast) {
 }
 .light .ed-card[aria-current="true"],
 .light nav button[aria-current="true"],
-.light .btn:is([aria-pressed="true"], [aria-selected="true"]),
+.light .btn[aria-pressed="true"],
 .light .ed-switch button[aria-pressed="true"],
 .light .symbol {
   background: #ece7fc;

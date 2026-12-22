@@ -95,6 +95,10 @@ test("opening Runs adds each tab once and leaves closed tabs closed", async (t) 
   await render(Workspace, { active: 1 });
   await render(Workspace, { active: 2 });
   await render(Workspace, { active: 1 });
+  assert.deepEqual(names(".run-tabs [aria-current]"), [
+    "Run tab #1",
+    "Run tab #2",
+  ]);
   const tabs = () => JSON.parse(localStorage.workspace).tabs;
   assert.deepEqual(tabs(), [1, 2]);
   await act(() => document.querySelector('[aria-label="Close tab 2"]').click());
@@ -497,6 +501,129 @@ test("Watch rejects stale frames and restricted decisions after a failed request
   assert.deepEqual(client.runs, []);
 });
 
+// What a person sees and hears of a Run that Watch sent, in every view.
+async function everyView(t, { run, events }) {
+  const render = mount(t);
+  Object.defineProperties(window.HTMLElement.prototype, {
+    clientWidth: { value: 800 },
+    clientHeight: { value: 600 },
+  });
+  globalThis.ResizeObserver = class {
+    observe() {}
+    disconnect() {}
+  };
+  window.HTMLDialogElement.prototype.showModal = function () {
+    this.open = true;
+  };
+  const load = (file) => vite.ssrLoadModule("/src/" + file);
+  const { useService } = await load("service.ts");
+  const { visibleActivity } = await load("evidence.ts");
+  const { atEvent } = await load("replayState.ts");
+  const { Announcer } = await load("Announcer.tsx");
+  const { Approval } = await load("Approval.tsx");
+  const { Dashboard } = await load("Dashboard.tsx");
+  const { default: Inspector } = await load("Inspector.tsx");
+  const { LoopPause } = await load("Iterations.tsx");
+  const { Notifications } = await load("Notifications.tsx");
+  let watch;
+  mockIPC((command, args) => {
+    if (command === "watch") watch = args.updates;
+  });
+  function Client() {
+    const { runs, events } = useService();
+    const [live] = runs;
+    if (!live) return null;
+    const shown = visibleActivity(live, events);
+    const replayed = atEvent(live, shown);
+    const inspect = (run) =>
+      h(Inspector, { run, events: shown, onSelection() {} });
+    return h("div", null, [
+      h(Announcer, { key: 1, run: live, replaying: false }),
+      h(Dashboard, {
+        key: 2,
+        view: "Dashboard",
+        runs,
+        events,
+        labels: new Map(),
+        open() {},
+      }),
+      h(Notifications, { key: 3, runs, events, active: live, open() {} }),
+      live.authorization?.pending && h(Approval, { key: 4, run: live }),
+      live.loopPause && h(LoopPause, { key: 5, run: live }),
+      h("section", { key: 6, className: "live" }, inspect(live)),
+      h("section", { key: 7, className: "replay" }, inspect(replayed)),
+    ]);
+  }
+  await render(Client);
+  const send = (cursor, run, events) =>
+    act(() => watch.onmessage({ cursor, runs: [run], events }));
+  // The Announcer tells only what changes while the Run is open.
+  await send(1, { ...run, status: "running", authorization: undefined }, []);
+  await send(1000, run, events);
+  await act(() => document.querySelector('[title="Notifications"]').click());
+  return document.body.outerHTML.replace(/<svg.*?<\/svg>/g, "");
+}
+const recorded = (name) =>
+  JSON.parse(
+    readFileSync(new URL(`fixtures/runs/${name}.json`, import.meta.url)),
+  );
+const hide = { visibility: "restricted" };
+
+test("a Step withheld by one pass is withheld in every view", async (t) => {
+  const { run, events } = recorded("gate");
+  // Only the first pass marks it. The second asks for its approval.
+  Object.assign(run.steps[0].iterations[0].steps[0], hide);
+  const shown = await everyView(t, { run, events });
+  assert.doesNotMatch(shown, /check(?! the current Step)/i);
+  assert.match(
+    document.querySelector(".live .cv-card:last-child").textContent,
+    /Repeat/,
+  );
+});
+
+test("a withheld Loop does not tell that it reached its limit", async (t) => {
+  const { run, events } = recorded("pause");
+  Object.assign(run.steps[0], hide);
+  const shown = await everyView(t, { run, events });
+  assert.doesNotMatch(shown, /spin|tick|limit/i);
+  assert.match(shown, /Done/);
+});
+
+test("a withheld Parallel Branch is neither named nor counted", async (t) => {
+  const { run, events } = recorded("parallel");
+  Object.assign(run.steps[0].parallel.branches[0], hide);
+  const shown = await everyView(t, { run, events });
+  assert.doesNotMatch(shown, /\bbase\b|\bverify\b|of 4|of 5/i);
+  assert.match(shown, /queued/i);
+  for (const view of [".live", ".replay"])
+    assert.match(
+      document.querySelector(view + " .run-activity").textContent,
+      /^Batch is running 2 branches\./,
+    );
+});
+
+test("a withheld Step of a collection is withheld for every item", async (t) => {
+  const { run, events } = recorded("collection");
+  const [first] = run.steps[0].parallel.branches;
+  Object.assign(
+    first.steps.find((s) => s.id === "merge"),
+    hide,
+  );
+  const shown = await everyView(t, { run, events });
+  assert.doesNotMatch(shown, /\bmerge\b/i);
+  assert.match(shown, /\bimplement\b/i);
+});
+
+test("a route to a withheld Step does not name it", async (t) => {
+  const { run, events } = recorded("bypass");
+  Object.assign(
+    run.steps.find((s) => s.id === "mid"),
+    hide,
+  );
+  const shown = await everyView(t, { run, events });
+  assert.doesNotMatch(shown, /\bmid\b/i);
+});
+
 test("notifications withdraw revoked Attempts and mask nested requests before display and native delivery", async (t) => {
   const render = mount(t);
   const { Notifications } = await vite.ssrLoadModule("/src/Notifications.tsx");
@@ -563,10 +690,15 @@ test("notifications withdraw revoked Attempts and mask nested requests before di
     this.open = true;
   };
   await act(() =>
-    document.querySelector('button[aria-label="Notifications"]').click(),
+    document.querySelector('button[title="Notifications"]').click(),
   );
   const panel = document.querySelector("dialog");
   assert.match(panel.textContent, /withdraw-on-reconnect/);
+  // Names include the count and the state on show.
+  assert.deepEqual(names('[title="Notifications"]'), ["Notifications 3"]);
+  await act(() => panel.querySelector(".btn").click());
+  assert.ok(names(".preferences button").includes("Questions On"));
+  await act(() => panel.querySelector(".btn").click());
   assert.doesNotMatch(panel.outerHTML, /planted-/);
   await frame(events, true);
   assert.doesNotMatch(panel.outerHTML, /withdraw-on-reconnect|planted-/);
@@ -861,6 +993,37 @@ const openReviewer = (index) =>
   click(
     document.querySelector(`[data-card="review:reviewer:${index}"] .cv-body`),
   );
+
+test("a Step's ID and Host are in Details, not in its header", async (t) => {
+  const show = await openRun(t);
+  const record = new Recorder(9, "Export", {
+    definition: {
+      name: "Build",
+      steps: [{ id: "buildAll", name: "Build", command: { argv: ["make"] } }],
+    },
+  });
+  await show(record.start("buildAll"));
+  const text = (selector) => document.querySelector(selector).textContent;
+  assert.doesNotMatch(text(".identity"), /buildAll|Host/);
+  await click(button("Details"));
+  assert.match(panel().textContent, /buildAll/);
+  assert.match(panel().textContent, /Host/);
+});
+
+test("a Run without recorded routes does not guess what a Step waits for", async (t) => {
+  const show = await openRun(t);
+  const record = new Recorder(9, "Export", {
+    definition: { name: "Build", steps: [{ id: "first" }, { id: "second" }] },
+  });
+  record.start("first");
+  record.run.snapshot = undefined;
+  await show(record);
+  await click(document.querySelector('[data-card="second"] .cv-body'));
+  assert.doesNotMatch(
+    document.querySelector(".identity").textContent,
+    /Waiting for/,
+  );
+});
 
 test("a reviewer has one row of tabs and a timeline in words", async (t) => {
   const show = await openRun(t);

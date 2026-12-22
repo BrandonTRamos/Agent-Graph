@@ -102,7 +102,8 @@ export function project(start: Activity, stream: Activity[]) {
 }
 
 // The third reviewer of an adjudicated round decides.
-export const judged = (round: Round) => round.reviewers.length === 3;
+export const judged = (reviewers: unknown) =>
+  Array.isArray(reviewers) && reviewers.length === 3;
 
 export function verdict(report?: { verdict?: string }) {
   return report?.verdict === "approve"

@@ -75,7 +75,7 @@ def before(app):
     assert first["steps"][0]["attempts"][0]["status"] == "succeeded"
     app.launch()
     app.expect("Connected", "Recovery")
-    app.click("Notifications")
+    app.click_xpath("//button[@title='Notifications']")
     app.expect("Run duration threshold reached.")
     app.click("Close notifications")
     app.expect("Waiting for your decision: Let Review proceed?")
@@ -125,7 +125,7 @@ def after(app):
     assert requested["decision"] == run["authorization"]["pending"]["id"]
     assert requested["at"] >= deadline
     print("Retry gate after deadline (ms)", requested["at"] - deadline)
-    app.click("Run tab 1")
+    app.click("Run tab #1")
     app.expect("Let Review proceed?", "Review this commit")
     app.close()
     checkpoint.unlink()
