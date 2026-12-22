@@ -80,7 +80,7 @@ The installed smoke test first drives a disposable service. It then starts a sep
 
 ### Desktop layout and Replay
 
-The footer holds open Run tabs, the theme switch and panel controls. The app reopens on the dashboard with the saved tabs, panel sizes, visibility, theme and graph positions. Drag a panel edge or focus it and use the arrow keys. Use **Split inspector** to pin a Step next to another Step. Each pane has its own timeline, follow control and Attempt selection.
+The footer holds open Run tabs, panel controls and the theme. **System** follows the desktop’s light or dark setting and is the default. **Light** and **Dark** stay as chosen. The app reopens on the dashboard with the saved tabs, panel sizes, visibility, theme and graph positions. Drag a panel edge or focus it and use the arrow keys. Use **Split inspector** to pin a Step next to another Step. Each pane has its own timeline, follow control and Attempt selection.
 
 | Shortcut | Action |
 | --- | --- |
@@ -90,6 +90,8 @@ The footer holds open Run tabs, the theme switch and panel controls. The app reo
 | Alt+↑ / Alt+↓ | Select the previous or next Step |
 | ← / → on the Replay slider | Move by one public event |
 | Esc | Return to the Run list |
+
+**What happens next** in the Step inspector lists each way a Step may still go, with its condition and the passes left in its Loop. A condition without plain wording shows its reference and expected value. Once the Step finishes, it shows the route it took and the recorded reason. Replay shows a route only from its own event on. A destination you may not see reads as a restricted Step.
 
 **Edit** loads the current Workflow file and selects the corresponding Step when available. **Live** and **Replay** share the Run Snapshot. Replay starts at the last visible event. Drag the slider or use the previous and next buttons to follow the ordered history across Steps, branches and nested calls. Incoming events extend the slider without advancing the selection. Events with the same timestamp retain service order. All three bottom views respect the Replay cursor.
 

@@ -52,12 +52,12 @@ export function atEvent(source: Run, events: Activity[]): Run {
     status: "running",
     finishedAt: null,
     remainingEffects: null,
-    steps: source.steps.map(({ id, host, name, next, position }) => ({
-      id,
-      host,
-      name,
-      next,
-      position,
+    steps: source.steps.map((step) => ({
+      id: step.id,
+      host: step.host,
+      name: step.name,
+      next: step.next,
+      position: step.position,
       attempts: [],
     })),
   };
@@ -230,7 +230,7 @@ export function atEvent(source: Run, events: Activity[]): Run {
       const batch = (current.parallel ??= paths(
         definitions.get(current.id),
         e.callPath?.length ? undefined : frozen?.inputs,
-        recorded?.parallel?.concurrency,
+        recorded?.parallel,
         coordinator,
       ));
       let branch = batch.branches.find((b) => b.id === e.branchId);
@@ -431,7 +431,7 @@ function stop(run: Run, status: Run["status"], at: number) {
 function paths(
   def: StepDef | undefined,
   inputs: unknown,
-  concurrency: number | undefined,
+  recorded: Step["parallel"],
   host: string,
 ): NonNullable<Step["parallel"]> {
   const config = (def?.parallel ?? {}) as {
@@ -441,7 +441,7 @@ function paths(
     branches?: { id?: unknown; dependsOn?: unknown; steps?: StepDef[] }[];
   };
   const batch: NonNullable<Step["parallel"]> = {
-    concurrency: concurrency ?? config.concurrency ?? 0,
+    concurrency: recorded?.concurrency ?? config.concurrency ?? 0,
     branches: [],
   };
   let items: unknown = config.branches;
@@ -467,7 +467,6 @@ function paths(
       (item) =>
         item &&
         typeof item === "object" &&
-        !hidden(item) &&
         typeof (item as { id?: unknown }).id === "string",
     );
   if (!known) return { ...batch, partial: true };
@@ -485,13 +484,24 @@ function paths(
       )
       .map(({ branchId, milestone }) => ({ branchId, milestone }));
     const inner = config.collection !== undefined ? config.steps : item.steps;
+    // What is withheld from the reader now stays withheld in Replay.
+    const known = recorded?.branches.find((b) => b.id === item.id);
+    const mark = (value: unknown) =>
+      hidden(value) ? { visibility: "restricted" as const } : {};
     batch.branches.push({
       id: item.id,
       status: waitingFor.length ? "blocked" : "ready",
       current: 0,
       milestones: [],
       waitingFor,
-      steps: (inner ?? []).map((s) => ({ id: s.id, host, attempts: [] })),
+      steps: (inner ?? []).map((s) => ({
+        id: s.id,
+        host,
+        attempts: [],
+        ...mark(s),
+      })),
+      ...mark(item),
+      ...mark(known),
     });
   }
   return batch;

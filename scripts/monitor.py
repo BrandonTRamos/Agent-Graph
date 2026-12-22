@@ -2,7 +2,8 @@
 import asyncio
 import json
 from replay import exercise_replay
-from desktop_driver import ALT, DOWN, ESCAPE, RIGHT
+from desktop_driver import ALT, DOWN, ESCAPE, RIGHT, UP, eventually
+from keyboard import exercise_tabs, walk_focus
 
 from websockets import unix_serve
 
@@ -69,27 +70,41 @@ async def monitor(app, socket_path):
     assertion = event(1, "Run tests", "Concurrent requests", exitCode=1,
                       stderr="FAIL tests/export.test.ts:42\nExpected jobs.length to be 1\nReceived 2")
 
-    async with unix_serve(watch, path=socket_path, close_timeout=0.2):
+    # Like the service, never send a Ping. The websockets default sends one
+    # after twenty seconds, and the desktop reconnects without that frame.
+    async with unix_serve(watch, path=socket_path, ping_interval=None, close_timeout=0.2):
         await asyncio.to_thread(app.launch)
         ws = await connect(0)
         await ws.send(json.dumps(dict(cursor=1, runs=runs, events=[assertion])))
         await asyncio.to_thread(app.expect, "Needs attention", "Active runs", "Recent runs",
                                 "Prevent duplicate exports", "Failed", "Relay")
         assert secret not in app.evaluate("return document.body.innerHTML")
+        app.legible()
+        rows = app.names(".summary")
+        for row, start in zip(rows, [
+                "Deploy & verify Waiting for your decision: Approve production deploy. FilmHub · #183 · Issue to PR Paused Review 1 step done Started ",
+                "Fix duplicate exports Running Codex and Claude Code. Relay · #185 · Issue to PR Running 1 step done Started ",
+                "Route tests Finished. Relay · #186 · Issue to PR Succeeded ",
+                "Prevent duplicate exports Stopped at Run tests. Concurrent requests failed. Relay · #184 · Issue to PR Failed "], strict=True):
+            assert row.startswith(start), rows
+        walk_focus(app)
         app.click("Prevent duplicate exports")
         app.expect("Implement fix", "Run tests", "Concurrent requests failed",
                    "Exit code 1 routes back to Implement fix", "tests/export.test.ts:42",
                    "Expected jobs.length to be 1", "Received 2", "Duration 3 s")
+        app.legible()
         app.click("Dashboard")
-        app.click("Approve production deploy")
-        app.expect("Run #183", "Awaiting owner approval")
+        app.click("Deploy & verify")
+        app.expect("Run #183", "Waiting for your decision: Approve production deploy.", "Awaiting owner approval")
         app.click("Dashboard")
         app.click("Relay")
-        app.expect("Fix duplicate exports", "Tracing the export key", "Checking concurrent requests")
+        app.expect("Fix duplicate exports", "Running Codex and Claude Code.")
         assert "Approve production deploy" not in app.text()
         assert app.evaluate("return document.querySelector('.inbox-count')?.textContent") == "1"
-        app.click_xpath("//button[@class='lane' and b='Claude Code']")
-        app.expect("Run #185", "Checking concurrent requests", "Evaluate reviews")
+        app.click("Fix duplicate exports")
+        app.expect("Run #185", "Running Codex and Claude Code.", "1 step done", "Tracing the export key")
+        app.click("Claude Code")
+        app.expect( "Checking concurrent requests", "Evaluate reviews")
         codex = review["steps"][1]
         codex["attempts"][0].update(status="failed", iteration=1, reason="Review interrupted")
         codex["attempts"].append(dict(number=2, iteration=1, startedAt=START + 42000,
@@ -106,7 +121,7 @@ async def monitor(app, socket_path):
         app.click("Iteration 1 · Attempt 1")
         app.expect("Review interrupted", "Inspect file 41", "Iteration 1")
         app.click("Stop following")
-        pane = "const list = document.querySelector('[aria-label=Timeline]');"
+        pane = "const list = document.querySelector('aside [role=tabpanel]');"
         assert app.evaluate(pane + "list.scrollTop = 75; return list.scrollTop") == 75
         await ws.close()
         app.expect("Offline")
@@ -160,19 +175,34 @@ async def monitor(app, socket_path):
         await ws.send(json.dumps(dict(cursor=47, runs=runs, events=[route])))
         app.click("Dashboard")
         app.click("Route tests")
-        app.expect("Skipped", "steps.Check.outputs.passed", "false", "→ Repair")
+        app.expect("Skipped", "steps.Check.outputs.passed", "false", "→ Repair",
+                   "WHAT HAPPENS NEXT", "Went to Repair")
         app.click("Publish")
         app.expect("Check selected Repair", "Skipped", "No activity recorded")
+        exercise_tabs(app, "aside", ["Activity", "Data", "Changes", "Details"])
+        assert app.evaluate("""
+            const follow = [...document.querySelectorAll('aside .tabs button')].find(b => b.innerText === 'Stop following');
+            return follow.role !== 'tab' && !follow.closest('[role=tablist]');
+        """)
+        heading = "return document.querySelector('aside h1').textContent"
+        app.key(ALT, UP)
+        assert app.evaluate(heading) == "Check"
         app.key(ALT, DOWN)
-        app.expect("Host · linux-01")
-        assert app.evaluate("return document.querySelector('aside h1').textContent") == "Repair"
+        assert app.evaluate(heading) == "Publish"
+        app.key(ALT, DOWN)
+        assert app.evaluate(heading) == "Repair"
         divider = "const divider=document.querySelector('[role=separator]');"
         # Until resized, the stylesheet splits the view; a resize is kept.
-        assert app.evaluate(divider + "return divider.getAttribute('aria-valuenow')") is None
+        initial = int(app.evaluate(divider + "return divider.getAttribute('aria-valuenow')"))
+        assert abs(initial - app.evaluate("""
+            const split = document.querySelector('.split');
+            return 100 * split.firstElementChild.getBoundingClientRect().width / split.clientWidth;
+        """)) <= 1, initial
         app.click_xpath("//*[@role='separator']")
         app.key(RIGHT)
-        resized = app.evaluate(divider + "return divider.getAttribute('aria-valuenow')")
-        assert resized and 30 <= int(resized) <= 65, resized
+        # The divider reports the width measured after the next layout.
+        resized = str(min(65, initial + 2))
+        eventually(lambda: app.evaluate(divider + "return divider.getAttribute('aria-valuenow')") == resized)
         app.key(ESCAPE)
         app.expect("Dashboard")
         app.click("Route tests")
@@ -203,6 +233,7 @@ async def monitor(app, socket_path):
         app.expect("1 / 1 active", "Waiting for base · deploymentVerified",
                    "Waiting for capacity", "pullRequestMerged", "verify",
                    "agent-graph/writer-1", "Integration · merging", "/private/join")
+        app.legible()
         assert secret not in app.evaluate("return document.body.innerHTML")
         app.click("Dashboard")
         ws = await exercise_replay(app, ws, runs, connect)
@@ -225,8 +256,74 @@ async def monitor(app, socket_path):
         opened = socket_path.parents[3] / "opened-url"
         app.expect("Opened Actions run")
         assert opened.read_text() == url
-        await exercise_reviews(app, ws, runs, 318)
+        await exercise_announcements(app, ws, runs)
+        await exercise_reviews(app, ws, runs, 322)
         app.close()
+
+
+async def exercise_announcements(app, ws, runs):
+    """What a screen reader hears of the open Run: names, then news."""
+    app.click("Dashboard")
+    secret = "NEVER_ANNOUNCE_THIS"
+    ended = dict(finishedAt=START + 3000)
+    steps = [step("Build", "succeeded", **ended), step("Lint", "failed", **ended),
+             step("Scan", "cancelled", **ended), dict(id="Notify", status="skipped", host="linux-01", attempts=[]),
+             step("Ship", "paused"), step("Verify", "running"), dict(id="Report", host="linux-01", attempts=[]),
+             dict(id=secret, visibility="restricted", host="linux-01", attempts=[])]
+    ship = run(196, "Relay", "Announce release", "running", steps)
+    runs.insert(0, ship)
+
+    async def send(seq, step_id, message, **details):
+        news = event(seq, step_id, message, runId=196, **details)
+        await ws.send(json.dumps(dict(cursor=seq, runs=runs, events=[news])))
+
+    def quiet():
+        # Only failures of a control the reader used may interrupt.
+        return app.evaluate("""return !document.querySelector(
+            'aside [role=alert], aside [role=status], aside [aria-live]')""")
+
+    await send(319, "Build", "Build finished")
+    await asyncio.to_thread(app.expect, "Announce release")
+    app.click("Announce release")
+    app.expect("Run #196")
+    assert app.names(".cv-body") == [
+        "Manual start", "Build 3s Succeeded", "Lint Failed · 3s", "Scan Cancelled", "Notify Skipped",
+        "Ship Paused", "Verify Running", "Report Waiting"], app.names(".cv-body")
+    shapes = app.evaluate("""return [...document.querySelectorAll('.cv-card .cv-mark path')]
+        .map(path => path.getAttribute('d'))""")
+    assert len(shapes) == len(set(shapes)) == 7, shapes
+    assert app.announced() == ""
+
+    # A live entry, even a failed one, is no news.
+    await send(320, "Verify", "Checking the release", error="Probe refused")
+    app.click("Verify")
+    await asyncio.to_thread(app.expect, "Probe refused")
+    assert app.announced() == "" and quiet()
+
+    ship["status"] = "paused"
+    ship["authorization"] = dict(trust="onChange", revision="e" * 64, pending=dict(
+        kind="gate", stepId="Report", id="report-1", detail="Send the report",
+        source=dict(file="release.workflow.json"), changes=[]))
+    ship["decisions"] = [dict(stepId="Report", title=secret, visibility="restricted")]
+    await send(321, "Verify", "Release checked")
+    await asyncio.to_thread(app.expect, "Let Report proceed?")
+    assert app.announced() == "Status: Paused. Let Report proceed?", app.announced()
+
+    # Neither scrubbing nor a change that arrives meanwhile speaks in Replay.
+    app.click("Replay")
+    app.click("Previous event")
+    app.expect("2 / 3")
+    assert app.announced() == "" and quiet()
+    ship.update(status="cancelled", authorization=None, decisions=[], finishedAt=START + 5000)
+    await send(322, "Verify", "Release stopped")
+    await asyncio.to_thread(app.expect, "2 / 4")
+    app.click("Next event")
+    app.expect("3 / 4")
+    assert app.announced() == ""
+    app.click("Live")
+    app.expect("Cancelled")
+    assert app.announced() == "Status: Cancelled", app.announced()
+    assert secret not in app.evaluate("return document.documentElement.outerHTML")
 
 
 async def exercise_session(app, ws, runs, connections):
@@ -245,10 +342,11 @@ async def exercise_session(app, ws, runs, connections):
               activity(283, "sessionWaiting", waiting)]
     await ws.send(json.dumps(dict(cursor=283, runs=runs, events=events)))
     await asyncio.to_thread(app.expect, "Session actions")
-    app.click("Notifications")
+    app.click_xpath("//button[@title='Notifications']")
     assert "Which module?" in app.text(), app.text()
-    app.click("Which module?")
+    app.click_xpath("//dialog[@open]//button[contains(.,'Which module?')]")
     app.expect("Run #189", "Which module?", "Reply", "Interrupt")
+    app.legible()
     app.click("Bottom panel")
     app.click("Terminal")
     output = "return document.querySelector('.bottom .output').innerText"

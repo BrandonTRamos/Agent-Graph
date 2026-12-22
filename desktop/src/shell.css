@@ -7,7 +7,7 @@
   border: 1px solid var(--line);
   border-radius: 9px;
   padding: 3px;
-  font-size: 12px;
+  font-size: var(--text-small);
   color: var(--sub);
 }
 .modes button {
@@ -32,9 +32,10 @@
   background: var(--surface);
   padding: 9px 18px;
   gap: 14px;
-  font-size: 11px;
+  font-size: var(--text-small);
 }
 .scrubber button {
+  justify-content: center;
   color: var(--violet);
 }
 .scrubber input {
@@ -61,6 +62,11 @@
   color: var(--violet);
   background: var(--raised);
 }
+.tools select {
+  height: 26px;
+  padding: 0 6px;
+  font-size: var(--text-small);
+}
 .run-tabs {
   overflow: auto;
   scrollbar-width: thin;
@@ -75,10 +81,16 @@
   width: 11px;
   height: 11px;
 }
+/* One line at every width; the Run tabs scroll to make room. */
 footer {
   padding-block: 5px;
+  white-space: nowrap;
+}
+footer > :is(dialog, .toast) {
+  white-space: normal;
 }
 .grip {
+  position: relative;
   flex: none;
   width: 7px;
   margin-inline: -3.5px;
@@ -92,10 +104,25 @@ footer {
   margin: -3.5px 0;
   cursor: row-resize;
 }
-.grip:hover,
-.grip:focus-visible {
+/* A wider target than the visible line. The sidebar's extends over the
+   page margin, clear of its own buttons. */
+.grip::before {
+  content: "";
+  position: absolute;
+  inset: 0 -17px 0 0;
+}
+.grip.horizontal::before {
+  inset: -8.5px 0;
+}
+.bottom .tabs {
+  padding-top: 8px;
+}
+.grip:hover {
   background: var(--violet);
   opacity: 0.5;
+}
+.grip:focus-visible {
+  background: var(--violet);
 }
 .bottom {
   border-top: 1px solid var(--line);
@@ -109,7 +136,7 @@ footer {
   white-space: pre-wrap;
   overflow: auto;
   overflow-wrap: anywhere;
-  font: 12px/1.6 monospace;
+  font: var(--text-small) / 1.6 monospace;
   padding: 10px 18px;
 }
 .output > div + div {
@@ -129,6 +156,7 @@ footer {
   --surface: white;
   --raised: #eceef6;
   --line: #d6d9e7;
+  --control: #777c94;
   --ink: #20212e;
   --sub: #52576d;
   --quiet: #626882;
@@ -141,7 +169,6 @@ footer {
 .light
   :is(
     .ed-card,
-    .expanded,
     .ed-tools,
     .ed-switch,
     .ed-source,
@@ -152,11 +179,25 @@ footer {
     pre,
     input,
     select,
+    textarea,
     .btn:not(.primary)
   ) {
   color: var(--ink);
   background: var(--surface);
   border-color: var(--line);
+}
+.light
+  :is(
+    .ed-expression,
+    .editor .ed-inspector input,
+    .editor .ed-inspector select,
+    .editor .ed-inspector textarea,
+    input,
+    select,
+    textarea,
+    .btn:not(.primary)
+  ) {
+  border-color: var(--control);
 }
 .light .ed-card[aria-current="true"],
 .light nav button[aria-current="true"],
@@ -170,9 +211,6 @@ footer {
 .light :is(.canvas, .ed-stage) {
   background: var(--bg) radial-gradient(#daddf0 1px, transparent 1px)
     center/16px 16px;
-}
-.light .lane {
-  border-color: var(--line);
 }
 .light section:first-child .count {
   background: #faebd6;
@@ -199,7 +237,6 @@ footer {
   border: 1px solid var(--line);
   border-radius: 12px;
   box-shadow: 0 12px 28px #08091945;
-  font-size: 13px;
   overflow-wrap: anywhere;
 }
 .alerts {
@@ -261,7 +298,7 @@ footer {
 .reviews button {
   display: block;
   width: 100%;
-  border: 1px solid var(--line);
+  border: 1px solid var(--control);
   background: var(--surface);
   border-radius: 12px;
   padding: 16px;
@@ -313,6 +350,7 @@ footer {
   --sub: #aaaebf;
   --quiet: #9499ac;
   --line: #2d2f3a;
+  --control: #7c8096;
   color: var(--ink);
   background:
     radial-gradient(#2b2d3899 0.85px, transparent 0.95px) center/16px 16px,

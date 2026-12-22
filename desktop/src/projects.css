@@ -33,11 +33,10 @@
   min-width: 180px;
 }
 .projects select {
-  border: 1px solid var(--line);
+  border: 1px solid var(--control);
   border-radius: 6px;
   background: var(--raised);
   color: inherit;
-  font: inherit;
   max-width: 100%;
   padding: 6px;
 }
@@ -59,7 +58,7 @@
 }
 .project-meta {
   margin-top: 8px;
-  font-size: 12px;
+  font-size: var(--text-small);
   color: var(--sub);
 }
 .readiness:not(:empty) {
@@ -88,8 +87,11 @@
 .workspace summary {
   padding: 9px 18px;
   color: var(--sub);
-  font-size: 12px;
+  font-size: var(--text-small);
   font-weight: 400;
+}
+.workspace summary:focus-visible {
+  outline-offset: -2px;
 }
 .workspace summary svg {
   vertical-align: middle;
@@ -98,7 +100,7 @@
 }
 .workspace button {
   padding: 6px 12px;
-  border: 1px solid var(--line);
+  border: 1px solid var(--control);
   background: var(--raised);
   border-radius: 7px;
 }

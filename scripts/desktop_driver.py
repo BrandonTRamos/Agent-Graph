@@ -10,6 +10,7 @@ from urllib import request, error
 # WebDriver special key values.
 TAB, ENTER, ESCAPE, SHIFT, CTRL = "\ue004", "\ue007", "\ue00c", "\ue008", "\ue009"
 ALT, UP, RIGHT, DOWN = "\ue00a", "\ue013", "\ue014", "\ue015"
+LEFT, HOME, END = "\ue012", "\ue011", "\ue010"
 
 
 def children(pid):
@@ -109,12 +110,32 @@ class Desktop:
             "script": script, "args": args
         })
 
+    def legible(self):
+        """Text size, contrast and outlines on the current page, in both themes."""
+        script = (Path(__file__).parent / "legibility.js").read_text()
+        toggle = "document.documentElement.classList.toggle('light', arguments[0]);"
+        light = self.evaluate("return document.documentElement.classList.contains('light')")
+        for theme in (not light, light):
+            self.evaluate(toggle, theme)
+            problems = self.evaluate(script)
+            assert not problems, problems
+
+    def choose_theme(self, name):
+        self.call(self.element(f"//footer//select/option[.='{name}']") + "/click", {})
+
     def text(self):
         return self.evaluate("return document.body?.innerText || ''")
 
     def element(self, xpath):
         found = self.call(self.session + "/element", {"using": "xpath", "value": xpath})
         return self.session + "/element/" + next(iter(found.values()))
+
+    def fill(self, field, text):
+        """Type over a field's value. WebDriver's clear is invisible to React,
+        which puts the old value back whenever it next renders the field."""
+        element = {"element-6066-11e4-a52e-4f735466cecf": field.rsplit("/", 1)[1]}
+        self.evaluate("arguments[0].focus(); arguments[0].select()", element)
+        self.call(field + "/value", {"text": text})
 
     def key(self, *keys):
         self.call(self.session + "/actions", {"actions": [{
@@ -124,7 +145,27 @@ class Desktop:
         }]})
 
     def click(self, label):
-        self.click_xpath(f"//button[normalize-space(.)='{label}' or @aria-label='{label}']")
+        # Graph cards, dashboard rows and reviewers are named by everything
+        # they show. Find those by title.
+        titled = "contains(@class,'summary') or ancestor::*[contains(@class,'cv-run') or contains(@class,'inspectors')]"
+        self.click_xpath(f"//button[normalize-space(.)='{label}' or @aria-label='{label}' or "
+                         f"({titled}) and .//*[self::b or self::strong][normalize-space(.)='{label}']]")
+
+    def click_step(self, step):
+        """Select a card in the editor by its ID."""
+        self.click_xpath(f"//dialog[@open]//*[@data-card='{step}']/button[contains(@class,'cv-body')]")
+
+    def click_loop(self, step):
+        self.click_xpath(f"//button[@data-loop='{step}']")
+
+    def names(self, selector):
+        """The names WebKit gives assistive technology, in document order."""
+        found = self.call(self.session + "/elements", {"using": "css selector", "value": selector})
+        return [" ".join(self.call(self.session + "/element/" + next(iter(item.values())) + "/computedlabel").split())
+                for item in found]
+
+    def announced(self):
+        return self.evaluate("return document.querySelector('.spoken[aria-live=polite]').textContent")
 
     def click_xpath(self, xpath):
         # Graph fitting and incoming Workspace or review evidence can move
@@ -141,7 +182,7 @@ class Desktop:
                 // A pending Save or Reload makes the whole editor inert,
                 // including buttons which remain visible and enabled.
                 if (target.matches(':disabled') || target.closest('[inert]')) return null;
-                if (target.matches('.review-card, .approval button, .workflow-card button')) {
+                if (target.matches('.round button, .approval button, .workflow-card button')) {
                     target.scrollIntoView({block: 'center', inline: 'nearest'});
                 } else if (!target.closest('.cv-stage')) return true;
                 // The canvas pans a focused card or Loop tag into view.
@@ -169,9 +210,16 @@ class Desktop:
         self.call(self.element(f"//dialog[@open]//option[@value='{scope}']") + "/click", {})
         if project:
             field = self.element("//dialog[@open]//input[@name='project']")
-            self.call(field + "/clear", {})
-            self.call(field + "/value", {"text": str(project)})
+            self.fill(field, str(project))
         self.call(self.element("//dialog[@open]//input[@name='file']") + "/value", {"text": file})
+
+    def saved_workflow(self, name):
+        """The picker's option for a saved file, once the service has listed it."""
+        xpath = f"//dialog[@open]//option[normalize-space(.)='{name}']"
+        eventually(lambda: self.evaluate(
+            "return document.evaluate(arguments[0], document, null, XPathResult.BOOLEAN_TYPE, null).booleanValue",
+            xpath))
+        return self.element(xpath)
 
     def new_workflow(self, file, project=None):
         self.workflow_source(file, project)
@@ -179,8 +227,7 @@ class Desktop:
 
     def wait_seconds(self, seconds):
         field = self.element("//input[@type='number']")
-        self.call(field + "/clear", {})
-        self.call(field + "/value", {"text": str(seconds)})
+        self.fill(field, str(seconds))
 
     def expect(self, *words):
         try:

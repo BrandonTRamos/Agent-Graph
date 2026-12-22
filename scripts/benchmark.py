@@ -159,7 +159,7 @@ function select() {
     function inspect() {
         if(document.querySelector('aside h1')?.innerText!==name)
             return requestAnimationFrame(inspect);
-        const rows=[...document.querySelectorAll('[aria-label=Timeline] article')];
+        const rows=[...document.querySelectorAll('aside [role=tabpanel] article')];
         if (rows.length!==batches || rows.some((r,b)=>
             Number(r.dataset.seq)!==b*20+i+1 || !r.innerText.endsWith('Update '+i+'/'+b)))
             return done(false);
@@ -227,7 +227,7 @@ async def stress(app, driver, path, record):
             try:
                 await asyncio.to_thread(app.expect, "Stream load")
                 await asyncio.to_thread(app.click, "Stream load")
-                await asyncio.to_thread(app.expect, "500 complete", "Update 0/", "Agent 0")
+                await asyncio.to_thread(app.expect, "0 steps done", "Update 0/", "Agent 0")
                 await asyncio.to_thread(eventually, lambda: app.evaluate(
                     "return !!document.querySelector('[data-card] .cv-body')"))
                 cycle = await asyncio.to_thread(app.evaluate, GRAPH)
@@ -252,7 +252,7 @@ async def stress(app, driver, path, record):
             """)
             await asyncio.to_thread(app.click, "Close tab 184")
             await asyncio.to_thread(app.expect, "Connected", "Active runs")
-            assert not app.evaluate("return !!document.querySelector('.cv-world,[aria-label=\"Run tab 184\"]')")
+            assert not app.evaluate("return !!document.querySelector('.cv-world,[aria-label=\"Run tab #184\"]')")
             closed = time.monotonic()
             await asyncio.sleep(2)
             cycle["settleSeconds"] = time.monotonic() - closed

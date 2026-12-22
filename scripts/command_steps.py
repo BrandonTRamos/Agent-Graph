@@ -8,8 +8,7 @@ def exercise_commands(app, home):
     def fill(name, text):
         field = app.element(f"//dialog[@open]//*[@name='{name}']")
         app.evaluate("document.getElementsByName(arguments[0])[0].scrollIntoView({block: 'center'})", name)
-        app.call(field + "/clear", {})
-        app.call(field + "/value", {"text": text})
+        app.fill(field, text)
 
     repo = home / "example"
     app.new_workflow("commands.workflow.json", repo)
@@ -36,9 +35,9 @@ def exercise_commands(app, home):
     token = app.evaluate("return document.querySelector('.workflow-access input[readonly]').value")
     app.click("Trust and grants")
     app.click("Start Workflow")
-    app.expect("Review execution")
+    app.expect("Approve this Workflow?")
     app.call(app.element("//input[@name='decisionReason']") + "/value", {"text": "Disposable command"})
-    app.click("Approve")
+    app.click("Approve and start")
     app.expect("Succeeded", "stdout", "verified", "stderr", "diagnostic", "Exit code 0")
     app.expect("[Redacted]")
     assert "planted-canary" not in app.text()
@@ -61,23 +60,23 @@ def exercise_commands(app, home):
     app.workflow_action("example", "repeat.workflow.json")
     app.expect("Repeated build")
     app.click("Start Workflow")
-    app.expect("Review execution")
+    app.expect("Approve this Workflow?")
     app.call(app.element("//input[@name='decisionReason']") + "/value", {"text": "Approve build"})
-    app.click("Approve")
+    app.click("Approve and start")
     app.expect("Succeeded", "Repeat build · 2/2")
     assert "planted-canary" not in app.text()
     # The Loop tag picks the pass its body cards show.
-    app.click("Loop repeat")
+    app.click_loop("repeat")
     app.expect("Pass 1 · Routed back", "Pass 2 · Ended", "Pass ended without routing back")
     app.click("Pass 1 · Routed back")
     app.expect("Repeat build · 2/2 · Pass 1", "Pass routed back for another")
     card = f"//*[@data-card='{step['id']}']/button[contains(@class, 'cv-body')]"
     app.click_xpath(card)
-    app.expect(step["id"], "stdout", "verified", "[Redacted]", "Exit code 0")
-    app.click("Loop repeat")
+    app.expect("stdout", "verified", "[Redacted]", "Exit code 0")
+    app.click_loop("repeat")
     app.click("Pass 2 · Ended")
     app.click_xpath(card)
-    app.expect("Repeat build · 2/2", step["id"], "Exit code 0", "verified", "diagnostic")
+    app.expect("Repeat build · 2/2", "Exit code 0", "verified", "diagnostic")
     assert "planted-canary" not in app.text()
 
     # Inspect a completed recovery through both installed clients. The result
@@ -99,9 +98,9 @@ def exercise_commands(app, home):
     token = app.evaluate("return document.querySelector('.workflow-access input[readonly]').value")
     app.click("Trust and grants")
     app.click("Start Workflow")
-    app.expect("Review execution")
+    app.expect("Approve this Workflow?")
     app.call(app.element("//input[@name='decisionReason']") + "/value", {"text": "Exercise recovery"})
-    app.click("Approve")
+    app.click("Approve and start")
     app.expect("Attempt 2", "Continue to stop")
     app.click("Attempt 1")
     app.expect("Request a corrected result", "Retry scheduled", "invalidOutput")
@@ -136,7 +135,7 @@ def exercise_commands(app, home):
     assert "Attempt 2" not in app.text()
     assert not app.evaluate("""
         return [...document.querySelectorAll('button:enabled')].some(b =>
-            b.getClientRects().length && ['Pause', 'Cancel', 'Retry', 'Approve', 'Resume', 'Edit'].includes(b.innerText.trim()))
+            b.getClientRects().length && ['Pause', 'Cancel', 'Retry', 'Approve and start', 'Reject and stop', 'Resume', 'Edit'].includes(b.innerText.trim()))
     """)
     app.click("Previous event")
     assert "Request a corrected result" not in app.text() and attempts[0]["error"] not in app.text()
@@ -170,8 +169,7 @@ def disconnected_implementation(app, home):
     def fill(name, value):
         app.evaluate("document.getElementsByName(arguments[0])[0].scrollIntoView({block: 'center'})", name)
         field = app.element(f"//input[@name='{name}']")
-        app.call(field + "/clear", {})
-        app.call(field + "/value", {"text": value})
+        app.fill(field, value)
 
     app.click("Refresh")
     app.workflow_action("example", file)
@@ -183,9 +181,11 @@ def disconnected_implementation(app, home):
     token = app.evaluate("return document.querySelector('.workflow-access input[readonly]').value")
     app.click("Trust and grants")
     app.click("Start Workflow")
-    app.expect("Review execution", "Execution changes", "disconnected.workflow.json")
+    app.expect("Approve this Workflow?", "first revision")
+    app.click_xpath("//section[@class='approval']//summary")
+    app.expect("disconnected.workflow.json")
     fill("decisionReason", "Disposable writer")
-    app.click("Approve")
+    app.click("Approve and start")
     app.expect("Running", "stdout", "started")
     first = call(home, token, "watch", {"after": 0})
     run, = first["runs"]

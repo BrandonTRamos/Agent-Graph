@@ -5,8 +5,7 @@ import json
 def exercise_typescript(app, home):
     def fill(name, text):
         field = app.element(f"//dialog[@open]//*[@name='{name}']")
-        app.call(field + "/clear", {})
-        app.call(field + "/value", {"text": text})
+        app.fill(field, text)
 
     folder = home / ".config/agent-graph/workflows"
     folder.mkdir(parents=True, exist_ok=True)
@@ -35,9 +34,9 @@ def exercise_typescript(app, home):
     assert step["outputs"]["properties"]["answer"]["type"] == "integer"
     app.click("Test run")
     app.click("Start Workflow")
-    app.expect("Review execution")
+    app.expect("Approve this Workflow?")
     app.call(app.element("//input[@name='decisionReason']") + "/value", {"text": "Disposable computation"})
-    app.click("Approve")
+    app.click("Approve and start")
     app.expect("Succeeded", "TypeScript finished")
     app.click("Data")
     app.expect("Count", "21", "Answer", "42")

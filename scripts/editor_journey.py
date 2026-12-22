@@ -3,6 +3,7 @@ import json
 from pathlib import Path
 
 from desktop_driver import CTRL, ENTER, ESCAPE, SHIFT, TAB, eventually
+from keyboard import exercise_tabs, walk_focus
 from mcp_smoke import call
 
 
@@ -64,7 +65,9 @@ def exercise_save(app, home):
     app.click("Trust and grants")
     app.click("Edit Workflow")
     app.expect("Canvas", "Run tests")
-    app.click("Step tests")
+    app.click_step("tests")
+    exercise_tabs(app, ".ed-inspector", ["Setup", "Routes"])
+    walk_focus(app)
     app.click("Wait")
     app.expect("Wait Step", "Unsaved changes")
     app.key(CTRL, "z")
@@ -78,14 +81,13 @@ def exercise_save(app, home):
     app.click("JSON")
     assert json.loads(app.evaluate("return document.querySelector('.ed-source').textContent")) == expected
     app.click("Canvas")
-    app.click("Step open")
+    app.click_step("open")
     assert app.evaluate("""
         const card = document.querySelector('[data-card=open][aria-current=true] .cv-body');
         return card && getComputedStyle(card).boxShadow !== 'none' && card.getClientRects().length;
     """)
     field = app.element("//input[@name='stepName']")
-    app.call(field + "/clear", {})
-    app.call(field + "/value", {"text": "Open PR"})
+    app.fill(field, "Open PR")
     expected["steps"][0]["loop"]["steps"][3]["name"] = "Open PR"
     app.expect("Unsaved changes")
     app.call(app.session + "/window/rect", {"width": 640, "height": 700})

@@ -40,6 +40,7 @@ def check_headers(app):
                 ![...document.querySelectorAll('button')].some(b =>
                     b.getAttribute('aria-label') === 'Open Workflow' || b.textContent.includes('Open Workflow'));
         """, view), f"Unexpected {view} header"
+        app.legible()
 
 
 def check_empty_library(app, home):
@@ -84,9 +85,7 @@ def check_library(app, home):
     assert not app.evaluate("return !!document.querySelector('dialog[open]')")
     app.workflow_action("Global", "repeat.workflow.json")
     app.click("Change Workflow")
-    app.expect("Saved project workflows")
-    saved = app.element("//dialog[@open]//option[normalize-space(.)='example · review.workflow.json']")
-    app.call(saved + "/click", {})
+    app.call(app.saved_workflow("example · review.workflow.json") + "/click", {})
     app.expect("Issue number", "Approved", "Start Workflow")
     app.click("Close")
 
@@ -95,11 +94,11 @@ def check_library(app, home):
     moved = original.rename(original.with_name("moved.workflow.json"))
     try:
         app.workflow_action("example", original.name)
-        app.expect("Missing Workflow", "Saved project workflows")
+        app.expect("Missing Workflow")
+        app.saved_workflow("example · moved.workflow.json")
         assert app.evaluate("""
             const names = [...document.querySelectorAll('dialog[open] option')].map(o => o.text);
-            return names.includes('example · moved.workflow.json') &&
-                !names.includes('example · review.workflow.json');
+            return !names.includes('example · review.workflow.json');
         """)
         app.click("Close")
     finally:
@@ -171,7 +170,7 @@ def smoke(home, isolation=False, editor=False, visual=None):
                 from benchmark import resources
                 assert resources(service.pid)["Pss"] > 0
                 start_wait(app, 3)
-                app.expect("Run #1", "Running", "Coordinator", "Host", "Attempt 1")
+                app.expect("Run #1", "Running", "Coordinator", "Attempt 1")
                 app.close()
                 return
             from editor_journey import exercise_save
@@ -183,10 +182,11 @@ def smoke(home, isolation=False, editor=False, visual=None):
             if editor:
                 return
             start_wait(app, 3)
-            app.expect("Run #1", "Running", "Coordinator", "Host", "Attempt 1")
+            app.expect("Run #1", "Running", "Coordinator", "Attempt 1")
             app.close()
             app.launch()
-            app.expect("Recent runs", "Wait · 3 s")
+            # Finishing moves the row from Active runs to Recent runs.
+            app.expect("Recent runs", "Wait · 3 s", "Succeeded")
             app.click("Wait · 3 s")
             app.expect("Run #1", "Succeeded", "Waited 3 s")
             assert app.text().count("Run started") == 1

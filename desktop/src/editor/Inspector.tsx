@@ -4,7 +4,8 @@ import { ScriptInputs, ScriptSetup } from "./TypeScript";
 import { LoopSetup } from "./Composition";
 import { CommandFields } from "./Command";
 import { Routes } from "./Routes";
-import { useState } from "react";
+import { useId, useState } from "react";
+import { Tabs, tabPanel } from "../Tabs";
 import { Trash2 } from "lucide-react";
 import { StepSymbol } from "./symbols";
 import { editMetadata } from "./definition";
@@ -62,6 +63,7 @@ export function Inspector({
   path?: { where: string; options: Variable[] };
 }) {
   const [tab, setTab] = useState(routing && !path ? "Routes" : "Setup");
+  const id = useId();
   const options = path?.options ?? variables(draft, step);
   const outputs = step.outputs ?? { type: "object", properties: {} };
   const promptError = error.includes(step.id + ".prompt") ? error : "";
@@ -77,155 +79,97 @@ export function Inspector({
           <Trash2 />
         </button>
       </div>
-      <div className="ed-tabs">
-        {(step.result || step.typescript
+      <Tabs
+        id={id}
+        label="Step settings"
+        className="ed-tabs"
+        names={(step.result || step.typescript
           ? ["Setup", "Inputs", "Outputs", "Routes"]
           : step.agent
             ? ["Setup", "Outputs", "Routes"]
             : ["Setup", "Routes"]
-        )
-          .filter((t) => !path || t !== "Routes")
-          .map((t) => (
-            <button key={t} aria-pressed={tab === t} onClick={() => setTab(t)}>
-              {t}
-            </button>
-          ))}
-      </div>
-      {tab === "Routes" && <Routes {...{ draft, step, update, error }} />}
-      {tab === "Setup" && (
-        <>
-          <label>
-            Step name
-            <input
-              name="stepName"
-              value={step.name ?? ""}
-              onChange={(e) => update({ name: e.target.value })}
-            />
-          </label>
-          {!path && (
+        ).filter((t) => !path || t !== "Routes")}
+        selected={tab}
+        select={setTab}
+      />
+      <div {...tabPanel(id, tab)}>
+        {tab === "Routes" && <Routes {...{ draft, step, update, error }} />}
+        {tab === "Setup" && (
+          <>
             <label>
-              Description
-              <textarea
-                name="stepSummary"
-                rows={3}
-                placeholder="What does this step do?"
-                value={
-                  typeof step.metadata?.summary === "string"
-                    ? step.metadata.summary
-                    : ""
-                }
-                onChange={(e) =>
-                  update({
-                    metadata: editMetadata(
-                      step.metadata,
-                      "summary",
-                      e.target.value,
-                    ),
-                  })
-                }
+              Step name
+              <input
+                name="stepName"
+                value={step.name ?? ""}
+                onChange={(e) => update({ name: e.target.value })}
               />
             </label>
-          )}
-          {step.loop ? (
-            <LoopSetup {...{ draft, step, update }} />
-          ) : step.review ? (
-            <ReviewSetup
-              review={step.review}
-              update={update}
-              selectReviewer={selectReviewer}
-              error={error.includes(step.id + ".review") ? error : ""}
-            />
-          ) : step.github ? (
-            <GitHubFields step={step} update={update} />
-          ) : step.typescript ? (
-            <ScriptSetup {...{ step, update, files }} />
-          ) : step.command ? (
-            <CommandFields step={step} update={update} />
-          ) : !step.result && !step.agent ? (
-            <pre>{JSON.stringify(step.parallel, null, 2)}</pre>
-          ) : (
-            <>
-              {step.agent ? (
-                <AgentFields {...{ draft, step, update }} inPath={!!path} />
-              ) : (
-                <label>
-                  Wait (seconds)
-                  <input
-                    type="number"
-                    min={1}
-                    max={86400}
-                    placeholder="No delay"
-                    value={step.waitSeconds ?? ""}
-                    onChange={(e) =>
-                      update({
-                        waitSeconds: e.target.value
-                          ? Number(e.target.value)
-                          : undefined,
-                      })
-                    }
-                  />
-                </label>
-              )}
-              {path ? (
-                step.agent && (
-                  <Expression
-                    prompt
-                    name="prompt"
-                    value={step.prompt ?? ""}
-                    error={promptError}
-                    change={(prompt) => update({ prompt })}
-                    options={options}
-                  />
-                )
-              ) : (
-                <>
+            {!path && (
+              <label>
+                Description
+                <textarea
+                  name="stepSummary"
+                  rows={3}
+                  placeholder="What does this step do?"
+                  value={
+                    typeof step.metadata?.summary === "string"
+                      ? step.metadata.summary
+                      : ""
+                  }
+                  onChange={(e) =>
+                    update({
+                      metadata: editMetadata(
+                        step.metadata,
+                        "summary",
+                        e.target.value,
+                      ),
+                    })
+                  }
+                />
+              </label>
+            )}
+            {step.loop ? (
+              <LoopSetup {...{ draft, step, update }} />
+            ) : step.review ? (
+              <ReviewSetup
+                review={step.review}
+                update={update}
+                selectReviewer={selectReviewer}
+                error={error.includes(step.id + ".review") ? error : ""}
+              />
+            ) : step.github ? (
+              <GitHubFields step={step} update={update} />
+            ) : step.typescript ? (
+              <ScriptSetup {...{ step, update, files }} />
+            ) : step.command ? (
+              <CommandFields step={step} update={update} />
+            ) : !step.result && !step.agent ? (
+              <pre>{JSON.stringify(step.parallel, null, 2)}</pre>
+            ) : (
+              <>
+                {step.agent ? (
+                  <AgentFields {...{ draft, step, update }} inPath={!!path} />
+                ) : (
                   <label>
-                    Prompt
-                    <select
-                      value={step.promptFile !== undefined ? "file" : "inline"}
+                    Wait (seconds)
+                    <input
+                      type="number"
+                      min={1}
+                      max={86400}
+                      placeholder="No delay"
+                      value={step.waitSeconds ?? ""}
                       onChange={(e) =>
-                        update(
-                          e.target.value === "file"
-                            ? { promptFile: "", prompt: undefined }
-                            : {
-                                promptFile: undefined,
-                                prompt: files[step.promptFile!] ?? "",
-                              },
-                        )
+                        update({
+                          waitSeconds: e.target.value
+                            ? Number(e.target.value)
+                            : undefined,
+                        })
                       }
-                    >
-                      <option value="inline">Inline Markdown</option>
-                      <option value="file">Markdown file</option>
-                    </select>
+                    />
                   </label>
-                  {step.promptFile !== undefined ? (
-                    <>
-                      <label>
-                        Markdown path
-                        <input
-                          name="promptFile"
-                          placeholder="prompts/review.md"
-                          value={step.promptFile}
-                          aria-invalid={!!promptError}
-                          onChange={(e) =>
-                            update({ promptFile: e.target.value })
-                          }
-                        />
-                        {promptError && <span role="alert">{promptError}</span>}
-                      </label>
-                      {step.promptFile && (
-                        <SharedPrompt
-                          key={step.promptFile}
-                          file={step.promptFile}
-                          source={source}
-                          saved={promptSaved}
-                        />
-                      )}
-                      {Object.hasOwn(files, step.promptFile) && (
-                        <pre>{files[step.promptFile]}</pre>
-                      )}
-                    </>
-                  ) : (
+                )}
+                {path ? (
+                  step.agent && (
                     <Expression
                       prompt
                       name="prompt"
@@ -234,47 +178,110 @@ export function Inspector({
                       change={(prompt) => update({ prompt })}
                       options={options}
                     />
-                  )}
-                </>
-              )}
-            </>
-          )}
-        </>
-      )}
-      {tab === "Inputs" && step.typescript && (
-        <ScriptInputs {...{ step, update, options }} />
-      )}
-      {tab === "Inputs" && !step.typescript && (
-        <>
-          <small>
-            Map Workflow inputs, earlier outputs or literal values to this
-            Step’s result. Use JSON for non-string values.
-          </small>
-          {!Object.keys(outputs.properties).length && (
-            <p>Declare an output first.</p>
-          )}
-          {Object.entries(outputs.properties).map(([name, field]) => (
-            <Mapping
-              key={name}
-              {...{ name, field, step, update, options }}
-              error={error.includes(step.id + ".result." + name) ? error : ""}
-            />
-          ))}
-        </>
-      )}
-      {tab === "Outputs" && (
-        <Fields
-          schema={outputs}
-          kind="output"
-          change={(outputs, removed) => {
-            if (step.agent) return update({ outputs });
-            if (step.typescript) return update({ outputs });
-            const result = { ...step.result };
-            if (removed) delete result[removed];
-            update({ outputs, result });
-          }}
-        />
-      )}
+                  )
+                ) : (
+                  <>
+                    <label>
+                      Prompt
+                      <select
+                        value={
+                          step.promptFile !== undefined ? "file" : "inline"
+                        }
+                        onChange={(e) =>
+                          update(
+                            e.target.value === "file"
+                              ? { promptFile: "", prompt: undefined }
+                              : {
+                                  promptFile: undefined,
+                                  prompt: files[step.promptFile!] ?? "",
+                                },
+                          )
+                        }
+                      >
+                        <option value="inline">Inline Markdown</option>
+                        <option value="file">Markdown file</option>
+                      </select>
+                    </label>
+                    {step.promptFile !== undefined ? (
+                      <>
+                        <label>
+                          Markdown path
+                          <input
+                            name="promptFile"
+                            placeholder="prompts/review.md"
+                            value={step.promptFile}
+                            aria-invalid={!!promptError}
+                            onChange={(e) =>
+                              update({ promptFile: e.target.value })
+                            }
+                          />
+                          {promptError && (
+                            <span role="alert">{promptError}</span>
+                          )}
+                        </label>
+                        {step.promptFile && (
+                          <SharedPrompt
+                            key={step.promptFile}
+                            file={step.promptFile}
+                            source={source}
+                            saved={promptSaved}
+                          />
+                        )}
+                        {Object.hasOwn(files, step.promptFile) && (
+                          <pre>{files[step.promptFile]}</pre>
+                        )}
+                      </>
+                    ) : (
+                      <Expression
+                        prompt
+                        name="prompt"
+                        value={step.prompt ?? ""}
+                        error={promptError}
+                        change={(prompt) => update({ prompt })}
+                        options={options}
+                      />
+                    )}
+                  </>
+                )}
+              </>
+            )}
+          </>
+        )}
+        {tab === "Inputs" && step.typescript && (
+          <ScriptInputs {...{ step, update, options }} />
+        )}
+        {tab === "Inputs" && !step.typescript && (
+          <>
+            <small>
+              Map Workflow inputs, earlier outputs or literal values to this
+              Step’s result. Use JSON for non-string values.
+            </small>
+            {!Object.keys(outputs.properties).length && (
+              <p>Declare an output first.</p>
+            )}
+            {Object.entries(outputs.properties).map(([name, field]) => (
+              <Mapping
+                key={name}
+                {...{ name, field, step, update, options }}
+                error={error.includes(step.id + ".result." + name) ? error : ""}
+              />
+            ))}
+          </>
+        )}
+        {tab === "Outputs" && (
+          <Fields
+            schema={outputs}
+            kind="output"
+            change={(outputs, removed) => {
+              if (step.agent) return update({ outputs });
+              if (step.typescript) return update({ outputs });
+              const result = { ...step.result };
+              if (removed) delete result[removed];
+              update({ outputs, result });
+            }}
+          />
+        )}
+      </div>
     </>
   );
 }

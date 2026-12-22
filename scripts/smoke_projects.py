@@ -18,6 +18,8 @@ def check_projects(app, home):
     field = app.element("//input[@name='repository']")
     app.call(field + "/value", {"text": str(repo)})
     app.click("Register")
+    # The new card moves the sample below it.
+    app.expect("Registered projects", str(repo))
     app.click_xpath("//summary[normalize-space(.)='Test service (Wait sample)']")
     app.expect("main", "Start project Run")
     assert app.call(app.session + "/execute/sync", {
@@ -48,9 +50,9 @@ def check_projects(app, home):
     app.call(app.element("//dialog//input[@name='issue']") + "/value", {"text": "9"})
     app.call(app.element("//select[@name='approved']/option[@value='false']") + "/click", {})
     app.click("Start Workflow")
-    app.expect("Review execution", "Execution changes")
+    app.expect("Approve this Workflow?", "first revision")
     app.call(app.element("//input[@name='decisionReason']") + "/value", {"text": "Project checked"})
-    app.click("Approve")
+    app.click("Approve and start")
     app.click_xpath("//details[@class='workspace']/summary")
     app.expect("Isolated", str(repo), "agent-graph/run-", "Route selected",
                "→ fix", "Skipped", "Eligible for cleanup")

@@ -2,6 +2,7 @@ import { useEffectEvent, useEffect, useRef, useState, useMemo } from "react";
 import { Bell, X } from "lucide-react";
 import { redact, restricted, visibleActivity } from "./evidence";
 import { projectOf, workflowOf, Time } from "./presentation";
+import { question } from "./words";
 import type { Run, Activity } from "./service";
 
 import { categories as labels, categoryOf, type Category } from "./activity";
@@ -85,7 +86,9 @@ function collect(runs: Run[], events: Activity[]) {
         run,
         category: "decisions",
         step: pending.stepId,
-        text: run.loopPause ? "Loop limit reached" : "Review execution",
+        text: run.loopPause
+          ? "Loop limit reached"
+          : (question(run) ?? "Review a decision"),
       });
     for (const decision of run.decisions ?? [])
       alerts.push({
@@ -215,7 +218,7 @@ export function Notifications({
   return (
     <>
       <button
-        aria-label="Notifications"
+        aria-label={["Notifications", visible.length || ""].join(" ").trim()}
         title="Notifications"
         onClick={() => {
           select(
@@ -231,7 +234,15 @@ export function Notifications({
         {visible.length || ""}
       </button>
       {latest && (
-        <div className="toast" role="status">
+        <div
+          className="toast"
+          // The Announcer already tells the open Run's decisions.
+          role={
+            latest.run.id === active?.id && latest.category === "decisions"
+              ? undefined
+              : "status"
+          }
+        >
           <button onClick={() => visit(latest)}>
             #{latest.run.id} · {latest.text}
           </button>
@@ -331,9 +342,6 @@ export function Notifications({
                   return (
                     <button
                       key={c}
-                      aria-label={
-                        (muted ? "Enable " : "Mute ") + labels[c].toLowerCase()
-                      }
                       aria-pressed={!muted}
                       onClick={() =>
                         change({
@@ -361,14 +369,10 @@ export function Notifications({
                     {workflowOf(group[0].run)} #{group[0].run.id}
                   </summary>
                   {group.map((a) => (
-                    <button
-                      key={a.id}
-                      aria-label={a.text}
-                      onClick={() => visit(a)}
-                    >
+                    <button key={a.id} onClick={() => visit(a)}>
                       <span className="copy">
                         {a.step} · {a.text}
-                      </span>
+                      </span>{" "}
                       {a.event && <Time at={a.event.at} />}
                     </button>
                   ))}

@@ -16,9 +16,9 @@ Use a private directory outside the checkout. A replay prefix selects the whole 
 | --- | --- |
 | Edit | Load the [gallery Workflow](design/workflow-editor.workflow.json) as a Global Workflow in a disposable service. Select Run tests. Check the Loop return rail, fork, labels and connections. Never run the Workflow. |
 | Large | After stopping that service, launch against a private Watch socket. Inspect 500 Steps and a deliberately overlong name. Require the full accessible name and description. |
-| Gate | Switch to light theme at 712 × 811. Type a reason and tab through Reject to Approve. Require a single visible line for Reason, enabled, named, unobscured buttons and visible keyboard focus. No decision is submitted. |
+| Gate | Switch to light theme at 712 × 811. Type a reason and tab to Approve and continue. Require a single visible line for Reason (required), enabled, named, unobscured buttons and visible keyboard focus. No decision is submitted. |
 | Reviews | Keep the light theme. Require both independently named review controls and both current actions. |
-| Failure | Return to charcoal. Check the failed Step, assertion text and diagnostic output. |
+| Failure | Return to the dark theme. Check the failed Step, assertion text and diagnostic output. |
 | Replay | Step back before the failure. Check event navigation and absence of the future diagnostic. |
 
 The desktop size is 1120 × 864. Pin CSS and PNG dimensions, scale 1, UTC, C.UTF-8, the fixture clock and the exact WebKitGTK 2.52.6 library, driver and resolved font bytes. The reviewed image also fixes font aliases, icons and software rendering dependencies. Disable CSS animations, transitions and caret blinking. Wait for font readiness and paint turns. No pixel masks. Compare every decoded RGB pixel at native resolution. Any differing channel changes that pixel. Zero changed pixels allowed. DOM checks independently cover visible routes, card overlap, labels, control names, hit testing and focus. The return rail's left edge allows half a CSS pixel for fractional layout. These checks do not exercise a screen reader.
@@ -47,6 +47,10 @@ At `6da0568`, the installed client was rebuilt with the locked frontend and both
 
 The new geometry check detected the old wrapping with zero pixel differences against the previous reference. At `4c23463`, ten independent clean calibrations matched all six frames exactly (4.553–4.818 seconds per suite). All eleven injected regressions returned 42. Restoring the broken Reason layout alone changed 22,269 pixels and failed the labels check. Blank, wrong scale, missing font and missing reference each stopped with 78. The reserved Command detected a shifted rail, retained its comparison after teardown and passed all six frames on the corrected fixture. These are proposals for independent review.
 
+## Text size and contrast review
+
+[Issue #109](https://github.com/BrandonTRamos/Agent-Graph/issues/109) raises body text to 15 px, sets a 13 px minimum and outlines inputs, buttons and cards at 3:1 contrast or better. That intentionally changes all six frames. Before the change, the pinned image matched all six previous references with zero changed pixels. Each proposal was compared with its predecessor at native size. Larger text, wider and taller cards, stronger outlines and the resulting reflow are the only differences. Edit opens at 107% instead of 113% to fit the taller graph, which moves the return rail's left edge from 609.7 to 614.1 px. The other geometry checks are unchanged. After #107, #108 and #112 landed, all six frames were regenerated and compared again with those tickets' references. These are proposals for independent review.
+
 ## Calibration and sensitivity
 
 On trusted source with a private target containing the two release builds, run these maintainer exercises with exclusive access to the machine. The diagnostics create a new clone, namespace, home, X server, bus, service and driver for every trial. The build target and image are read-only. Each invocation stops on the first unexpected outcome. These measurements do not qualify a Workflow Attempt.
@@ -60,7 +64,7 @@ PROBE_ONLY=visual python3 -IB scripts/offline/acceptance.py \
 
 Use a fault name instead of `faults` to reproduce one trial. The maintainer script changes only a disposable clone or its namespace. It never accepts a replacement image. Direct diagnostics use bubblewrap without the full service's cgroup and syscall checks. The last command uses the reserved offline Command.
 
-The proposed references came from the unmodified installed desktop at `a6b4006` in the reviewed Linux image with combined image and SDK receipt `d486a8662555ff80c7e5c86512108a4522e63fb7457af8533fdeda3bf741a6a2`. The initial 640-pixel diagnostic lost native focus when the Xvfb pointer fell outside the window. The gallery's 712 × 811 narrow size kept focus on Approve after two Tab presses. The compact Replay arrow has less than 24 pixels of ink. Require the surrounding 24-pixel target space to be clear, hit-test the control and activate it to restore the failure. Decision and reviewer controls require a minimum 24 × 24 button.
+The proposed references came from the unmodified installed desktop at `a6b4006` in the reviewed Linux image with combined image and SDK receipt `d486a8662555ff80c7e5c86512108a4522e63fb7457af8533fdeda3bf741a6a2`. The initial 640-pixel diagnostic lost native focus when the Xvfb pointer fell outside the window. The gallery's 712 × 811 narrow size kept focus on Approve after two Tab presses. The Replay arrow, decision and reviewer controls require a minimum 24 × 24 button. Hit-test the arrow and activate it to restore the failure.
 
 With dependencies copied into a private Cargo target, the locked desktop install took 2.435 s, bundling 2.182 s, the optimized workspace build 36.879 s and the automation build 20.690 s. Relinking the service with the revised embedded launcher took 64.982 s including dependencies for that package selection. These are warm measurements excluding lock wait.
 
@@ -86,6 +90,18 @@ The original blank fault hid the body with CSS but left the modal rendering unch
 At `19512db`, the blank capture, wrong scale, missing reference and missing font each stopped with 78 and its own expected setup code (2.507, 23.443, 0.096 and 0.556 seconds respectively including namespace startup). The scale fault exposed slow shutdown during a failed Watch measurement. The fixture now closes the client before the Watch server on every exit. Delivery passed 58/58 including A01–A13 in 8.950 s at `a177430`. The service validated the Workflow.
 
 The reserved Command exercise at `19512db` used the same prebuilt release in two new disposable commits. Shifted fixture `bc14265` failed with 42 after 4.825 s of suite time (12.266 s Command). Saved comparison reconstruction passed after teardown. Corrected fixture `2c25a63` passed 6/6 with no crop in 4.785 s (12.828 s Command). This exercise isolates the visual group and omits compilation inside the Command. It does not certify the complete Full verification Workflow, a cold build or the performance benchmark.
+
+## Run status icons for #107
+
+Large, Gate, Reviews, Failure and Replay replace the status dot in the Run header and inspector with the status icon the graph already draws, so no status is told by color alone. Each frame differs from its former reference by 188 to 216 pixels, all inside those two icons. Edit is unchanged. Cards and reviewers are now named by everything they show, so the checks read their visible text instead of an `aria-label`.
+
+## 24-pixel targets for #108
+
+All six frames change. Icon buttons grow to 24 × 24 pixels, which moves the Run title and inspector status by 8 pixels and widens the footer's Run tabs. The footer is one pixel taller, so the fitted graph shifts by a pixel or less. The Loop tag is 24 pixels tall (28 after #109's larger text) and the Replay bar grows with its arrows. The Replay arrows now meet the same size check as other controls.
+
+## Theme control for #110
+
+Every frame except Edit, whose dialog covers the footer, changes only there: a System, Light and Dark choice replaces the sun and moon button. The footer keeps its height. A new installation now follows the system, so the session chooses Dark before the first frame.
 
 ## Compare a replacement Linux image
 
@@ -117,3 +133,19 @@ PY
 ```
 
 Require ten 6/6 passes with zero differences, all expected fault outcomes and both Command verdicts. A different driver, WebKitGTK library or resolved font is an environment change requiring separate review. A different Mesa package alone must still match the original PNGs. A failed comparison stops requalification. No image is promoted by this exercise.
+
+## Approval panel (#112)
+
+Gate shows the new approval panel: the question, the paused Run, the requested action, the effect of each choice, a required reason and buttons named by what they do. The graph starts lower by the height the panel gained. The other five frames match their references. The reason check now requires the full "Reason (required)" label on one line before the field.
+
+## Run sentences (#113)
+
+Large, Reviews, Failure and Replay gain a line under the Run header that says what the Run is doing or where it stopped, so the graph and inspector start lower by its height. Gate omits the line because its decision panel already asks the question. In all five, the count above the graph reads "steps done". These synthetic Runs have no frozen Workflow, so the count has no total. Edit is unchanged.
+
+## What happens next (#114)
+
+Failure's "Next Step" heading reads "What happens next". Only the heading's pixels differ, 1,083 in all. The other five frames match their references: their Steps have no frozen routes and no route on record, so the section stays out.
+
+## Step ID and Host in Details (#106)
+
+A Step's header no longer shows its ID and Host, which stay under Details. In Large, Gate, Reviews, Failure and Replay the inspector below the title moves up by that line. Edit is unchanged.

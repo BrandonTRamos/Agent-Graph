@@ -9,8 +9,7 @@ def exercise_composition(app, home):
 
     def fill(name, text):
         field = app.element(f"//input[@name='{name}']")
-        app.call(field + "/clear", {})
-        app.call(field + "/value", {"text": text})
+        app.fill(field, text)
 
     # Adding a Loop in the editor creates an inline body in the same file.
     app.click("Workflows")
@@ -34,13 +33,18 @@ def exercise_composition(app, home):
     app.expect("Repeat")
     app.click("Test run")
     app.click("Start Workflow")
-    app.expect("Review execution")
+    app.expect("Approve this Workflow?")
     fill("decisionReason", "Review the Workflow")
-    app.click("Approve")
+    app.click("Approve and start")
     app.expect("Loop limit reached", "The last pass asked for another.", "Extend Loop",
                "Repeat check · 5/5 · Paused")
+    # A finished Step tells the route it took and what the Loop does at its limit.
+    app.click("Check pass")
+    app.expect("WHAT HAPPENS NEXT", "The Run pauses at the limit of 5 passes until you extend it or cancel",
+               "No condition matched")
     # The tag opens the pass picker; the body cards follow the chosen pass.
-    app.click("Loop repeat")
+    app.click_loop("repeat")
+    assert app.names("[data-loop]") == ["Repeat check · 5/5 · Paused"], app.names("[data-loop]")
     app.click("Pass 2 · Routed back")
     app.expect("Repeat check · 5/5 · Pass 2 · Paused", "5 of 5 passes run · 0 left",
                "Pass routed back for another")
@@ -48,4 +52,7 @@ def exercise_composition(app, home):
     app.click("Extend Loop")
     app.expect("Succeeded", "Pass 6 · Ended", "Repeat check · 6/6 · Pass 2")
     app.click("Pass 6 · Ended")
-    app.expect("Repeat check · 6/6", "6 of", "Pass ended without routing back")
+    app.expect("Repeat check · 6/6", "6 of", "Pass ended without routing back",
+               "WHAT HAPPENS NEXT", "The Run ends")
+    app.click("Check pass")
+    app.expect("Went to Finish")

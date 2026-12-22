@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 import { atEvent } from "../src/replayState.ts";
-import { evidence, visibleActivity } from "../src/evidence.ts";
+import { evidence, visibleActivity, visibleRun } from "../src/evidence.ts";
 import type { Run, Activity } from "../src/service";
 
 test("a reconnect hides only the restricted Attempt in the matching Iteration", () => {
@@ -33,6 +34,44 @@ test("a reconnect hides only the restricted Attempt in the matching Iteration", 
     [prior, retry],
   );
   assert.deepEqual(visibleActivity({ ...run, steps: [] }, [prior]), []);
+});
+
+const collection = (): Run =>
+  JSON.parse(
+    readFileSync(
+      new URL("fixtures/runs/collection.json", import.meta.url),
+      "utf8",
+    ),
+  ).run;
+
+test("a Run that withholds nothing keeps its Steps and definition as they are", () => {
+  const run = collection();
+  const seen = visibleRun(run);
+  assert.deepEqual(seen, run);
+  assert.equal(seen.steps, run.steps);
+  assert.equal(seen.snapshot, run.snapshot);
+});
+
+test("a slash in the ID of an item does not uncover a withheld Step or path", () => {
+  const run = collection();
+  const [first, second, third] = run.steps[0].parallel!.branches;
+  first.id = "apps/api";
+  second.id = "apps/ui";
+  third.waitingFor = [{ branchId: "apps/ui", milestone: "done" }];
+  const merge = first.steps.find((s) => s.id === "merge")!;
+  Object.assign(merge, { visibility: "restricted" });
+  Object.assign(second, { visibility: "restricted" });
+  const seen = visibleRun(run);
+  const branches = seen.steps[0].parallel!.branches;
+  const defined = seen.snapshot!.definition.steps![0] as unknown as {
+    parallel: { steps: { id: string; visibility?: string }[] };
+  };
+  for (const { steps } of [defined.parallel, ...branches])
+    assert.deepEqual(
+      steps.filter((s) => "visibility" in s).map((s) => s.id),
+      ["merge"],
+    );
+  assert.equal(branches[2].waitingFor[0].branchId, "a restricted branch");
 });
 
 test("evidence preserves empty and false values while masking nested secrets", () => {

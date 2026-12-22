@@ -1,203 +1,236 @@
-import { useState } from "react";
 import type { Activity, Run } from "./service";
-import { SessionControls } from "./Session";
-import { evidence, redact } from "./evidence";
+import { evidence, hidden, redact } from "./evidence";
+import { labels } from "./activity";
+import { HumanData as Field, humanize, RawData } from "./HumanData";
 import { Recovery, Time } from "./presentation";
-import { progress, project, reviews, verdict, type Round } from "./review";
+import {
+  judged,
+  progress,
+  verdict,
+  type project,
+  type Reviewer,
+  type Round,
+} from "./review";
 import "./reviews.css";
 
-// The combined Review Round, or one reviewer's session and evidence. A
-// reviewer card on the canvas chooses the reviewer through `reviewer`.
-export function ReviewRound({
-  stream,
-  run,
-  live,
-  reviewer,
-  onReviewer,
+type Projection = ReturnType<typeof project>;
+// A reviewer of a recorded round, or one whose round has not started.
+export type ReviewerRow = Reviewer &
+  Pick<Projection["rows"][number], "timeline">;
+
+const words = (value: unknown) =>
+  hidden(value) ? "Restricted" : evidence(value);
+
+export function RoundPicker({
+  starts,
+  start,
+  choose,
 }: {
-  stream: Activity[];
-  run: Run;
-  live: boolean;
-  reviewer?: number;
-  onReviewer?: (index?: number) => void;
+  starts: Activity[];
+  start: Activity;
+  choose: (seq: number) => void;
 }) {
-  const starts = reviews(stream);
-  const [selected, select] = useState<number>();
-  const [name, setName] = useState<number>();
-  const chosen = onReviewer ? reviewer : name;
-  const inspect = onReviewer ?? setName;
-  const [tab, show] = useState("Timeline");
-  const start = starts.find((e) => e.seq === selected) ?? starts.at(-1)!;
-  const projection = project(start, stream);
-  const { round, rows, result, recovery } = projection;
-  const running = rows.filter(
-    (r) => progress(r, projection.finished) === "Running",
-  ).length;
-  const row = rows.find((r) => r.index === chosen);
-  const count = rows.filter((r) => r.report).length;
-  const judge = round.reviewers.length === 3;
-  const sequential = round.strategy.startsWith("sequential");
+  if (starts.length < 2) return null;
   return (
-    <div className="content round">
-      {starts.length > 1 && (
-        <label>
-          Review history{" "}
-          <select
-            value={start.seq}
-            onChange={(e) => {
-              select(Number(e.target.value));
-              inspect(undefined);
-            }}
-          >
-            {starts.map((s, i) => (
-              <option key={s.seq} value={s.seq}>
-                Round {i + 1} · {(s.data as Round).head.slice(0, 7)} · Attempt{" "}
-                {s.callPath?.at(-1)?.attempt ?? s.attempt}
-              </option>
-            ))}
-          </select>
-        </label>
-      )}
-      {row && (
-        <button
-          className="back"
-          aria-label={judge ? "All reviews" : "Both reviews"}
-          onClick={() => inspect(undefined)}
-        >
-          ← {judge ? "All reviews" : "Both reviews"}
-        </button>
-      )}
+    <label>
+      Review history{" "}
+      <select
+        value={start.seq}
+        onChange={(e) => choose(Number(e.target.value))}
+      >
+        {starts.map((s, i) => (
+          <option key={s.seq} value={s.seq}>
+            Round {i + 1} · {(s.data as Round).head.slice(0, 7)} · Attempt{" "}
+            {s.callPath?.at(-1)?.attempt ?? s.attempt}
+          </option>
+        ))}
+      </select>
+    </label>
+  );
+}
+
+// The combined Review Round: each reviewer's current action or verdict.
+export function ReviewRound({
+  projection,
+  number,
+  open,
+}: {
+  projection: Projection;
+  number: number;
+  open: (reviewer: number) => void;
+}) {
+  const { round, rows, result, finished } = projection;
+  const running = rows.filter((r) => progress(r, finished) === "Running");
+  return (
+    <div className="round">
       <div className="row">
         <h2 className="copy">
-          {row
-            ? redact(row.id)
-            : sequential
-              ? "Sequential review"
-              : "Parallel review"}
+          {round.strategy.startsWith("sequential")
+            ? "Sequential review"
+            : "Parallel review"}
         </h2>
         <span className="count">
-          {row
-            ? progress(row, projection.finished)
-            : result
-              ? verdict(result)
-              : running
-                ? running + " running"
-                : "Pending"}
+          {result
+            ? verdict(result)
+            : running.length
+              ? running.length + " running"
+              : "Pending"}
         </span>
       </div>
       <small title={round.base + " → " + round.head}>
-        Commit {round.head.slice(0, 7)} · Round {starts.indexOf(start) + 1} ·
-        Read-only
+        Commit {round.head.slice(0, 7)} · Round {number} · Read-only
       </small>
-      {row ? (
-        <>
-          <div className="row review-tabs">
-            {["Timeline", "Prompt", "Diff", "Findings"].map((t) => (
-              <button
-                className="btn"
-                key={t}
-                aria-pressed={t === tab}
-                onClick={() => show(t)}
-              >
-                {t}
-              </button>
-            ))}
-          </div>
-          {tab === "Timeline" && (
-            <>
-              {row.timeline.map((e) => (
-                <article key={e.seq}>
-                  <Time at={e.at} /> · {e.kind}
-                  <pre>{evidence(e.data)}</pre>
-                </article>
-              ))}
-              {!row.timeline.length && (
-                <p>
-                  {row.report
-                    ? "Retained from an earlier Attempt."
-                    : "Waiting to start."}
-                </p>
-              )}
-              {live &&
-                !row.report &&
-                !row.error &&
-                row.session &&
-                row.session.actions.length > 0 &&
-                start === starts.at(-1) &&
-                ["running", "paused"].includes(run.status) && (
-                  <SessionControls
-                    key={row.session.turn}
-                    id={run.id}
-                    session={row.session}
-                  />
-                )}
-            </>
-          )}
-          {tab === "Prompt" && <pre>{evidence(row.prompt)}</pre>}
-          {tab === "Diff" && (
-            <pre>
-              {redact(round.repository)}
-              {"\n"}
-              {round.base} → {round.head}
-              {"\n"}
-              {evidence(round.diff)}
-            </pre>
-          )}
-          {tab === "Findings" && (
-            <pre>{evidence(row.report ?? row.error ?? "Verdict pending")}</pre>
-          )}
-        </>
-      ) : (
-        rows.map((r) => (
-          <button
-            key={r.id}
-            aria-label={"Inspect " + redact(r.id)}
-            className="review-card"
-            onClick={() => {
-              select(start.seq);
-              inspect(r.index);
-              show("Timeline");
-            }}
-          >
-            <span className="row">
-              <strong className="copy">{redact(r.id)}</strong>
-              <span className={r.report?.verdict}>
-                {progress(r, projection.finished)} ›
-              </span>
-            </span>
-            <small>
-              {redact([r.area, r.provider, r.model, r.effort].join(" · "))}
-            </small>
-            <span className="review-action">
-              {r.last && <Time at={r.last.at} />}{" "}
-              {redact(
-                r.report?.rationale ??
-                  r.error ??
-                  r.action ??
-                  r.last?.kind ??
-                  "Waiting to start",
-              )}
-            </span>
-          </button>
-        ))
-      )}
-      <div className="review-rule">
-        <strong>
-          {judge ? "Adjudicated" : "Unanimous"} · {count}/
-          {round.reviewers.length} verdicts
-        </strong>
-        <p>
-          {result
-            ? redact(result.rationale)
-            : judge
-              ? "A third reviewer decides after both reports arrive."
-              : "Both reviewers must approve the same commit."}
-        </p>
-        {!!start.callPath?.length && <Recovery value={recovery} />}
-        {!recovery && rows.some((r) => r.error) && (
-          <p>Review pending. Waiting for valid reports.</p>
-        )}
-      </div>
+      {rows.map((r) => (
+        <button
+          key={r.id}
+          className="review-card"
+          onClick={() => open(r.index)}
+        >
+          <span className="row">
+            <strong className="copy">{redact(r.id)}</strong>{" "}
+            <span className={r.report?.verdict}>{progress(r, finished)} ›</span>
+          </span>{" "}
+          <small>
+            {redact([r.area, r.provider, r.model, r.effort].join(" · "))}
+          </small>{" "}
+          <span className="review-action">
+            {r.last && <Time at={r.last.at} />}{" "}
+            {redact(
+              r.report?.rationale ??
+                r.error ??
+                r.action ??
+                (r.last ? labels[r.last.kind] : "Waiting to start"),
+            )}
+          </span>
+        </button>
+      ))}
+      <ReviewRule projection={projection} />
     </div>
+  );
+}
+
+export function ReviewRule({ projection }: { projection: Projection }) {
+  const { round, rows, result, recovery, start } = projection;
+  const judge = judged(round.reviewers);
+  return (
+    <div className="review-rule">
+      <strong>
+        {judge ? "Adjudicated" : "Unanimous"} ·{" "}
+        {rows.filter((r) => r.report).length}/{round.reviewers.length} verdicts
+      </strong>
+      <p>
+        {result
+          ? redact(result.rationale)
+          : judge
+            ? "A third reviewer decides after both reports arrive."
+            : "Both reviewers must approve the same commit."}
+      </p>
+      {!!start.callPath?.length && <Recovery value={recovery} />}
+      {!recovery && rows.some((r) => r.error) && (
+        <p>Review pending. Waiting for valid reports.</p>
+      )}
+    </div>
+  );
+}
+
+export function Findings({
+  row,
+  finished,
+}: {
+  row: ReviewerRow;
+  finished: boolean;
+}) {
+  const { report, error } = row;
+  if (!report)
+    return error ? (
+      <>
+        <p>The report failed, so this reviewer gave no verdict.</p>
+        <p className="error">{words(error)}</p>
+      </>
+    ) : (
+      <p>{finished ? "No verdict recorded." : "Verdict pending."}</p>
+    );
+  return (
+    <div className="findings">
+      <p className={report.verdict}>{verdict(report)}</p>
+      <h3>Rationale</h3>
+      <p>{words(report.rationale)}</p>
+      {report.critique !== undefined && (
+        <>
+          <h3>Critique of the first report</h3>
+          <p>{words(report.critique)}</p>
+        </>
+      )}
+      <h3>Findings</h3>
+      {!Array.isArray(report.findings) ? (
+        <p>{hidden(report.findings) ? "Restricted" : "Unavailable"}</p>
+      ) : report.findings.length ? (
+        <ul>
+          {report.findings.map((finding, i) => (
+            <li key={i}>
+              {hidden(finding) ? (
+                "Restricted"
+              ) : (
+                <>
+                  <strong>{humanize(words(finding.severity))}</strong> ·{" "}
+                  <code>{words(finding.location)}</code>
+                  <p>{words(finding.evidence)}</p>
+                </>
+              )}
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p>No findings.</p>
+      )}
+      <RawData value={report} />
+    </div>
+  );
+}
+
+export function ReviewedChanges({ round }: { round?: Round }) {
+  if (!round) return <p>Unavailable · The review has not started.</p>;
+  return (
+    <>
+      <Field label="Repository" value={round.repository} />
+      <Field label="Base" value={round.base} />
+      <Field label="Commit" value={round.head} />
+      <h3>Diff</h3>
+      <pre>{words(round.diff)}</pre>
+    </>
+  );
+}
+
+export function ReviewerDetails({
+  row,
+  round,
+  number,
+  step,
+  workspace,
+}: {
+  row: ReviewerRow;
+  round?: Round;
+  number: number;
+  step: Run["steps"][number];
+  workspace?: string;
+}) {
+  const { id, area, provider, model, effort } = row;
+  return (
+    <>
+      <Field label="Reviewer" value={{ id, area, provider, model, effort }} />
+      <Field label="Assignment prompt" value={row.prompt ?? "Unavailable"} />
+      <Field label="Agent Session" value={row.session ?? "Unavailable"} />
+      {round && (
+        <>
+          <Field label="Round" value={number} />
+          <Field label="Commit" value={round.head} />
+          <Field label="Base" value={round.base} />
+        </>
+      )}
+      <Field label="Execution profile" value="Read-only" />
+      <Field label="Step ID" value={step.id} />
+      <Field label="Host" value={step.host} />
+      <Field label="Workspace" value={workspace} />
+    </>
   );
 }

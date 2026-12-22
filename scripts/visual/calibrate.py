@@ -17,7 +17,7 @@ FAULTS = {
     "focus": ("gate", 'document.activeElement.style.outline="none"'),
     "connections": ("edit", 'document.querySelector(".cv-route").remove()'),
     "overlap": ("edit", 'document.querySelector("[data-card=tests]").style.transform="translateY(-90px)"'),
-    "reason": ("gate", 'const e=document.querySelector(".approval .row label");e.style.whiteSpace="normal";e.querySelector("input").style.flex="0 1 100%"'),
+    "reason": ("gate", 'const e=document.querySelector(".approval .reason label");e.style.whiteSpace="normal";e.nextElementSibling.style.flex="0 0 100%"'),
     "labels": ("edit", 'document.querySelector(".cv-copy b").style.width="5px"'),
     "controls": ("edit", 'document.querySelector(".cv-body").setAttribute("aria-hidden","true")'),
     "obscured": ("gate", 'const b=document.querySelector(".approval .primary").getBoundingClientRect();const o=document.createElement("div");o.style.cssText="position:fixed;z-index:9999;width:40px;height:40px;left:"+b.left+"px;top:"+b.top+"px";document.body.append(o)'),

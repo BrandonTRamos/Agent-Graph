@@ -8,7 +8,7 @@ dialog.editor {
   background: var(--nav);
   color: var(--ink);
   font:
-    13px/1.45 -apple-system,
+    var(--text-body) / 1.45 -apple-system,
     BlinkMacSystemFont,
     "Segoe UI",
     Arial,
@@ -37,11 +37,11 @@ dialog.editor {
   flex: 1;
 }
 .ed-head h1 {
-  font-size: 18px;
+  font-size: var(--text-heading);
   letter-spacing: -0.4px;
 }
 .editor small {
-  font-size: 12px;
+  font-size: var(--text-small);
   color: var(--sub);
 }
 .editor svg.lucide {
@@ -56,7 +56,7 @@ dialog.editor {
   padding: 7px 9px;
   border-radius: 6px;
   font-weight: 500;
-  font-size: 12px;
+  font-size: var(--text-small);
   cursor: pointer;
   white-space: nowrap;
   border: none;
@@ -87,7 +87,6 @@ dialog.editor {
 .ed-library > b,
 .ed-inspector > b {
   display: block;
-  font-size: 15px;
 }
 .ed-library small {
   display: block;
@@ -95,7 +94,7 @@ dialog.editor {
   text-transform: uppercase;
   margin: 16px 0 6px;
   font-weight: 600;
-  font-size: 10px;
+  font-size: var(--text-small);
 }
 .ed-library button {
   width: 100%;
@@ -107,25 +106,25 @@ dialog.editor {
   gap: 6px;
   margin: 14px 0;
   color: var(--sub);
-  font-size: 12px;
+  font-size: var(--text-small);
 }
 .ed-inspector :is(input, select, textarea) {
   width: 100%;
   min-width: 0;
   height: auto;
   font: inherit;
-  font-size: 13px;
+  font-size: var(--text-body);
   padding: 8px;
   border-radius: 7px;
   background: #21232b;
-  border: 1px solid #363845;
+  border: 1px solid var(--control);
   color: var(--ink);
 }
 .ed-foot {
   padding: 9px 16px;
   border-top: 1px solid var(--line);
   color: var(--mint);
-  font-size: 11px;
+  font-size: var(--text-small);
   overflow-wrap: anywhere;
 }
 .editor [role="alert"] {
@@ -148,9 +147,6 @@ dialog.editor {
 .ed-row > div {
   flex: 1;
 }
-.ed-row b {
-  font-size: 14px;
-}
 .ed-row small {
   display: block;
 }
@@ -158,8 +154,8 @@ dialog.editor {
   border-bottom: 1px solid var(--line);
   padding: 0 16px;
   margin: 9px -16px 16px;
-  gap: 18px;
-  overflow: auto;
+  flex-wrap: wrap;
+  gap: 0 18px;
 }
 .ed-tabs button {
   padding: 10px 0;
@@ -167,7 +163,7 @@ dialog.editor {
   color: var(--sub);
   border-radius: 0;
 }
-.ed-tabs button[aria-pressed="true"] {
+.ed-tabs button:is([aria-selected="true"], [aria-pressed="true"]) {
   border-color: var(--violet);
   color: var(--violet);
 }
@@ -189,7 +185,7 @@ dialog.editor {
 .ed-expression,
 .ed-inspector pre {
   background: #111217;
-  border: 1px solid #363845;
+  border: 1px solid var(--control);
   border-radius: 8px;
   margin: 5px 0;
   overflow-wrap: anywhere;
@@ -359,7 +355,7 @@ dialog.editor {
   text-overflow: ellipsis;
 }
 .ed-after {
-  font-size: 12px;
+  font-size: var(--text-small);
   color: var(--sub);
 }
 .ed-library small {
@@ -382,7 +378,6 @@ dialog.editor {
 }
 .ed-section > b {
   margin-bottom: 4px;
-  font-size: 14px;
 }
 .ed-summary {
   margin: 8px 0;
@@ -392,7 +387,7 @@ dialog.editor {
   background: var(--raised);
   color: var(--ink);
   overflow-wrap: anywhere;
-  font-size: 12px;
+  font-size: var(--text-small);
 }
 .ed-summary.ed-fallback {
   border-color: var(--orange);
@@ -435,7 +430,7 @@ dialog.editor {
 }
 .ed-mono {
   font:
-    11px/1.55 ui-monospace,
+    var(--text-small) / 1.55 ui-monospace,
     monospace;
 }
 /* A select with a leading icon and its own chevron, as in the mockup. */
@@ -445,7 +440,7 @@ dialog.editor {
   gap: 4px;
   padding: 0 9px;
   border-radius: 7px;
-  border: 1px solid #363845;
+  border: 1px solid var(--control);
   background: #21232b;
   color: var(--ink);
 }

@@ -8,8 +8,7 @@ def exercise_github(app, home):
     def fill(name, value):
         app.evaluate("document.getElementsByName(arguments[0])[0].scrollIntoView({block: 'center'})", name)
         field = app.element(f"//dialog[@open]//*[@name='{name}']")
-        app.call(field + "/clear", {})
-        app.call(field + "/value", {"text": value})
+        app.fill(field, value)
 
     app.click("Workflows")
     source = {"project": str(home / "example"), "file": "delivery.workflow.json"}
@@ -42,9 +41,9 @@ def exercise_github(app, home):
     assert call(home, token, "validateWorkflow", {"source": source, "definition": example})["valid"]
     app.click("Trust and grants")
     app.click("Start Workflow")
-    app.expect("Review execution")
+    app.expect("Approve this Workflow?")
     app.call(app.element("//input[@name='decisionReason']") + "/value", {"text": "Verify missing access"})
-    app.click("Approve")
+    app.click("Approve and start")
     app.expect("Failed", "github.json")
     run = call(home, token, "watch", {"after": 0})["runs"][0]
     assert "github.json" in run["steps"][0]["attempts"][0]["error"]

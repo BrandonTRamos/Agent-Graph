@@ -1,5 +1,5 @@
 import { invokeOperation } from "./service";
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useState } from "react";
 import { FolderGit2, GitBranch, Play, RefreshCw } from "lucide-react";
 import type { ProjectOp, Run } from "./service";
 import "./projects.css";
@@ -417,7 +417,9 @@ export function WorkspacePanel({
   const [confirm, setConfirm] = useState(false);
   const [busy, setBusy] = useState(false);
   const [refresh, reload] = useState(0);
-  useEffect(() => {
+  // Clear the last inspection before the browser paints, so its Clean up button
+  // never appears beside a newer Workspace state.
+  useLayoutEffect(() => {
     if (!expanded || !connected || !hasWorkspace) return;
     let active = true;
     setInfo(undefined);

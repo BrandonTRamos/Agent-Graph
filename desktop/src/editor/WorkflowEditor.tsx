@@ -475,7 +475,14 @@ export default function WorkflowEditor({
         </button>
       </div>
       {json ? (
-        <pre className="ed-source">{JSON.stringify(draft, null, 2)}</pre>
+        <pre
+          className="ed-source"
+          role="region"
+          aria-label="Workflow JSON"
+          tabIndex={0}
+        >
+          {JSON.stringify(draft, null, 2)}
+        </pre>
       ) : (
         <div className="ed-body">
           <div className={"ed-library" + (adding ? " open" : "")}>

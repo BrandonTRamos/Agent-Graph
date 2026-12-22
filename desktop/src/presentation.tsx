@@ -1,4 +1,6 @@
 import { redact, restricted } from "./evidence";
+import { ago } from "./words";
+import { marks, StatusMark } from "./canvas/icons";
 import type { Run, Attempt } from "./service";
 export const capitalize = (value: string) =>
   value[0].toUpperCase() + value.slice(1);
@@ -10,13 +12,15 @@ const date = new Intl.DateTimeFormat(undefined, {
   second: "2-digit",
 });
 
-export function Time({ at }: { at: number }) {
+// Given the time now, a recent time reads relative to it.
+export function Time({ at, now }: { at: number; now?: number }) {
+  const exact = date.format(at);
   return (
     <time
       dateTime={new Date(at).toISOString()}
-      title={new Date(at).toISOString()}
+      title={now === undefined ? new Date(at).toISOString() : exact}
     >
-      {date.format(at)}
+      {(now !== undefined && ago(at, now)) || exact}
     </time>
   );
 }
@@ -44,7 +48,7 @@ export function Recovery({ value }: { value?: Attempt["recovery"] }) {
 export function Status({ value }: { value: string }) {
   return (
     <span className={"status " + value}>
-      <i />
+      {value in marks ? <StatusMark mark={value} /> : <i />}
       {capitalize(value)}
     </span>
   );

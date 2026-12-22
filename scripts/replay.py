@@ -1,7 +1,10 @@
 """Installed Replay on a public Watch stream. All events share one clock tick."""
 import asyncio
 import json
-from desktop_driver import CTRL, UP
+import dbus
+from dbus.lowlevel import SignalMessage
+from desktop_driver import CTRL, ENTER, UP, eventually
+from keyboard import exercise_tabs, walk_focus
 
 
 async def exercise_replay(app, ws, runs, connect):
@@ -43,12 +46,12 @@ async def exercise_replay(app, ws, runs, connect):
     app.expect("Run #188")
     assert "Parallel review" in app.text(), app.text()
     app.expect("Data isolation", "Concurrency", "Unanimous", "0 / 2 verdicts", "e862f10")
-    app.click("Open Codex")
+    app.click_xpath("//*[contains(@class,'reviews')]//button[.//b='Codex']")
     app.expect("Tracing export key", "Future work")
     assert app.evaluate("return !!document.querySelector('[aria-label=\"Split inspector\"]')"), "Missing split"
     app.click("Split inspector")
     app.expect("Tracing export key", "Checking concurrent requests")
-    assert app.evaluate("return document.querySelectorAll('aside [aria-label=Timeline]').length") == 2
+    assert app.evaluate("return document.querySelectorAll('aside [role=tabpanel]').length") == 2
     app.click("Close split")
     app.click("Both reviews")
     app.expect("Checking concurrent requests")
@@ -70,6 +73,13 @@ async def exercise_replay(app, ws, runs, connect):
     for text in ["Fixed the race", "All tests passed", "Future work", "Tracing export key",
                  "Checking concurrent requests", "Pause", "Cancel", "Retry", "Start Run"]:
         assert text not in app.text(), app.text()
+    # The route is told only once it is on record.
+    app.expect("WHAT HAPPENS NEXT", "Went to Implement fix")
+    app.click("Previous event")
+    app.expect("3 / 8", "Received 2")
+    assert "Went to" not in app.text(), app.text()
+    app.click("Next event")
+    app.expect("4 / 8", "Went to Implement fix")
     app.click("Data")
     assert "Iteration 2" not in app.text()
     app.click("Activity")
@@ -132,11 +142,32 @@ async def exercise_replay(app, ws, runs, connect):
     return await layout(app, runs, connect, graph, position)
 
 
+def set_system_theme(scheme):
+    """Announce a light or dark setting the way the desktop portal does."""
+    changed = SignalMessage("/org/freedesktop/portal/desktop", "org.freedesktop.portal.Settings", "SettingChanged")
+    value = {"dark": 1, "light": 2}[scheme]
+    changed.append("org.freedesktop.appearance", "color-scheme", dbus.UInt32(value, variant_level=1))
+    bus = dbus.SessionBus()
+    bus.send_message(changed)
+    bus.flush()
+
+
+def expect_theme(app, choice, scheme):
+    eventually(lambda: app.evaluate("""
+        return [document.querySelector('footer select').value,
+            getComputedStyle(document.documentElement).colorScheme];
+    """) == [choice, scheme])
+
+
 async def layout(app, runs, connect, graph, position):
     app.key(CTRL, "b")
     assert not app.evaluate("return !!document.querySelector('nav')?.offsetWidth"), "Sidebar stays open"
-    app.click("Light theme")
-    app.click("Run tab 188")
+    # A new installation follows the system, without a reload.
+    assert app.names("footer select") == ["Theme"]
+    for scheme in ("dark", "light"):
+        set_system_theme(scheme)
+        expect_theme(app, "System", scheme)
+    app.click("Run tab #188")
     app.click("Codex")
     assert app.evaluate(graph) == position, "Run tab lost viewport"
     app.key(CTRL, "j")
@@ -144,27 +175,33 @@ async def layout(app, runs, connect, graph, position):
     app.expect("Future failure")
     app.click("Terminal")
     app.expect("tests/export.test.ts:42")
+    exercise_tabs(app, ".bottom", ["Terminal", "Logs", "Diagnostics"])
+    walk_focus(app)
     divider = "const bar=document.querySelector('[aria-label=\"Panel height\"]');"
     height = app.evaluate(divider + "return bar.getAttribute('aria-valuenow')")
     app.click_xpath("//*[@aria-label='Panel height']")
     app.key(UP)
     app.key(CTRL, "i")
     assert not app.evaluate("return !!document.querySelector('aside')?.offsetWidth")
+    app.evaluate("document.querySelector('footer select').focus()")
+    app.key("D")
+    app.key(ENTER)
+    expect_theme(app, "Dark", "dark")
+    set_system_theme("light")
     await asyncio.to_thread(app.close)
     await asyncio.to_thread(app.launch)
     ws = await connect(0)
     await ws.send(json.dumps(dict(cursor=266, runs=runs, events=[])))
     await asyncio.to_thread(app.expect, "Connected")
-    assert app.evaluate("return getComputedStyle(document.documentElement).colorScheme") == "light"
+    expect_theme(app, "Dark", "dark")
     assert not app.evaluate("return !!document.querySelector('nav')?.offsetWidth")
-    app.click("Run tab 188")
+    app.click("Run tab #188")
     app.expect("Terminal", "Diagnostics")
     assert int(app.evaluate(divider + "return bar.getAttribute('aria-valuenow')")) > int(height)
     assert not app.evaluate("return !!document.querySelector('aside')?.offsetWidth")
     app.key(CTRL, "i")
-    app.expect("Host · linux-01")
+    assert app.evaluate("return !!document.querySelector('aside')?.offsetWidth")
     app.key(CTRL, "j")
-    app.click("Charcoal theme")
     print("Journey layout", flush=True)
     app.click("Dashboard")
     app.key(CTRL, "b")
@@ -174,12 +211,12 @@ async def layout(app, runs, connect, graph, position):
 
 
 async def notifications(app, ws, runs):
-    app.click("Run tab 188")
-    assert app.evaluate("return !!document.querySelector('[aria-label=Notifications]')"), "Missing alerts"
-    app.click("Notifications")
+    app.click("Run tab #188")
+    assert app.evaluate("return !!document.querySelector('button[title=Notifications]')"), "Missing alerts"
+    app.click_xpath("//button[@title='Notifications']")
     app.click("Preferences")
     app.expect("Issue to PR", "Quiet hours", "Group related alerts", "Questions", "Thresholds")
-    app.click("Mute stalls")
+    app.click("Stalls On")
     app.click("Close notifications")
     app.click("Dashboard")
     events = [dict(seq=267+i, at=1797500101000, runId=188, stepId="Claude Code", attempt=1,
@@ -193,19 +230,19 @@ async def notifications(app, ws, runs):
     events[-1]["visibility"] = "restricted"
     await ws.send(json.dumps(dict(cursor=274, runs=runs, events=events)))
     await asyncio.to_thread(app.expect, "Use a lock?")
-    app.click("Notifications")
+    app.click_xpath("//button[@title='Notifications']")
     app.expect("Questions · 2", "Sign in again", "Try again later", "Check deployment", "Budget exceeded")
     assert "Muted stall" not in app.text() and "Private question" not in app.text()
-    app.click("Which export key?")
+    app.click_xpath("//dialog[@open]//button[contains(.,'Which export key?')]")
     app.expect("Run #188", "Which export key?", "Claude Code")
     assert app.evaluate("return document.querySelector('aside h1').textContent") == "Claude Code"
-    app.click("Notifications")
-    app.click("Approve production deploy")
+    app.click_xpath("//button[@title='Notifications']")
+    app.click_xpath("//dialog[@open]//button[contains(.,'Approve production deploy')]")
     app.expect("Run #183", "Awaiting owner approval")
 
     # A private notification-daemon substitute returns its Open action.
-    app.click("Run tab 188")
-    app.click("Notifications")
+    app.click("Run tab #188")
+    app.click_xpath("//button[@title='Notifications']")
     app.click("Preferences")
     assert "Linux notifications" in app.text(), app.text()
     def check(name):
@@ -224,7 +261,7 @@ async def notifications(app, ws, runs):
     await ws.send(json.dumps(dict(cursor=275, runs=runs, events=[question])))
     await asyncio.to_thread(app.expect, "Hold for later")
     assert not app.evaluate("return !!document.querySelector('[role=status]')")
-    app.click("Notifications")
+    app.click_xpath("//button[@title='Notifications']")
     await asyncio.to_thread(app.expect, "Hold for later")
     app.click("Preferences")
     assert app.evaluate("return document.querySelector('input[aria-label=\"Quiet hours\"]').checked")

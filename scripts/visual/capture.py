@@ -88,6 +88,7 @@ class Gallery:
 
     def editor(self, app, home):
         viewport(app, DESKTOP)
+        app.choose_theme("Dark")
         app.click("Workflows")
         folder = home / ".config/agent-graph/workflows"
         folder.mkdir(parents=True, exist_ok=True)
@@ -98,7 +99,7 @@ class Gallery:
         app.expect("Issue to PR", "Edit Workflow")
         app.click("Edit Workflow")
         app.expect("Canvas", "Run tests")
-        app.click("Step tests")
+        app.click_step("tests")
         self.capture(app, "edit", DESKTOP)
 
     async def watch(self, app, path):
@@ -111,7 +112,7 @@ class Gallery:
                 await ws.send(json.dumps(history()))
             await ws.wait_closed()
 
-        async with unix_serve(serve, path=path, close_timeout=0.2):
+        async with unix_serve(serve, path=path, ping_interval=None, close_timeout=0.2):
             await asyncio.to_thread(app.launch)
             try:
                 await asyncio.to_thread(app.expect, "Scale exercise")
@@ -124,16 +125,15 @@ class Gallery:
     def live(self, app):
         viewport(app, DESKTOP)
         app.click("Scale exercise")
-        app.expect("500 complete")
+        app.expect("0 steps done")
         self.capture(app, "large", DESKTOP)
         app.click("Dashboard")
-        app.click("Light theme")
+        app.choose_theme("Light")
         viewport(app, NARROW)
-        app.click("Review gate · Ship")
-        app.expect("Human Approval Gate")
+        app.click("Deployment")
+        app.expect("Let Ship proceed?")
         field = app.element("//input[@name='decisionReason']")
         app.call(field + "/value", {"text":"Reviewed"})
-        app.key(TAB)
         app.key(TAB)
         self.capture(app, "gate", NARROW)
         app.click("Dashboard")
@@ -142,7 +142,7 @@ class Gallery:
         app.expect("Parallel review")
         self.capture(app, "reviews", DESKTOP)
         app.click("Dashboard")
-        app.click("Charcoal theme")
+        app.choose_theme("Dark")
         app.click("Prevent duplicate exports")
         app.expect("Run #184")
         self.capture(app, "failure", DESKTOP)

@@ -1,11 +1,19 @@
-import { useState, useEffect, useLayoutEffect, useRef } from "react";
-import { PanelLeft, PanelRight, PanelBottom, Sun, Moon, X } from "lucide-react";
+import {
+  useState,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useSyncExternalStore,
+} from "react";
+import { PanelLeft, PanelRight, PanelBottom, X } from "lucide-react";
+import { Tabs, tabPanel } from "./Tabs";
 import { evidence, restricted, redact } from "./evidence";
 import { Time, title } from "./presentation";
 import type { Run, Activity } from "./service";
 
 const defaults = {
-  light: false,
+  theme: "System",
   sidebar: true,
   details: true,
   bottom: false,
@@ -16,17 +24,34 @@ const defaults = {
 };
 type Layout = typeof defaults;
 type Change = (patch: Partial<Layout>) => void;
+
+function savedLayout(): Layout {
+  try {
+    // Before System, a layout was saved with only light: true or false.
+    const { light, ...saved } = JSON.parse(
+      localStorage.getItem("workspace") ?? "{}",
+    );
+    if (light !== undefined) saved.theme ??= light ? "Light" : "Dark";
+    return { ...defaults, ...saved };
+  } catch {
+    return defaults;
+  }
+}
+
+const systemLight = () => window.matchMedia("(prefers-color-scheme: light)");
+function onSystemTheme(change: () => void) {
+  const system = systemLight();
+  system.addEventListener("change", change);
+  return () => system.removeEventListener("change", change);
+}
+
 export function useLayout(active?: number) {
-  const [layout, set] = useState<Layout>(() => {
-    try {
-      return {
-        ...defaults,
-        ...JSON.parse(localStorage.getItem("workspace") ?? "{}"),
-      };
-    } catch {
-      return defaults;
-    }
-  });
+  const [layout, set] = useState(savedLayout);
+  const system = useSyncExternalStore(
+    onSystemTheme,
+    () => systemLight().matches,
+  );
+  const light = layout.theme === "System" ? system : layout.theme === "Light";
   function change(patch: Partial<Layout>) {
     set((l) => ({ ...l, ...patch }));
   }
@@ -40,8 +65,10 @@ export function useLayout(active?: number) {
   }, [active]);
   useEffect(() => {
     localStorage.setItem("workspace", JSON.stringify(layout));
-    document.documentElement.classList.toggle("light", layout.light);
   }, [layout]);
+  useEffect(() => {
+    document.documentElement.classList.toggle("light", light);
+  }, [light]);
   useEffect(() => {
     function shortcut(event: KeyboardEvent) {
       if (
@@ -81,7 +108,6 @@ export function Tools({
   open: (id: number) => void;
   back: () => void;
 }) {
-  const theme = layout.light ? "Charcoal theme" : "Light theme";
   const visible = new Map(runs.map((r) => [r.id, r]));
   return (
     <div className="tools">
@@ -102,7 +128,7 @@ export function Tools({
             run && (
               <div key={id} className="row">
                 <button
-                  aria-label={"Run tab " + id}
+                  aria-label={"Run tab #" + id}
                   title={title(run)}
                   aria-current={active === id}
                   onClick={() => open(id)}
@@ -143,15 +169,23 @@ export function Tools({
           </button>
         </>
       )}
-      <button
-        title={theme}
-        aria-label={theme}
-        onClick={() => change({ light: !layout.light })}
+      <select
+        title="Theme"
+        aria-label="Theme"
+        value={layout.theme}
+        onChange={(e) => change({ theme: e.target.value })}
       >
-        {layout.light ? <Moon /> : <Sun />}
-      </button>
+        <option>System</option>
+        <option>Light</option>
+        <option>Dark</option>
+      </select>
     </div>
   );
+}
+
+function onWindowResize(change: () => void) {
+  window.addEventListener("resize", change);
+  return () => window.removeEventListener("resize", change);
 }
 
 export function Resize({
@@ -159,9 +193,13 @@ export function Resize({
   layout,
   change,
 }: Props & { horizontal?: boolean }) {
-  const value = horizontal ? layout.height : layout.width;
+  // The stylesheet caps the bottom panel at 38% of the window's height.
+  const cap = useSyncExternalStore(onWindowResize, () =>
+    Math.max(100, Math.round(window.innerHeight * 0.38)),
+  );
   const min = horizontal ? 100 : 168,
-    max = horizontal ? 440 : 330;
+    max = horizontal ? Math.min(440, cap) : 330;
+  const value = Math.min(max, horizontal ? layout.height : layout.width);
   function adjust(n: number) {
     change({
       [horizontal ? "height" : "width"]: Math.min(
@@ -234,6 +272,7 @@ export function Bottom({
                 e.kind,
               ))),
     );
+  const id = useId();
   const output = useRef<HTMLDivElement>(null);
   const [following, follow] = useState(true);
   const last = list.at(-1)?.seq;
@@ -245,15 +284,13 @@ export function Bottom({
     <div className="bottom" style={{ height: layout.height }}>
       <Resize layout={layout} change={change} horizontal />
       <div className="tabs row">
-        {["Terminal", "Logs", "Diagnostics"].map((panel) => (
-          <button
-            key={panel}
-            aria-pressed={layout.panel === panel}
-            onClick={() => change({ panel })}
-          >
-            {panel}
-          </button>
-        ))}
+        <Tabs
+          id={id}
+          label="Output"
+          names={["Terminal", "Logs", "Diagnostics"]}
+          selected={layout.panel}
+          select={(panel) => change({ panel })}
+        />
         <button className="follow" onClick={() => follow(!following)}>
           {following ? "Stop following output" : "Resume following output"}
         </button>
@@ -264,7 +301,7 @@ export function Bottom({
           <X />
         </button>
       </div>
-      <div className="output" ref={output} tabIndex={0}>
+      <div className="output" ref={output} {...tabPanel(id, layout.panel)}>
         {!list.length && (
           <p>
             No{" "}

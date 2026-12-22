@@ -402,25 +402,30 @@ export function WorkflowForm({
                       </>
                     ) : (
                       <>
-                        {saved.length > 0 && (
-                          <label>
-                            Saved project workflows
-                            <select
-                              value=""
-                              onChange={(e) => {
-                                if (e.target.value)
-                                  void load(saved[Number(e.target.value)]);
-                              }}
-                            >
-                              <option value="">Choose a workflow…</option>
-                              {saved.map(({ project, file }, index) => (
-                                <option key={index} value={index}>
-                                  {project?.split("/").pop()} · {file}
-                                </option>
-                              ))}
-                            </select>
-                          </label>
-                        )}
+                        {/* Always shown, so the controls below stay put when
+                            the list arrives. */}
+                        <label>
+                          Saved project workflows
+                          <select
+                            value=""
+                            disabled={!saved.length}
+                            onChange={(e) => {
+                              if (e.target.value)
+                                void load(saved[Number(e.target.value)]);
+                            }}
+                          >
+                            <option value="">
+                              {saved.length
+                                ? "Choose a workflow…"
+                                : "None available"}
+                            </option>
+                            {saved.map(({ project, file }, index) => (
+                              <option key={index} value={index}>
+                                {project?.split("/").pop()} · {file}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
                         <label>
                           Scope
                           <select

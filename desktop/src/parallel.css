@@ -1,10 +1,12 @@
-.branch-list {
-  max-height: 48%;
+.branches {
+  flex: 1;
+  min-height: 0;
   overflow: auto;
+}
+.branch-list {
   overflow-wrap: anywhere;
   border-top: 1px solid var(--line);
   padding: 10px 4px;
-  font-size: 12px;
 }
 .branch-list details {
   border-bottom: 1px solid var(--line);
@@ -37,7 +39,7 @@
 .branch-list .integration p {
   margin: 5px 0;
 }
-.branch-list .integration [role="alert"] {
+.branch-list .integration .error {
   color: var(--gold);
 }
 .branch-list pre {
