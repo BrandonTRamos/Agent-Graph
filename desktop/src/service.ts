@@ -218,6 +218,8 @@ export interface Activity extends Visibility {
   result?: unknown;
   conditions?: unknown[];
   to?: string | null;
+  // Where the conditions led, when an Override chose another route.
+  originalTo?: string | null;
   message?: string;
   exitCode?: number;
   stderr?: string;

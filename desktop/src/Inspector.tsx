@@ -52,7 +52,7 @@ import {
   type Passes as Chosen,
   type Place,
 } from "./canvas/runState";
-import { describe, progress } from "./words";
+import { describe, progress, whatNext, type Next } from "./words";
 
 type InspectorProps = {
   run: Run;
@@ -377,6 +377,9 @@ function Scope({
       }
       branch={t.card?.branch}
       loop={t.loop ? view.loops[t.loop] : undefined}
+      next={(attempt) =>
+        whatNext(root, events, { definition, synthetic }, t.id, passes, attempt)
+      }
       status={view.cards[t.key]?.status}
       choosePass={(pass) => {
         // No pass follows the latest.
@@ -662,6 +665,27 @@ const Event = React.memo(function Event({
   );
 });
 
+function WhatNext({ next }: { next?: Next }) {
+  if (!next) return null;
+  return (
+    <div className="next">
+      <h3>What happens next</h3>
+      {next.taken && <p>{next.taken}</p>}
+      {next.reason && <p>{next.reason}</p>}
+      {next.outcomes && (
+        <dl>
+          {next.outcomes.map(({ when, then }, i) => (
+            <div key={i}>
+              {when && <dt>{when}</dt>}
+              <dd>{then}</dd>
+            </div>
+          ))}
+        </dl>
+      )}
+    </div>
+  );
+}
+
 const tabs = ["Activity", "Data", "Changes", "Details"];
 const reviewerTabs = ["Activity", "Findings", "Changes", "Details"];
 
@@ -702,6 +726,8 @@ interface PanelProps {
   loop?: LoopRun;
   // The selected card's own state, as the picture draws it.
   status?: string;
+  // Where the Run goes after the Step's Attempt.
+  next: (attempt?: Attempt) => Next | undefined;
   choosePass: (pass?: number) => void;
   focus?: Activity;
   replay: boolean;
@@ -725,6 +751,7 @@ function Panel({
   branch: path,
   loop,
   status,
+  next,
   choosePass,
   focus,
   replay,
@@ -1216,12 +1243,7 @@ function Panel({
           )}
         </div>
       )}
-      {attempt?.routing && (
-        <div className="next">
-          <h3>Next Step</h3>
-          {redact(attempt.routing)}
-        </div>
-      )}
+      <WhatNext next={next(attempt)} />
     </aside>
   );
 }

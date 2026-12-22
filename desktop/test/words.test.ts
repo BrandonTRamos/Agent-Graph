@@ -5,7 +5,8 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 import { atEvent } from "../src/replayState.ts";
-import { ago, projectLabels, summarize } from "../src/words.ts";
+import { ago, draw, projectLabels, summarize, whatNext } from "../src/words.ts";
+import { visibleActivity } from "../src/evidence.ts";
 import type { Activity, Run } from "../src/service";
 import { Recorder, reviewRunning, splitVerdict } from "./runs.ts";
 
@@ -333,4 +334,284 @@ test("recent times are relative and older ones are left to the date", () => {
   assert.equal(ago(now - 59 * min, now), "59 min ago");
   assert.equal(ago(now - 60 * min, now), "1 h ago");
   assert.equal(ago(now - 25 * 60 * min, now), undefined);
+});
+
+// What happens next for one Step, a line for each outcome. A route on record
+// reads as one line with its reason.
+type Recorded = { run: Run; events: Activity[] };
+const next = (
+  { run, events }: Recorded,
+  id: string,
+  passes: Record<string, number> = {},
+) => {
+  const told = whatNext(run, events, draw(run), id, passes);
+  if (told?.taken)
+    return [told.taken + (told.reason ? ": " + told.reason : "")];
+  return told?.outcomes?.map((o) => (o.when ? o.when + " → " : "") + o.then);
+};
+// The same Step in Replay, at the event with this seq.
+const nextAt = ({ run, events }: Recorded, seq: number, id: string) => {
+  const shown = events.filter((e) => e.seq <= seq);
+  return next({ run: atEvent(run, shown), events: shown }, id);
+};
+const recorder = (steps: object[]) =>
+  new Recorder(7, "Routes", {
+    definition: { name: "Routes", steps: steps as never },
+  });
+
+test("a review lists both outcomes and the passes left", () => {
+  const r = reviewRunning(story);
+  const outcomes = [
+    "Both approve → Open pull request",
+    "Either asks for changes → Back to Implement fix, 4 passes left",
+  ];
+  assert.deepEqual(next(r, "review"), outcomes);
+  assert.deepEqual(nextAt(r, Infinity, "review"), outcomes);
+  assert.deepEqual(next(r, "open"), ["The Run ends"]);
+  // A third reviewer decides alone.
+  const judged = structuredClone({ run: r.run, events: r.events });
+  const review = judged.run.snapshot!.definition.steps![0].loop!.steps[2];
+  review.review!.strategy = "adjudicated";
+  assert.deepEqual(next(judged, "review"), [
+    "Approved → Open pull request",
+    "Changes requested → Back to Implement fix, 4 passes left",
+  ]);
+  // A review that leads one way still names both verdicts.
+  review.next = [{ to: "open" }];
+  assert.deepEqual(next(judged, "review"), [
+    "Approved or changes requested → Open pull request",
+  ]);
+});
+
+test("a finished Step tells the route it took and the recorded reason", () => {
+  const r = splitVerdict(story);
+  const back = [
+    "Went back to Implement fix, 4 passes left: Changes requested. Return to Implement fix for pass 2.",
+  ];
+  assert.deepEqual(next(r, "review", { fix: 1 }), back);
+  assert.deepEqual(next(r, "tests", { fix: 1 }), ["Went to Evaluate reviews"]);
+  // The second pass has not come this far.
+  assert.deepEqual(next(r, "review"), [
+    "Both approve → Open pull request",
+    "Either asks for changes → Back to Implement fix, 3 passes left",
+  ]);
+});
+
+test("Replay tells no route before it was chosen", () => {
+  const r = splitVerdict(story);
+  const chosen = seqOf(r.events, (e) => e.kind === "routed" && e.to === "fix");
+  for (const { seq } of r.events.filter((e) => e.seq < chosen))
+    assert.deepEqual(
+      nextAt(r, seq, "review"),
+      [
+        "Both approve → Open pull request",
+        "Either asks for changes → Back to Implement fix, 4 passes left",
+      ],
+      "event " + seq,
+    );
+  assert.match(nextAt(r, chosen, "review")![0], /^Went back to Implement fix/);
+  // A Loop's exit is not told before its own route is on record.
+  const nested = frame("nested");
+  assert.equal(
+    nextAt(nested, 10, "inner")![0],
+    "A pass ends without going back → Check",
+  );
+  assert.deepEqual(nextAt(nested, 12, "inner"), [
+    "Went to Check: Pass ended without routing back",
+  ]);
+});
+
+test("conditions read as words, or as their reference and expected value", () => {
+  const steps = [
+    {
+      id: "check",
+      command: { argv: ["true"] },
+      next: [
+        { to: "a", when: { ref: "steps.check.outputs.exitCode", equals: 0 } },
+        { to: "b", when: { ref: "steps.check.outputs.exitCode", equals: 42 } },
+        {
+          to: "a",
+          when: { ref: "inputs.mode", equals: "fast" },
+          metadata: { label: "Fast mode" },
+        },
+        { to: "a", when: { ref: "inputs.mode", equals: "slow" } },
+        { to: "b", when: { ref: "inputs.ok", equals: false } },
+        { to: "b", when: { ref: "inputs.note", equals: "" } },
+        { to: "b", when: { ref: "inputs.ticket", exists: true } },
+      ],
+      recovery: {
+        testFailure: { fallback: "b" },
+        network: { maxRetries: 2, fallback: "a" },
+      },
+    },
+    { id: "a", name: "Publish" },
+    { id: "b", name: "Repair" },
+  ];
+  const r = recorder(steps).start("check");
+  assert.deepEqual(next(r, "check"), [
+    "The command succeeds → Publish",
+    "The command exits with 42 → Repair",
+    "Fast mode → Publish",
+    "inputs.mode is slow → Publish",
+    "inputs.ok is false → Repair",
+    "inputs.note is empty → Repair",
+    "inputs.ticket is present → Repair",
+    "Otherwise → The Run ends",
+    "The command fails → Repair",
+    "It still fails: network → Publish",
+  ]);
+  r.finish(["check"], "succeeded").route(["check"], "a");
+  const route = r.events.at(-1)!;
+  delete r.run.steps[0].attempts[0].routing;
+  const rule = { ref: "inputs.mode", equals: "slow" };
+  route.conditions = [{ rule, value: "slow", matched: true }];
+  assert.deepEqual(next(r, "check"), ["Went to Publish: inputs.mode is slow"]);
+  route.conditions = [{ rule, value: "fast", matched: false }];
+  assert.deepEqual(next(r, "check"), ["Went to Publish: No condition matched"]);
+  route.originalTo = "b";
+  assert.deepEqual(next(r, "check"), [
+    "Went to Publish: Chosen by an Override",
+  ]);
+  // A recovery route records its category.
+  Object.assign(route, { originalTo: undefined, reason: "invalidOutput" });
+  assert.deepEqual(next(r, "check"), ["Went to Publish: Invalid output"]);
+  // No route is on record when the Workflow ends.
+  route.to = null;
+  route.reason = undefined;
+  assert.deepEqual(next(r, "check"), ["The Run ends: No condition matched"]);
+});
+
+test("the last pass tells what the Loop does at its limit", () => {
+  const spin = (loop: object, back: object[] = [{ to: "spin" }]) =>
+    recorder([
+      {
+        id: "spin",
+        loop: {
+          maxIterations: 1,
+          steps: [{ id: "tick", next: back }],
+          ...loop,
+        },
+        next: [{ to: "done" }],
+      },
+      { id: "done" },
+      { id: "after" },
+    ]).start("spin", 1, "tick");
+  assert.deepEqual(next(spin({}), "tick"), [
+    "The Run pauses at the limit of 1 pass until you extend it or cancel",
+  ]);
+  assert.deepEqual(next(spin({ onLimit: "fail" }), "tick"), [
+    "The Run fails at the limit of 1 pass",
+  ]);
+  const fallback = { onLimit: "fallback", fallback: "after" };
+  assert.deepEqual(next(spin(fallback), "tick"), [
+    "The Run goes to After at the limit of 1 pass",
+  ]);
+  assert.deepEqual(next(spin(fallback), "spin"), [
+    "A pass ends without going back → Done",
+    "The last pass asks for another → The Run goes to After at the limit of 1 pass",
+  ]);
+  // Two passes leave one, and an extension adds to it.
+  const more = spin({ maxIterations: 2 });
+  assert.deepEqual(next(more, "tick"), ["Back to Tick, 1 pass left"]);
+  more.run.steps[0].limit = 4;
+  assert.deepEqual(next(more, "tick"), ["Back to Tick, 3 passes left"]);
+  // A pass that does not go back leaves the Loop.
+  assert.deepEqual(next(spin({}, []), "tick"), ["Spin ends, then Done"]);
+  // The service's own records of a pause and a fallback.
+  assert.deepEqual(next(frame("pause"), "tick"), [
+    "The Run pauses at the limit of 2 passes until you extend it or cancel",
+  ]);
+  assert.deepEqual(next(frame("fallback"), "tick"), [
+    "The Run goes to After at the limit of 2 passes",
+  ]);
+  assert.deepEqual(next(frame("fallback"), "spin"), [
+    "Went to After: Loop limit reached. Taking fallback",
+  ]);
+});
+
+test("a Parallel Step goes on when every branch finishes", () => {
+  const parallel = frame("parallel");
+  const outcomes = ["Every branch finishes → Collect"];
+  assert.deepEqual(next(parallel, "batch"), outcomes);
+  assert.deepEqual(nextAt(parallel, Infinity, "batch"), outcomes);
+});
+
+test("a Step that ends the Run says so, and nothing follows an ended Run", () => {
+  assert.deepEqual(next(frame("nested"), "report"), ["The Run ends"]);
+  assert.deepEqual(next(frame("dead"), "oops"), ["The Run stopped here"]);
+  assert.equal(next(frame("cancel"), "hold"), undefined);
+  // Fallback skipped Done.
+  assert.equal(next(frame("fallback"), "done"), undefined);
+  // An older Run without a definition knows no routes, only its own words.
+  const { run } = recorder([{ id: "a" }, { id: "b" }]).start("a");
+  run.snapshot = undefined;
+  assert.equal(next({ run, events: [] }, "a"), undefined);
+  run.steps[0].attempts[0].routing = "Exit code 1 routes back to Fix";
+  assert.deepEqual(next({ run, events: [] }, "a"), [
+    "Exit code 1 routes back to Fix",
+  ]);
+});
+
+test("restricted destinations are not revealed", () => {
+  const hide = { visibility: "restricted" as const };
+  const clone = (r: Recorded) =>
+    structuredClone({ run: r.run, events: r.events });
+  const reviewing = clone(reviewRunning(story));
+  const body = reviewing.run.snapshot!.definition.steps![0].loop!.steps;
+  // The first Step of the body, and the Step after approval.
+  Object.assign(body[0], hide);
+  Object.assign(body[3], hide);
+  const both = [
+    "Both approve → A restricted Step",
+    "Either asks for changes → Back to a restricted Step, 4 passes left",
+  ];
+  assert.deepEqual(next(reviewing, "review"), both);
+  assert.deepEqual(nextAt(reviewing, Infinity, "review"), both);
+  assert.equal(next(reviewing, "open"), undefined);
+  // A Step withheld by the Run alone, Live and in Replay.
+  const steps = [{ id: "a", next: [{ to: "b" }] }, { id: "b" }];
+  const plain = clone(recorder(steps).start("a"));
+  Object.assign(plain.run.steps[1], hide);
+  assert.deepEqual(next(plain, "a"), ["A restricted Step"]);
+  assert.deepEqual(nextAt(plain, Infinity, "a"), ["A restricted Step"]);
+  plain.run.steps.pop();
+  assert.deepEqual(next(plain, "a"), ["A restricted Step"]);
+  // A pass that withholds it.
+  const pass = clone(reviewRunning(story));
+  Object.assign(pass.run.steps[0].iterations![0].steps[0], hide);
+  for (const told of [
+    next(pass, "review"),
+    nextAt(
+      { ...pass, events: visibleActivity(pass.run, pass.events) },
+      Infinity,
+      "review",
+    ),
+  ])
+    assert.match(told![1], /Back to a restricted Step, 4 passes left/);
+  // A hidden route is neither named nor taken for the end of the Run.
+  const route = clone(recorder(steps).start("a"));
+  Object.assign(route.run.snapshot!.definition.steps![0].next![0], hide);
+  assert.deepEqual(next(route, "a"), ["Restricted → A restricted Step"]);
+  // A route that was taken: its reason may name the Step.
+  const taken = recorder(steps).start("a").finish(["a"], "succeeded");
+  taken.route(["a"], "b", "Continue to b with token=planted-value");
+  const shown = clone(taken);
+  assert.doesNotMatch(next(shown, "a")![0], /planted/);
+  Object.assign(shown.run.snapshot!.definition.steps![1], hide);
+  assert.deepEqual(next(shown, "a"), ["Went to a restricted Step"]);
+  Object.assign(shown.events.at(-1)!, hide);
+  assert.deepEqual(next(shown, "a"), ["Restricted"]);
+  // A condition that reads a restricted Step does not name it.
+  const guarded = recorder([
+    {
+      id: "a",
+      next: [{ to: "b", when: { ref: "steps.c.outputs.x", equals: 1 } }],
+    },
+    { id: "b" },
+    { id: "c", ...hide },
+  ]).start("a");
+  assert.deepEqual(next(guarded, "a"), [
+    "Restricted → B",
+    "Otherwise → The Run ends",
+  ]);
 });

@@ -26,6 +26,10 @@ const integrationPhase = new Map([
   ["integrated", "integrated"],
 ]);
 
+// What is withheld from the reader now stays withheld in Replay.
+const withheld = (step: Step) =>
+  restricted(step) ? { visibility: "restricted" as const } : {};
+
 // Watch sends the *latest* Run beside an append-only history. Never spread a
 // live Run, Step or Attempt into Replay. Even equal timestamps can span several
 // decisions. Only the ordered prefix can establish a transition.
@@ -52,13 +56,14 @@ export function atEvent(source: Run, events: Activity[]): Run {
     status: "running",
     finishedAt: null,
     remainingEffects: null,
-    steps: source.steps.map(({ id, host, name, next, position }) => ({
-      id,
-      host,
-      name,
-      next,
-      position,
+    steps: source.steps.map((step) => ({
+      id: step.id,
+      host: step.host,
+      name: step.name,
+      next: step.next,
+      position: step.position,
       attempts: [],
+      ...withheld(step),
     })),
   };
   const steps = new Map(run.steps.map((s) => [s.id, s]));
@@ -157,7 +162,11 @@ export function atEvent(source: Run, events: Activity[]): Run {
         : e.iteration,
     );
     for (const call of e.callPath ?? []) {
+      const known = recorded?.iterations?.[call.iteration - 1]?.steps ?? [];
       const child = pass(current, call.iteration, parent, e.at);
+      for (const s of known)
+        if (restricted(s))
+          Object.assign(findStep(child.steps, s.id, s.host), withheld(s));
       // A retried pass runs again.
       if (e.kind === "stepStarted" && child.status !== "running") {
         child.status = "running";

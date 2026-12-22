@@ -4,18 +4,27 @@
 // tell the same story, and nothing a reader may not see reaches a sentence.
 // Where the Run did not record a detail, the sentence leaves it out.
 import { approvalWords } from "./approvalWords.ts";
-import { allSteps } from "./editor/definition.ts";
-import type { Definition, Step as StepDef } from "./editor/definition";
-import { hidden, redact, restricted, visibleActivity } from "./evidence.ts";
+import { allSteps, placeOf } from "./editor/definition.ts";
+import type { Definition, Route, Step as StepDef } from "./editor/definition";
+import {
+  evidence,
+  hidden,
+  redact,
+  restricted,
+  visibleActivity,
+} from "./evidence.ts";
 import { project, reviews } from "./review.ts";
 import {
   awaiting,
   duration,
   eventPlace,
   latest,
+  locate,
   overlay,
   passEvents,
   runDefinition,
+  statusOf,
+  type Passes,
   type PassPath,
   type RunView,
 } from "./canvas/runState.ts";
@@ -313,6 +322,10 @@ function failed(run: Run, events: Activity[], names: Names) {
 // ---------------------------------------------------------------------------
 // Passes
 
+// A recovery route records its category, such as `testFailure`.
+const routeReason = (reason: string) =>
+  /^[a-z]+[A-Z]\w*$/.test(reason) ? spoken(reason) : reason;
+
 // Why the pass before this one was sent back, as recorded.
 function sentBack(events: Activity[], names: Names, path: PassPath) {
   const { stepId: loop, iteration } = path.at(-1)!;
@@ -325,13 +338,7 @@ function sentBack(events: Activity[], names: Names, path: PassPath) {
     .at(-1);
   const step = route && names.get(route.stepId);
   if (!step) return "";
-  // A recovery route records its category, such as `testFailure`.
-  if (route.reason)
-    return because(
-      /^[a-z]+[A-Z]\w*$/.test(route.reason)
-        ? spoken(route.reason)
-        : route.reason,
-    );
+  if (route.reason) return because(routeReason(route.reason));
   const start = reviews(before.filter((e) => e.stepId === step.id)).at(-1);
   if (start && project(start, before).result?.verdict === "requestChanges")
     return " Changes requested.";
@@ -407,6 +414,289 @@ export function describe(
     default:
       return { activity: "Waiting to start." };
   }
+}
+
+// ---------------------------------------------------------------------------
+// What happens next
+
+export interface Outcome {
+  // What decides for this outcome. Left out when nothing has to.
+  when?: string;
+  then: string;
+}
+
+export interface Next {
+  // Where a finished Step sent the Run, and the reason on record.
+  taken?: string;
+  reason?: string;
+  // Every way an unfinished Step may still go.
+  outcomes?: Outcome[];
+}
+
+// A route without a destination ends the Workflow or the pass.
+type Way = Omit<Route, "to"> & { to?: string };
+const secret: Way = { to: "", when: { ref: "" } };
+const unnamed = "a restricted Step";
+
+const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
+const count = (n: number) => `${n} ${n === 1 ? "pass" : "passes"}`;
+
+// The approval a review's route waits for, when it reads the verdict.
+const approval = (def: StepDef, { when }: Way) =>
+  def.review &&
+  when?.ref === `steps.${def.id}.outputs.approved` &&
+  typeof when.equals === "boolean"
+    ? when.equals
+    : undefined;
+
+function verdictWords({ review }: StepDef, approved: boolean) {
+  // A third reviewer decides alone.
+  const both =
+    ["unanimous", "sequential"].includes(review!.strategy) &&
+    Array.isArray(review!.reviewers) &&
+    review!.reviewers.length === 2;
+  if (approved) return both ? "Both approve" : "Approved";
+  return both ? "Either asks for changes" : "Changes requested";
+}
+
+type NameOf = (id: string) => string | undefined;
+
+// A condition in words, or its reference and expected value.
+function conditionWords(def: StepDef, way: Way, nameOf: NameOf) {
+  const { ref, exists, equals } = way.when!;
+  const source = /^steps\.([^.]+)/.exec(ref)?.[1];
+  if (!ref || (source && !nameOf(source))) return "Restricted";
+  const approved = approval(def, way);
+  if (approved !== undefined) return verdictWords(def, approved);
+  const label = way.metadata?.label;
+  if (typeof label === "string" && label.trim()) return redact(label.trim());
+  if (def.command && ref === `steps.${def.id}.outputs.exitCode`)
+    return equals === 0
+      ? "The command succeeds"
+      : `The command exits with ${evidence(equals)}`;
+  if (exists) return redact(ref) + " is present";
+  return `${redact(ref)} is ${equals === "" ? "empty" : evidence(equals)}`;
+}
+
+// What decides for a route without a condition of its own.
+function defaultWords(def: StepDef, ways: Way[]) {
+  const verdict = ways
+    .map((way) => approval(def, way))
+    .find((approved) => approved !== undefined);
+  if (verdict !== undefined) return verdictWords(def, !verdict);
+  if (ways.some((way) => way.when)) return "Otherwise";
+  if (def.review) return "Approved or changes requested";
+  if (def.parallel) return "Every branch finishes";
+  if (def.loop) return "A pass ends without going back";
+}
+
+// The names and routes a reader may see, in the passes shown.
+function roads(
+  run: Run,
+  { definition, synthetic }: Pick<Drawing, "definition" | "synthetic">,
+  passes: Passes,
+) {
+  const defs = namesOf(definition);
+  // The definition leaves out what is withheld. Only the frozen Steps tell
+  // that something is, so that no other route passes for the only one.
+  const steps = synthetic ? run.steps : run.snapshot!.definition.steps;
+  const frozen = namesOf({ ...definition, steps: steps as StepDef[] });
+  const loopsOf = (id: string) =>
+    (placeOf(definition.steps, id)?.loops ?? []).map((loop) => loop.id);
+
+  const nameOf: NameOf = (id) => {
+    const loops = loopsOf(id);
+    if (loops.some((loop) => !nameOf(loop))) return;
+    // Every Run or pass that may list the Step.
+    let scopes = [run];
+    for (const loop of loops)
+      scopes = scopes.flatMap(
+        (scope) => scope.steps.find((s) => s.id === loop)?.iterations ?? [],
+      );
+    const listed = scopes.flatMap((s) => s.steps.filter((s) => s.id === id));
+    // The Run lists every Step outside a Loop. One missing was withheld.
+    if (listed.some(restricted) || (!loops.length && !listed.length)) return;
+    return defs.get(id)?.name;
+  };
+
+  // Every way out of a Step, in the order the service tries them.
+  const waysOf = (id: string): Way[] => {
+    const shown = [...(defs.get(id)?.next ?? [])];
+    const ways = (frozen.get(id)?.next ?? []).map((route) =>
+      hidden(route) ? secret : shown.shift()!,
+    );
+    const settled = ways.some((way) => way === secret || !way.when);
+    return settled ? ways : [...ways, {}];
+  };
+
+  const atLimit = (loop: string): string => {
+    const { onLimit, fallback } = defs.get(loop)!.loop!;
+    const at = `at the limit of ${count(limitOf(loop))}`;
+    if (onLimit === "fail") return `the Run fails ${at}`;
+    if (onLimit === "fallback")
+      return `the Run goes to ${nameOf(fallback!) ?? unnamed} ${at}`;
+    return `the Run pauses ${at} until you extend it or cancel`;
+  };
+  const limitOf = (loop: string) =>
+    locate(run, loopsOf(loop), loop, passes).step?.limit ??
+    defs.get(loop)!.loop!.maxIterations ??
+    5;
+
+  // Where a route from inside these Loops leads.
+  const lead = (to: string | undefined, loops: string[]): string => {
+    if (to === undefined) return leave(loops);
+    const loop = loops.at(-1);
+    if (to !== loop) return nameOf(to) ?? unnamed;
+    const { path } = locate(run, loops, "", passes);
+    const left = limitOf(loop) - (path[loops.length - 1]?.iteration ?? 1);
+    if (left < 1) return atLimit(loop);
+    const first = frozen.get(loop)!.loop!.steps[0].id;
+    return `back to ${nameOf(first) ?? unnamed}, ${count(left)} left`;
+  };
+  // A pass that ends without routing back leaves its Loop.
+  const leave = (loops: string[]): string => {
+    const loop = loops.at(-1);
+    if (!loop) return "the Run ends";
+    const [way, ...more] = waysOf(loop);
+    const name = nameOf(loop) ?? "The Loop";
+    if (more.length || way.when) return `${name} ends and its routes decide`;
+    const then = lead(way.to, loops.slice(0, -1));
+    return way.to === undefined ? then : `${name} ends, then ${then}`;
+  };
+  // As a sentence of its own. A Step keeps its name as written.
+  const say = (to: string | undefined, loops: string[]) => {
+    const text = lead(to, loops);
+    return to && text === nameOf(to) ? text : capital(text);
+  };
+
+  return { defs, frozen, loopsOf, nameOf, waysOf, atLimit, say };
+}
+
+// Where the Run goes after a Step in the passes shown: the route a finished
+// Attempt took, or every way it may still go. `events` are the ones the
+// reader may see, up to the moment shown, so Replay tells no route before it
+// was chosen.
+export function whatNext(
+  run: Run,
+  events: Activity[],
+  drawing: Pick<Drawing, "definition" | "synthetic">,
+  id: string,
+  passes: Passes = {},
+  chosen?: Attempt,
+): Next | undefined {
+  const road = roads(run, drawing, passes);
+  const def = road.defs.get(id);
+  if (!def || !road.nameOf(id)) return;
+  const loops = road.loopsOf(id);
+  const { scope, step, path } = locate(run, loops, id, passes);
+  const attempt = chosen ?? latest(step);
+  const ways = road.waysOf(id);
+
+  const own = passEvents(events, path).filter(
+    (e) =>
+      e.stepId === id &&
+      !e.callPath?.length &&
+      !e.branchId &&
+      e.attempt === attempt?.number,
+  );
+  const took = (to?: string): string => {
+    const withheld = road.frozen
+      .get(id)
+      ?.next?.some((route) => route.to === to && hidden(route));
+    const text = road.say(withheld ? "" : to, loops);
+    if (to === undefined) return text;
+    if (to !== loops.at(-1))
+      return "Went to " + (text === capital(unnamed) ? unnamed : text);
+    return text.startsWith("Back to ") ? "Went b" + text.slice(1) : text;
+  };
+  const route = own
+    .filter(
+      (e) =>
+        e.kind === "routed" &&
+        (!attempt?.iteration || (e.iteration ?? 1) === attempt.iteration),
+    )
+    .at(-1);
+  if (route) {
+    if (restricted(route)) return { taken: "Restricted" };
+    const taken = took(route.to ?? undefined);
+    // The reason may name the Step it leads to.
+    if (taken.includes(unnamed)) return { taken };
+    return { taken, reason: routeWhy(def, route, own, ways, road.nameOf) };
+  }
+  // Older Runs keep only the words.
+  if (attempt?.routing) {
+    const to = /^→ (.+)$/.exec(attempt.routing)?.[1];
+    if (!to) return { taken: redact(attempt.routing) };
+    return { taken: took(to === "End" ? undefined : to) };
+  }
+
+  const last = attempt === latest(step);
+  if (!last || ["cancelled", "restricted"].includes(statusOf(scope, step)))
+    return;
+  // Steps drawn in their listed order tell no routes.
+  if (drawing.synthetic && !run.steps.some((s) => s.next?.length)) return;
+  if (attempt?.status === "succeeded" && ways.length === 1 && !ways[0].to)
+    return { taken: road.say(undefined, loops) };
+  if (attempt?.status === "failed" && run.status === "failed")
+    return { taken: "The Run stopped here" };
+  // Nothing follows any more, and no route is on record.
+  const over = [run, scope].some((r) =>
+    ["succeeded", "failed", "cancelled"].includes(r.status),
+  );
+  if (over) return;
+
+  const outcomes: Outcome[] = ways.map((way) => ({
+    when: way.when
+      ? conditionWords(def, way, road.nameOf)
+      : defaultWords(def, ways),
+    then: road.say(way.to, loops),
+  }));
+  if (def.loop?.steps.some((s) => s.next?.some((r) => r.to === id)))
+    outcomes.push({
+      when: "The last pass asks for another",
+      then: capital(road.atLimit(id)),
+    });
+  for (const [category, { fallback }] of Object.entries(def.recovery ?? {}))
+    if (fallback)
+      outcomes.push({
+        when:
+          category === "testFailure"
+            ? "The command fails"
+            : `It still fails: ${spoken(category).toLowerCase()}`,
+        then: road.say(fallback, loops),
+      });
+  return { outcomes };
+}
+
+// Why a Step took its route: the reason on record, or the condition that
+// decided.
+function routeWhy(
+  def: StepDef,
+  route: Activity,
+  own: Activity[],
+  ways: Way[],
+  nameOf: NameOf,
+) {
+  if (route.originalTo !== undefined && route.originalTo !== route.to)
+    return "Chosen by an Override";
+  if (route.reason) return redact(routeReason(route.reason));
+  // The service stops at the first condition that matches.
+  const rule = (route.conditions ?? []).at(-1) as
+    { rule?: Route["when"]; matched?: boolean } | undefined;
+  if (rule) {
+    if (hidden(rule) || hidden(rule.rule)) return "Restricted";
+    if (!rule.matched) {
+      const words = defaultWords(def, ways);
+      return words === "Otherwise" ? "No condition matched" : words;
+    }
+    const same = ({ when }: Way) =>
+      when?.ref === rule.rule?.ref &&
+      JSON.stringify(when?.equals) === JSON.stringify(rule.rule?.equals);
+    const way = ways.find(same) ?? { when: rule.rule };
+    return way.when && conditionWords(def, way, nameOf);
+  }
+  const pass = own.filter((e) => e.kind === "loopEvaluated").at(-1);
+  if (pass?.reason && !restricted(pass)) return redact(pass.reason);
 }
 
 // ---------------------------------------------------------------------------
