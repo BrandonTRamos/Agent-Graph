@@ -101,7 +101,7 @@ All six frames change. Icon buttons grow to 24 × 24 pixels, which moves the Run
 
 ## Theme control for #110
 
-All six frames change only in the footer, where a System, Light and Dark choice replaces the sun and moon button. A new installation now follows the system, so the session chooses Dark before the first frame.
+Every frame except Edit, whose dialog covers the footer, changes only there: a System, Light and Dark choice replaces the sun and moon button. The footer keeps its height. A new installation now follows the system, so the session chooses Dark before the first frame.
 
 ## Compare a replacement Linux image
 

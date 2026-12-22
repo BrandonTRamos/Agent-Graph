@@ -1,6 +1,14 @@
 import { openActionsRun } from "./service";
-import { ReviewRound } from "./ReviewRound";
-import { reviews } from "./review";
+import {
+  Findings,
+  ReviewedChanges,
+  ReviewerDetails,
+  ReviewRound,
+  ReviewRule,
+  RoundPicker,
+  type ReviewerRow,
+} from "./ReviewRound";
+import { judged, progress, project, reviews } from "./review";
 import { SessionControls } from "./Session";
 import { Columns2, X } from "lucide-react";
 import { sessions, Reviews } from "./Reviews";
@@ -20,7 +28,7 @@ import { Time, Recovery, Status, reason } from "./presentation";
 import { hidden, redact, restricted } from "./evidence";
 import type { Run, Activity, Step, Attempt } from "./service";
 import { labels } from "./activity";
-import { HumanData as Field, humanize } from "./HumanData";
+import { HumanData as Field, humanize, RawData } from "./HumanData";
 import { allSteps, type Step as StepDef } from "./editor/definition";
 import { WorkflowPicture } from "./canvas/WorkflowPicture";
 import {
@@ -538,9 +546,21 @@ const Event = React.memo(function Event({
   path: string;
 }) {
   if (restricted(e)) return <article>Restricted</article>;
+  const data = hidden(e.data)
+    ? undefined
+    : (e.data as { text?: unknown; prompt?: unknown } | undefined);
+  const text =
+    e.kind === "agentMessage" && typeof data?.text === "string"
+      ? data.text
+      : undefined;
+  // The heading already says it, or a reviewer's Details show its prompt.
+  const told = !!text || (e.kind === "reviewerStarted" && !!data?.prompt);
   return (
     <article data-seq={e.seq}>
-      <Time at={e.at} /> {redact(e.message ?? labels[e.kind] ?? e.kind)}
+      <Time at={e.at} />{" "}
+      <span className="event-text">
+        {redact(text || (e.message ?? labels[e.kind] ?? e.kind))}
+      </span>
       {(!!e.callPath?.length || e.branchId) && (
         <p className="event-path">{eventPath(e, path)}</p>
       )}
@@ -569,7 +589,13 @@ const Event = React.memo(function Event({
             .join(" · ")}
         </p>
       )}
-      {e.data !== undefined && <Field value={e.data} />}
+      {told ? (
+        <p>
+          <RawData value={e.data} />
+        </p>
+      ) : (
+        e.data !== undefined && <Field value={e.data} />
+      )}
       {e.error && <p className="error">{redact(e.error)}</p>}
       {e.callPath && <Recovery value={e.recovery} />}
       {e.timedOut && (
@@ -609,11 +635,22 @@ const Event = React.memo(function Event({
 });
 
 const tabs = ["Activity", "Data", "Changes", "Details"];
+const reviewerTabs = ["Activity", "Findings", "Changes", "Details"];
 
 // A Review Round inside a Parallel path keeps its own events apart from
-// another path's: ReviewRound matches by Step, Attempt and call path only.
+// another path's: a round matches by Step, Attempt and call path only.
 const reviewBranch = (event: Activity) =>
   event.branchId ? JSON.stringify([event.branchId, event.branchStepId]) : "";
+
+// A reviewer as configured, before its first round starts.
+function plannedReviewer(
+  def?: StepDef,
+  index?: number,
+): ReviewerRow | undefined {
+  const reviewers = def?.review?.reviewers;
+  if (index === undefined || !Array.isArray(reviewers)) return;
+  return { ...reviewers[index], timeline: [] };
+}
 
 interface PanelProps {
   root: Run;
@@ -702,10 +739,10 @@ function Panel({
         e.branchId ||
         (e.iteration ?? 1) === (attempt?.iteration ?? 1)),
   );
-  const starts = reviews(stream);
-  const lastReview = starts.at(-1);
+  const allStarts = reviews(stream);
+  const lastReview = allStarts.at(-1);
   const hasReviews = !!lastReview;
-  const branches = new Map(starts.map((e) => [reviewBranch(e), e]));
+  const branches = new Map(allStarts.map((e) => [reviewBranch(e), e]));
   const [chosenBranch, chooseBranch] = useState(focus && reviewBranch(focus));
   const branch =
     chosenBranch !== undefined && branches.has(chosenBranch)
@@ -713,30 +750,60 @@ function Panel({
       : lastReview && reviewBranch(lastReview);
   const reviewFocus =
     !focus ||
-    starts.some(
+    allStarts.some(
       (start) =>
         reviewBranch(start) === reviewBranch(focus) &&
         JSON.stringify(start.callPath) === JSON.stringify(focus.callPath),
     );
+  const reviewStream = stream.filter((e) => reviewBranch(e) === branch);
+  const starts = reviews(reviewStream);
+  const [chosenRound, chooseRound] = useState<number>();
+  const start = starts.find((e) => e.seq === chosenRound) ?? starts.at(-1);
+  const projection = start && project(start, reviewStream);
+  const roundNumber = start ? starts.indexOf(start) + 1 : 0;
+  // A Review without reviewer cards keeps the chosen reviewer here.
+  const [named, nameReviewer] = useState<number>();
+  const chosenReviewer = onReviewer ? reviewer : named;
+  // Its tabs take the place of the Step's.
+  const row: ReviewerRow | undefined = projection
+    ? projection.rows.find((r) => r.index === chosenReviewer)
+    : stream.some((e) => e.kind === "reviewStarted")
+      ? undefined // Restricted
+      : plannedReviewer(def, reviewer);
+  // No verdict can follow, whether or not the round recorded its end.
+  const over =
+    projection?.finished ||
+    attempt?.finishedAt != null ||
+    status === "skipped" ||
+    status === "cancelled";
+  const inspectReviewer = (index?: number) => {
+    show(undefined);
+    (onReviewer ?? nameReviewer)(index);
+  };
   const batch = step.parallel && !restricted(step.parallel) && step.parallel;
   const legacy = !inline && !def?.parallel && !!step.iterations;
-  const preferred =
-    hasReviews && (reviewFocus || reviewer !== undefined)
+  const preferred = row
+    ? "Activity"
+    : hasReviews && (reviewFocus || reviewer !== undefined)
       ? "Reviews"
       : batch
         ? "Branches"
         : "Activity";
+  const panelTabs = row
+    ? reviewerTabs
+    : [
+        ...(hasReviews ? ["Reviews"] : []),
+        ...(batch ? ["Branches"] : []),
+        ...tabs,
+        ...(legacy ? ["Iterations"] : []),
+      ];
   const tab =
-    (chosenTab === "Reviews" && !hasReviews) ||
-    (chosenTab === "Branches" && !batch)
-      ? "Activity"
-      : (chosenTab ?? preferred);
-  const panelTabs = [
-    ...(hasReviews ? ["Reviews"] : []),
-    ...(batch ? ["Branches"] : []),
-    ...tabs,
-    ...(legacy ? ["Iterations"] : []),
-  ];
+    chosenTab === undefined
+      ? preferred
+      : panelTabs.includes(chosenTab)
+        ? chosenTab
+        : "Activity";
+  const stepTab = !row && !["Activity", "Reviews", "Branches"].includes(tab);
   const summary = (def?.metadata as { summary?: unknown } | undefined)?.summary;
   const description = typeof summary === "string" ? summary : undefined;
   const changes = stream.filter(
@@ -745,13 +812,62 @@ function Panel({
       (e.kind === "agentChanges" ||
         (e.kind === "workspaceChanges" && (e.callPath?.length || e.branchId))),
   );
+  const entries = row ? row.timeline : stream;
+  const session = row ? row.session : attempt?.session;
+  const live =
+    !replay &&
+    attempt?.status === "running" &&
+    (!row ||
+      (attempt === attempts.at(-1) &&
+        start === starts.at(-1) &&
+        !row.report &&
+        !row.error &&
+        !!row.session?.actions.length &&
+        ["running", "paused"].includes(root.status)));
+  const heading = !row
+    ? title
+    : reviewer === undefined
+      ? redact(row.id) + " review"
+      : title;
   const timeline = useRef<HTMLDivElement>(null);
   const tabsId = useId();
   const id = attempt && attemptId(attempt);
   useLayoutEffect(() => {
     if (tab === "Activity" && following && timeline.current)
       timeline.current.scrollTop = timeline.current.scrollHeight;
-  }, [id, following, stream.length, tab]);
+  }, [id, following, entries.length, tab]);
+  const planned = def?.review?.reviewers;
+  const judge = projection
+    ? judged(projection.round)
+    : Array.isArray(planned) && planned.length === 3;
+  const back = judge ? "All reviews" : "Both reviews";
+  const pickers = (
+    <>
+      {branches.size > 1 && (
+        <label>
+          Review branch
+          <select
+            value={branch}
+            onChange={(e) => {
+              chooseBranch(e.target.value);
+              inspectReviewer(undefined);
+            }}
+          >
+            {Array.from(branches, ([key, e]) => (
+              <option key={key} value={key}>
+                {redact(
+                  [e.branchId, e.branchStepId].filter(Boolean).join(" › "),
+                ) || title}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
+      {start && (
+        <RoundPicker starts={starts} start={start} choose={chooseRound} />
+      )}
+    </>
+  );
   const loopEvents = inline
     ? stream.filter((e) => e.kind === "loopEvaluated")
     : [];
@@ -763,15 +879,30 @@ function Panel({
             Both reviews
           </button>
         )}
+        {row && (
+          <button
+            className="back"
+            aria-label={back}
+            onClick={() => inspectReviewer(undefined)}
+          >
+            ← {back}
+          </button>
+        )}
         <div className="row">
-          <h1 className="copy">{title}</h1>
-          <Status
-            value={
-              loop?.paused
-                ? "paused"
-                : (status ?? attempt?.status ?? statusOf(scope, step))
-            }
-          />
+          <h1 className="copy">{heading}</h1>
+          {row && (row.report || reviewer === undefined) ? (
+            <span className={"count " + (row.report?.verdict ?? "")}>
+              {progress(row, over)}
+            </span>
+          ) : (
+            <Status
+              value={
+                loop?.paused
+                  ? "paused"
+                  : (status ?? attempt?.status ?? statusOf(scope, step))
+              }
+            />
+          )}
           {split && (
             <button
               title="Pin this Step and inspect another"
@@ -791,12 +922,21 @@ function Panel({
             </button>
           )}
         </div>
-        <div className="row">
-          {facts && <span className="kind-badge">{facts}</span>}
-          <code className="step-id">{redact(step.id)}</code>
-          <small>Host · {redact(step.host)}</small>
-        </div>
-        {description && <p>{redact(description)}</p>}
+        {row ? (
+          <>
+            {row.area && <p>{redact(row.area)}</p>}
+            {pickers}
+          </>
+        ) : (
+          <>
+            <div className="row">
+              {facts && <span className="kind-badge">{facts}</span>}
+              <code className="step-id">{redact(step.id)}</code>
+              <small>Host · {redact(step.host)}</small>
+            </div>
+            {description && <p>{redact(description)}</p>}
+          </>
+        )}
         {loop && (
           <Passes
             loop={loop}
@@ -849,7 +989,7 @@ function Panel({
       <div className="tabs row">
         <Tabs
           id={tabsId}
-          label={title}
+          label={heading}
           names={panelTabs}
           selected={tab}
           select={show}
@@ -873,54 +1013,55 @@ function Panel({
         ref={timeline}
         {...tabPanel(tabsId, "Activity")}
       >
-        {stream.map((e) => (
+        {entries.map((e) => (
           <Event key={e.seq} event={e} path={title} />
         ))}
-        {!replay &&
-          attempt?.session &&
-          !hidden(attempt.session) &&
-          attempt.status === "running" && (
-            <SessionControls
-              key={attempt.session.turn}
-              id={root.id}
-              session={attempt.session}
-            />
-          )}
-        {!stream.length && <p>No activity recorded</p>}
-        {attempt?.output != null && (
+        {live && session && !hidden(session) && (
+          <SessionControls key={session.turn} id={root.id} session={session} />
+        )}
+        {!entries.length && (
+          <p>
+            {row?.report
+              ? "Retained from an earlier Attempt."
+              : row && !over
+                ? "Waiting to start."
+                : "No activity recorded"}
+          </p>
+        )}
+        {!row && attempt?.output != null && (
           <Field label="Output" value={attempt.output} />
         )}
       </div>
-      {tab === "Reviews" && (
-        <div className="content review-rounds" {...tabPanel(tabsId, tab)}>
-          {branches.size > 1 && (
-            <label>
-              Review branch
-              <select
-                value={branch}
-                onChange={(e) => chooseBranch(e.target.value)}
-              >
-                {Array.from(branches, ([key, e]) => (
-                  <option key={key} value={key}>
-                    {redact(
-                      [e.branchId, e.branchStepId].filter(Boolean).join(" › "),
-                    ) || title}
-                  </option>
-                ))}
-              </select>
-            </label>
+      {row && tab !== "Activity" && (
+        <div key={tab} className="content" {...tabPanel(tabsId, tab)}>
+          {tab === "Findings" && <Findings row={row} finished={over} />}
+          {tab === "Changes" && <ReviewedChanges round={projection?.round} />}
+          {tab === "Details" && (
+            <ReviewerDetails
+              row={row}
+              round={projection?.round}
+              number={roundNumber}
+              step={step}
+              workspace={attempt?.workspace ?? root.workspace?.path}
+            />
           )}
+        </div>
+      )}
+      {row && projection && (
+        <div className="next">
+          <ReviewRule projection={projection} />
+        </div>
+      )}
+      {tab === "Reviews" && projection && (
+        <div className="content review-rounds" {...tabPanel(tabsId, tab)}>
+          {pickers}
           <ReviewRound
-            key={JSON.stringify([id, branch])}
-            stream={stream.filter((e) => reviewBranch(e) === branch)}
-            run={root}
-            reviewer={reviewer}
-            onReviewer={onReviewer}
-            live={
-              !replay &&
-              attempt === attempts.at(-1) &&
-              attempt?.status === "running"
-            }
+            projection={projection}
+            number={roundNumber}
+            open={(index) => {
+              chooseRound(projection.start.seq);
+              inspectReviewer(index);
+            }}
           />
         </div>
       )}
@@ -929,7 +1070,7 @@ function Panel({
           <ParallelBranches batch={batch} status={root.status} open={path} />
         </div>
       )}
-      {tab !== "Activity" && tab !== "Reviews" && tab !== "Branches" && (
+      {stepTab && (
         <div key={tab} className="content" {...tabPanel(tabsId, tab)}>
           {tab === "Iterations" && (
             <Iterations

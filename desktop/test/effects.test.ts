@@ -8,7 +8,7 @@ import { act, createElement as h } from "react";
 import { createRoot } from "react-dom/client";
 import { createServer } from "vite";
 import { readFileSync } from "node:fs";
-import { Recorder, reviewRunning, splitVerdict } from "./runs.ts";
+import { Recorder, reviewers, reviewRunning, splitVerdict } from "./runs.ts";
 
 // Load the real TSX with the same JSX transform and CSS imports as the desktop.
 const vite = await createServer({
@@ -798,4 +798,162 @@ test("timeline entries are never announced as they arrive", async (t) => {
     document.querySelector("[aria-live],[role=alert],[role=status],[role=log]"),
     null,
   );
+});
+
+const REVIEW = ["fix", 1, "review"];
+const click = (element) => act(() => element.click());
+const button = (label) =>
+  Array.from(document.querySelectorAll("aside button")).find(
+    (b) => name(b) === label,
+  );
+const reviewTabs = () => names("aside [role=tab]");
+const panel = () =>
+  document.querySelector("aside [role=tabpanel]:not([hidden])");
+const openReviewer = (index) =>
+  click(
+    document.querySelector(`[data-card="review:reviewer:${index}"] .cv-body`),
+  );
+
+test("a reviewer has one row of tabs and a timeline in words", async (t) => {
+  const show = await openRun(t);
+  const record = reviewRunning(story());
+  record.reviewer(REVIEW, 0, "agentTool", { command: "git show e862f10" });
+  await show(record);
+  await openReviewer(0);
+  assert.equal(document.querySelectorAll("aside [role=tablist]").length, 1);
+  assert.deepEqual(reviewTabs(), [
+    "Activity",
+    "Findings",
+    "Changes",
+    "Details",
+  ]);
+  const entries = () =>
+    Array.from(panel().querySelectorAll("article"), (e) =>
+      name(e).replace(/^.*?[AP]M /, ""),
+    );
+  assert.deepEqual(entries(), [
+    "Reviewer startedRaw JSON",
+    "Tracing the export keyRaw JSON",
+    "Tool requestCommandgit show e862f10Raw JSON",
+  ]);
+  // The recorded data stays one click away, and only for that event.
+  await click(panel().querySelectorAll(".raw-toggle")[1]);
+  assert.equal(
+    panel().querySelector("article pre").textContent,
+    '{\n  "text": "Tracing the export key"\n}',
+  );
+  assert.doesNotMatch(panel().textContent, /isolated per user/);
+
+  await click(button("Changes"));
+  assert.match(panel().textContent, /insertOrGet/);
+  await click(button("Details"));
+  assert.match(panel().textContent, /export jobs are isolated per user/);
+  assert.match(panel().textContent, /Read-only/);
+  assert.match(panel().textContent, /linux-01/);
+
+  // Back to the Step, which has its own tabs again.
+  await click(button("Both reviews"));
+  assert.equal(reviewTabs()[0], "Reviews");
+  assert.deepEqual(
+    names(".review-card strong"),
+    reviewers.map((r) => r.id),
+  );
+});
+
+test("Findings tell a verdict, a pending one, a failed report and no findings apart", async (t) => {
+  const show = await openRun(t);
+  const findings = async (record, index) => {
+    await show(record);
+    await openReviewer(index);
+    await click(button("Findings"));
+    return name(panel());
+  };
+  const record = reviewRunning(story());
+  assert.equal(await findings(record, 0), "Verdict pending.");
+
+  record.reviewer(REVIEW, 0, "reviewerFinished", {
+    report: {
+      verdict: "requestChanges",
+      rationale: "Scope the key. password=hunter2",
+      findings: [
+        {
+          location: "src/export.ts:42",
+          severity: "high",
+          evidence: "Missing user ID",
+        },
+        { visibility: "restricted", evidence: "HIDDEN_FINDING" },
+      ],
+    },
+  });
+  const report = await findings(record, 0);
+  for (const words of [
+    "Changes requested",
+    "Scope the key. password=[Redacted]",
+    "High · src/export.ts:42",
+    "Missing user ID",
+    "Restricted",
+  ])
+    assert.ok(report.includes(words), report);
+  assert.doesNotMatch(document.body.innerHTML, /HIDDEN_FINDING|hunter2/);
+  await click(panel().querySelector(".raw-toggle"));
+  assert.match(panel().textContent, /"location": "src\/export.ts:42"/);
+  assert.doesNotMatch(document.body.innerHTML, /HIDDEN_FINDING|hunter2/);
+
+  record.reviewer(REVIEW, 1, "reviewerFinished", { error: "Invalid report" });
+  const failed = await findings(record, 1);
+  assert.match(failed, /report failed.*Invalid report/);
+
+  record.reviewer(REVIEW, 1, "reviewerFinished", {
+    report: {
+      verdict: "approve",
+      rationale: "A unique constraint",
+      findings: [],
+    },
+  });
+  const approved = await findings(record, 1);
+  assert.match(approved, /Approved.*unique constraint.*No findings\./);
+
+  const stopped = reviewRunning(story());
+  stopped.finish(REVIEW, "failed");
+  assert.equal(await findings(stopped, 0), "No verdict recorded.");
+});
+
+test("a reviewer's prompt, session and messages keep their restrictions", async (t) => {
+  const show = await openRun(t);
+  const record = reviewRunning(story());
+  const secret = { visibility: "restricted", text: "NEVER_SHOW_THIS" };
+  record.reviewer(REVIEW, 0, "agentMessage", secret);
+  record.reviewer(REVIEW, 0, "sessionStarted", {
+    id: "conversation",
+    provider: "codex",
+    actions: [],
+    apiKey: "NEVER_SHOW_THIS",
+  });
+  record.reviewer(REVIEW, 0, "agentMessage", { text: "token=NEVER_SHOW_THIS" });
+  await show(record);
+  await openReviewer(0);
+  assert.match(panel().textContent, /token=\[Redacted\]/);
+  for (const tab of reviewTabs()) {
+    await click(button(tab));
+    for (const raw of panel().querySelectorAll(".raw-toggle")) await click(raw);
+    assert.doesNotMatch(document.body.innerHTML, /NEVER_SHOW_THIS/);
+  }
+  assert.match(panel().textContent, /conversation/);
+});
+
+test("a reviewer without a round yet says so", async (t) => {
+  const show = await openRun(t);
+  const record = new Recorder(3, "Export", story());
+  record.start("fix", 1, "implement");
+  await show(record);
+  await openReviewer(0);
+  assert.deepEqual(reviewTabs(), [
+    "Activity",
+    "Findings",
+    "Changes",
+    "Details",
+  ]);
+  assert.match(panel().textContent, /Waiting to start/);
+  await click(button("Findings"));
+  assert.equal(name(panel()), "Verdict pending.");
 });

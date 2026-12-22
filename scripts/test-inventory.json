@@ -99,13 +99,20 @@
     "desktop/test/definition.test.ts#removing a Step never strands another",
     "desktop/test/definition.test.ts#removing a terminal limit fallback keeps the Loop and pauses on exhaustion",
     "desktop/test/definition.test.ts#removing the first Step puts the Step it led to first",
+    "desktop/test/effects.test.ts#Findings tell a verdict, a pending one, a failed report and no findings apart",
     "desktop/test/effects.test.ts#Inspector keeps a panned viewport and only reports new selections to the latest listener",
     "desktop/test/effects.test.ts#Inspector opens only canonical, visible Actions runs through the native shell",
     "desktop/test/effects.test.ts#Run controls request changes and wait for Watch to update Run state",
     "desktop/test/effects.test.ts#Watch rejects stale frames and restricted decisions after a failed request",
     "desktop/test/effects.test.ts#a Watch frame keeps cleanup confirmation until Workspace state changes",
+    "desktop/test/effects.test.ts#a chosen theme ignores the system and survives a restart",
+    "desktop/test/effects.test.ts#a new installation follows the system theme as it changes",
     "desktop/test/effects.test.ts#a pinned Attempt survives Watch updates and yields when restricted",
+    "desktop/test/effects.test.ts#a reviewer has one row of tabs and a timeline in words",
+    "desktop/test/effects.test.ts#a reviewer without a round yet says so",
+    "desktop/test/effects.test.ts#a reviewer's prompt, session and messages keep their restrictions",
     "desktop/test/effects.test.ts#an empty reason sends nothing and moves focus to the field",
+    "desktop/test/effects.test.ts#an existing installation keeps its saved theme",
     "desktop/test/effects.test.ts#dashboard rows are announced with their Run, status and progress",
     "desktop/test/effects.test.ts#each status has its own icon shape",
     "desktop/test/effects.test.ts#every stopped status is announced once",
@@ -759,11 +766,11 @@
   ],
   "visual": [
     "webkit-v1/edit@9103b9c9421bfc18c5f0f87903c2e2c7e29c07cfe6df73f506f0c18eb408d5c9",
-    "webkit-v1/failure@b2ee1faaf65aec890e26fd69021aded1a627cd156cded4f929e03dc24791392f",
-    "webkit-v1/gate@e65065f69d8bcda9544a961a3b25f404d15fe7f2d5bd2d142d8d37dd84d0a6c4",
-    "webkit-v1/large@c769fb5783909587e3044b4b7652636eaf84fa17238be7cd6492903eead4e0aa",
-    "webkit-v1/replay@143ff3c30551fe0a8d7e55c1304abebf1b3598cb20e5a2e243b3905ec6b4cfa1",
-    "webkit-v1/reviews@cc5dde9fb8fb29f085792eb4259555073cb4164d9b53656c03c657bbfd9a4fc9"
+    "webkit-v1/failure@4502b0e5964ce3a52aeb842ffeed81f55682856d3a650b492cac1870cf1b5e63",
+    "webkit-v1/gate@b145e823b84bbd0d3a3473411ed2f7f67a54a5a9644c7088baea317b93043fc9",
+    "webkit-v1/large@f75a2a2211bf97d0f941f7a04cded291a8d55b01fb7fcbf5a4da7a37a4e7d1ed",
+    "webkit-v1/replay@fdebbbe6e65fcfcff5968d5cfffb6bc3eee34a431a74822863cdb270d0db0135",
+    "webkit-v1/reviews@3cd34b2084f1c9a3881fc13b7086fd3de012f2b478444390d965f14328cfc509"
   ],
   "benchmark": [
     "scripts/smoke.sh --benchmark#startup+idle+pan+zoom+input+redraw+cycles+replay"
