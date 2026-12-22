@@ -80,10 +80,10 @@ async def monitor(app, socket_path):
         app.legible()
         rows = app.names(".summary")
         for row, start in zip(rows, [
-                "Approve production deploy FilmHub · #183 · Issue to PR Paused Review ",
-                "Fix duplicate exports Relay · #185 · Issue to PR 1 / 4 steps Running ",
-                "Route tests Relay · #186 · Issue to PR Succeeded ",
-                "Prevent duplicate exports Relay · #184 · Issue to PR Failed "], strict=True):
+                "Deploy & verify Waiting for your decision: Approve production deploy. FilmHub · #183 · Issue to PR Paused Review 1 step done Started ",
+                "Fix duplicate exports Running Codex and Claude Code. Relay · #185 · Issue to PR Running 1 step done Started ",
+                "Route tests Finished. Relay · #186 · Issue to PR Succeeded ",
+                "Prevent duplicate exports Stopped at Run tests. Concurrent requests failed. Relay · #184 · Issue to PR Failed "], strict=True):
             assert row.startswith(start), rows
         walk_focus(app)
         app.click("Prevent duplicate exports")
@@ -92,15 +92,17 @@ async def monitor(app, socket_path):
                    "Expected jobs.length to be 1", "Received 2", "Duration 3 s")
         app.legible()
         app.click("Dashboard")
-        app.click("Approve production deploy")
-        app.expect("Run #183", "Awaiting owner approval")
+        app.click("Deploy & verify")
+        app.expect("Run #183", "Waiting for your decision: Approve production deploy.", "Awaiting owner approval")
         app.click("Dashboard")
         app.click("Relay")
-        app.expect("Fix duplicate exports", "Tracing the export key", "Checking concurrent requests")
+        app.expect("Fix duplicate exports", "Running Codex and Claude Code.")
         assert "Approve production deploy" not in app.text()
         assert app.evaluate("return document.querySelector('.inbox-count')?.textContent") == "1"
-        app.click_xpath("//button[@class='lane' and b='Claude Code']")
-        app.expect("Run #185", "Checking concurrent requests", "Evaluate reviews")
+        app.click("Fix duplicate exports")
+        app.expect("Run #185", "Running Codex and Claude Code.", "1 step done", "Tracing the export key")
+        app.click("Claude Code")
+        app.expect( "Checking concurrent requests", "Evaluate reviews")
         codex = review["steps"][1]
         codex["attempts"][0].update(status="failed", iteration=1, reason="Review interrupted")
         codex["attempts"].append(dict(number=2, iteration=1, startedAt=START + 42000,
@@ -302,7 +304,7 @@ async def exercise_announcements(app, ws, runs):
     ship["decisions"] = [dict(stepId="Report", title=secret, visibility="restricted")]
     await send(321, "Verify", "Release checked")
     await asyncio.to_thread(app.expect, "Let Report proceed?")
-    assert app.announced() == "Status: Paused. Review gate · Report", app.announced()
+    assert app.announced() == "Status: Paused. Let Report proceed?", app.announced()
 
     # Neither scrubbing nor a change that arrives meanwhile speaks in Replay.
     app.click("Replay")

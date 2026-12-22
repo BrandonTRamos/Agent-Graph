@@ -122,7 +122,7 @@ test("reviewer cards show each reviewer's state, then its verdict", () => {
   assert.equal(v.cards["review:reviewer:0"].verdict, undefined);
   // The decision waits and counts what it has received.
   assert.equal(status(v, "review"), "waiting");
-  assert.match(v.cards.review.note, /0 of 2$/);
+  assert.match(v.cards.review.note, /0 of 2 reviews$/);
 
   // Claude reports first: one verdict, one still running.
   const r = reviewRunning(story);
@@ -133,7 +133,7 @@ test("reviewer cards show each reviewer's state, then its verdict", () => {
   assert.equal(half.cards["review:reviewer:1"].verdict, "approve");
   assert.equal(half.cards["review:reviewer:1"].note, "Approved");
   assert.equal(status(half, "review:reviewer:0"), "running");
-  assert.match(half.cards.review.note, /1 of 2$/);
+  assert.match(half.cards.review.note, /1 of 2 reviews$/);
   assert.equal(half.cards.review.verdict, undefined);
 
   const split = splitVerdict(story);
@@ -161,7 +161,7 @@ test("Replay draws the Run at the chosen event and nothing later", () => {
   assert.equal(v.cards["review:reviewer:0"].verdict, undefined);
   assert.equal(status(v, "review:reviewer:0"), "running");
   assert.equal(v.cards.review.verdict, undefined);
-  assert.match(v.cards.review.note, /1 of 2$/);
+  assert.match(v.cards.review.note, /1 of 2 reviews$/);
   assert.equal(v.loops.fix.text, "Fix · 1/5");
   assert.equal(v.loops.fix.looped, false);
   assert.deepEqual(v.taken, []);
@@ -277,6 +277,46 @@ test("one card for every item counts the items done", () => {
   assert.equal(status(v, "delivery:item:implement"), "succeeded");
   assert.equal(v.cards["delivery:item:verify"].note, "1 of 2 done");
   assert.equal(status(v, "delivery:item:verify"), "waiting");
+});
+
+test("waiting cards say what they wait for", () => {
+  const { run, events } = reviewRunning(story);
+  const start = events.slice(0, 1);
+  const early = view(atEvent(run, start), start);
+  assert.equal(early.cards.tests.note, "Waiting for Implement fix");
+  assert.equal(early.cards["review:reviewer:0"].note, "Waiting for Run tests");
+  assert.match(early.cards.review.note, /Waiting for Run tests$/);
+  assert.equal(early.cards.open.note, "Waiting for Evaluate reviews");
+  // Before the Run starts, the first Step of a Loop waits to start.
+  assert.match(
+    view(atEvent(run, []), []).cards.implement.note,
+    /Waiting to start$/,
+  );
+  // A reviewer still to start, and one that needs both reports first.
+  const judged = structuredClone({ run, events });
+  const review = judged.run.snapshot!.definition.steps![0].loop!.steps.find(
+    (s) => s.review,
+  )!.review!;
+  const judge = { id: "judge", area: "Verdict", provider: "agy" };
+  (review.reviewers as unknown[]).push(judge);
+  const at = judged.events.findIndex((e) => e.kind === "reviewStarted");
+  const round = judged.events[at].data as unknown as { reviewers: unknown[] };
+  round.reviewers = [...round.reviewers, judge];
+  const begun = judged.events.slice(0, at + 1);
+  const v = view(judged.run, begun);
+  assert.equal(v.cards["review:reviewer:0"].note, "Waiting to start");
+  assert.equal(v.cards["review:reviewer:2"].note, "Waiting for both reviews");
+  // A Step past the one the Run routed to instead has nothing to wait for.
+  const bypass = JSON.parse(
+    readFileSync(
+      join(import.meta.dirname, "fixtures/runs/bypass.json"),
+      "utf8",
+    ),
+  );
+  bypass.run.steps.find((s: { id: string }) => s.id === "mid").visibility =
+    "restricted";
+  bypass.run.steps.find((s: { id: string }) => s.id === "end").attempts = [];
+  assert.doesNotMatch(view(bypass.run, []).cards.end.note, /Mid/);
 });
 
 test("a Run that ended skips the Steps it never reached", () => {

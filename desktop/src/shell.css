@@ -169,7 +169,6 @@ footer > :is(dialog, .toast) {
 .light
   :is(
     .ed-card,
-    .expanded,
     .ed-tools,
     .ed-switch,
     .ed-source,

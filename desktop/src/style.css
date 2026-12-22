@@ -285,6 +285,21 @@ section:first-child .count {
   display: block;
   margin-top: 3px;
 }
+.summary .activity {
+  display: block;
+  margin-top: 3px;
+}
+.summary .facts {
+  min-width: 108px;
+  text-align: right;
+}
+.run-activity {
+  margin: 0;
+  color: var(--ink);
+  padding: 8px 18px;
+  border-bottom: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}
 /* Text only a screen reader reads. */
 .spoken {
   position: absolute;
@@ -530,34 +545,6 @@ header select {
 .project-list button:nth-child(3n + 2) i {
   background: var(--orange);
 }
-.entry + .entry {
-  border-top: 1px solid var(--line);
-}
-.expanded {
-  background: linear-gradient(105deg, #22212e 0%, #1b1c24 78%);
-  box-shadow: inset 2px 0 #aa91fb;
-}
-.lanes {
-  display: grid;
-  gap: 7px;
-  margin: 0 8% 14px;
-}
-.lane {
-  padding: 8px 11px;
-  background: var(--raised);
-  border: 1px solid var(--control);
-  border-radius: 8px;
-  color: var(--violet);
-}
-.lane:nth-child(even) {
-  color: var(--orange);
-}
-.lane .copy {
-  color: var(--sub);
-}
-.lane b {
-  min-width: 72px;
-}
 @media (max-width: 999px) {
   .project-list {
     display: none;
@@ -637,14 +624,6 @@ nav > button {
     top: -3px;
     right: -5px;
   }
-}
-.run-progress {
-  white-space: nowrap;
-  font-size: var(--text-small);
-}
-.lane b {
-  overflow-wrap: anywhere;
-  max-width: 75%;
 }
 .workflow-advanced {
   border-block: 1px solid var(--line);

@@ -2,6 +2,7 @@ import { useEffectEvent, useEffect, useRef, useState, useMemo } from "react";
 import { Bell, X } from "lucide-react";
 import { redact, restricted, visibleActivity } from "./evidence";
 import { projectOf, workflowOf, Time } from "./presentation";
+import { question } from "./words";
 import type { Run, Activity } from "./service";
 
 import { categories as labels, categoryOf, type Category } from "./activity";
@@ -85,7 +86,9 @@ function collect(runs: Run[], events: Activity[]) {
         run,
         category: "decisions",
         step: pending.stepId,
-        text: run.loopPause ? "Loop limit reached" : "Review execution",
+        text: run.loopPause
+          ? "Loop limit reached"
+          : (question(run) ?? "Review a decision"),
       });
     for (const decision of run.decisions ?? [])
       alerts.push({

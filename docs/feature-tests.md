@@ -3,7 +3,7 @@
 For restricted execution and the Host acceptance exercise, see [Offline Linux test Command](offline-tests.md).
 For desktop checkpoints, keyboard and save fault injection, see [Desktop journeys](desktop-journeys.md).
 
-[Full verification](workflows.md#full-verification) freezes the group names and inventory digest on Run tests. The reserved Developer Command requires the entire reviewed minimum of 748 identities across 14 groups. Implement feature retains independent quick checks and never invokes this suite. The contract performs no publication, model calls or service administration. Discovery itself executes candidate code. Run it only on a trusted revision or inside the isolated test environment.
+[Full verification](workflows.md#full-verification) freezes the group names and inventory digest on Run tests. The reserved Developer Command requires the entire reviewed minimum of 766 identities across 14 groups. Implement feature retains independent quick checks and never invokes this suite. The contract performs no publication, model calls or service administration. Discovery itself executes candidate code. Run it only on a trusted revision or inside the isolated test environment.
 
 ## Reproduce or update
 
@@ -34,7 +34,7 @@ The baseline at `d8e8927` had 282 service integration cases. Hosted Linux select
 | Group | Cases | Limit (s) | Discovery and environment |
 | --- | ---: | ---: | --- |
 | delivery | 76 | 120 | Node test modules outside desktop except quality, including delivery assertions, evidence contracts and the A01–A13 mapping checks. The latter need Python, offline Cargo and Git. |
-| desktop | 121 | 120 | Nine Node TypeScript files, including Vite, JSDOM and mocked IPC. Use the locked desktop install. |
+| desktop | 139 | 120 | Ten Node TypeScript files, including Vite, JSDOM and mocked IPC. Use the locked desktop install. |
 | python | 12 | 60 | Python unittest discovery under scripts and service/tests. Three simulator evidence tests and nine workspace_artifacts cleanup tests. |
 | quality | 32 | 900 | Node quality tests including imported desktop and Rust registrations. Needs the full offline quality toolchain. |
 | api | 3 | 900 | Cargo shared client and replies. The first Rust group covers the offline build for all three Rust groups. |

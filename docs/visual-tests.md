@@ -137,3 +137,7 @@ Require ten 6/6 passes with zero differences, all expected fault outcomes and bo
 ## Approval panel (#112)
 
 Gate shows the new approval panel: the question, the paused Run, the requested action, the effect of each choice, a required reason and buttons named by what they do. The graph starts lower by the height the panel gained. The other five frames match their references. The reason check now requires the full "Reason (required)" label on one line before the field.
+
+## Run sentences (#113)
+
+Large, Reviews, Failure and Replay gain a line under the Run header that says what the Run is doing or where it stopped, so the graph and inspector start lower by its height. Gate omits the line because its decision panel already asks the question. In all five, the count above the graph reads "steps done". These synthetic Runs have no frozen Workflow, so the count has no total. Edit is unchanged.
