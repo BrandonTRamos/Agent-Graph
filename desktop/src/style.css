@@ -10,16 +10,24 @@
   --ink: #eeeff6;
   --sub: #aaaebf;
   --quiet: #9499ac;
+  /* Decorative dividers stay subtle. Outlines of inputs and buttons use
+     --control: 3:1 or better against every surface, in both themes. */
   --line: #2d2f3a;
+  --control: #7c8096;
   --violet: #bba6ff;
   --mint: #6adbba;
   --orange: #ffac7f;
   --gold: #f5c275;
   --red: #ff897e;
+  /* Text sizes. The canvas measures its text: see canvas/presentation.ts. */
+  --text-small: 13px;
+  --text-body: 15px;
+  --text-title: 17px;
+  --text-heading: 19px;
   color: var(--ink);
   background: var(--bg);
   font:
-    13px/1.45 -apple-system,
+    var(--text-body) / 1.45 -apple-system,
     BlinkMacSystemFont,
     "Segoe UI",
     Arial,
@@ -34,15 +42,15 @@ p {
   margin: 0;
 }
 h1 {
-  font-size: 19px;
+  font-size: var(--text-heading);
   letter-spacing: -0.55px;
 }
 h2 {
-  font-size: 14px;
+  font-size: var(--text-title);
   letter-spacing: -0.2px;
 }
 h3 {
-  font-size: 10px;
+  font-size: var(--text-small);
   letter-spacing: 0.12em;
   text-transform: uppercase;
   color: var(--sub);
@@ -59,10 +67,15 @@ p,
 time,
 footer {
   color: var(--sub);
-  font-size: 12px;
 }
-time {
-  font-size: 11px;
+small,
+label,
+time,
+footer {
+  font-size: var(--text-small);
+}
+p time {
+  font-size: inherit;
 }
 svg {
   flex: none;
@@ -71,7 +84,8 @@ svg {
 }
 button,
 input,
-select {
+select,
+textarea {
   font: inherit;
   color: inherit;
 }
@@ -153,7 +167,7 @@ nav {
 }
 .brand {
   height: 63px;
-  font-size: 16px;
+  font-size: var(--text-title);
   letter-spacing: -0.5px;
   font-weight: 600;
   padding-left: 12px;
@@ -195,21 +209,31 @@ main:has(.split) header {
 }
 input,
 select,
+textarea,
 .btn {
   padding: 7px 11px;
-  font-size: 12px;
+  font-size: var(--text-small);
   font-weight: 500;
   border-radius: 7px;
   background: #282a34;
-  border: 1px solid #3a3c49;
+  border: 1px solid var(--control);
+}
+input,
+select,
+textarea {
+  font-size: var(--text-body);
 }
 input {
   width: 72px;
 }
+::placeholder {
+  color: var(--quiet);
+  opacity: 1;
+}
 .btn.primary {
   background: #bda9ff;
   color: #251841;
-  border-color: transparent;
+  border-color: var(--violet);
   font-weight: 600;
 }
 .btn.primary:hover:enabled {
@@ -229,7 +253,7 @@ section + section {
   margin-top: 22px;
 }
 .count {
-  font-size: 11px;
+  font-size: var(--text-small);
   background: var(--raised);
   padding: 1px 6px;
   border-radius: 6px;
@@ -282,7 +306,7 @@ section:first-child .count {
 }
 .status {
   color: var(--sub);
-  font-size: 11.5px;
+  font-size: var(--text-small);
   gap: 6px;
 }
 .status .cv-mark[data-mark] {
@@ -324,7 +348,7 @@ footer,
 [role="alert"] {
   padding: 10px 18px;
   border-top: 1px solid var(--line);
-  font-size: 11px;
+  font-size: var(--text-small);
 }
 /* The Run view: graph, divider, inspector. Wide, the columns follow
    docs/design/step-inspector.html. Narrower, the graph keeps the width it
@@ -396,13 +420,12 @@ footer,
   padding: 10px 18px;
   border-bottom: 1px solid var(--line);
   color: var(--violet);
-  font-size: 12px;
+  font-size: var(--text-small);
 }
 article {
   position: relative;
   padding-left: 24px;
   margin-bottom: 16px;
-  font-size: 12px;
 }
 article::before,
 article::after {
@@ -434,7 +457,7 @@ article:last-of-type::after {
 article time,
 pre {
   font:
-    11px/1.6 ui-monospace,
+    var(--text-small) / 1.6 ui-monospace,
     monospace;
 }
 pre {
@@ -477,9 +500,6 @@ pre {
   }
 }
 header select {
-  border: none;
-  border-left: 1px solid var(--line);
-  border-radius: 0;
   background: var(--bg);
   color: var(--sub);
   padding: 3px 7px;
@@ -488,7 +508,7 @@ header select {
 .project-list {
   border-top: 1px solid var(--line);
   margin-top: 30px;
-  font-size: 12px;
+  font-size: var(--text-small);
 }
 .project-list h3 {
   margin: 20px 12px 10px;
@@ -525,9 +545,8 @@ header select {
 .lane {
   padding: 8px 11px;
   background: var(--raised);
-  border: 1px solid #373946;
+  border: 1px solid var(--control);
   border-radius: 8px;
-  font-size: 12px;
   color: var(--violet);
 }
 .lane:nth-child(even) {
@@ -546,7 +565,7 @@ header select {
 }
 .tabs {
   padding-block: 0;
-  gap: 16px;
+  gap: 0 clamp(10px, 1.4vw, 16px);
   color: var(--sub);
 }
 .tabs button {
@@ -576,7 +595,7 @@ article {
   margin-top: 7px;
   text-transform: none;
   letter-spacing: normal;
-  font-size: 12px;
+  font-size: var(--text-body);
 }
 .divider {
   position: relative;
@@ -605,7 +624,7 @@ nav > button {
   background: var(--raised);
   color: var(--gold);
   border-radius: 10px;
-  font-size: 11px;
+  font-size: var(--text-small);
   padding: 1px 6px;
 }
 .project-list span {
@@ -621,7 +640,7 @@ nav > button {
 }
 .run-progress {
   white-space: nowrap;
-  font-size: 11px;
+  font-size: var(--text-small);
 }
 .lane b {
   overflow-wrap: anywhere;
@@ -659,5 +678,14 @@ header .workflow select {
   }
   header > select {
     max-width: 115px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  *,
+  ::before,
+  ::after {
+    animation: none !important;
+    transition: none !important;
+    scroll-behavior: auto !important;
   }
 }

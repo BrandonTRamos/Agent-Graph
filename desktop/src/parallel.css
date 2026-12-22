@@ -7,7 +7,6 @@
   overflow-wrap: anywhere;
   border-top: 1px solid var(--line);
   padding: 10px 4px;
-  font-size: 12px;
 }
 .branch-list details {
   border-bottom: 1px solid var(--line);

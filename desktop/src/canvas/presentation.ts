@@ -105,18 +105,18 @@ export interface Picture {
   bounds: Box;
 }
 
-// Geometry from the mockup.
-export const CARD_HEIGHT = 62;
+// Geometry from the mockup, scaled up for readable text.
+export const CARD_HEIGHT = 68;
 export const START_HEIGHT = 38;
-const CARD_WIDTH = 217;
-const SIBLING_WIDTH = 172;
+const CARD_WIDTH = 248;
+const SIBLING_WIDTH = 192;
 const START_WIDTH = 170;
 const SIBLING_GAP = 26;
 const ROW_GAP = 38;
 const FORK_GAP = 51;
 const START_GAP = 35;
 const RAIL_GAP = 18;
-const MAX_WIDTH = 360;
+const MAX_WIDTH = 416;
 
 // A Run status mark and the gap before it.
 const STATUS_CHROME = 17 + 10;
@@ -162,10 +162,12 @@ const chrome = (card: Pick<Card, "approval" | "role">) =>
   (card.role === "reviewer" ? 0 : STATUS_CHROME) +
   (card.approval ? APPROVAL_CHROME : 0);
 const APPROVAL_CHROME = 22;
-export const TITLE_SIZE = 13;
-export const SUBTITLE_SIZE = 11;
-const TAG_SIZE = 10.5;
-const LABEL_SIZE = 10.5;
+// The text sizes in canvas.css, in pixels at 100% zoom. Card heights and
+// widths, LABEL_HEIGHT and TAG_HEIGHT follow from them, so change them together.
+export const TITLE_SIZE = 15;
+export const SUBTITLE_SIZE = 13;
+const TAG_SIZE = 13;
+const LABEL_SIZE = 13;
 
 export function textSpace(card: Pick<Card, "width" | "approval" | "role">) {
   if (card.role === "start") return card.width - 24 - 16 - 7 - 2;
@@ -579,8 +581,8 @@ function r(n: number) {
 
 const LANE_GAP = 10;
 const CHANNEL = 6;
-const LABEL_HEIGHT = 19;
-const TAG_HEIGHT = 24;
+const LABEL_HEIGHT = 22;
+const TAG_HEIGHT = 28;
 
 interface Block {
   // Extents around the anchor, the x where lines enter the block.
@@ -1277,7 +1279,7 @@ function build(definition: Definition, widths: Widths, wide: Set<string>) {
       );
       // On the rail just below the first card, as in the mockup, or in the
       // next gap of the body.
-      const ys = [cy(top) + 43];
+      const ys = [cy(top) + CARD_HEIGHT / 2 + TAG_HEIGHT / 2 + 1];
       for (let l = 0; l + 1 < body.tops.length; l++)
         ys.push(
           body.ay + (body.tops[l] + body.heights[l] + body.tops[l + 1]) / 2,

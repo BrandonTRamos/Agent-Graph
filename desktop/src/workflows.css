@@ -26,12 +26,6 @@
 .workflow-card .copy {
   flex-basis: 190px;
 }
-.workflow-card .copy b {
-  font-size: 14px;
-}
-.workflow-card p:not([role]) {
-  font-size: 13px;
-}
 .workflow-pipeline,
 .workflow-pipeline > li,
 .workflow-pipeline span {
@@ -45,7 +39,7 @@
   padding: 0;
   list-style: none;
   flex-wrap: wrap;
-  font-size: 12px;
+  font-size: var(--text-small);
   row-gap: 7px;
 }
 .workflow-pipeline span,
@@ -72,7 +66,6 @@
 }
 .workflows .empty {
   color: var(--sub);
-  font-size: 12px;
 }
 .workflows .empty button {
   color: var(--violet);

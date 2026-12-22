@@ -77,7 +77,7 @@
 }
 .approval pre {
   white-space: pre-wrap;
-  font: 12px/1.45 monospace;
+  font: var(--text-small) / 1.45 monospace;
   margin: 4px 0;
   background: var(--bg);
   padding: 8px;

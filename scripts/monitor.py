@@ -77,6 +77,7 @@ async def monitor(app, socket_path):
         await asyncio.to_thread(app.expect, "Needs attention", "Active runs", "Recent runs",
                                 "Prevent duplicate exports", "Failed", "Relay")
         assert secret not in app.evaluate("return document.body.innerHTML")
+        app.legible()
         rows = app.names(".summary")
         for row, start in zip(rows, [
                 "Approve production deploy FilmHub · #183 · Issue to PR Paused Review ",
@@ -89,6 +90,7 @@ async def monitor(app, socket_path):
         app.expect("Implement fix", "Run tests", "Concurrent requests failed",
                    "Exit code 1 routes back to Implement fix", "tests/export.test.ts:42",
                    "Expected jobs.length to be 1", "Received 2", "Duration 3 s")
+        app.legible()
         app.click("Dashboard")
         app.click("Approve production deploy")
         app.expect("Run #183", "Awaiting owner approval")
@@ -226,6 +228,7 @@ async def monitor(app, socket_path):
         app.expect("1 / 1 active", "Waiting for base · deploymentVerified",
                    "Waiting for capacity", "pullRequestMerged", "verify",
                    "agent-graph/writer-1", "Integration · merging", "/private/join")
+        app.legible()
         assert secret not in app.evaluate("return document.body.innerHTML")
         app.click("Dashboard")
         ws = await exercise_replay(app, ws, runs, connect)
@@ -338,6 +341,7 @@ async def exercise_session(app, ws, runs, connections):
     assert "Which module?" in app.text(), app.text()
     app.click_xpath("//dialog[@open]//button[contains(.,'Which module?')]")
     app.expect("Run #189", "Which module?", "Reply", "Interrupt")
+    app.legible()
     app.click("Bottom panel")
     app.click("Terminal")
     output = "return document.querySelector('.bottom .output').innerText"

@@ -120,7 +120,7 @@ if (name === "edit") {
   const rail = document.querySelector(".cv-route.return");
   check(
     visible(rail) &&
-      Math.abs(rail.getBoundingClientRect().left - 609.7) < 0.5 &&
+      Math.abs(rail.getBoundingClientRect().left - 614.1) < 0.5 &&
       getComputedStyle(rail).transform === "none",
     "rail",
   );
