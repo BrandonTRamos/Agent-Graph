@@ -4,8 +4,7 @@
 def exercise_triggers(app):
     def fill(name, value):
         field = app.element(f"//dialog[@open]//*[@name='{name}']")
-        app.call(field + "/clear", {})
-        app.call(field + "/value", {"text": value})
+        app.fill(field, value)
 
     app.click("Workflows")
     app.new_workflow("trigger-smoke.workflow.json")

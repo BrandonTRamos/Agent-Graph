@@ -130,6 +130,13 @@ class Desktop:
         found = self.call(self.session + "/element", {"using": "xpath", "value": xpath})
         return self.session + "/element/" + next(iter(found.values()))
 
+    def fill(self, field, text):
+        """Type over a field's value. WebDriver's clear is invisible to React,
+        which puts the old value back whenever it next renders the field."""
+        element = {"element-6066-11e4-a52e-4f735466cecf": field.rsplit("/", 1)[1]}
+        self.evaluate("arguments[0].focus(); arguments[0].select()", element)
+        self.call(field + "/value", {"text": text})
+
     def key(self, *keys):
         self.call(self.session + "/actions", {"actions": [{
             "type": "key", "id": "keyboard",
@@ -203,9 +210,16 @@ class Desktop:
         self.call(self.element(f"//dialog[@open]//option[@value='{scope}']") + "/click", {})
         if project:
             field = self.element("//dialog[@open]//input[@name='project']")
-            self.call(field + "/clear", {})
-            self.call(field + "/value", {"text": str(project)})
+            self.fill(field, str(project))
         self.call(self.element("//dialog[@open]//input[@name='file']") + "/value", {"text": file})
+
+    def saved_workflow(self, name):
+        """The picker's option for a saved file, once the service has listed it."""
+        xpath = f"//dialog[@open]//option[normalize-space(.)='{name}']"
+        eventually(lambda: self.evaluate(
+            "return document.evaluate(arguments[0], document, null, XPathResult.BOOLEAN_TYPE, null).booleanValue",
+            xpath))
+        return self.element(xpath)
 
     def new_workflow(self, file, project=None):
         self.workflow_source(file, project)
@@ -213,8 +227,7 @@ class Desktop:
 
     def wait_seconds(self, seconds):
         field = self.element("//input[@type='number']")
-        self.call(field + "/clear", {})
-        self.call(field + "/value", {"text": str(seconds)})
+        self.fill(field, str(seconds))
 
     def expect(self, *words):
         try:

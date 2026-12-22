@@ -17,8 +17,7 @@ def check_approvals(app, home):
 
     def fill(name, text):
         field = app.element(f"//input[@name='{name}']")
-        app.call(field + "/clear", {})
-        app.call(field + "/value", {"text": text})
+        app.fill(field, text)
 
     app.click("Workflows")
     app.workflow_action("Global", "ship.workflow.json")

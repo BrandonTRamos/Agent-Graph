@@ -87,8 +87,7 @@ def exercise_save(app, home):
         return card && getComputedStyle(card).boxShadow !== 'none' && card.getClientRects().length;
     """)
     field = app.element("//input[@name='stepName']")
-    app.call(field + "/clear", {})
-    app.call(field + "/value", {"text": "Open PR"})
+    app.fill(field, "Open PR")
     expected["steps"][0]["loop"]["steps"][3]["name"] = "Open PR"
     app.expect("Unsaved changes")
     app.call(app.session + "/window/rect", {"width": 640, "height": 700})

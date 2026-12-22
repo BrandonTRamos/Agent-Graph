@@ -2,7 +2,7 @@
 import asyncio
 import json
 from replay import exercise_replay
-from desktop_driver import ALT, DOWN, ESCAPE, RIGHT, UP
+from desktop_driver import ALT, DOWN, ESCAPE, RIGHT, UP, eventually
 from keyboard import exercise_tabs, walk_focus
 
 from websockets import unix_serve
@@ -70,7 +70,9 @@ async def monitor(app, socket_path):
     assertion = event(1, "Run tests", "Concurrent requests", exitCode=1,
                       stderr="FAIL tests/export.test.ts:42\nExpected jobs.length to be 1\nReceived 2")
 
-    async with unix_serve(watch, path=socket_path, close_timeout=0.2):
+    # Like the service, never send a Ping. The websockets default sends one
+    # after twenty seconds, and the desktop reconnects without that frame.
+    async with unix_serve(watch, path=socket_path, ping_interval=None, close_timeout=0.2):
         await asyncio.to_thread(app.launch)
         ws = await connect(0)
         await ws.send(json.dumps(dict(cursor=1, runs=runs, events=[assertion])))
@@ -199,8 +201,9 @@ async def monitor(app, socket_path):
         """)) <= 1, initial
         app.click_xpath("//*[@role='separator']")
         app.key(RIGHT)
-        resized = app.evaluate(divider + "return divider.getAttribute('aria-valuenow')")
-        assert int(resized) == min(65, initial + 2), (initial, resized)
+        # The divider reports the width measured after the next layout.
+        resized = str(min(65, initial + 2))
+        eventually(lambda: app.evaluate(divider + "return divider.getAttribute('aria-valuenow')") == resized)
         app.key(ESCAPE)
         app.expect("Dashboard")
         app.click("Route tests")

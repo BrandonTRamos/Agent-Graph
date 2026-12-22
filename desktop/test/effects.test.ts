@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { after, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { JSDOM } from "jsdom";
-import { act, createElement as h } from "react";
+import { act, createElement as h, createRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { createServer } from "vite";
 import { readFileSync } from "node:fs";
@@ -210,6 +210,73 @@ test("a Watch frame keeps cleanup confirmation until Workspace state changes", a
   await frame({ cleaned: true });
   assert.match(details.textContent, /Workspace cleaned/);
   assert.doesNotMatch(details.textContent, /Confirm cleanup/);
+});
+
+test("new Workspace state never shows actions from the previous inspection", async (t) => {
+  const render = mount(t);
+  const { WorkspacePanel } = await vite.ssrLoadModule("/src/Projects.tsx");
+  mockIPC(() => ({ head: "abc", blocked: null }));
+  let recover;
+  function Panel() {
+    const [recovered, setRecovered] = useState(false);
+    recover = () => setRecovered(true);
+    return h(WorkspacePanel, {
+      connected: true,
+      run: {
+        id: 1,
+        finishedAt: 20,
+        status: "cancelled",
+        workspace: { base: "abc", mode: "isolated", recovered },
+      },
+    });
+  }
+  await render(Panel, {});
+  const details = document.querySelector("details");
+  await act(async () => {
+    const toggled = once(details, "toggle");
+    details.open = true;
+    await toggled;
+  });
+  assert.match(details.textContent, /Clean up/);
+  // Watch updates arrive outside act, so the browser can paint between a
+  // commit and its passive effects. Read the first frame it could paint.
+  globalThis.IS_REACT_ACT_ENVIRONMENT = false;
+  const painted = await new Promise((resolve) => {
+    new window.MutationObserver(() => resolve(details.textContent)).observe(
+      details,
+      { childList: true, subtree: true, characterData: true },
+    );
+    recover();
+  });
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+  assert.match(painted, /Recovered/);
+  assert.doesNotMatch(painted, /Clean up/);
+  await act(() => {});
+});
+
+test("saved workflows arrive without moving the other source controls", async (t) => {
+  const render = mount(t);
+  window.HTMLDialogElement.prototype.showModal = function () {
+    this.open = true;
+  };
+  const { WorkflowForm } = await vite.ssrLoadModule("/src/WorkflowForm.tsx");
+  let reply;
+  mockIPC(() => new Promise((resolve) => (reply = resolve)));
+  const ref = createRef();
+  await render(WorkflowForm, { ref, events: [], disabled: false });
+  await act(() => ref.current.createNew());
+  const labels = () => document.querySelectorAll("dialog label").length;
+  const [picker] = document.querySelectorAll("dialog select");
+  const before = labels();
+  assert.equal(picker.disabled, true);
+  assert.equal(picker.value, "");
+  await act(() =>
+    reply({ projects: [{ path: "/example", workflows: ["a.json"] }] }),
+  );
+  assert.equal(labels(), before);
+  assert.equal(document.querySelector("dialog select"), picker);
+  assert.equal(picker.disabled, false);
+  assert.equal(picker.options[1].text, "example · a.json");
 });
 
 test("native alerts group new events, skip history and stay silent across Replay", async (t) => {

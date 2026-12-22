@@ -9,8 +9,7 @@ def exercise_composition(app, home):
 
     def fill(name, text):
         field = app.element(f"//input[@name='{name}']")
-        app.call(field + "/clear", {})
-        app.call(field + "/value", {"text": text})
+        app.fill(field, text)
 
     # Adding a Loop in the editor creates an inline body in the same file.
     app.click("Workflows")

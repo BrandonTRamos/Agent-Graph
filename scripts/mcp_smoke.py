@@ -41,8 +41,7 @@ def call(home, token, name, arguments):
 def check_mcp(app, home):
     def fill(name, value):
         field = app.element(f"//dialog[@open]//*[@name='{name}']")
-        app.call(field + "/clear", {})
-        app.call(field + "/value", {"text": value})
+        app.fill(field, value)
 
     def grant():
         app.click("Trust and grants")

@@ -6,8 +6,7 @@ from pathlib import Path
 def exercise_editor(app, home):
     def fill(name, text):
         field = app.element(f"//dialog[@open]//*[@name='{name}']")
-        app.call(field + "/clear", {})
-        app.call(field + "/value", {"text": text})
+        app.fill(field, text)
 
     app.click("Workflows")
     app.new_workflow("blank.workflow.json")
@@ -40,13 +39,7 @@ def exercise_editor(app, home):
     # a visual edit even though the canvas ignores them.
     def change_workflow():
         app.click("Change Workflow")
-        # The registered example arrives via IPC and inserts a select above
-        # the source controls. Let it finish moving the Load button first.
-        app.expect("Saved project workflows")
-        assert app.evaluate("""
-            return [...document.querySelectorAll('dialog[open] option')].some(
-                o => o.text === 'example · review.workflow.json')
-        """)
+        app.saved_workflow("example · review.workflow.json")
 
     def click_label(name):
         app.click_xpath(f"//dialog[@open]//*[@aria-label='{name}']")

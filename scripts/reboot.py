@@ -40,8 +40,7 @@ def before(app):
 
     def fill(name, text):
         field = app.element(f"//input[@name='{name}']")
-        app.call(field + "/clear", {})
-        app.call(field + "/value", {"text": text})
+        app.fill(field, text)
 
     app.click("Projects")
     app.expect("Register Project")

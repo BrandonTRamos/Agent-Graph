@@ -112,7 +112,7 @@ class Gallery:
                 await ws.send(json.dumps(history()))
             await ws.wait_closed()
 
-        async with unix_serve(serve, path=path, close_timeout=0.2):
+        async with unix_serve(serve, path=path, ping_interval=None, close_timeout=0.2):
             await asyncio.to_thread(app.launch)
             try:
                 await asyncio.to_thread(app.expect, "Scale exercise")

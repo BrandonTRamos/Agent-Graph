@@ -8,8 +8,7 @@ def exercise_github(app, home):
     def fill(name, value):
         app.evaluate("document.getElementsByName(arguments[0])[0].scrollIntoView({block: 'center'})", name)
         field = app.element(f"//dialog[@open]//*[@name='{name}']")
-        app.call(field + "/clear", {})
-        app.call(field + "/value", {"text": value})
+        app.fill(field, value)
 
     app.click("Workflows")
     source = {"project": str(home / "example"), "file": "delivery.workflow.json"}

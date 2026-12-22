@@ -5,8 +5,7 @@ import json
 def exercise_typescript(app, home):
     def fill(name, text):
         field = app.element(f"//dialog[@open]//*[@name='{name}']")
-        app.call(field + "/clear", {})
-        app.call(field + "/value", {"text": text})
+        app.fill(field, text)
 
     folder = home / ".config/agent-graph/workflows"
     folder.mkdir(parents=True, exist_ok=True)

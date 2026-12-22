@@ -8,8 +8,7 @@ def exercise_commands(app, home):
     def fill(name, text):
         field = app.element(f"//dialog[@open]//*[@name='{name}']")
         app.evaluate("document.getElementsByName(arguments[0])[0].scrollIntoView({block: 'center'})", name)
-        app.call(field + "/clear", {})
-        app.call(field + "/value", {"text": text})
+        app.fill(field, text)
 
     repo = home / "example"
     app.new_workflow("commands.workflow.json", repo)
@@ -170,8 +169,7 @@ def disconnected_implementation(app, home):
     def fill(name, value):
         app.evaluate("document.getElementsByName(arguments[0])[0].scrollIntoView({block: 'center'})", name)
         field = app.element(f"//input[@name='{name}']")
-        app.call(field + "/clear", {})
-        app.call(field + "/value", {"text": value})
+        app.fill(field, value)
 
     app.click("Refresh")
     app.workflow_action("example", file)
