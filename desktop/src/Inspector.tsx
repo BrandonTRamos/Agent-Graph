@@ -385,9 +385,12 @@ function Scope({
   const pausedFor = pauseReason(root);
   return (
     <>
-      <p className="run-activity">
-        {words.activity} {words.pass && <small>{words.pass}</small>}
-      </p>
+      {/* The decision panel above already says what the Run waits for. */}
+      {!root.authorization?.pending && !root.loopPause && (
+        <p className="run-activity">
+          {words.activity} {words.pass && <small>{words.pass}</small>}
+        </p>
+      )}
       {root.decisions
         ?.filter((d) => !restricted(d) && d.stepId === main.id)
         .map((d) => (

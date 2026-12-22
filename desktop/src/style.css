@@ -247,6 +247,7 @@ section:first-child .count {
 }
 .run-activity {
   margin: 0;
+  color: var(--ink);
   padding: 8px 18px;
   border-bottom: 1px solid var(--line);
   overflow-wrap: anywhere;
