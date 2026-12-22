@@ -9,6 +9,12 @@ import type { Activity } from "./service";
 export type Report = Visibility & {
   verdict: "approve" | "requestChanges";
   rationale: string;
+  critique?: string;
+  findings?: (Visibility & {
+    severity: string;
+    location: string;
+    evidence: string;
+  })[];
 };
 export type Reviewer = Visibility & {
   id: string;
@@ -63,7 +69,9 @@ export function project(start: Activity, stream: Activity[]) {
         Object.assign(reviewer, e.data);
       if (["sessionBusy", "sessionStarted", "sessionWaiting"].includes(e.kind))
         reviewer.session = e.data as Session;
-      if (e.kind === "sessionAction") reviewer.session = undefined;
+      // The answered session stays inspectable, with nothing left to do.
+      if (e.kind === "sessionAction" && reviewer.session)
+        reviewer.session = { ...reviewer.session, actions: [] };
     }
     const last = timeline.at(-1);
     const detail = last?.data as
@@ -80,6 +88,7 @@ export function project(start: Activity, stream: Activity[]) {
     return [{ ...reviewer, index: i, report, timeline, last, action }];
   });
   return {
+    start,
     round,
     rows,
     finished: events.some((e) => e.kind === "reviewFinished"),
@@ -91,6 +100,9 @@ export function project(start: Activity, stream: Activity[]) {
     result: result && !restricted(result) ? result : undefined,
   };
 }
+
+// The third reviewer of an adjudicated round decides.
+export const judged = (round: Round) => round.reviewers.length === 3;
 
 export function verdict(report?: { verdict?: string }) {
   return report?.verdict === "approve"

@@ -72,6 +72,25 @@ function Value({ value }: { value: unknown }) {
   return <span>{String(value)}</span>;
 }
 
+const sanitized = (value: unknown): unknown =>
+  JSON.parse(evidence({ value })).value;
+
+export function RawData({ value }: { value: unknown }) {
+  const [expanded, toggle] = useState(false);
+  return (
+    <>
+      <button
+        className="raw-toggle"
+        aria-expanded={expanded}
+        onClick={() => toggle(!expanded)}
+      >
+        Raw JSON
+      </button>
+      {expanded && <pre>{JSON.stringify(sanitized(value), null, 2)}</pre>}
+    </>
+  );
+}
+
 export function HumanData({
   value,
   label,
@@ -79,13 +98,12 @@ export function HumanData({
   value: unknown;
   label?: string;
 }) {
-  const [expanded, toggle] = useState(false);
   const structured =
     value != null && typeof value === "object" && !hidden(value);
   const safe: unknown = hidden(value)
     ? "[Redacted]"
     : structured
-      ? JSON.parse(evidence({ value })).value
+      ? sanitized(value)
       : typeof value === "string"
         ? redact(value)
         : value;
@@ -93,18 +111,7 @@ export function HumanData({
     <div className="human-data">
       {label && <h3>{redact(label)}</h3>}
       <Value value={safe} />
-      {structured && (
-        <>
-          <button
-            className="raw-toggle"
-            aria-expanded={expanded}
-            onClick={() => toggle(!expanded)}
-          >
-            Raw JSON
-          </button>
-          {expanded && <pre>{JSON.stringify(safe, null, 2)}</pre>}
-        </>
-      )}
+      {structured && <RawData value={value} />}
     </div>
   );
 }
