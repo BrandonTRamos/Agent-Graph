@@ -1,5 +1,13 @@
-import { useState, useEffect, useLayoutEffect, useRef } from "react";
+import {
+  useState,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useSyncExternalStore,
+} from "react";
 import { PanelLeft, PanelRight, PanelBottom, Sun, Moon, X } from "lucide-react";
+import { Tabs, tabPanel } from "./Tabs";
 import { evidence, restricted, redact } from "./evidence";
 import { Time, title } from "./presentation";
 import type { Run, Activity } from "./service";
@@ -154,14 +162,23 @@ export function Tools({
   );
 }
 
+function onWindowResize(change: () => void) {
+  window.addEventListener("resize", change);
+  return () => window.removeEventListener("resize", change);
+}
+
 export function Resize({
   horizontal = false,
   layout,
   change,
 }: Props & { horizontal?: boolean }) {
-  const value = horizontal ? layout.height : layout.width;
+  // The stylesheet caps the bottom panel at 38% of the window's height.
+  const cap = useSyncExternalStore(onWindowResize, () =>
+    Math.max(100, Math.round(window.innerHeight * 0.38)),
+  );
   const min = horizontal ? 100 : 168,
-    max = horizontal ? 440 : 330;
+    max = horizontal ? Math.min(440, cap) : 330;
+  const value = Math.min(max, horizontal ? layout.height : layout.width);
   function adjust(n: number) {
     change({
       [horizontal ? "height" : "width"]: Math.min(
@@ -234,6 +251,7 @@ export function Bottom({
                 e.kind,
               ))),
     );
+  const id = useId();
   const output = useRef<HTMLDivElement>(null);
   const [following, follow] = useState(true);
   const last = list.at(-1)?.seq;
@@ -245,15 +263,13 @@ export function Bottom({
     <div className="bottom" style={{ height: layout.height }}>
       <Resize layout={layout} change={change} horizontal />
       <div className="tabs row">
-        {["Terminal", "Logs", "Diagnostics"].map((panel) => (
-          <button
-            key={panel}
-            aria-pressed={layout.panel === panel}
-            onClick={() => change({ panel })}
-          >
-            {panel}
-          </button>
-        ))}
+        <Tabs
+          id={id}
+          label="Output"
+          names={["Terminal", "Logs", "Diagnostics"]}
+          selected={layout.panel}
+          select={(panel) => change({ panel })}
+        />
         <button className="follow" onClick={() => follow(!following)}>
           {following ? "Stop following output" : "Resume following output"}
         </button>
@@ -264,7 +280,7 @@ export function Bottom({
           <X />
         </button>
       </div>
-      <div className="output" ref={output} tabIndex={0}>
+      <div className="output" ref={output} {...tabPanel(id, layout.panel)}>
         {!list.length && (
           <p>
             No{" "}

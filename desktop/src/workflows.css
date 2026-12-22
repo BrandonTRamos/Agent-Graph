@@ -76,10 +76,6 @@
 }
 .workflows .empty button {
   color: var(--violet);
-  display: inline;
+  display: inline-flex;
   overflow-wrap: anywhere;
-}
-.workflows .empty button:focus-visible {
-  outline: 2px solid var(--violet);
-  outline-offset: 3px;
 }

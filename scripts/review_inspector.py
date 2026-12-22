@@ -1,6 +1,7 @@
 """Combined and individual review views on the installed desktop Watch interface."""
 import asyncio
 import json
+from keyboard import exercise_tabs
 
 
 async def exercise_reviews(app, ws, runs, seq):
@@ -39,6 +40,7 @@ async def exercise_reviews(app, ws, runs, seq):
     app.click_xpath("//button[@class='review-card' and .//strong='Codex']")
     app.expect("Tracing the export key")
     assert "Auditing concurrent requests" not in app.text()
+    exercise_tabs(app, ".round", ["Timeline", "Prompt", "Diff", "Findings"])
     app.click("Prompt")
     app.expect("Check tenant boundaries")
     app.click("Diff")

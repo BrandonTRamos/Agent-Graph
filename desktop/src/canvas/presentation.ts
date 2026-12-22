@@ -580,7 +580,7 @@ function r(n: number) {
 const LANE_GAP = 10;
 const CHANNEL = 6;
 const LABEL_HEIGHT = 19;
-const TAG_HEIGHT = 22;
+const TAG_HEIGHT = 24;
 
 interface Block {
   // Extents around the anchor, the x where lines enter the block.

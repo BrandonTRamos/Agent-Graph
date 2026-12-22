@@ -1,4 +1,5 @@
-import { useState } from "react";
+import { useId, useState } from "react";
+import { Tabs, tabPanel } from "./Tabs";
 import type { Activity, Run } from "./service";
 import { SessionControls } from "./Session";
 import { evidence, redact } from "./evidence";
@@ -26,6 +27,7 @@ export function ReviewRound({
   const [name, setName] = useState<number>();
   const chosen = onReviewer ? reviewer : name;
   const inspect = onReviewer ?? setName;
+  const id = useId();
   const [tab, show] = useState("Timeline");
   const start = starts.find((e) => e.seq === selected) ?? starts.at(-1)!;
   const projection = project(start, stream);
@@ -38,7 +40,7 @@ export function ReviewRound({
   const judge = round.reviewers.length === 3;
   const sequential = round.strategy.startsWith("sequential");
   return (
-    <div className="content round">
+    <div className="round">
       {starts.length > 1 && (
         <label>
           Review history{" "}
@@ -91,61 +93,62 @@ export function ReviewRound({
       </small>
       {row ? (
         <>
-          <div className="row review-tabs">
-            {["Timeline", "Prompt", "Diff", "Findings"].map((t) => (
-              <button
-                className="btn"
-                key={t}
-                aria-pressed={t === tab}
-                onClick={() => show(t)}
-              >
-                {t}
-              </button>
-            ))}
-          </div>
-          {tab === "Timeline" && (
-            <>
-              {row.timeline.map((e) => (
-                <article key={e.seq}>
-                  <Time at={e.at} /> · {e.kind}
-                  <pre>{evidence(e.data)}</pre>
-                </article>
-              ))}
-              {!row.timeline.length && (
-                <p>
-                  {row.report
-                    ? "Retained from an earlier Attempt."
-                    : "Waiting to start."}
-                </p>
-              )}
-              {live &&
-                !row.report &&
-                !row.error &&
-                row.session &&
-                row.session.actions.length > 0 &&
-                start === starts.at(-1) &&
-                ["running", "paused"].includes(run.status) && (
-                  <SessionControls
-                    key={row.session.turn}
-                    id={run.id}
-                    session={row.session}
-                  />
+          <Tabs
+            id={id}
+            label={"Review by " + redact(row.id)}
+            names={["Timeline", "Prompt", "Diff", "Findings"]}
+            selected={tab}
+            select={show}
+            className="row"
+            tabClass="btn"
+          />
+          <div className="review-panel" {...tabPanel(id, tab)}>
+            {tab === "Timeline" && (
+              <>
+                {row.timeline.map((e) => (
+                  <article key={e.seq}>
+                    <Time at={e.at} /> · {e.kind}
+                    <pre>{evidence(e.data)}</pre>
+                  </article>
+                ))}
+                {!row.timeline.length && (
+                  <p>
+                    {row.report
+                      ? "Retained from an earlier Attempt."
+                      : "Waiting to start."}
+                  </p>
                 )}
-            </>
-          )}
-          {tab === "Prompt" && <pre>{evidence(row.prompt)}</pre>}
-          {tab === "Diff" && (
-            <pre>
-              {redact(round.repository)}
-              {"\n"}
-              {round.base} → {round.head}
-              {"\n"}
-              {evidence(round.diff)}
-            </pre>
-          )}
-          {tab === "Findings" && (
-            <pre>{evidence(row.report ?? row.error ?? "Verdict pending")}</pre>
-          )}
+                {live &&
+                  !row.report &&
+                  !row.error &&
+                  row.session &&
+                  row.session.actions.length > 0 &&
+                  start === starts.at(-1) &&
+                  ["running", "paused"].includes(run.status) && (
+                    <SessionControls
+                      key={row.session.turn}
+                      id={run.id}
+                      session={row.session}
+                    />
+                  )}
+              </>
+            )}
+            {tab === "Prompt" && <pre>{evidence(row.prompt)}</pre>}
+            {tab === "Diff" && (
+              <pre>
+                {redact(round.repository)}
+                {"\n"}
+                {round.base} → {round.head}
+                {"\n"}
+                {evidence(round.diff)}
+              </pre>
+            )}
+            {tab === "Findings" && (
+              <pre>
+                {evidence(row.report ?? row.error ?? "Verdict pending")}
+              </pre>
+            )}
+          </div>
         </>
       ) : (
         rows.map((r) => (

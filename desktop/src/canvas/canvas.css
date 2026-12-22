@@ -43,6 +43,10 @@
   outline: 2px solid var(--cv-violet);
   outline-offset: 2px;
 }
+/* The strip of tools clips an outline drawn outside its buttons. */
+.cv-stage .cv-bar button:focus-visible {
+  outline-offset: -2px;
+}
 .cv-world {
   position: absolute;
   top: 0;
@@ -105,7 +109,7 @@
 .cv-hit {
   fill: none;
   stroke: transparent;
-  stroke-width: 15;
+  stroke-width: 24;
   pointer-events: stroke;
   cursor: pointer;
 }
@@ -271,8 +275,8 @@
   position: absolute;
   padding: 0;
   box-sizing: border-box;
-  width: 18px;
-  height: 18px;
+  width: 24px;
+  height: 24px;
   display: grid;
   place-items: center;
   left: 50%;

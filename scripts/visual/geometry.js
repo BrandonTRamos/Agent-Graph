@@ -9,26 +9,6 @@ const check = (ok, code) => {
 };
 const visible = (e) =>
   e?.checkVisibility({ opacityProperty: true, visibilityProperty: true });
-function targetSpace(button, rect) {
-  if (rect.width >= 24 && rect.height >= 24) return true;
-  // Compact Replay arrows rely on the scrubber's padding and gap. Require
-  // a 24px square centered on the glyph clear of every other target.
-  if (!button.closest(".scrubber")) return false;
-  const x = rect.x + rect.width / 2,
-    y = rect.y + rect.height / 2;
-  const bar = button.parentElement.getBoundingClientRect();
-  return (
-    rect.width >= 8 &&
-    rect.height >= 12 &&
-    y - 12 >= bar.top &&
-    y + 12 <= bar.bottom &&
-    all(".scrubber button,.scrubber input").every((other) => {
-      if (other === button) return true;
-      const r = other.getBoundingClientRect();
-      return r.right <= x - 12 || r.left >= x + 12;
-    })
-  );
-}
 function control(button, label) {
   if (
     !button?.matches("button:enabled") ||
@@ -40,7 +20,8 @@ function control(button, label) {
     return false;
   const r = button.getBoundingClientRect();
   return (
-    targetSpace(button, r) &&
+    r.width >= 24 &&
+    r.height >= 24 &&
     button.scrollWidth <= button.clientWidth &&
     button.scrollHeight <= button.clientHeight &&
     [0.1, 0.5, 0.9].every((x) =>

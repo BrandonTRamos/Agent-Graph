@@ -159,7 +159,7 @@ function select() {
     function inspect() {
         if(document.querySelector('aside h1')?.innerText!==name)
             return requestAnimationFrame(inspect);
-        const rows=[...document.querySelectorAll('[aria-label=Timeline] article')];
+        const rows=[...document.querySelectorAll('aside [role=tabpanel] article')];
         if (rows.length!==batches || rows.some((r,b)=>
             Number(r.dataset.seq)!==b*20+i+1 || !r.innerText.endsWith('Update '+i+'/'+b)))
             return done(false);

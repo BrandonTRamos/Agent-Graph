@@ -60,7 +60,7 @@ PROBE_ONLY=visual python3 -IB scripts/offline/acceptance.py \
 
 Use a fault name instead of `faults` to reproduce one trial. The maintainer script changes only a disposable clone or its namespace. It never accepts a replacement image. Direct diagnostics use bubblewrap without the full service's cgroup and syscall checks. The last command uses the reserved offline Command.
 
-The proposed references came from the unmodified installed desktop at `a6b4006` in the reviewed Linux image with combined image and SDK receipt `d486a8662555ff80c7e5c86512108a4522e63fb7457af8533fdeda3bf741a6a2`. The initial 640-pixel diagnostic lost native focus when the Xvfb pointer fell outside the window. The gallery's 712 × 811 narrow size kept focus on Approve after two Tab presses. The compact Replay arrow has less than 24 pixels of ink. Require the surrounding 24-pixel target space to be clear, hit-test the control and activate it to restore the failure. Decision and reviewer controls require a minimum 24 × 24 button.
+The proposed references came from the unmodified installed desktop at `a6b4006` in the reviewed Linux image with combined image and SDK receipt `d486a8662555ff80c7e5c86512108a4522e63fb7457af8533fdeda3bf741a6a2`. The initial 640-pixel diagnostic lost native focus when the Xvfb pointer fell outside the window. The gallery's 712 × 811 narrow size kept focus on Approve after two Tab presses. The Replay arrow, decision and reviewer controls require a minimum 24 × 24 button. Hit-test the arrow and activate it to restore the failure.
 
 With dependencies copied into a private Cargo target, the locked desktop install took 2.435 s, bundling 2.182 s, the optimized workspace build 36.879 s and the automation build 20.690 s. Relinking the service with the revised embedded launcher took 64.982 s including dependencies for that package selection. These are warm measurements excluding lock wait.
 
@@ -90,6 +90,10 @@ The reserved Command exercise at `19512db` used the same prebuilt release in two
 ## Run status icons for #107
 
 Large, Gate, Reviews, Failure and Replay replace the status dot in the Run header and inspector with the status icon the graph already draws, so no status is told by color alone. Each frame differs from its former reference by 188 to 216 pixels, all inside those two icons. Edit is unchanged. Cards and reviewers are now named by everything they show, so the checks read their visible text instead of an `aria-label`.
+
+## 24-pixel targets for #108
+
+All six frames change. Icon buttons grow to 24 × 24 pixels, which moves the Run title and inspector status by 8 pixels and widens the footer's Run tabs. The footer is one pixel taller, so the fitted graph shifts by a pixel or less. The Loop tag is 24 pixels tall and the Replay bar grows with its arrows. The Replay arrows now meet the same size check as other controls.
 
 ## Compare a replacement Linux image
 
