@@ -21,7 +21,8 @@ async def exercise_reviews(app, ws, runs, seq):
     def item(kind, **fields):
         nonlocal seq
         seq += 1
-        return event(seq, "assess", kind, kind=kind, runId=run_id, callPath=path, **fields)
+        # The service sends these events without a message of their own.
+        return event(seq, "assess", None, kind=kind, runId=run_id, callPath=path, **fields)
 
     async def send(events):
         await ws.send(json.dumps(dict(cursor=seq, runs=runs, events=events)))
@@ -130,14 +131,21 @@ async def exercise_reviews(app, ws, runs, seq):
     await send([item("reviewStarted", data=dict(assignment, reviewers=[rows[0], dict(rows[1], report=report)])),
                 item("reviewerStarted", reviewerIndex=0, data=dict(prompt="Correct the report")),
                 item("agentMessage", reviewerIndex=0, data=dict(text="Checking again"))])
-    await asyncio.to_thread(app.expect, "1/2 verdicts", "Checking again", "Retained assessment")
+    # A round a reader opened stays open when the next one starts.
+    await asyncio.to_thread(app.expect, "Review history", "1/2 verdicts", "Invalid report")
+
+    def choose_round(number):
+        app.call(app.element(f"//aside//option[starts-with(normalize-space(.),'Round {number}')]") + "/click", {})
+
+    choose_round(2)
+    app.expect("1/2 verdicts", "Checking again", "Retained assessment")
     assert "Invalid report" not in app.text()
     # The earlier round stays open to inspection, for one reviewer too.
     app.click_xpath("//button[@class='review-card' and .//strong='Codex']")
     app.expect("Checking again")
-    app.call(app.element("//aside//option[starts-with(normalize-space(.),'Round 1')]") + "/click", {})
+    choose_round(1)
     app.click("Findings")
-    app.expect("Codex review", "The report failed", "Invalid report")
+    app.expect("Codex review", "No verdict", "The report failed", "Invalid report")
     app.click("Both reviews")
     app.expect("Invalid report", "Retry scheduled for")
     app.click("Replay")

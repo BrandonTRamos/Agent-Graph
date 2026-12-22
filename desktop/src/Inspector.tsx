@@ -890,7 +890,7 @@ function Panel({
         )}
         <div className="row">
           <h1 className="copy">{heading}</h1>
-          {row && (row.report || !status) ? (
+          {row && (row.report || reviewer === undefined) ? (
             <span className={"count " + (row.report?.verdict ?? "")}>
               {progress(row, over)}
             </span>
