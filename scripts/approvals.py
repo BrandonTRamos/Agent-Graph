@@ -70,6 +70,7 @@ def check_approvals(app, home):
                "Starts the Run and lets this exact revision run again without asking to start.")
     app.click_xpath("//section[@class='approval']//summary")
     app.expect("First build", "Approve on change", "ship.workflow.json")
+    app.legible()
     fill("decisionReason", "Accept import")
     app.click("Approve and start")
     app.expect("Let Ship proceed?")
@@ -146,7 +147,8 @@ def check_graph_visible(app):
         assert app.evaluate("""
             const panel = document.querySelector('.approval').getBoundingClientRect();
             const graph = document.querySelector('.cv-stage').getBoundingClientRect();
-            return graph.top >= panel.bottom && graph.bottom <= innerHeight &&
+            const footer = document.querySelector('footer').getBoundingClientRect();
+            return graph.top >= panel.bottom && graph.bottom <= footer.top &&
                 graph.height >= 80 && graph.width >= 250;
         """), (width, height)
     app.call(app.session + "/window/rect", {"width": before["width"], "height": before["height"]})

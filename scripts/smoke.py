@@ -40,6 +40,7 @@ def check_headers(app):
                 ![...document.querySelectorAll('button')].some(b =>
                     b.getAttribute('aria-label') === 'Open Workflow' || b.textContent.includes('Open Workflow'));
         """, view), f"Unexpected {view} header"
+        app.legible()
 
 
 def check_empty_library(app, home):

@@ -282,6 +282,7 @@ for (const file of fixtures)
 const titles = (picture: Picture, role?: Card["role"]) =>
   picture.cards.filter((c) => !role || c.role === role).map((c) => c.title);
 const center = (c: Box) => c.x + c.width / 2;
+const right = (c: Box) => c.x + c.width;
 
 test("the fixture draws the mockup", () => {
   const picture = present(load(fixture));
@@ -533,7 +534,7 @@ test("Loops side by side each keep their own rail", () => {
         .flatMap((e) => sample(e.path).map((p) => p.x)),
     );
   assert.ok(rail("Foo") < card(picture, "BarStart").x);
-  assert.ok(rail("Foo") > card(picture, "FooStart").x + 172);
+  assert.ok(rail("Foo") > right(card(picture, "FooStart")));
 });
 
 test("the start pill names its trigger", () => {
