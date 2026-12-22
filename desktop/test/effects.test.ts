@@ -24,6 +24,9 @@ function mount(t) {
   const dom = new JSDOM("<main></main>", { url: "http://localhost/" });
   const { window } = dom;
   const { document, localStorage } = window;
+  // jsdom has no media queries. The system starts out dark.
+  const system = Object.assign(new window.EventTarget(), { matches: false });
+  window.matchMedia = () => system;
   Object.assign(globalThis, {
     window,
     document,
@@ -97,6 +100,74 @@ test("opening Runs adds each tab once and leaves closed tabs closed", async (t) 
   await act(() => document.querySelector('[aria-label="Close tab 2"]').click());
   await render(Workspace, { active: 1 });
   assert.deepEqual(tabs(), [1]);
+});
+
+async function openTheme(t, saved) {
+  const render = mount(t);
+  if (saved) localStorage.workspace = JSON.stringify(saved);
+  const { Tools, useLayout } = await vite.ssrLoadModule("/src/Layout.tsx");
+  await render(
+    () => h(Tools, { ...useLayout(), runs: [], open() {}, back() {} }),
+    {},
+  );
+  const control = document.querySelector("select");
+  return {
+    control,
+    light: () => document.documentElement.classList.contains("light"),
+    choose: (theme) =>
+      act(() => {
+        control.value = theme;
+        control.dispatchEvent(new window.Event("change", { bubbles: true }));
+      }),
+    system: (light) =>
+      act(() => {
+        const query = window.matchMedia("(prefers-color-scheme: light)");
+        query.matches = light;
+        query.dispatchEvent(new window.Event("change"));
+      }),
+  };
+}
+
+test("a new installation follows the system theme as it changes", async (t) => {
+  const theme = await openTheme(t);
+  assert.equal(name(theme.control), "Theme");
+  assert.deepEqual(
+    Array.from(theme.control.options, (option) => option.text),
+    ["System", "Light", "Dark"],
+  );
+  assert.equal(theme.control.value, "System");
+  assert.equal(theme.light(), false);
+  await theme.system(true);
+  assert.equal(theme.light(), true);
+  await theme.system(false);
+  assert.equal(theme.light(), false);
+});
+
+test("a chosen theme ignores the system and survives a restart", async (t) => {
+  const theme = await openTheme(t);
+  await theme.choose("Light");
+  assert.equal(theme.light(), true);
+  await theme.choose("Dark");
+  await theme.system(true);
+  assert.equal(theme.light(), false);
+
+  const restarted = await openTheme(t, JSON.parse(localStorage.workspace));
+  assert.equal(restarted.control.value, "Dark");
+  await restarted.choose("System");
+  assert.equal(JSON.parse(localStorage.workspace).theme, "System");
+});
+
+test("an existing installation keeps its saved theme", async (t) => {
+  for (const [light, name] of [
+    [true, "Light"],
+    [false, "Dark"],
+  ]) {
+    const theme = await openTheme(t, { light, width: 240 });
+    assert.equal(theme.control.value, name);
+    await theme.system(!light);
+    assert.equal(theme.light(), light);
+    assert.equal(JSON.parse(localStorage.workspace).width, 240);
+  }
 });
 
 test("a Watch frame keeps cleanup confirmation until Workspace state changes", async (t) => {

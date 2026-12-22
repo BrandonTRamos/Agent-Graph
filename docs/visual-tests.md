@@ -18,7 +18,7 @@ Use a private directory outside the checkout. A replay prefix selects the whole 
 | Large | After stopping that service, launch against a private Watch socket. Inspect 500 Steps and a deliberately overlong name. Require the full accessible name and description. |
 | Gate | Switch to light theme at 712 × 811. Type a reason and tab to Approve and continue. Require a single visible line for Reason (required), enabled, named, unobscured buttons and visible keyboard focus. No decision is submitted. |
 | Reviews | Keep the light theme. Require both independently named review controls and both current actions. |
-| Failure | Return to charcoal. Check the failed Step, assertion text and diagnostic output. |
+| Failure | Return to the dark theme. Check the failed Step, assertion text and diagnostic output. |
 | Replay | Step back before the failure. Check event navigation and absence of the future diagnostic. |
 
 The desktop size is 1120 × 864. Pin CSS and PNG dimensions, scale 1, UTC, C.UTF-8, the fixture clock and the exact WebKitGTK 2.52.6 library, driver and resolved font bytes. The reviewed image also fixes font aliases, icons and software rendering dependencies. Disable CSS animations, transitions and caret blinking. Wait for font readiness and paint turns. No pixel masks. Compare every decoded RGB pixel at native resolution. Any differing channel changes that pixel. Zero changed pixels allowed. DOM checks independently cover visible routes, card overlap, labels, control names, hit testing and focus. The return rail's left edge allows half a CSS pixel for fractional layout. These checks do not exercise a screen reader.
@@ -98,6 +98,10 @@ Large, Gate, Reviews, Failure and Replay replace the status dot in the Run heade
 ## 24-pixel targets for #108
 
 All six frames change. Icon buttons grow to 24 × 24 pixels, which moves the Run title and inspector status by 8 pixels and widens the footer's Run tabs. The footer is one pixel taller, so the fitted graph shifts by a pixel or less. The Loop tag is 24 pixels tall (28 after #109's larger text) and the Replay bar grows with its arrows. The Replay arrows now meet the same size check as other controls.
+
+## Theme control for #110
+
+All six frames change only in the footer, where a System, Light and Dark choice replaces the sun and moon button. A new installation now follows the system, so the session chooses Dark before the first frame.
 
 ## Compare a replacement Linux image
 

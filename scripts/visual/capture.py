@@ -88,6 +88,7 @@ class Gallery:
 
     def editor(self, app, home):
         viewport(app, DESKTOP)
+        app.choose_theme("Dark")
         app.click("Workflows")
         folder = home / ".config/agent-graph/workflows"
         folder.mkdir(parents=True, exist_ok=True)
@@ -127,7 +128,7 @@ class Gallery:
         app.expect("500 complete")
         self.capture(app, "large", DESKTOP)
         app.click("Dashboard")
-        app.click("Light theme")
+        app.choose_theme("Light")
         viewport(app, NARROW)
         app.click("Review gate · Ship")
         app.expect("Let Ship proceed?")
@@ -141,7 +142,7 @@ class Gallery:
         app.expect("Parallel review")
         self.capture(app, "reviews", DESKTOP)
         app.click("Dashboard")
-        app.click("Charcoal theme")
+        app.choose_theme("Dark")
         app.click("Prevent duplicate exports")
         app.expect("Run #184")
         self.capture(app, "failure", DESKTOP)

@@ -52,7 +52,7 @@ T3 Code informs the interaction model. Agent Graph should have its own sleeker v
 
 ## Visual direction
 
-Use Linear, Raycast, and Apple as references for a compact, readable interface. The default dark theme uses deep charcoal backgrounds, subtle differences between surfaces, fine borders, and restrained accents. Provide a light theme as well.
+Use Linear, Raycast, and Apple as references for a compact, readable interface. The dark theme uses deep charcoal backgrounds, subtle differences between surfaces, fine borders, and restrained accents. Provide a light theme as well. A new installation follows the system setting until the user chooses a theme.
 
 Keep workflow nodes compact and use crisp typography and deliberate spacing to make dense graphs easy to scan. Show contextual controls when relevant. Use smooth transitions and subtle animations to convey execution progress within the performance targets above.
 

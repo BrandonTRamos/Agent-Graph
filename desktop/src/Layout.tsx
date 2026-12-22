@@ -6,14 +6,14 @@ import {
   useRef,
   useSyncExternalStore,
 } from "react";
-import { PanelLeft, PanelRight, PanelBottom, Sun, Moon, X } from "lucide-react";
+import { PanelLeft, PanelRight, PanelBottom, X } from "lucide-react";
 import { Tabs, tabPanel } from "./Tabs";
 import { evidence, restricted, redact } from "./evidence";
 import { Time, title } from "./presentation";
 import type { Run, Activity } from "./service";
 
 const defaults = {
-  light: false,
+  theme: "System",
   sidebar: true,
   details: true,
   bottom: false,
@@ -24,17 +24,34 @@ const defaults = {
 };
 type Layout = typeof defaults;
 type Change = (patch: Partial<Layout>) => void;
+
+function savedLayout(): Layout {
+  try {
+    // Before System, a layout was saved with only light: true or false.
+    const { light, ...saved } = JSON.parse(
+      localStorage.getItem("workspace") ?? "{}",
+    );
+    if (light !== undefined) saved.theme ??= light ? "Light" : "Dark";
+    return { ...defaults, ...saved };
+  } catch {
+    return defaults;
+  }
+}
+
+const systemLight = () => window.matchMedia("(prefers-color-scheme: light)");
+function onSystemTheme(change: () => void) {
+  const system = systemLight();
+  system.addEventListener("change", change);
+  return () => system.removeEventListener("change", change);
+}
+
 export function useLayout(active?: number) {
-  const [layout, set] = useState<Layout>(() => {
-    try {
-      return {
-        ...defaults,
-        ...JSON.parse(localStorage.getItem("workspace") ?? "{}"),
-      };
-    } catch {
-      return defaults;
-    }
-  });
+  const [layout, set] = useState(savedLayout);
+  const system = useSyncExternalStore(
+    onSystemTheme,
+    () => systemLight().matches,
+  );
+  const light = layout.theme === "System" ? system : layout.theme === "Light";
   function change(patch: Partial<Layout>) {
     set((l) => ({ ...l, ...patch }));
   }
@@ -48,8 +65,10 @@ export function useLayout(active?: number) {
   }, [active]);
   useEffect(() => {
     localStorage.setItem("workspace", JSON.stringify(layout));
-    document.documentElement.classList.toggle("light", layout.light);
   }, [layout]);
+  useEffect(() => {
+    document.documentElement.classList.toggle("light", light);
+  }, [light]);
   useEffect(() => {
     function shortcut(event: KeyboardEvent) {
       if (
@@ -89,7 +108,6 @@ export function Tools({
   open: (id: number) => void;
   back: () => void;
 }) {
-  const theme = layout.light ? "Charcoal theme" : "Light theme";
   const visible = new Map(runs.map((r) => [r.id, r]));
   return (
     <div className="tools">
@@ -151,13 +169,16 @@ export function Tools({
           </button>
         </>
       )}
-      <button
-        title={theme}
-        aria-label={theme}
-        onClick={() => change({ light: !layout.light })}
+      <select
+        title="Theme"
+        aria-label="Theme"
+        value={layout.theme}
+        onChange={(e) => change({ theme: e.target.value })}
       >
-        {layout.light ? <Moon /> : <Sun />}
-      </button>
+        <option>System</option>
+        <option>Light</option>
+        <option>Dark</option>
+      </select>
     </div>
   );
 }

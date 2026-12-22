@@ -62,6 +62,11 @@
   color: var(--violet);
   background: var(--raised);
 }
+.tools select {
+  height: 26px;
+  padding: 0 6px;
+  font-size: var(--text-small);
+}
 .run-tabs {
   overflow: auto;
   scrollbar-width: thin;
