@@ -57,3 +57,10 @@ A private diagnostic on the installed WebKit client reproduced a failure at **Re
 To exercise the ordering in a disposable copy, use the staged release binaries and private service from [smoke.py](../scripts/smoke.py). Run the project, GitHub, TypeScript and [MCP](../scripts/mcp_smoke.py) exercises in order. After observing Changed on disk, suspend only the disposable service child with SIGSTOP. Click Reload and require a real `.ed-frame[inert]`. Request the JSON click while that state is present. Release the child with SIGCONT on the first WebDriver readiness result that blocks the action, and unconditionally in a finally block. Require one click, the changed description and exact definition equality. Never suspend an installed user service.
 
 Twelve undelayed controls completed. Holding the reply reproduced the old failure on the first controlled trial. Five independent trials with the corrected driver each observed the pending reload, blocked the premature click and passed the full comparison. The controls and fault exercise used the same prebuilt desktop as the Gate and Failure proposals. These diagnostics cannot substitute for qualification. Incomplete installed interactions now retain a bounded caller filename and line when available. Only allowlisted script names and one to four digits can cross the launcher. Raw WebDriver responses, DOM, paths and credentials remain private.
+
+## Writing steps that hold under load
+
+- WebDriver aims a click, then sends it. If the page moves in between, the click lands elsewhere and a later step fails, often with `element not interactable`. After an action whose reply adds or moves content, wait for that content before clicking.
+- Set fields with `app.fill`. WebDriver's clear does not reach React, which restores the old value at its next render.
+- Wait for a picker's option with `app.saved_workflow`. Its label is visible before the list arrives.
+- Scripted Watch servers must pass `ping_interval=None`. The desktop treats a Ping as a broken stream and reconnects, and the service never sends one.

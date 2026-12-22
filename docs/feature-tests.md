@@ -3,7 +3,7 @@
 For restricted execution and the Host acceptance exercise, see [Offline Linux test Command](offline-tests.md).
 For desktop checkpoints, keyboard and save fault injection, see [Desktop journeys](desktop-journeys.md).
 
-[Full verification](workflows.md#full-verification) freezes the group names and inventory digest on Run tests. The reserved Developer Command requires the entire reviewed minimum of 784 identities across 14 groups. Implement feature retains independent quick checks and never invokes this suite. The contract performs no publication, model calls or service administration. Discovery itself executes candidate code. Run it only on a trusted revision or inside the isolated test environment.
+[Full verification](workflows.md#full-verification) freezes the group names and inventory digest on Run tests. The reserved Developer Command requires the entire reviewed minimum of 786 identities across 14 groups. Implement feature retains independent quick checks and never invokes this suite. The contract performs no publication, model calls or service administration. Discovery itself executes candidate code. Run it only on a trusted revision or inside the isolated test environment.
 
 ## Reproduce or update
 
