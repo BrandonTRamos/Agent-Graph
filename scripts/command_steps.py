@@ -73,11 +73,11 @@ def exercise_commands(app, home):
     app.expect("Repeat build · 2/2 · Pass 1", "Pass routed back for another")
     card = f"//*[@data-card='{step['id']}']/button[contains(@class, 'cv-body')]"
     app.click_xpath(card)
-    app.expect(step["id"], "stdout", "verified", "[Redacted]", "Exit code 0")
+    app.expect("stdout", "verified", "[Redacted]", "Exit code 0")
     app.click_loop("repeat")
     app.click("Pass 2 · Ended")
     app.click_xpath(card)
-    app.expect("Repeat build · 2/2", step["id"], "Exit code 0", "verified", "diagnostic")
+    app.expect("Repeat build · 2/2", "Exit code 0", "verified", "diagnostic")
     assert "planted-canary" not in app.text()
 
     # Inspect a completed recovery through both installed clients. The result

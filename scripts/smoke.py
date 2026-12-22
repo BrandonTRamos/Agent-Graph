@@ -172,7 +172,7 @@ def smoke(home, isolation=False, editor=False, visual=None):
                 from benchmark import resources
                 assert resources(service.pid)["Pss"] > 0
                 start_wait(app, 3)
-                app.expect("Run #1", "Running", "Coordinator", "Host", "Attempt 1")
+                app.expect("Run #1", "Running", "Coordinator", "Attempt 1")
                 app.close()
                 return
             from editor_journey import exercise_save
@@ -184,7 +184,7 @@ def smoke(home, isolation=False, editor=False, visual=None):
             if editor:
                 return
             start_wait(app, 3)
-            app.expect("Run #1", "Running", "Coordinator", "Host", "Attempt 1")
+            app.expect("Run #1", "Running", "Coordinator", "Attempt 1")
             app.close()
             app.launch()
             app.expect("Recent runs", "Wait · 3 s")
