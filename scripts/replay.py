@@ -73,6 +73,13 @@ async def exercise_replay(app, ws, runs, connect):
     for text in ["Fixed the race", "All tests passed", "Future work", "Tracing export key",
                  "Checking concurrent requests", "Pause", "Cancel", "Retry", "Start Run"]:
         assert text not in app.text(), app.text()
+    # The route is told only once it is on record.
+    app.expect("WHAT HAPPENS NEXT", "Went to Implement fix")
+    app.click("Previous event")
+    app.expect("3 / 8", "Received 2")
+    assert "Went to" not in app.text(), app.text()
+    app.click("Next event")
+    app.expect("4 / 8", "Went to Implement fix")
     app.click("Data")
     assert "Iteration 2" not in app.text()
     app.click("Activity")

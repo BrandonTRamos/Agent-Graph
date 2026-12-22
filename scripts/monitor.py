@@ -173,7 +173,8 @@ async def monitor(app, socket_path):
         await ws.send(json.dumps(dict(cursor=47, runs=runs, events=[route])))
         app.click("Dashboard")
         app.click("Route tests")
-        app.expect("Skipped", "steps.Check.outputs.passed", "false", "→ Repair")
+        app.expect("Skipped", "steps.Check.outputs.passed", "false", "→ Repair",
+                   "WHAT HAPPENS NEXT", "Went to Repair")
         app.click("Publish")
         app.expect("Check selected Repair", "Skipped", "No activity recorded")
         exercise_tabs(app, "aside", ["Activity", "Data", "Changes", "Details"])

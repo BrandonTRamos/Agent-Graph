@@ -506,6 +506,9 @@ pre {
   margin: 0;
   color: var(--ink);
 }
+.next dd:only-child {
+  grid-column: 1 / -1;
+}
 @media (max-width: 999px) {
   nav {
     width: 56px;
