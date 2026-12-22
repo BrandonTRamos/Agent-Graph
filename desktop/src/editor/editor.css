@@ -147,8 +147,6 @@ dialog.editor {
 .ed-row > div {
   flex: 1;
 }
-.ed-row b {
-}
 .ed-row small {
   display: block;
 }
@@ -165,7 +163,7 @@ dialog.editor {
   color: var(--sub);
   border-radius: 0;
 }
-.ed-tabs button[aria-selected="true"] {
+.ed-tabs button:is([aria-selected="true"], [aria-pressed="true"]) {
   border-color: var(--violet);
   color: var(--violet);
 }

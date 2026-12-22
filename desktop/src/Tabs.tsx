@@ -7,7 +7,6 @@ export function Tabs({
   selected,
   select,
   className,
-  tabClass,
 }: {
   // From useId, unique to this row of tabs.
   id: string;
@@ -17,7 +16,6 @@ export function Tabs({
   selected: string;
   select: (name: string) => void;
   className?: string;
-  tabClass?: string;
 }) {
   function move(event: React.KeyboardEvent<HTMLDivElement>) {
     if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey)
@@ -46,7 +44,6 @@ export function Tabs({
           key={name}
           role="tab"
           id={`${id}-${name}`}
-          className={tabClass}
           aria-selected={name === selected}
           // Other panels may not be in the document.
           aria-controls={name === selected ? `${id}-${name}-panel` : undefined}

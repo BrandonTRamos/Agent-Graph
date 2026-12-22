@@ -167,7 +167,7 @@ async def layout(app, runs, connect, graph, position):
     for scheme in ("dark", "light"):
         set_system_theme(scheme)
         expect_theme(app, "System", scheme)
-    app.click("Run tab 188")
+    app.click("Run tab #188")
     app.click("Codex")
     assert app.evaluate(graph) == position, "Run tab lost viewport"
     app.key(CTRL, "j")
@@ -195,12 +195,12 @@ async def layout(app, runs, connect, graph, position):
     await asyncio.to_thread(app.expect, "Connected")
     expect_theme(app, "Dark", "dark")
     assert not app.evaluate("return !!document.querySelector('nav')?.offsetWidth")
-    app.click("Run tab 188")
+    app.click("Run tab #188")
     app.expect("Terminal", "Diagnostics")
     assert int(app.evaluate(divider + "return bar.getAttribute('aria-valuenow')")) > int(height)
     assert not app.evaluate("return !!document.querySelector('aside')?.offsetWidth")
     app.key(CTRL, "i")
-    app.expect("Host · linux-01")
+    assert app.evaluate("return !!document.querySelector('aside')?.offsetWidth")
     app.key(CTRL, "j")
     print("Journey layout", flush=True)
     app.click("Dashboard")
@@ -211,12 +211,12 @@ async def layout(app, runs, connect, graph, position):
 
 
 async def notifications(app, ws, runs):
-    app.click("Run tab 188")
-    assert app.evaluate("return !!document.querySelector('[aria-label=Notifications]')"), "Missing alerts"
-    app.click("Notifications")
+    app.click("Run tab #188")
+    assert app.evaluate("return !!document.querySelector('button[title=Notifications]')"), "Missing alerts"
+    app.click_xpath("//button[@title='Notifications']")
     app.click("Preferences")
     app.expect("Issue to PR", "Quiet hours", "Group related alerts", "Questions", "Thresholds")
-    app.click("Mute stalls")
+    app.click("Stalls On")
     app.click("Close notifications")
     app.click("Dashboard")
     events = [dict(seq=267+i, at=1797500101000, runId=188, stepId="Claude Code", attempt=1,
@@ -230,19 +230,19 @@ async def notifications(app, ws, runs):
     events[-1]["visibility"] = "restricted"
     await ws.send(json.dumps(dict(cursor=274, runs=runs, events=events)))
     await asyncio.to_thread(app.expect, "Use a lock?")
-    app.click("Notifications")
+    app.click_xpath("//button[@title='Notifications']")
     app.expect("Questions · 2", "Sign in again", "Try again later", "Check deployment", "Budget exceeded")
     assert "Muted stall" not in app.text() and "Private question" not in app.text()
     app.click_xpath("//dialog[@open]//button[contains(.,'Which export key?')]")
     app.expect("Run #188", "Which export key?", "Claude Code")
     assert app.evaluate("return document.querySelector('aside h1').textContent") == "Claude Code"
-    app.click("Notifications")
+    app.click_xpath("//button[@title='Notifications']")
     app.click_xpath("//dialog[@open]//button[contains(.,'Approve production deploy')]")
     app.expect("Run #183", "Awaiting owner approval")
 
     # A private notification-daemon substitute returns its Open action.
-    app.click("Run tab 188")
-    app.click("Notifications")
+    app.click("Run tab #188")
+    app.click_xpath("//button[@title='Notifications']")
     app.click("Preferences")
     assert "Linux notifications" in app.text(), app.text()
     def check(name):
@@ -261,7 +261,7 @@ async def notifications(app, ws, runs):
     await ws.send(json.dumps(dict(cursor=275, runs=runs, events=[question])))
     await asyncio.to_thread(app.expect, "Hold for later")
     assert not app.evaluate("return !!document.querySelector('[role=status]')")
-    app.click("Notifications")
+    app.click_xpath("//button[@title='Notifications']")
     await asyncio.to_thread(app.expect, "Hold for later")
     app.click("Preferences")
     assert app.evaluate("return document.querySelector('input[aria-label=\"Quiet hours\"]').checked")

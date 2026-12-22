@@ -218,7 +218,7 @@ export function Notifications({
   return (
     <>
       <button
-        aria-label="Notifications"
+        aria-label={["Notifications", visible.length || ""].join(" ").trim()}
         title="Notifications"
         onClick={() => {
           select(
@@ -342,9 +342,6 @@ export function Notifications({
                   return (
                     <button
                       key={c}
-                      aria-label={
-                        (muted ? "Enable " : "Mute ") + labels[c].toLowerCase()
-                      }
                       aria-pressed={!muted}
                       onClick={() =>
                         change({

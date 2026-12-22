@@ -105,7 +105,7 @@ test("Full access says how far it reaches", () => {
   assert.equal(run.question, "Allow Full access for Publish?");
   assert.equal(
     run.approving,
-    "Lets all Full access Steps in this Run reach files and credentials outside Workflow controls. Steps inside a Loop ask on every pass.",
+    "Lets all Full access Steps in this Run reach files and credentials outside Workflow controls. Steps inside a Loop ask on every pass unless you remember this decision.",
   );
   assert.equal(run.approve, "Allow Full access");
   // The service grants a Loop pass only its own Full access.
@@ -213,6 +213,15 @@ test("credentials are masked in changes and Step names", () => {
     changes: [{ ...model, after: "ghp_abcdefghijklmnop" }],
   });
   assert.equal(changeWords(run)[0].after, "[Redacted]");
+  // A Step the snapshot withholds is neither named nor compared.
+  const step = run.snapshot!.definition.steps![1].loop!.steps[0];
+  Object.assign(step, { visibility: "restricted" });
+  assert.deepEqual(changeWords(run)[0], {
+    path: model.path,
+    subject: "A restricted Step",
+    before: "Restricted",
+    after: "Restricted",
+  });
   run.snapshot = { visibility: "restricted", ...run.snapshot } as never;
   assert.equal(changeWords(run)[0].subject, undefined);
 });

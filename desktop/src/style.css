@@ -188,7 +188,7 @@ nav button {
   gap: 12px;
 }
 nav button[aria-current="true"],
-.btn:is([aria-pressed="true"], [aria-selected="true"]) {
+.btn[aria-pressed="true"] {
   color: var(--violet);
   background: #302b42;
 }

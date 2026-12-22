@@ -6,7 +6,7 @@ import { join } from "node:path";
 import test from "node:test";
 import { atEvent } from "../src/replayState.ts";
 import { ago, draw, projectLabels, summarize, whatNext } from "../src/words.ts";
-import { visibleActivity } from "../src/evidence.ts";
+import { visibleActivity, visibleRun } from "../src/evidence.ts";
 import type { Activity, Run } from "../src/service";
 import { Recorder, reviewRunning, splitVerdict } from "./runs.ts";
 
@@ -17,15 +17,19 @@ const story = { definition: load("docs/design/workflow-editor.workflow.json") };
 const frame = (name: string): { run: Run; events: Activity[] } =>
   load(`desktop/test/fixtures/runs/${name}.json`);
 
-const say = ({ run, events }: { run: Run; events: Activity[] }) => {
+// What Watch and the Run page keep for the reader.
+const seen = ({ run, events }: { run: Run; events: Activity[] }) => {
+  const visible = visibleRun(run);
+  return { run: visible, events: visibleActivity(visible, events) };
+};
+const say = (recorded: { run: Run; events: Activity[] }) => {
+  const { run, events } = seen(recorded);
   const { activity, pass, progress } = summarize(run, events);
   return { activity, pass, progress };
 };
 // The same Run in Replay, at the event with this seq.
-const replay = (
-  { run, events }: { run: Run; events: Activity[] },
-  seq = Infinity,
-) => {
+const replay = (recorded: { run: Run; events: Activity[] }, seq = Infinity) => {
+  const { run, events } = seen(recorded);
   const shown = events.filter((e) => e.seq <= seq);
   return say({ run: atEvent(run, shown), events: shown });
 };
@@ -180,16 +184,13 @@ test("a pending decision says what is being decided", () => {
     ask("fullAccess"),
     "Waiting for your decision: Allow Full access for Repeat?",
   );
-  // A Step the snapshot withholds is not named.
+  // A decision about a Step the snapshot withholds is withheld with it.
   const withheld = structuredClone(gate);
   Object.assign(withheld.run.snapshot!.definition.steps![0], {
     visibility: "restricted",
   });
-  for (const words of [say(withheld), replay(withheld)])
-    assert.equal(
-      words.activity,
-      "Waiting for your decision: Approve or reject?",
-    );
+  assert.equal(say(withheld).activity, "Paused.");
+  assert.doesNotMatch(replay(withheld).activity, /decision|Repeat|Check/);
 });
 
 test("a Loop at its limit says so", () => {
@@ -223,6 +224,7 @@ test("Parallel Branches are counted by their Step", () => {
   const some = say({ ...parallel, run });
   assert.equal(some.activity, "Batch is running 2 branches.");
   assert.match(some.progress!, /^\d+ steps? done$/);
+  assert.deepEqual(replay({ ...parallel, run }), some);
 });
 
 test("older Runs without a complete definition count what is done", () => {
@@ -275,6 +277,12 @@ test("restricted and redacted facts reach no sentence or count", () => {
   const dropped = structuredClone({ run: r.run, events: r.events });
   dropped.run.steps.pop();
   assert.equal(say(dropped).progress, "0 steps done");
+  // One the Run never reached is withheld by the snapshot alone.
+  const unreached = structuredClone({ run: r.run, events: r.events });
+  Object.assign(unreached.run.snapshot!.definition.steps![0].loop!.steps[3], {
+    visibility: "restricted",
+  });
+  assert.equal(say(unreached).progress, "0 steps done");
   // A restricted route or its credentials do not say why a pass came back.
   const route = structuredClone({ run: r.run, events: r.events });
   const back = route.events.find((e) => e.kind === "routed" && e.to === "fix")!;
@@ -340,17 +348,19 @@ test("recent times are relative and older ones are left to the date", () => {
 // reads as one line with its reason.
 type Recorded = { run: Run; events: Activity[] };
 const next = (
-  { run, events }: Recorded,
+  recorded: Recorded,
   id: string,
   passes: Record<string, number> = {},
 ) => {
+  const { run, events } = seen(recorded);
   const told = whatNext(run, events, draw(run), id, passes);
   if (told?.taken)
     return [told.taken + (told.reason ? ": " + told.reason : "")];
   return told?.outcomes?.map((o) => (o.when ? o.when + " → " : "") + o.then);
 };
 // The same Step in Replay, at the event with this seq.
-const nextAt = ({ run, events }: Recorded, seq: number, id: string) => {
+const nextAt = (recorded: Recorded, seq: number, id: string) => {
+  const { run, events } = seen(recorded);
   const shown = events.filter((e) => e.seq <= seq);
   return next({ run: atEvent(run, shown), events: shown }, id);
 };
@@ -368,6 +378,11 @@ test("a review lists both outcomes and the passes left", () => {
   assert.deepEqual(next(r, "review"), outcomes);
   assert.deepEqual(nextAt(r, Infinity, "review"), outcomes);
   assert.deepEqual(next(r, "open"), ["The Run ends"]);
+  // The editor's default rule needs both reviewers too.
+  const specialized = structuredClone({ run: r.run, events: r.events });
+  specialized.run.snapshot!.definition.steps![0].loop!.steps[2].review!.strategy =
+    "specialized";
+  assert.deepEqual(next(specialized, "review"), outcomes);
   // A third reviewer decides alone.
   const judged = structuredClone({ run: r.run, events: r.events });
   const review = judged.run.snapshot!.definition.steps![0].loop!.steps[2];
@@ -536,6 +551,22 @@ test("a Parallel Step goes on when every branch finishes", () => {
   assert.deepEqual(nextAt(parallel, Infinity, "batch"), outcomes);
 });
 
+test("a Step withheld inside a Parallel Step leaves no total", () => {
+  const { run, events } = frame("parallel");
+  assert.match(say({ run, events }).progress, / of \d+ steps done$/);
+  const inner = structuredClone(run);
+  Object.assign(inner.steps[0].parallel!.branches[0].steps[0], {
+    visibility: "restricted",
+  });
+  const defined = structuredClone(run);
+  const [batch] = defined.snapshot!.definition.steps as unknown as {
+    parallel: { branches: object[] };
+  }[];
+  Object.assign(batch.parallel.branches[0], { visibility: "restricted" });
+  for (const run of [inner, defined])
+    assert.match(say({ run, events }).progress, /^\d+ steps? done$/);
+});
+
 test("a Step that ends the Run says so, and nothing follows an ended Run", () => {
   assert.deepEqual(next(frame("nested"), "report"), ["The Run ends"]);
   assert.deepEqual(next(frame("dead"), "oops"), ["The Run stopped here"]);
@@ -579,14 +610,7 @@ test("restricted destinations are not revealed", () => {
   // A pass that withholds it.
   const pass = clone(reviewRunning(story));
   Object.assign(pass.run.steps[0].iterations![0].steps[0], hide);
-  for (const told of [
-    next(pass, "review"),
-    nextAt(
-      { ...pass, events: visibleActivity(pass.run, pass.events) },
-      Infinity,
-      "review",
-    ),
-  ])
+  for (const told of [next(pass, "review"), nextAt(pass, Infinity, "review")])
     assert.match(told![1], /Back to a restricted Step, 4 passes left/);
   // A hidden route is neither named nor taken for the end of the Run.
   const route = clone(recorder(steps).start("a"));

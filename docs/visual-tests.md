@@ -145,3 +145,7 @@ Large, Reviews, Failure and Replay gain a line under the Run header that says wh
 ## What happens next (#114)
 
 Failure's "Next Step" heading reads "What happens next". Only the heading's pixels differ, 1,083 in all. The other five frames match their references: their Steps have no frozen routes and no route on record, so the section stays out.
+
+## Step ID and Host in Details (#106)
+
+A Step's header no longer shows its ID and Host, which stay under Details. In Large, Gate, Reviews, Failure and Replay the inspector below the title moves up by that line. Edit is unchanged.

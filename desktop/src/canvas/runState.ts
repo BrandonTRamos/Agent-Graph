@@ -172,9 +172,13 @@ function clean(steps: StepDef[]): StepDef[] {
       if (s.parallel) step.parallel = cleanParallel(s.parallel);
       // Runs stored before Loop bodies were inline repeat another file or
       // test a condition. Draw such a Loop as one card.
-      if (s.loop && (hidden(s.loop) || !Array.isArray(s.loop.steps)))
-        delete step.loop;
-      else if (s.loop) step.loop = { ...s.loop, steps: clean(s.loop.steps) };
+      // A Loop whose whole body is withheld draws the same way.
+      const body =
+        s.loop && !hidden(s.loop) && Array.isArray(s.loop.steps)
+          ? clean(s.loop.steps)
+          : [];
+      if (body.length) step.loop = { ...s.loop!, steps: body };
+      else delete step.loop;
       return step;
     });
 }
@@ -448,9 +452,13 @@ type Batch = NonNullable<Step["parallel"]> & {
 // A Step its Run has not reached: waiting, or skipped once the Run ended.
 const unreached = (scope: Run) => statusOf(scope, undefined);
 
+// Steps drawn in their listed order tell no routes: the order is a guess.
+export const guessed = (run: Run, synthetic: boolean) =>
+  synthetic && !run.steps.some((s) => s.next?.length);
+
 // The Steps beside each Step that route to it.
 export type Sources = Map<string, StepDef[]>;
-export function sourcesOf(steps: StepDef[], sources: Sources = new Map()) {
+function sourcesOf(steps: StepDef[], sources: Sources = new Map()) {
   const beside = new Set(steps.map((s) => s.id));
   for (const id of beside) sources.set(id, []);
   for (const s of steps) {
@@ -461,13 +469,17 @@ export function sourcesOf(steps: StepDef[], sources: Sources = new Map()) {
   }
   return sources;
 }
+export const recordedSources = (
+  run: Run,
+  { definition, synthetic }: { definition: Definition; synthetic: boolean },
+) => (guessed(run, synthetic) ? undefined : sourcesOf(definition.steps));
 
 // What a Step the Run has not reached waits for: the reason on record, or the
 // unfinished Steps that route to it. The first Step of a Loop Body waits for
 // what its Loop does. Undefined when the Run does not tell.
 export function waitingFor(
   run: Run,
-  sources: Sources,
+  sources: Sources | undefined,
   loops: string[],
   id: string,
   placeOf: (loops: string[], id: string) => Place,
@@ -475,6 +487,7 @@ export function waitingFor(
   const { step } = placeOf(loops, id);
   const recorded = latest(step)?.reason ?? step?.reason;
   if (recorded) return redact(recorded);
+  if (!sources) return;
   const before = sources.get(id) ?? [];
   if (!before.length)
     return loops.length
@@ -485,9 +498,6 @@ export function waitingFor(
   const names = before
     .filter(({ id }) => {
       const { scope, step } = placeOf(loops, id);
-      // The Run lists every Step outside a Loop. One missing was withheld.
-      if (!step && (!loops.length || scope.steps.some((s) => s.id === id)))
-        return false;
       return ["waiting", "running", "paused"].includes(statusOf(scope, step));
     })
     .map((s) => s.name || s.id);
@@ -662,9 +672,7 @@ export function overlay(
   synthetic = false,
 ): RunView {
   const defs = new Map(allSteps(definition.steps).map((s) => [s.id, s]));
-  const sources = sourcesOf(definition.steps);
-  // Drawing Steps in order is a guess: only recorded routes tell what waits.
-  const routed = !synthetic || run.steps.some((s) => s.next?.length);
+  const sources = recordedSources(run, { definition, synthetic });
   const older = olderSteps(run);
   const cards: Record<string, CardRun> = {};
   const places = new Map<string, Place>();
@@ -748,7 +756,7 @@ export function overlay(
     const status = statusOf(place.scope, step);
     const def = defs.get(card.step);
     const wait =
-      status === "waiting" && (routed || step?.reason || attempt?.reason)
+      status === "waiting"
         ? waitingFor(run, sources, card.loops, card.step, placeOf)
         : undefined;
     let facts = synthetic ? "" : (older.get(card.step) ?? card.subtitle);

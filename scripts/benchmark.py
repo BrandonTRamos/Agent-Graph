@@ -252,7 +252,7 @@ async def stress(app, driver, path, record):
             """)
             await asyncio.to_thread(app.click, "Close tab 184")
             await asyncio.to_thread(app.expect, "Connected", "Active runs")
-            assert not app.evaluate("return !!document.querySelector('.cv-world,[aria-label=\"Run tab 184\"]')")
+            assert not app.evaluate("return !!document.querySelector('.cv-world,[aria-label=\"Run tab #184\"]')")
             closed = time.monotonic()
             await asyncio.sleep(2)
             cycle["settleSeconds"] = time.monotonic() - closed

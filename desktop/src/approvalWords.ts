@@ -41,7 +41,9 @@ export function approvalWords(run: Run) {
       approving: call
         ? `Lets Full access Steps in pass ${call.iteration} of ${nameOf(loop, pending.stepId)} ${FULL_ACCESS} Later passes ask again unless you remember this decision.`
         : `Lets all Full access Steps in this Run ${FULL_ACCESS}` +
-          (looped ? " Steps inside a Loop ask on every pass." : ""),
+          (looped
+            ? " Steps inside a Loop ask on every pass unless you remember this decision."
+            : ""),
       approve: "Allow Full access",
     };
   }
@@ -116,6 +118,9 @@ export function changeWords(run: Run): ChangeWords[] {
   );
   const listOf = (path: string) => path.replace(/\/\d+$/, "");
 
+  // A Step the snapshot withholds is neither named nor compared.
+  const withheld = "A restricted Step";
+
   function subject(change: (typeof changes)[number]) {
     const { path } = change;
     if (path.startsWith("/files/"))
@@ -125,7 +130,6 @@ export function changeWords(run: Run): ChangeWords[] {
           .replaceAll("~1", "/")
           .replaceAll("~0", "~"),
       );
-    if (moved.some((at) => path === at || path.startsWith(at + "/"))) return;
     const [, main, body, rest] =
       /^\/definition\/steps\/(\d+)((?:\/loop\/steps\/\d+)*)(?:\/(.+))?$/.exec(
         path,
@@ -135,8 +139,10 @@ export function changeWords(run: Run): ChangeWords[] {
     let step: Step | undefined;
     for (const index of [main, ...(body.match(/\d+/g) ?? [])]) {
       step = list[+index];
+      if (hidden(step)) return withheld;
       list = step?.loop?.steps ?? [];
     }
+    if (moved.some((at) => path === at || path.startsWith(at + "/"))) return;
     if (rest) {
       const setting = Object.hasOwn(settings, rest) && settings[rest];
       return step && setting && `${nameOf(step, step.id)}, ${setting}`;
@@ -149,10 +155,15 @@ export function changeWords(run: Run): ChangeWords[] {
       : `${nameOf(undefined, id)}, Step removed`;
   }
 
-  return changes.map((change) => ({
-    path: change.path,
-    subject: subject(change) || undefined,
-    before: "before" in change ? evidence(change.before) : undefined,
-    after: "after" in change ? evidence(change.after) : undefined,
-  }));
+  return changes.map((change) => {
+    const about = subject(change) || undefined;
+    const words = (value: unknown) =>
+      about === withheld ? "Restricted" : evidence(value);
+    return {
+      path: change.path,
+      subject: about,
+      before: "before" in change ? words(change.before) : undefined,
+      after: "after" in change ? words(change.after) : undefined,
+    };
+  });
 }
