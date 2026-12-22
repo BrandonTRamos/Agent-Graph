@@ -10,15 +10,13 @@
   gap: 12px;
   overflow-wrap: anywhere;
 }
-.review-panel {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 12px;
-}
 .round > * {
   flex-shrink: 0;
 }
-.round .back,
+.identity .back {
+  justify-self: start;
+}
+.identity .back,
 .round strong {
   color: var(--violet);
 }
@@ -36,10 +34,10 @@
   border-color: var(--violet);
 }
 .round .review-card + .review-card strong,
-.round .requestChanges {
+.requestChanges {
   color: var(--orange);
 }
-.round .approve {
+.approve {
   color: var(--mint);
 }
 .review-action,
@@ -59,9 +57,17 @@
   font-size: 11px;
   color: var(--quiet);
 }
-.review-rule {
+.round .review-rule {
   margin-top: auto;
 }
-.round article {
-  margin: 0;
+.next .review-rule {
+  border: 0;
+  padding: 0;
+}
+.event-text,
+.findings p {
+  white-space: pre-wrap;
+}
+.findings ul {
+  padding-left: 18px;
 }
