@@ -610,7 +610,7 @@ test("a withheld Step of a collection is withheld for every item", async (t) => 
     hide,
   );
   const shown = await everyView(t, { run, events });
-  assert.doesNotMatch(shown, /\bmerge\b/i);
+  assert.doesNotMatch(shown, /\bmerge\b|of 3 steps/i);
   assert.match(shown, /\bimplement\b/i);
 });
 

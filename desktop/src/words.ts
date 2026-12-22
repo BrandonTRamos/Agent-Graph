@@ -12,6 +12,7 @@ import {
   redact,
   restricted,
   visibleActivity,
+  withholds,
 } from "./evidence.ts";
 import { reviewerCount } from "./editor/reviewers.ts";
 import { project, reviews } from "./review.ts";
@@ -72,14 +73,12 @@ export function draw(run: Run, kept?: Drawing): Drawing {
 
 // Something in the Run is withheld from the reader, so no total is honest.
 function withheld(run: Run): boolean {
-  const defs = (run.snapshot?.definition.steps ?? []) as unknown as StepDef[];
-  if (allSteps(defs).some(hidden)) return true;
+  const defs = run.snapshot?.definition.steps ?? [];
+  if (withholds(defs as never) || withholds(run.steps as never)) return true;
   return run.steps.some(
     (s) =>
-      restricted(s) ||
       s.attempts.some(restricted) ||
-      (s.parallel &&
-        (restricted(s.parallel) || s.parallel.branches.some(restricted))) ||
+      (s.parallel && restricted(s.parallel)) ||
       s.iterations?.some((pass) => restricted(pass) || withheld(pass)),
   );
 }

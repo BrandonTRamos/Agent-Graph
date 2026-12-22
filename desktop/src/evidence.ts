@@ -68,37 +68,62 @@ interface Node extends Visibility {
   waitingFor?: { branchId: string }[];
 }
 
+// Whether a Step or path is withheld at any depth.
+export const withholds = (nodes: Node[]): boolean =>
+  nodes.some(
+    (n) =>
+      restricted(n) ||
+      withholds(n.steps ?? []) ||
+      withholds(n.loop?.steps ?? []) ||
+      (n.iterations ?? []).some((pass) => withholds(pass.steps)) ||
+      withholds(n.parallel?.steps ?? []) ||
+      withholds(n.parallel?.branches ?? []),
+  );
+
 // Apply a change to every Step and path under a key that a definition shares
 // with its records. A Step's ID is unique in its Workflow, so it is the key.
-// Paths and their Steps repeat IDs, so their key names where they are.
+// Paths and their Steps repeat IDs, so their key names where they are. The
+// items of a collection share the Steps of one defined path, and its empty ID.
+// The change also gets the start of the key, which the paths beside it share.
+type Change = (node: Node, key: string, at: string) => Node;
+const SEP = "\0";
 function mapNodes(
   nodes: Node[],
-  change: (node: Node, key: string) => Node,
+  collections: Set<string>,
+  change: Change,
   at = "",
+  path?: string,
 ): Node[] {
+  const map = (nodes: Node[], at?: string, path?: string) =>
+    mapNodes(nodes, collections, change, at, path);
   return nodes.map((node) => {
     const key = at + node.id;
     const { steps, loop, iterations, parallel } = node;
     const next = { ...node };
-    if (steps) next.steps = mapNodes(steps, change, key + "/");
+    if (steps) next.steps = map(steps, path ?? key + SEP);
     if (Array.isArray(loop?.steps))
-      next.loop = { ...loop, steps: mapNodes(loop.steps, change) };
+      next.loop = { ...loop, steps: map(loop.steps) };
     if (iterations)
       next.iterations = iterations.map((pass) => ({
         ...pass,
-        steps: mapNodes(pass.steps, change),
+        steps: map(pass.steps),
       }));
     if (parallel) {
       const { steps, branches } = parallel;
+      const item = key + SEP + SEP;
       next.parallel = {
         ...parallel,
-        ...(steps && { steps: mapNodes(steps, change, key + "/*/") }),
+        ...(steps && { steps: map(steps, item) }),
         ...(Array.isArray(branches) && {
-          branches: mapNodes(branches, change, key + "/"),
+          branches: map(
+            branches,
+            key + SEP,
+            collections.has(node.id) ? item : undefined,
+          ),
         }),
       };
     }
-    return change(next, key);
+    return change(next, key, at);
   });
 }
 
@@ -122,61 +147,57 @@ const withheldIn = (run: Run) =>
 export function visibleRun(run: Run): Run {
   const defs = stepsOf(run) as unknown as Node[];
   const records = run.steps as unknown as Node[];
-  const secret = new Set<string>();
-  const shared = new Set<string>();
-  mapNodes(defs, (node, key) => {
-    shared.add(key);
-    return node;
-  });
-  // The items of a collection share the Steps of one defined path.
-  const keyOf = (key: string) => {
-    const item = key.replace(/[^/]+(?=\/[^/]+$)/, "*");
-    return shared.has(item) ? item : key;
-  };
-  const note = (node: Node, key: string) => {
-    if (restricted(node)) secret.add(keyOf(key));
-    return node;
-  };
-  mapNodes(defs, note);
-  mapNodes(records, note);
+  const listed = new Set(records.map((s) => s.id));
   // The Run lists every Step outside a Loop. One missing was withheld.
-  for (const { id } of defs)
-    if (!records.some((s) => s.id === id)) secret.add(id);
-  // A withheld Loop takes its body with it.
-  for (const step of allSteps(stepsOf(run)))
-    if (secret.has(step.id))
-      for (const { id } of allSteps([step])) secret.add(id);
-
-  const mark = (node: Node, key: string): Node => {
-    if (secret.has(keyOf(key))) return { ...node, visibility: "restricted" };
-    const next = { ...node };
-    const beside = key.slice(0, key.lastIndexOf("/") + 1);
-    for (const field of ["dependsOn", "waitingFor"] as const)
-      if (Array.isArray(node[field]))
-        next[field] = node[field].map((d) =>
-          secret.has(beside + d.branchId)
-            ? { ...d, branchId: "a restricted branch" }
-            : d,
-        );
-    return next;
-  };
-  const steps = mapNodes(records, mark).filter((s) => !restricted(s));
-  const shows = (id: string) => steps.some((s) => s.id === id);
+  const secret = new Set(defs.map((s) => s.id).filter((id) => !listed.has(id)));
+  let steps = records;
+  let definition = defs;
+  // Runs arrive several times a second, and most withhold nothing.
+  if (secret.size || withholds(defs) || withholds(records)) {
+    const all = allSteps(stepsOf(run));
+    const collections = new Set(
+      all
+        .filter((s) => (s.parallel as Node["parallel"])?.steps)
+        .map((s) => s.id),
+    );
+    const note: Change = (node, key) => {
+      if (restricted(node)) secret.add(key);
+      return node;
+    };
+    mapNodes(defs, collections, note);
+    mapNodes(records, collections, note);
+    // A withheld Loop takes its body with it.
+    for (const step of all)
+      if (secret.has(step.id))
+        for (const { id } of allSteps([step])) secret.add(id);
+    const mark: Change = (node, key, at) => {
+      if (secret.has(key)) return { ...node, visibility: "restricted" };
+      const next = { ...node };
+      for (const field of ["dependsOn", "waitingFor"] as const)
+        if (Array.isArray(node[field]))
+          next[field] = node[field].map((d) =>
+            secret.has(at + d.branchId)
+              ? { ...d, branchId: "a restricted branch" }
+              : d,
+          );
+      return next;
+    };
+    steps = mapNodes(records, collections, mark).filter((s) => !restricted(s));
+    definition = mapNodes(defs, collections, mark);
+  }
+  const shown = new Set(steps.map((s) => s.id));
   const pending = run.authorization?.pending;
   const visible: Run = { ...run, steps: steps as unknown as Run["steps"] };
   if (hidden(run.snapshot)) visible.snapshot = undefined;
-  else if (defs.length)
+  else if (defs.length && definition !== defs)
     visible.snapshot = {
       ...run.snapshot,
-      definition: {
-        ...run.snapshot!.definition,
-        steps: mapNodes(defs, mark) as never,
-      },
+      definition: { ...run.snapshot!.definition, steps: definition as never },
     };
   if (
     pending &&
     (restricted(pending) ||
-      !shows(pending.stepId) ||
+      !shown.has(pending.stepId) ||
       secret.has(pending.call?.stepId ?? ""))
   )
     visible.authorization = undefined;
@@ -184,7 +205,7 @@ export function visibleRun(run: Run): Run {
     visible.loopPause = undefined;
   if (run.decisions)
     visible.decisions = run.decisions.filter(
-      (decision) => !restricted(decision) && shows(decision.stepId),
+      (decision) => !restricted(decision) && shown.has(decision.stepId),
     );
   return visible;
 }
@@ -197,7 +218,10 @@ export function visibleActivity(run: Run, events: Activity[]) {
   const shown = events.filter((e) => {
     if (e.runId !== run.id) return false;
     // A pass may not list a withheld Step.
-    if ([e, ...(e.callPath ?? [])].some((at) => secret.has(at.stepId)))
+    if (
+      secret.size &&
+      [e, ...(e.callPath ?? [])].some((at) => secret.has(at.stepId))
+    )
       return false;
     let step = steps.get(e.stepId);
     if (!step) return false;
@@ -232,6 +256,7 @@ export function visibleActivity(run: Run, events: Activity[]) {
     }
     return true;
   });
+  if (!secret.size) return shown;
   // A route to a withheld Step was taken, but its words may name the Step.
   return shown.map((e) =>
     e.to && secret.has(e.to)

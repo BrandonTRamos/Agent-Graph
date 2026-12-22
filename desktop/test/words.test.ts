@@ -551,6 +551,22 @@ test("a Parallel Step goes on when every branch finishes", () => {
   assert.deepEqual(nextAt(parallel, Infinity, "batch"), outcomes);
 });
 
+test("a Step withheld inside a Parallel Step leaves no total", () => {
+  const { run, events } = frame("parallel");
+  assert.match(say({ run, events }).progress, / of \d+ steps done$/);
+  const inner = structuredClone(run);
+  Object.assign(inner.steps[0].parallel!.branches[0].steps[0], {
+    visibility: "restricted",
+  });
+  const defined = structuredClone(run);
+  const [batch] = defined.snapshot!.definition.steps as unknown as {
+    parallel: { branches: object[] };
+  }[];
+  Object.assign(batch.parallel.branches[0], { visibility: "restricted" });
+  for (const run of [inner, defined])
+    assert.match(say({ run, events }).progress, /^\d+ steps? done$/);
+});
+
 test("a Step that ends the Run says so, and nothing follows an ended Run", () => {
   assert.deepEqual(next(frame("nested"), "report"), ["The Run ends"]);
   assert.deepEqual(next(frame("dead"), "oops"), ["The Run stopped here"]);
