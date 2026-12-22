@@ -327,7 +327,7 @@ function Scope({
       sourcesOf(definition.steps),
       enclosing,
       id,
-      passes,
+      (loops, id) => locate(root, loops, id, passes),
     );
     return { key, card, loop, id, place, def, siblings, wait };
   }

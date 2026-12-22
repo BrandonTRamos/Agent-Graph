@@ -451,11 +451,12 @@ const unreached = (scope: Run) => statusOf(scope, undefined);
 // The Steps beside each Step that route to it.
 export type Sources = Map<string, StepDef[]>;
 export function sourcesOf(steps: StepDef[], sources: Sources = new Map()) {
-  for (const s of steps) sources.set(s.id, []);
+  const beside = new Set(steps.map((s) => s.id));
+  for (const id of beside) sources.set(id, []);
   for (const s of steps) {
     // A pass routing back to its Loop is not what the Loop waits for.
     for (const to of new Set(routesOf(s).map((hop) => hop.to)))
-      if (steps.some((other) => other.id === to)) sources.get(to)!.push(s);
+      if (beside.has(to)) sources.get(to)!.push(s);
     sourcesOf(s.loop?.steps ?? [], sources);
   }
   return sources;
@@ -469,24 +470,25 @@ export function waitingFor(
   sources: Sources,
   loops: string[],
   id: string,
-  passes: Passes,
+  placeOf: (loops: string[], id: string) => Place,
 ): string | undefined {
-  const { scope, step } = locate(run, loops, id, passes);
+  const { step } = placeOf(loops, id);
   const recorded = latest(step)?.reason ?? step?.reason;
   if (recorded) return redact(recorded);
   const before = sources.get(id) ?? [];
   if (!before.length)
     return loops.length
-      ? waitingFor(run, sources, loops.slice(0, -1), loops.at(-1)!, passes)
+      ? waitingFor(run, sources, loops.slice(0, -1), loops.at(-1)!, placeOf)
       : run.steps[0]?.id === id
         ? waits.start
         : undefined;
   const names = before
     .filter(({ id }) => {
-      const source = scope.steps.find((s) => s.id === id);
+      const { scope, step } = placeOf(loops, id);
       // The Run lists every Step outside a Loop. One missing was withheld.
-      if (source ? restricted(source) : !loops.length) return false;
-      return ["waiting", "running", "paused"].includes(statusOf(scope, source));
+      if (!step && (!loops.length || scope.steps.some((s) => s.id === id)))
+        return false;
+      return ["waiting", "running", "paused"].includes(statusOf(scope, step));
     })
     .map((s) => s.name || s.id);
   return names.length ? "Waiting for " + names.join(" or ") : undefined;
@@ -747,7 +749,7 @@ export function overlay(
     const def = defs.get(card.step);
     const wait =
       status === "waiting" && (routed || step?.reason || attempt?.reason)
-        ? waitingFor(run, sources, card.loops, card.step, passes)
+        ? waitingFor(run, sources, card.loops, card.step, placeOf)
         : undefined;
     let facts = synthetic ? "" : (older.get(card.step) ?? card.subtitle);
     // A Loop stored before bodies were inline draws as one card.
