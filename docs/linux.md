@@ -80,7 +80,7 @@ The installed smoke test first drives a disposable service. It then starts a sep
 
 ### Desktop layout and Replay
 
-The footer holds open Run tabs, the theme switch and panel controls. The app reopens on the dashboard with the saved tabs, panel sizes, visibility, theme and graph positions. Drag a panel edge or focus it and use the arrow keys. Use **Split inspector** to pin a Step next to another Step. Each pane has its own timeline, follow control and Attempt selection.
+The footer holds open Run tabs, panel controls and the theme. **System** follows the desktop’s light or dark setting and is the default. **Light** and **Dark** stay as chosen. The app reopens on the dashboard with the saved tabs, panel sizes, visibility, theme and graph positions. Drag a panel edge or focus it and use the arrow keys. Use **Split inspector** to pin a Step next to another Step. Each pane has its own timeline, follow control and Attempt selection.
 
 | Shortcut | Action |
 | --- | --- |

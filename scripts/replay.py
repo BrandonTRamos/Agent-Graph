@@ -1,7 +1,9 @@
 """Installed Replay on a public Watch stream. All events share one clock tick."""
 import asyncio
 import json
-from desktop_driver import CTRL, UP
+import dbus
+from dbus.lowlevel import SignalMessage
+from desktop_driver import CTRL, ENTER, UP, eventually
 from keyboard import exercise_tabs, walk_focus
 
 
@@ -133,10 +135,31 @@ async def exercise_replay(app, ws, runs, connect):
     return await layout(app, runs, connect, graph, position)
 
 
+def set_system_theme(scheme):
+    """Announce a light or dark setting the way the desktop portal does."""
+    changed = SignalMessage("/org/freedesktop/portal/desktop", "org.freedesktop.portal.Settings", "SettingChanged")
+    value = {"dark": 1, "light": 2}[scheme]
+    changed.append("org.freedesktop.appearance", "color-scheme", dbus.UInt32(value, variant_level=1))
+    bus = dbus.SessionBus()
+    bus.send_message(changed)
+    bus.flush()
+
+
+def expect_theme(app, choice, scheme):
+    eventually(lambda: app.evaluate("""
+        return [document.querySelector('footer select').value,
+            getComputedStyle(document.documentElement).colorScheme];
+    """) == [choice, scheme])
+
+
 async def layout(app, runs, connect, graph, position):
     app.key(CTRL, "b")
     assert not app.evaluate("return !!document.querySelector('nav')?.offsetWidth"), "Sidebar stays open"
-    app.click("Light theme")
+    # A new installation follows the system, without a reload.
+    assert app.names("footer select") == ["Theme"]
+    for scheme in ("dark", "light"):
+        set_system_theme(scheme)
+        expect_theme(app, "System", scheme)
     app.click("Run tab 188")
     app.click("Codex")
     assert app.evaluate(graph) == position, "Run tab lost viewport"
@@ -153,12 +176,17 @@ async def layout(app, runs, connect, graph, position):
     app.key(UP)
     app.key(CTRL, "i")
     assert not app.evaluate("return !!document.querySelector('aside')?.offsetWidth")
+    app.evaluate("document.querySelector('footer select').focus()")
+    app.key("D")
+    app.key(ENTER)
+    expect_theme(app, "Dark", "dark")
+    set_system_theme("light")
     await asyncio.to_thread(app.close)
     await asyncio.to_thread(app.launch)
     ws = await connect(0)
     await ws.send(json.dumps(dict(cursor=266, runs=runs, events=[])))
     await asyncio.to_thread(app.expect, "Connected")
-    assert app.evaluate("return getComputedStyle(document.documentElement).colorScheme") == "light"
+    expect_theme(app, "Dark", "dark")
     assert not app.evaluate("return !!document.querySelector('nav')?.offsetWidth")
     app.click("Run tab 188")
     app.expect("Terminal", "Diagnostics")
@@ -167,7 +195,6 @@ async def layout(app, runs, connect, graph, position):
     app.key(CTRL, "i")
     app.expect("Host · linux-01")
     app.key(CTRL, "j")
-    app.click("Charcoal theme")
     print("Journey layout", flush=True)
     app.click("Dashboard")
     app.key(CTRL, "b")

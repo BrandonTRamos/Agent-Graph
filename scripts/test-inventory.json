@@ -105,12 +105,15 @@
     "desktop/test/effects.test.ts#Run controls request changes and wait for Watch to update Run state",
     "desktop/test/effects.test.ts#Watch rejects stale frames and restricted decisions after a failed request",
     "desktop/test/effects.test.ts#a Watch frame keeps cleanup confirmation until Workspace state changes",
+    "desktop/test/effects.test.ts#a chosen theme ignores the system and survives a restart",
     "desktop/test/effects.test.ts#a dashboard row follows its Run across Watch frames",
+    "desktop/test/effects.test.ts#a new installation follows the system theme as it changes",
     "desktop/test/effects.test.ts#a pinned Attempt survives Watch updates and yields when restricted",
     "desktop/test/effects.test.ts#a reviewer has one row of tabs and a timeline in words",
     "desktop/test/effects.test.ts#a reviewer without a round yet says so",
     "desktop/test/effects.test.ts#a reviewer's prompt, session and messages keep their restrictions",
     "desktop/test/effects.test.ts#an empty reason sends nothing and moves focus to the field",
+    "desktop/test/effects.test.ts#an existing installation keeps its saved theme",
     "desktop/test/effects.test.ts#dashboard rows are announced with their Run, status and progress",
     "desktop/test/effects.test.ts#each status has its own icon shape",
     "desktop/test/effects.test.ts#every stopped status is announced once",
@@ -781,11 +784,11 @@
   ],
   "visual": [
     "webkit-v1/edit@9103b9c9421bfc18c5f0f87903c2e2c7e29c07cfe6df73f506f0c18eb408d5c9",
-    "webkit-v1/failure@18ab0b97703491845c63a02ee06dc29ebf216ed89056fb2d5c4d581bc0e249ac",
-    "webkit-v1/gate@efc97260a1880716a7cf6b4fd57d6768072408ffc85c05a31688856039753033",
-    "webkit-v1/large@b2cd5a3944f9246722e49c0bc33342b396a7a85d3a3fbc30fa6fe8418ec0fcf7",
-    "webkit-v1/replay@85382713de01d88986854642391cf5425b1ad4d4b6942c27864aba913dd64fb2",
-    "webkit-v1/reviews@20c13de11dbfdc4c8b2d55f6efcf850e99517854437ea15a1420f0f163daf1be"
+    "webkit-v1/failure@4b927da5ba0999905750f0ce287a3baced73f039c5a9e0ab79dc1ca18c1bc29f",
+    "webkit-v1/gate@7393c06afd78281c7c64d46416723d0f9c6dfc50c9097e867661e1231600a697",
+    "webkit-v1/large@8a72aff803278cbfa662ecddf5268ec1c9155713b2c3a8742a32dd2a225f7602",
+    "webkit-v1/replay@0b45aea129a57eda651f83207632fc2054b01290dbe04f87efcdcaaecb682037",
+    "webkit-v1/reviews@9c7896fcd5f8e39b39fd04cd436353500a572ba1373b1ee049e479661ab99ece"
   ],
   "benchmark": [
     "scripts/smoke.sh --benchmark#startup+idle+pan+zoom+input+redraw+cycles+replay"

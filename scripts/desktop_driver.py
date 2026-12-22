@@ -120,6 +120,9 @@ class Desktop:
             problems = self.evaluate(script)
             assert not problems, problems
 
+    def choose_theme(self, name):
+        self.call(self.element(f"//footer//select/option[.='{name}']") + "/click", {})
+
     def text(self):
         return self.evaluate("return document.body?.innerText || ''")
 
