@@ -104,6 +104,7 @@
     "desktop/test/effects.test.ts#Run controls request changes and wait for Watch to update Run state",
     "desktop/test/effects.test.ts#Watch rejects stale frames and restricted decisions after a failed request",
     "desktop/test/effects.test.ts#a Watch frame keeps cleanup confirmation until Workspace state changes",
+    "desktop/test/effects.test.ts#a dashboard row follows its Run across Watch frames",
     "desktop/test/effects.test.ts#a pinned Attempt survives Watch updates and yields when restricted",
     "desktop/test/effects.test.ts#an empty reason sends nothing and moves focus to the field",
     "desktop/test/effects.test.ts#dashboard rows are announced with their Run, status and progress",
@@ -190,8 +191,25 @@
     "desktop/test/runState.test.ts#reviewer cards show each reviewer's state, then its verdict",
     "desktop/test/runState.test.ts#the Loop tag counts passes and highlights the return a pass took",
     "desktop/test/runState.test.ts#the latest pass is shown however many passes ran",
+    "desktop/test/runState.test.ts#waiting cards say what they wait for",
     "desktop/test/view.test.ts#Fit centers negative bounds and clamps zoom at both extremes",
-    "desktop/test/view.test.ts#a wide graph opens readable with its start in view"
+    "desktop/test/view.test.ts#a wide graph opens readable with its start in view",
+    "desktop/test/words.test.ts#Parallel Branches are counted by their Step",
+    "desktop/test/words.test.ts#Replay tells only what was known at each event",
+    "desktop/test/words.test.ts#a Loop at its limit says so",
+    "desktop/test/words.test.ts#a Run that only moved on keeps the picture it had",
+    "desktop/test/words.test.ts#a failed Run names the Step where it stopped and the recorded reason",
+    "desktop/test/words.test.ts#a finished Run says how long it took",
+    "desktop/test/words.test.ts#a paused or cancelled Run names the Step it stands at",
+    "desktop/test/words.test.ts#a pending decision says what is being decided",
+    "desktop/test/words.test.ts#a rejected approval stops the Run before its Step",
+    "desktop/test/words.test.ts#a repaired failure is not where a later failure stopped",
+    "desktop/test/words.test.ts#a split verdict sends the Loop into a second pass and says why",
+    "desktop/test/words.test.ts#older Runs without a complete definition count what is done",
+    "desktop/test/words.test.ts#parallel reviewers are named while they review",
+    "desktop/test/words.test.ts#projects read by their shortest unambiguous name",
+    "desktop/test/words.test.ts#recent times are relative and older ones are left to the date",
+    "desktop/test/words.test.ts#restricted and redacted facts reach no sentence or count"
   ],
   "python": [
     "test_check_github.Evidence.test_interrupted_or_failed_cargo_wins_even_after_green_output",
@@ -759,11 +777,11 @@
   ],
   "visual": [
     "webkit-v1/edit@f7d14d46fe490a9b3bf248e015725f4adfd1232ea64c2921f1f7997837bba9b6",
-    "webkit-v1/failure@08fed1daa0c3a4b15a16b93868223acf253abc051f78b3e8caa804ab5d0d8189",
-    "webkit-v1/gate@11c10eaeae61a8ddfd5d1e37420328e1d8d475f6f6b8e2f4cd93ed70718d3907",
-    "webkit-v1/large@cb606e281cdcbb2f5bc1ef452978f0003dfdb81ce495a4206bd62f40e025a898",
-    "webkit-v1/replay@da07d18acd98c92277d09e20d219934f6fcd9d8c58a0975996e25a9d63483c48",
-    "webkit-v1/reviews@1b02ded58017922d22a1d3ca6035654c73a455ee2c197cd719b11faea12adc26"
+    "webkit-v1/failure@04961b6f1fad8296d045d90b06722f5ee7f49b1e85315b6537a9ed105200719a",
+    "webkit-v1/gate@7b15df27c06b4ae378efcac9a78935bdd2d7ec1b6fa64954bbf62a3b5daf2274",
+    "webkit-v1/large@c50659b99c0031ef190898d3708b088d863e92ff55404a712be1a147d5f8388e",
+    "webkit-v1/replay@c98340d7aa91000a2fd3c467fa5205ab1d0f6e8c8c26bc13dcd9f873091403a5",
+    "webkit-v1/reviews@87f0d8786441fdf69e0968e61c2d50e710455c1379db26df466c82b57c6b252e"
   ],
   "benchmark": [
     "scripts/smoke.sh --benchmark#startup+idle+pan+zoom+input+redraw+cycles+replay"
