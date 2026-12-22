@@ -759,11 +759,11 @@
   ],
   "visual": [
     "webkit-v1/edit@9103b9c9421bfc18c5f0f87903c2e2c7e29c07cfe6df73f506f0c18eb408d5c9",
-    "webkit-v1/failure@3b41991559e1a249a7927bc457c8a8b1776f24237a2cb609e52c56d9e8d24090",
-    "webkit-v1/gate@40e5984e48a07ac40945eebb53507b3efd9a17f93d0fdc7f6c180c8c0e83ceff",
-    "webkit-v1/large@fd2fd2f36cf1d9628ceb5974592c3c7e992eafd29efbc5fd24ed7f34f0c67631",
-    "webkit-v1/replay@6755efce97f50c7706e37323d56b3c1215f67acc85a1c29dd469a7af89ce2cad",
-    "webkit-v1/reviews@207e3728569a14d9b4c24031949130bd6e0a8faac39642b40e8ab504d275afc7"
+    "webkit-v1/failure@b2ee1faaf65aec890e26fd69021aded1a627cd156cded4f929e03dc24791392f",
+    "webkit-v1/gate@e65065f69d8bcda9544a961a3b25f404d15fe7f2d5bd2d142d8d37dd84d0a6c4",
+    "webkit-v1/large@c769fb5783909587e3044b4b7652636eaf84fa17238be7cd6492903eead4e0aa",
+    "webkit-v1/replay@143ff3c30551fe0a8d7e55c1304abebf1b3598cb20e5a2e243b3905ec6b4cfa1",
+    "webkit-v1/reviews@cc5dde9fb8fb29f085792eb4259555073cb4164d9b53656c03c657bbfd9a4fc9"
   ],
   "benchmark": [
     "scripts/smoke.sh --benchmark#startup+idle+pan+zoom+input+redraw+cycles+replay"

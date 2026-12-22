@@ -156,8 +156,8 @@ dialog.editor {
   border-bottom: 1px solid var(--line);
   padding: 0 16px;
   margin: 9px -16px 16px;
-  gap: 18px;
-  overflow: auto;
+  flex-wrap: wrap;
+  gap: 0 18px;
 }
 .ed-tabs button {
   padding: 10px 0;
@@ -165,7 +165,7 @@ dialog.editor {
   color: var(--sub);
   border-radius: 0;
 }
-.ed-tabs button[aria-pressed="true"] {
+.ed-tabs button[aria-selected="true"] {
   border-color: var(--violet);
   color: var(--violet);
 }

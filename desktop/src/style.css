@@ -100,11 +100,35 @@ button:disabled {
   opacity: 0.55;
   cursor: default;
 }
-button:focus-visible,
-input:focus-visible,
-select:focus-visible {
+:focus-visible {
   outline: 2px solid var(--violet);
   outline-offset: 2px;
+}
+/* These fill a box that would clip an outline drawn outside them. */
+:is(
+  dialog,
+  [role="tabpanel"],
+  .summary,
+  .ed-source,
+  .run-tabs button
+):focus-visible {
+  outline-offset: -2px;
+}
+/* Targets are at least 24 by 24 px. A checkbox counts its whole label. */
+button,
+input:not([type="checkbox"]),
+select {
+  min-width: 24px;
+  min-height: 24px;
+}
+button:has(> svg:only-child) {
+  justify-content: center;
+}
+label:has(> input[type="checkbox"]) {
+  min-height: 24px;
+}
+summary {
+  padding-block: 4px;
 }
 button:hover:enabled {
   background: #ffffff09;
@@ -164,7 +188,7 @@ nav button {
   gap: 12px;
 }
 nav button[aria-current="true"],
-.btn[aria-pressed="true"] {
+.btn:is([aria-pressed="true"], [aria-selected="true"]) {
   color: var(--violet);
   background: #302b42;
 }
@@ -548,7 +572,12 @@ header select {
   padding: 9px 0;
   border-bottom: 2px solid transparent;
 }
-.tabs button[aria-pressed="true"] {
+.tabs [role="tablist"] {
+  display: flex;
+  flex-wrap: wrap;
+  gap: inherit;
+}
+.tabs button[aria-selected="true"] {
   border-color: var(--violet);
   color: var(--violet);
 }
@@ -569,15 +598,23 @@ article {
   font-size: var(--text-body);
 }
 .divider {
+  position: relative;
   cursor: col-resize;
   z-index: 1;
   margin-inline: -3px;
   touch-action: none;
 }
-.divider:hover,
-.divider:focus-visible {
+.divider::before {
+  content: "";
+  position: absolute;
+  inset: 0 -8.5px;
+}
+.divider:hover {
   background: var(--violet);
   opacity: 0.5;
+}
+.divider:focus-visible {
+  background: var(--violet);
 }
 nav > button {
   position: relative;

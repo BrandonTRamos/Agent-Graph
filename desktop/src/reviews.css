@@ -1,8 +1,19 @@
+.review-rounds {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
 .round {
+  flex: 1 0 auto;
   display: flex;
   flex-direction: column;
   gap: 12px;
   overflow-wrap: anywhere;
+}
+.review-panel {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
 }
 .round > * {
   flex-shrink: 0;

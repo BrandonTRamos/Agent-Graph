@@ -90,6 +90,9 @@
   font-size: var(--text-small);
   font-weight: 400;
 }
+.workspace summary:focus-visible {
+  outline-offset: -2px;
+}
 .workspace summary svg {
   vertical-align: middle;
   margin-inline: 4px;
