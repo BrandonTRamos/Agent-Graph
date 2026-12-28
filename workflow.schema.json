@@ -194,13 +194,16 @@
     },
     "github": {
       "type": "object", "additionalProperties": false, "required": ["repository","action"],
+      "if": {"properties":{"action":{"const":"verifyRelease"}}},
+      "then": {"properties":{"timeoutSeconds":{"maximum":18000}}},
+      "else": {"properties":{"timeoutSeconds":{"maximum":3600}}},
       "properties": {
         "repository": {"type":"string","pattern":"^([A-Za-z0-9_-]+/[A-Za-z0-9_-][A-Za-z0-9_.-]*|[{][{].+[}][}])$"},
         "waitForReview":{"type":"boolean"},
         "action": {"enum":["readiness","readIssue","createIssue","updateIssue","inspectPull","prepareRelease","verifyRelease","verifyDeployment","merge","publish","updatePull","requestReviews"]},
         "issue": {"type":["integer","string"],"minimum":1}, "pull": {"type":["integer","string"],"minimum":0},
         "head":{"type":"string"}, "base":{"type":"string"}, "reviewedHead":{"type":"string"},
-        "timeoutSeconds":{"type":"integer","minimum":1,"maximum":3600},
+        "timeoutSeconds":{"type":"integer","minimum":1},
         "reviewers":{"type":"array","items":{"type":"string","pattern":"^[A-Za-z0-9-]+$"},"minItems":1,"maxItems":15,"uniqueItems":true},
         "requiredChecks":{"type":"array","items":{"type":"string","pattern":"\\S"},"minItems":1,"uniqueItems":true},
         "mergeRevision":{"type":"string"}, "environment":{"type":"string","minLength":1},

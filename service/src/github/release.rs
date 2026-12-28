@@ -1,6 +1,8 @@
-// The host binds one push workflow and one Amplify app to this repository.
+// The host binds the release workflow and Amplify app to this repository.
 // Workflow text can select a revision but never an AWS account or executable.
 use super::*;
+
+mod podcasts;
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -89,12 +91,14 @@ impl Github {
                 && info["allow_squash_merge"] == true,
             "Check repository, push access, squash and default branch"
         );
-        let file = self.get(&format!("/actions/workflows/{}", r.workflow))?;
-        ensure!(
-            file["state"] == "active"
-                && file["path"] == format!(".github/workflows/{}", r.workflow),
-            "Expected active release workflow"
-        );
+        for workflow in self.release_workflows(r) {
+            let file = self.get(&format!("/actions/workflows/{workflow}"))?;
+            ensure!(
+                file["state"] == "active"
+                    && file["path"] == format!(".github/workflows/{workflow}"),
+                "Expected active release workflow"
+            );
+        }
         let app = r.aws("get-app", "app.repository", &[])?;
         ensure!(
             app.as_str().is_some_and(|url| url
@@ -178,11 +182,11 @@ impl Github {
         );
         Ok(())
     }
-    fn runs(&self, query: &str) -> Result<Vec<Value>> {
+    fn runs(&self, workflow: &str, query: &str) -> Result<Vec<Value>> {
         let r = self.release()?;
         let data = self.get(&format!(
             "/actions/workflows/{}/runs?branch={}&per_page=100{query}",
-            r.workflow, r.branch
+            workflow, r.branch
         ))?;
         data["workflow_runs"]
             .as_array()
@@ -193,14 +197,18 @@ impl Github {
         let r = self.release()?;
         ensure!(args["target"] == r.branch, "Wrong release branch");
         loop {
-            let busy = self.runs("")?.iter().any(|x| {
-                x["head_branch"] == r.branch
-                    && !matches!(
-                        x["event"].as_str(),
-                        Some("pull_request" | "pull_request_target")
-                    )
-                    && x["status"] != "completed"
-            }) || r.jobs()?.iter().any(|j| {
+            let mut busy = false;
+            for workflow in self.release_workflows(r) {
+                busy |= self.runs(workflow, "")?.iter().any(|x| {
+                    x["head_branch"] == r.branch
+                        && !matches!(
+                            x["event"].as_str(),
+                            Some("pull_request" | "pull_request_target")
+                        )
+                        && x["status"] != "completed"
+                });
+            }
+            busy |= r.jobs()?.iter().any(|j| {
                 !matches!(
                     j["status"].as_str(),
                     Some("SUCCEED" | "FAILED" | "CANCELLED")
@@ -210,7 +218,12 @@ impl Github {
                 return Ok(());
             }
             ensure!(
-                crate::now() - journal.started < 3_600_000,
+                crate::now() - journal.started
+                    < if self.podcasts(r) {
+                        18_000_000
+                    } else {
+                        3_600_000
+                    },
                 "Earlier deployment still active. Recheck before retrying."
             );
             for _ in 0..30 {
@@ -232,32 +245,37 @@ impl Github {
     pub(super) fn release_status(&self, sha: &str) -> Result<Value> {
         let r = self.release()?;
         let repo = &self.grant.repository;
-        let runs = self.runs(&format!("&head_sha={sha}&event=push"))?;
-        let run = matching_run(&runs, &r.branch, sha);
-        let mut url = format!("https://github.com/{repo}/actions");
-        let mut actions = "pending";
-        let mut upload = "unconfirmed";
-        if let Some(run) = run {
-            let id = run["id"].as_u64().context("Missing Actions run ID")?;
-            url.push_str(&format!("/runs/{id}"));
-            if run["status"] == "completed" {
-                if r.workflow == "iphone-release.yml" {
-                    let page = self.get(&format!(
-                        "/actions/runs/{id}/jobs?filter=latest&per_page=100"
-                    ))?;
-                    upload = testflight(
-                        page["jobs"].as_array().context("Missing release jobs")?,
-                        sha,
-                        id,
-                    );
+        let (url, actions, upload) = if self.podcasts(r) {
+            self.podcast_status(r, sha)?
+        } else {
+            let runs = self.runs(&r.workflow, &format!("&head_sha={sha}&event=push"))?;
+            let run = matching_run(&runs, &r.branch, sha, "push");
+            let mut url = format!("https://github.com/{repo}/actions");
+            let mut actions = "pending";
+            let mut upload = "unconfirmed";
+            if let Some(run) = run {
+                let id = run["id"].as_u64().context("Missing Actions run ID")?;
+                url.push_str(&format!("/runs/{id}"));
+                if run["status"] == "completed" {
+                    if r.workflow == "iphone-release.yml" {
+                        let page = self.get(&format!(
+                            "/actions/runs/{id}/jobs?filter=latest&per_page=100"
+                        ))?;
+                        upload = testflight(
+                            page["jobs"].as_array().context("Missing release jobs")?,
+                            sha,
+                            id,
+                        );
+                    }
+                    actions = if run["conclusion"] == "success" {
+                        "succeeded"
+                    } else {
+                        "failed"
+                    };
                 }
-                actions = if run["conclusion"] == "success" {
-                    "succeeded"
-                } else {
-                    "failed"
-                };
             }
-        }
+            (url, actions, upload)
+        };
         let jobs = r.jobs()?;
         let mut job_id = None;
         let mut amplify = "pending";
@@ -284,9 +302,9 @@ impl Github {
         )
     }
 }
-fn matching_run<'a>(runs: &'a [Value], branch: &str, sha: &str) -> Option<&'a Value> {
+fn matching_run<'a>(runs: &'a [Value], branch: &str, sha: &str, event: &str) -> Option<&'a Value> {
     runs.iter()
-        .filter(|x| x["head_branch"] == branch && x["event"] == "push" && x["head_sha"] == sha)
+        .filter(|x| x["head_branch"] == branch && x["event"] == event && x["head_sha"] == sha)
         .max_by_key(|x| x["id"].as_u64())
 }
 fn amplify_status(job: &Value, sha: &str, id: &str) -> Result<&'static str> {
@@ -346,6 +364,7 @@ fn testflight(jobs: &[Value], sha: &str, id: u64) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
     #[test]
     fn release_actions_enforce_permissions_and_required_fields() {
         let ready = json!({"action":"prepareRelease","repository":"test/demo"});
@@ -373,8 +392,13 @@ mod tests {
         let mut latest = runs[0].clone();
         latest["id"] = json!(3);
         runs.push(latest);
-        assert_eq!(matching_run(&runs, "main", "a").unwrap()["id"], 3);
-        assert!(matching_run(&runs, "main", "c").is_none());
+        assert_eq!(matching_run(&runs, "main", "a", "push").unwrap()["id"], 3);
+        assert!(matching_run(&runs, "main", "c", "push").is_none());
+        assert_eq!(
+            matching_run(&runs, "main", "a", "workflow_dispatch").unwrap()["id"],
+            99
+        );
+        assert!(matching_run(&runs, "main", "b", "workflow_dispatch").is_none());
     }
     #[test]
     fn exact_amplify_job_and_every_step_must_succeed() {

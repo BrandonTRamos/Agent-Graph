@@ -784,11 +784,12 @@ async fn inspection_requires_named_checks_from_this_repositorys_actions() {
         let out = &run["steps"][0]["attempts"][0]["outputs"];
         assert_eq!(out["status"], status, "{check:?}");
     }
-    // Only an inspection names required checks, and it names at least one.
+    // Only inspection and merge can name checks. Empty lists are invalid.
     let f = Fixture::new(|_, _| None).await;
     let source = json!({"file":"github.workflow.json","project":f.repo.path()});
     for (action, checks) in [
-        ("merge", json!(["ci"])),
+        ("merge", json!([])),
+        ("readiness", json!(["ci"])),
         ("inspectPull", json!([])),
         ("inspectPull", json!([""])),
     ] {
@@ -1441,5 +1442,22 @@ async fn a_rate_limited_write_waits_for_reset_and_renews_the_gate() {
     assert_eq!(
         run["steps"][0]["attempts"][1]["outputs"]["issue"], 33,
         "{run}"
+    );
+}
+
+#[tokio::test]
+async fn merge_rechecks_named_checks_before_writing() {
+    let f = Fixture::new(|route, _| match route {
+        "POST /graphql" => graphql(&evidence()),
+        _ => panic!("unexpected request {route}"),
+    })
+    .await;
+    let mut merge = pull("merge");
+    merge["github"]["requiredChecks"] = json!(["missing"]);
+    f.start(vec![merge]).await;
+    let run = f.done().await;
+    assert_eq!(
+        run["steps"][0]["attempts"][0]["outputs"]["status"],
+        "pending"
     );
 }
