@@ -186,7 +186,10 @@ pub fn validate(
             continue;
         }
         if field == "requiredChecks" {
-            ensure!(action == InspectPull, "requiredChecks requires inspectPull");
+            ensure!(
+                matches!(action, InspectPull | Merge),
+                "requiredChecks requires inspectPull or merge"
+            );
             continue;
         }
         if field == "reviewers" || field == "timeoutSeconds" {
