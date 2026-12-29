@@ -135,6 +135,110 @@ mod tests {
         json!({"name":job,"conclusion":"success","steps":[{"name":step,"conclusion":"success"}]})
     }
     #[test]
+    fn follows_only_the_matching_dispatch_and_checks_job_identity() {
+        use std::io::{BufRead, BufReader, Write};
+        use std::net::TcpListener;
+
+        let server = TcpListener::bind("127.0.0.1:0").unwrap();
+        let gh = Github {
+            grant: serde_json::from_value(json!({
+                "repository":"BrandonTRamos/Podcasts","project":"/repo","token":"fixture",
+                "release":{"region":"us-east-1","appId":"d123","branch":"main","workflow":RELEASE}
+            }))
+            .unwrap(),
+            api: format!("http://{}", server.local_addr().unwrap()),
+            http: ureq::Agent::config_builder().proxy(None).build().into(),
+        };
+        let r = gh.release().unwrap();
+        assert_eq!(gh.release_workflows(r), [CI, PUSH, RELEASE]);
+        let sha = "a".repeat(40);
+        let requests = std::thread::spawn(move || {
+            let reply = |path: String, body: Value| {
+                let (mut socket, _) = server.accept().unwrap();
+                let mut lines = BufReader::new(&socket).lines().map(Result::unwrap);
+                assert_eq!(
+                    lines.next().unwrap(),
+                    format!("GET /repos/BrandonTRamos/Podcasts/actions/{path} HTTP/1.1")
+                );
+                while !lines.next().unwrap().is_empty() {}
+                let body = body.to_string();
+                write!(
+                    socket,
+                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                )
+                .unwrap();
+            };
+            for (id, workflow, event, mut jobs) in [
+                (
+                    1,
+                    CI,
+                    "push",
+                    vec![success(
+                        "Lint, typecheck, test",
+                        "Require every Linux suite",
+                    )],
+                ),
+                (
+                    2,
+                    PUSH,
+                    "push",
+                    vec![
+                        success(
+                            "Compare with the last TestFlight upload",
+                            "Record the decision",
+                        ),
+                        success(
+                            "Request a main release",
+                            "Release only the current branch tip",
+                        ),
+                    ],
+                ),
+                (
+                    3,
+                    RELEASE,
+                    "workflow_dispatch",
+                    vec![
+                        success("Sign and upload", "Upload to TestFlight"),
+                        success(
+                            "Verify and distribute to listeners",
+                            "Check the uploaded build and confirm listener access",
+                        ),
+                    ],
+                ),
+            ] {
+                reply(
+                    format!(
+                        "workflows/{workflow}/runs?branch=main&per_page=100&head_sha={sha}&event={event}"
+                    ),
+                    json!({"workflow_runs":[
+                        {"id":id,"head_sha":sha,"head_branch":"main","event":event,"status":"completed","conclusion":"success"},
+                        {"id":99,"head_sha":sha,"head_branch":"main","event":"schedule","status":"in_progress"}
+                    ]}),
+                );
+                for job in &mut jobs {
+                    job["head_sha"] = json!(sha);
+                    job["run_id"] = json!(id);
+                }
+                reply(
+                    format!("runs/{id}/jobs?filter=latest&per_page=100"),
+                    json!({"total_count":jobs.len(),"jobs":jobs}),
+                );
+            }
+            reply(
+                "runs/4/jobs?filter=latest&per_page=100".into(),
+                json!({"total_count":1,"jobs":[{"head_sha":sha,"run_id":3}]}),
+            );
+        });
+        let sha = "a".repeat(40);
+        let (url, actions, flight) = gh.podcast_status(r, &sha).unwrap();
+        assert!(url.ends_with("/runs/3"));
+        assert_eq!((actions, flight), ("succeeded", "distributed"));
+        assert!(gh.run_jobs(4, &sha).is_err());
+        requests.join().unwrap();
+    }
+
+    #[test]
     fn comparison_cannot_be_skipped_or_mistaken_for_a_release() {
         let mut jobs = vec![
             success(
